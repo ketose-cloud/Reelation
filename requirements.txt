@@ -1,0 +1,8 @@
+# Reel-Generator installiert fehlende Pakete beim ersten Gebrauch selbst (pip install --user).
+# Diese Datei ist für eine manuelle/vorab Installation. Der Code pinnt keine Versionen;
+# getestet am 2026-12-05 mit Python 3.13, ffmpeg 6.1, certifi 2026.10.18.
+certifi
+pillow            # Untertitel als Bild
+numpy             # Spracherkennung (Audio-Array)
+faster-whisper    # Spracherkennung (lädt beim ersten Mal ~1,6 GB Modell)
+imageio-ffmpeg    # nur nötig, wenn kein ffmpeg im PATH ist

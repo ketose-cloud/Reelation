@@ -57,3 +57,10 @@ DerivedData/
 *.dmg
 *.exe
 *.zip
+
+# --- Reel-Generator: Laufzeitdaten / Schlüssel ---
+config.json
+prefs.json
+events.jsonl
+used.json
+search_cache.json
