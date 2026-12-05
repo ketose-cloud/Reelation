@@ -139,7 +139,7 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - *Balken-Erkennung* (`detect_crop`): nur symmetrische Balken ≥ 4 %, an 3 Stellen gemessen –
   damit dunkle Szenen (Nacht, Weltall) nicht angeschnitten werden.
 - *Bumerang statt Zeitlupe*, wenn ein Einzelclip kürzer als der Song-Ausschnitt ist.
-- *Langsamer Ken-Burns-Effekt* (Zoom 1,06–1,18 + Schwenk) auf jedem Schnitt.
+- *Organische Kamera* (v1.8, vorher starrer Ken-Burns): Zoom 1,07–1,13, weicher Schwenk ≤ ~3 % Bildbreite/s + leichtes Atmen; Hook-Einstellung mit Push-in.
 - *Kein Ausblenden am Ende*, damit das Video sauber loopt.
 - *Looks sind reine ffmpeg-Filterketten* (`look_chain`); „Chaos“-Effekte zufällig pro Schnitt.
 - *Gleicher Stil = gleiche Schnitte* bei Varianten, damit man Looks fair vergleichen kann.
@@ -168,7 +168,7 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   Quellenliste bleibt in `~/ReelGenerator/videos`.
 - *„Stauchen“* (`/api/squash`): Video auf z. B. 1920×408 zusammendrücken (Ultra-Wide-Look).
 - *Lernen aus Verhalten:* Gezeigt/gewählt/weggeklickt pro Quelle, Länge, Format und Clip-ID;
-  Ranking mit Glättung + Zufall (0,6–1,4); Clips, die 3× ungewählt blieben, fliegen raus;
+  Ranking mit Glättung + Zufall (0,6–1,4); Clips, die 3× ungewählt blieben, rutschen weit nach hinten (seit v1.8 nicht mehr gelöscht);
   die letzten 3000 benutzten Clip-IDs werden nach hinten sortiert.
 
 **v1.6 (2026-12-05)**
