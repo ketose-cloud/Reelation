@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "1.9"
+VERSION = "2.0"
 CHANGELOG = [
+    ("2.0", ["Übergänge komplett neu: keine Diashow-Blenden mehr (Schieben, Kreis, Schwarzblende), sondern echte Kamerabewegungen über den Schnitt – Reißschwenk mit Bewegungsunschärfe, Zoom-Durchflug, Unschärfe-Schnitt, Blitz-Schnitt, bei Chaos Glitch",
+             "Übergänge nur da, wo sie hingehören: aus dem Hook raus, auf dem Drop, an Phrasen-Grenzen – sonst harter Schnitt im Takt. Nie zweimal dieselbe Art hintereinander",
+             "Neuer Schnitt = wirklich neu: neue Clip-Stellen, neue Übergänge, neue Kamerafahrt (vorher kam jedes Mal dasselbe raus) · neuer Look behält die Schnitte zum fairen Vergleich",
+             "🎲 Neu mischen: gleicher Schnitt-Stil, komplett neu gewürfelt",
+             "Fenster zu = Programm wirklich aus – vorher lief es unsichtbar weiter und die App ließ sich nicht mehr öffnen. Rendert noch was, wirst du gefragt",
+             "Weniger Zoom-Punches auf normalen Takten (wirkte unruhig)"]),
     ("1.9", ["Eigenes App-Fenster statt Browser-Tab (wird beim ersten Start einmal im Hintergrund eingerichtet, bis dahin ein Chrome/Edge-Fenster ohne Tabs)",
              "Fenster zu = Programm aus (ein laufendes Video wird vorher noch fertig gebaut)",
              "Startet die App nicht, weil noch eine alte Version läuft? Die alte wird jetzt automatisch beendet",
@@ -943,7 +949,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
     return L + extra
 
 
-def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False):
+def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False, edge=None):
     """Pro Einstellung: Ausschnitt, Tempo, Kamerabewegung, Look.
     v1.8: „organische“ Kamera statt starrem Ken-Burns – langsamer, weich beschleunigter Schwenk (höchstens ~3 %
     der Bildbreite pro Sekunde) plus ganz leichtes Atmen wie aus der Hand. Die Hook-Einstellung am Anfang
@@ -973,9 +979,78 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False)
         x0, y0 = min(max(x0, max(0, -dx)), min(1, 1 - dx)), min(max(y0, max(0, -dy)), min(1, 1 - dy))
         p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)*(%.3f+(%.3f)*%s)+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)*(%.3f+(%.3f)*%s)+%s))'"
                  % (W, H, x0, dx, E, wob(aw, ph1), y0, dy, E, wob(ah, ph2)))
+    p += edge_filters(W, H, L, edge)
     p += look_chain(look, W, H, rnd, chaos, L)
     p.append("fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3")
     return ",".join(p)
+
+
+# Übergänge v2.0: keine Überblendung zweier Bilder mehr (das wirkt wie Diashow/PowerPoint), sondern eine
+# KAMERABEWEGUNG, die über einen harten Schnitt hinwegläuft – so wie Cutter „unsichtbare Übergänge“ bauen:
+# die alte Einstellung reißt weg / zoomt hinein / verschwimmt, Schnitt, die neue kommt aus derselben Bewegung an.
+# Alles läuft innerhalb der Einstellung (scale/crop/eq mit Zeitausdruck, Unschärfe stufenweise) – schnell, kein xfade.
+EDGE_KINDS = {"whip": "Reißschwenk", "zoom": "Zoom-Durchflug", "focus": "Unschärfe-Schnitt", "flash": "Blitz-Schnitt",
+              "glitch": "Glitch-Schnitt", "punch": "Punch-in"}
+
+
+def edge_filters(W, H, L, edge):
+    """Filter für Ein- und Ausgang einer Einstellung. edge = {"in": (art, dauer, richtung), "out": (…)}."""
+    if not edge:
+        return []
+    f, Z, DX, DY, B = [], [], [], [], []
+    blur = []                                          # (start, ende, sigmaX, sigmaY)
+
+    def stages(a, b, peak, axis, rising):
+        n = 4
+        for k in range(n):
+            s0, s1 = a + (b - a) * k / n, a + (b - a) * (k + 1) / n
+            lvl = peak * ((k + 1) / float(n) if rising else (n - k) / float(n)) ** 1.6
+            blur.append((s0, s1, lvl if axis in ("x", "xy") else 0.01, lvl if axis in ("y", "xy") else 0.01))
+    for side in ("out", "in"):
+        e = edge.get(side)
+        if not e:
+            continue
+        kind, d, dr = e
+        d = max(1 / 30.0, min(d, L * 0.45))
+        if side == "out":
+            a, b = L - d, L
+            u = "clip((t-%.4f)/%.4f\\,0\\,1)" % (a, d)        # 0 → 1 bis zum Schnitt
+        else:
+            a, b = 0.0, d
+            u = "(1-clip(t/%.4f\\,0\\,1))" % d               # 1 → 0 nach dem Schnitt
+        if kind == "whip":
+            Z.append("0.24*%s" % u)
+            sg = (-1 if dr in ("l", "u") else 1) * (1 if side == "out" else -1)   # raus und rein in dieselbe Richtung
+            (DX if dr in ("l", "r") else DY).append("%d*0.11*pow(%s\\,1.7)" % (sg, u))
+            stages(a, b, 46 if dr in ("l", "r") else 40, "x" if dr in ("l", "r") else "y", side == "out")
+        elif kind == "zoom":
+            Z.append("%s*pow(%s\\,2)" % ("0.65" if side == "out" else "0.45", u))
+            stages(a, b, 9, "xy", side == "out")
+        elif kind == "focus":
+            Z.append("0.05*%s" % u)
+            stages(a, b, 26, "xy", side == "out")
+            B.append("0.06*%s" % u)
+        elif kind == "flash":
+            B.append("%s*pow(%s\\,%s)" % ("0.75" if side == "out" else "0.55", u, "1.5" if side == "out" else "2.5"))
+        elif kind == "punch":
+            Z.append("0.16*pow(%s\\,2.2)" % u)
+        elif kind == "glitch":
+            for k in range(3):
+                s0 = a + d * k / 3.0
+                f.append("rgbashift=rh=%d:bh=%d:rv=%d:enable='between(t\\,%.4f\\,%.4f)'"
+                         % (-(8 + 6 * k), 8 + 6 * k, 3 * k, s0, s0 + d / 3.0))
+            DX.append("%s*%d*(mod(floor(t*60)\\,2)*2-1)*%s" % ("1", int(W * 0.012), u))
+    if Z or DX or DY:
+        zs = "(1+%s)" % "+".join(Z) if Z else "1"
+        dx = "+".join("(%s)*iw" % x for x in DX) or "0"
+        dy = "+".join("(%s)*ih" % x for x in DY) or "0"
+        f.append("scale=w='2*trunc(%d*%s/2)':h='2*trunc(%d*%s/2)':eval=frame:flags=bicubic" % (W, zs, H, zs))
+        f.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'" % (W, H, dx, dy))
+    for s0, s1, sx, sy in blur:
+        f.append("gblur=sigma=%.2f:sigmaV=%.2f:steps=2:enable='between(t\\,%.4f\\,%.4f)'" % (sx, sy, s0, s1))
+    if B:
+        f.append("eq=brightness='%s':eval=frame" % "+".join(B))
+    return f
 
 
 def find_shot_cuts(motion, fps=4):
@@ -1421,7 +1496,8 @@ def choose_hook(picks, sources, rnd):
         if dur < need + 0.6:
             continue
         hi = dur - need - 0.3
-        cands = [0.3 + (hi - 0.3) * f for f in (0.15, 0.45, 0.75)]
+        lo = min(12.0, dur * 0.03) if dur > 120 else 0.3
+        cands = [lo + (hi - lo) * min(0.97, max(0.03, f + rnd.uniform(-0.12, 0.12))) for f in (0.15, 0.45, 0.75)]  # jedes Mal andere Stellen
         act = s_.get("act")
         if act:
             top = sorted(act)[int(len(act) * 0.75)] or 1.0
@@ -1432,7 +1508,7 @@ def choose_hook(picks, sources, rnd):
             if a is None:
                 continue
             liv = min(1.0, window_activity(act, st, L * sp) / top) if act else 0.6
-            sc = a * (0.75 + 0.25 * liv) * rnd.uniform(0.92, 1.08)
+            sc = a * (0.75 + 0.25 * liv) * rnd.uniform(0.88, 1.12)
             if best is None or sc > best[0]:
                 best = (sc, s_, st, a)
     if best:
@@ -1454,19 +1530,25 @@ def polish_picks(picks, rnd, job=None):
         if p.get("hook") or p["L"] < 1.0:
             continue
         s_, vis = p["c"], p["L"] * p["speed"]
-        a = frame_aesthetics(s_["path"], p["start"] + vis * 0.5, s_.get("crop"))
-        if a is None or a >= 0.33:
-            continue
         dur = float(s_.get("dur") or 0)
-        hi = dur - p["need"] - 0.3
-        if hi <= 0.5:
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.3      # lange Archiv-Rollen: Vorspann/Startband meiden
+
+        def look_at(st):          # zwei Stichproben – ein schönes Bild in der Mitte rettet keinen leeren Anfang
+            v = [frame_aesthetics(s_["path"], st + vis * f, s_.get("crop")) for f in (0.2, 0.75)]
+            v = [x for x in v if x is not None]
+            return min(v) if v else None
+        a = look_at(p["start"])
+        if a is None or (a >= 0.33 and p["start"] >= lead):
             continue
-        best = (a, p["start"])
+        hi = dur - p["need"] - 0.3
+        if hi <= lead + 0.5:
+            continue
+        best = (a if p["start"] >= lead else -1, p["start"])
         for _ in range(4):
-            st = rnd.uniform(0.3, hi)
+            st = rnd.uniform(lead, hi)
             if crosses_cut(s_, st, vis + 0.4):
                 continue
-            b = frame_aesthetics(s_["path"], st + vis * 0.5, s_.get("crop"))
+            b = look_at(st)
             if b is not None and b > best[0] + 0.08:
                 best = (b, st)
         if best[1] != p["start"]:
@@ -1643,23 +1725,6 @@ def choose_variants(look, tempo, fx, rnd):
     return [(look, tempo, chaos, "A"), (lk, tempo, chaos, "B"), (look, st, ch, "C")]
 
 
-LUMA_EXPR = r"A*(1-if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1)))+B*if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1))"
-# Übergänge wie im Schnittprogramm statt Überblendungen: Profis schneiden fast immer hart und setzen
-# Übergänge nur an Phrasen-Grenzen (alle 4 Takte) – dann aber „motiviert“: Whip-Pan, Lichtmaske, Zoom.
-TRANS_NAMES = {"luma": "Lichtmaske", "zoom": "Zoom-Durchflug", "whipleft": "Whip-Pan", "whipright": "Whip-Pan",
-               "whipup": "Whip-Pan", "iris": "Kreisblende", "glitch": "Glitch", "dip": "Schwarzblitz"}
-TRANS_BY_LOOK = {   # Name: Gewicht – passend zum Look. v1.8: Lichtmaske raus (wirkte wie eine Überblendung)
-    "dusk": {"zoom": 2, "whipleft": 2, "whipright": 1, "whipup": 1},
-    "dream": {"zoom": 2, "whipup": 2, "whipleft": 1, "iris": 1},
-    "film": {"whipleft": 2, "whipright": 2, "dip": 1},
-    "night": {"zoom": 2, "whipleft": 1, "whipright": 1, "dip": 1},
-    "vhs": {"whipleft": 2, "whipright": 2, "zoom": 1, "dip": 1},
-    "roh": {"whipleft": 2, "whipright": 1, "zoom": 1},
-    "organic": {"whipleft": 2, "whipright": 2, "zoom": 1},
-    "clean": {"zoom": 2, "whipleft": 2, "whipright": 2},
-}
-
-
 def cut_times(picks):
     t, out = 0.0, []
     for p in picks[:-1]:
@@ -1680,58 +1745,65 @@ def phrase_marks(grid, n_cuts_times):
     return res
 
 
+EDGE_BY_LOOK = {   # Gewichte pro Look: ruhige Looks eher Unschärfe/Zoom, VHS eher Reißschwenk/Blitz
+    "organic": {"whip": 3, "zoom": 2, "focus": 3, "flash": 1},
+    "dream": {"focus": 4, "zoom": 3, "whip": 1, "flash": 1},
+    "dusk": {"focus": 3, "zoom": 3, "whip": 2, "flash": 1},
+    "film": {"whip": 3, "flash": 3, "focus": 2, "zoom": 1},
+    "night": {"zoom": 3, "flash": 2, "whip": 2, "focus": 2},
+    "vhs": {"whip": 3, "flash": 3, "zoom": 2, "focus": 1},
+    "roh": {"whip": 3, "flash": 2, "zoom": 2, "focus": 1},
+    "clean": {"whip": 3, "zoom": 3, "focus": 1, "flash": 1},
+}
+EDGE_DUR = {"whip": (0.17, 0.20), "zoom": (0.23, 0.30), "focus": (0.30, 0.36), "flash": (0.07, 0.22),
+            "glitch": (0.10, 0.13), "punch": (0, 0.30)}
+
+
 def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0):
-    """Pro Schnitt: harter Schnitt (Standard) oder ein „motivierter“ Übergang an einer Phrasen-Grenze.
-    Salven und der Drop bleiben immer harte Schnitte – dort sitzen stattdessen Akzente (plan_accents)."""
+    """Pro Schnitt: harter Schnitt (meistens) oder ein Kamera-Übergang (EDGE_KINDS) über den Schnitt hinweg.
+    Weniger ist mehr: nur an Phrasen-Grenzen (4 Takte), aus dem Hook heraus und auf dem Drop – nie in Salven,
+    nie zweimal dieselbe Art hintereinander, mindestens ~2,5 s Abstand. Rückgabe pro Schnitt i (zwischen i-1 und i):
+    None oder (art, dauer_raus, dauer_rein, richtung)."""
     n = len(picks)
     trans = [None] * n
     if level == "off" or n < 2:
         return trans
-    pal = dict(TRANS_BY_LOOK.get(look if look in TRANS_BY_LOOK else "vhs"))
+    pal = dict(EDGE_BY_LOOK.get(look if look in EDGE_BY_LOOK else "vhs"))
     if chaos:
         pal["glitch"] = 3 if chaos in (True, "on") else 1
-    names, weights = list(pal), list(pal.values())
     times = cut_times(picks)
     marks = phrase_marks(grid, times)
-    calm = all(p.get("phrase") for p in picks)
     last_t, prev = -9.0, None
+    dirs = rnd.sample(["l", "r", "l", "r", "u"], 5)
     for i in range(1, n):
         a, b = picks[i - 1]["L"], picks[i]["L"]
         t = times[i - 1]
         on_bar, on_phrase = marks[i - 1]
-        if not grid:                                    # ohne KI-Takt: grob jede ~4. längere Einstellung
+        if not grid:
             on_bar, on_phrase = min(a, b) >= 1.2, min(a, b) >= 1.2 and rnd.random() < 0.35
-        if min(a, b) < 0.6 or (drop and abs(t - drop) < 0.2) or t - last_t < 2.0:
+        at_drop = bool(drop) and abs(t - drop) < 0.2
+        if min(a, b) < 0.55 or (t - last_t < 2.5 and not at_drop):
             continue
-        if level == "viel":
-            chance = 0.7 if on_phrase else 0.25 if on_bar else 0.0
-        elif style == "flow" or calm:
-            chance = 0.45 if on_phrase else 0.0
+        if at_drop:
+            chance, choices = 0.85, {"zoom": 3, "flash": 3, "whip": 1}
+        elif i == 1 and picks[0].get("hook"):
+            chance, choices = 0.9, {k: v for k, v in pal.items() if k in ("zoom", "whip", "focus")}
+        elif on_phrase:
+            chance, choices = (0.65 if level == "viel" else 0.45 if style in ("flow", "calm") else 0.38), pal
+        elif on_bar and level == "viel":
+            chance, choices = 0.2, pal
         else:
-            chance = 0.3 if on_phrase else 0.0      # weniger ist mehr: meist harter Schnitt
-        if i == 1 and picks[0].get("hook"):
-            chance = max(chance, 0.5)               # aus dem Hook heraus darf's einmal Bewegung geben
+            continue
         if rnd.random() >= chance:
             continue
-        cand = [(k, w) for k, w in zip(names, weights) if k != prev] or list(zip(names, weights))
-        tname = rnd.choices([k for k, _ in cand], [w for _, w in cand])[0]
-        d = {"luma": rnd.uniform(0.4, 0.7), "zoom": 0.3, "iris": 0.45, "glitch": 0.2, "dip": 0.12}.get(tname, 0.22)
-        trans[i] = (tname, round(min(d, 0.45 * min(a, b)), 2))
-        last_t, prev = t, tname
+        cand = [(k, w) for k, w in choices.items() if k != prev] or list(choices.items())
+        kind = rnd.choices([k for k, _ in cand], [w for _, w in cand])[0]
+        dout, din = EDGE_DUR[kind]
+        j = rnd.uniform(0.9, 1.15)                      # nie zweimal exakt gleich lang
+        dr = dirs[i % len(dirs)] if kind == "whip" else ""
+        trans[i] = (kind, round(min(dout * j, 0.4 * a), 3), round(min(din * j, 0.4 * b), 3), dr)
+        last_t, prev = t, kind
     return trans
-
-
-def xfade_args(t, d, offset):
-    tr = {"luma": "custom:expr=%s" % LUMA_EXPR, "zoom": "zoomin", "iris": "circleopen", "glitch": "pixelize",
-          "dip": "fadeblack", "whipleft": "slideleft", "whipright": "slideright", "whipup": "slideup"}.get(t, t)
-    f = "xfade=transition=%s:duration=%.2f:offset=%.3f" % (tr, d, offset)
-    if t.startswith("whip"):    # Bewegungsunschärfe nur während des Schwenks – wirkt wie eine echte Reißschwenk-Kamera
-        # (kein tmix: mit Zeitfenster zerstört es in ffmpeg 6 die Farben → grüne Bilder)
-        f += ",gblur=sigma=%d:sigmaV=%s:enable='between(t\\,%.3f\\,%.3f)'" % (
-            26, "0.01" if t != "whipup" else "26", offset + 0.1 * d, offset + 0.9 * d)
-        if t == "whipup":
-            f = f.replace("sigma=26:sigmaV=26", "sigma=0.01:sigmaV=26")
-    return f
 
 
 LEAK_COLORS = {"organic": (255, 170, 110), "dusk": (255, 110, 150), "film": (255, 150, 60), "dream": (255, 225, 190), "vhs": (255, 70, 140),
@@ -1755,9 +1827,7 @@ def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
         on_bar, on_phrase = marks[i - 1]
         salvo = min(a, b) < 0.6
         if drop and abs(t - drop) < 0.2:
-            acc += [(t, "punch", 0.11 * k), (t, "leak", 1.0), (t, "shake", 1.0)]
-            if chaos:
-                acc.append((t, "flash", 0.22))
+            acc += [(t, "punch", 0.11 * k), (t, "shake", 1.0), (t, "flash", 0.3)]
         elif salvo:
             if not prev_salvo:
                 acc.append((t, "punch", 0.05 * k))
@@ -1767,7 +1837,7 @@ def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
             acc.append((t, "punch", 0.05 * k))
             if chaos and rnd.random() < 0.5:
                 acc.append((t, "flash", 0.14))
-        elif (on_bar or not grid) and rnd.random() < (0.55 if level == "viel" else 0.35):
+        elif (on_bar or not grid) and rnd.random() < (0.35 if level == "viel" else 0.15):
             acc.append((t, "punch", (0.03 + 0.02 * rnd.random()) * k))
         prev_salvo = salvo
     return acc
@@ -1854,8 +1924,10 @@ def related_terms(term, hits, n=3):
     return out[:n]
 
 
-def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname=""):
-    rnd = random.Random(zlib.crc32(stamp.encode()) + vi)
+def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None):
+    # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
+    seed = seed if seed is not None else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
+    rnd = random.Random(seed)
     work = os.path.join(TMP, "%s_%d" % (job.id, vi))
     os.makedirs(work, exist_ok=True)
     segs = []
@@ -1874,7 +1946,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     ntr = sum(1 for t in trans if t)
     if ntr:
         tt = cut_times(picks)
-        job.say("  %d Übergänge: %s%s" % (ntr, ", ".join("%s @%.1fs" % (TRANS_NAMES.get(t[0], t[0]), tt[i - 1])
+        job.say("  %d Übergänge: %s%s" % (ntr, ", ".join("%s @%.1fs" % (EDGE_KINDS.get(t[0], t[0]), tt[i - 1])
                                                        for i, t in enumerate(trans) if t), tag))
     if acc:
         kinds = {"punch": "Zoom-Punch", "leak": "Licht-Leck", "flash": "Blitz", "shake": "Wackler"}
@@ -1889,11 +1961,17 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         start = p["start"]
         rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
         seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
-        segL = p["L"] + (trans[i + 1][1] if i + 1 < len(picks) and trans[i + 1] else 0)
+        segL = p["L"]
         seglens.append(segL)
         if p.get("hook"):
             rev = False
-        vf = seg_filter(W, H, segL, p["speed"], seglook, chaos if not p.get("hook") else 0, rnd, rev, p["c"].get("crop"), p.get("hook"))
+        edge = {}
+        if trans[i]:
+            edge["in"] = (trans[i][0], trans[i][2], trans[i][3])
+        if i + 1 < len(picks) and trans[i + 1]:
+            edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
+        vf = seg_filter(W, H, segL, p["speed"], seglook, chaos if not p.get("hook") else 0, rnd, rev, p["c"].get("crop"),
+                        p.get("hook"), edge)
         # letzter Schnitt: kein Ausblenden am Ende (Video soll sauber loopen)
         out = os.path.join(work, "s%03d.mp4" % i)
         args = ["-ss", "%.2f" % start, "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"],
@@ -1916,25 +1994,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
     final = os.path.join(OUT, name)
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
-    args, fc = [], []
-    if ntr:
-        # Kette aus harten Schnitten (concat) und Übergängen (xfade); jeder Übergang startet auf dem Beat
-        cur, curlen = "[v0]", seglens[0]
-        for i, sg in enumerate(segs):
-            args += ["-i", sg]
-            fc.append("[%d:v]settb=1/30,setpts=N,fps=30,format=yuv420p,setsar=1[v%d]" % (i, i))
-        for i in range(1, len(segs)):
-            outl = "[x%d]" % i
-            if trans[i]:
-                t, d = trans[i]
-                fc.append("%s[v%d]%s,settb=1/30%s" % (cur, i, xfade_args(t, d, curlen - d), outl))
-                curlen += seglens[i] - d
-            else:
-                fc.append("%s[v%d]concat=n=2:v=1:a=0,settb=1/30%s" % (cur, i, outl))
-                curlen += seglens[i]
-            cur = outl
-    else:
-        args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"
+    fc = []
+    args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"     # Übergänge stecken schon in den Einstellungen
     afc, cur = accent_filters(cur, acc, W, H, total, look if look != "mix" else "dusk")
     fc += afc
     if padf:
@@ -1970,7 +2031,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     save_recipe(name, {"o": {k: v for k, v in o.items() if k not in ("selected", "captions", "lyrics")},
                        "sources": job.rec_sources, "picks": [dict(p, c=job.rec_sources_idx[id(p["c"])]) for p in picks],
                        "W": W, "H": H, "stamp": stamp, "vi": vi, "look": look, "style": style, "chaos": chaos,
-                       "terms": terms, "cut": o.get("cut") or "normal"})
+                       "terms": terms, "cut": o.get("cut") or "normal", "seed": seed})
     job.files.append({"file": name, "label": label, "name": vname, "look": look, "style": style, "chaos": chaos})
     job.file = job.files[0]["file"]
     job.say("Fertig: %s" % name)
@@ -2005,7 +2066,11 @@ def relook(job):
     style, chaos, cut = rec["style"], rec["chaos"], rec.get("cut") or "normal"
     picks = [dict(p, c=sources[p["c"]]) for p in rec["picks"]]
     newcut = job.opts.get("cut")
-    if newcut in CUTS and newcut != cut and o.get("mode") != "eins":
+    remix = bool(job.opts.get("remix"))
+    if remix and newcut not in CUTS:
+        newcut = cut
+    fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
+    if fresh and o.get("mode") != "eins":
         style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
@@ -2019,7 +2084,7 @@ def relook(job):
         picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
                                           grid, total, cap_starts(o), snap_drop(drop, grid)), sources, rnd)
         picks = polish_picks(picks, rnd, job)
-        job.say("Neuer Schnitt: %s · Look: %s" % (CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+        job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
     job.rec_sources = sources
@@ -2027,7 +2092,8 @@ def relook(job):
     final = os.path.join(OUT, name)
     drop_base(final)
     o["cut"] = cut
-    render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "")
+    render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "",
+                   seed=None if fresh else rec.get("seed"))
     if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
         try:
             os.remove(final)
@@ -3122,7 +3188,7 @@ button.pri{margin-top:14px}
 .rowhead{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
 .rowhead b{font-size:16px;white-space:nowrap}.chips.rel{margin:0;flex:1;min-width:0;flex-wrap:nowrap;overflow:hidden}
 .rnav{display:flex;align-items:center;gap:6px;flex:none}.rnav button{min-height:34px;min-width:38px;padding:0 10px;font-size:14px}
-.rnav .ghost{background:transparent}.rnav .ghost.on{border-color:var(--acc);color:var(--acc)}
+#remix{width:100%;margin-top:8px;background:transparent}.rnav .ghost{background:transparent}.rnav .ghost.on{border-color:var(--acc);color:var(--acc)}
 .rpos{font:500 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:92px;text-align:center}
 .strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
 .strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
@@ -3210,7 +3276,7 @@ button.pri{margin-top:14px}
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
 <div id="lookBox" hidden><h3>Look</h3><p class="hint">Dein Material in jedem Look – antippen = neu rendern (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
-<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div></div>
+<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
@@ -3388,8 +3454,8 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;cur
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.look?'Rendert mit neuem Look …':'Rendert mit neuem Schnitt …');cur=r.id;poll();ev('relook_ui',x)}
-document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');cur=r.id;poll();ev('relook_ui',x)}
+document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;
 function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
  if(v!=='comment'){curRating=v;$('up').classList.toggle('on',v==='up');$('down').classList.toggle('on',v==='down')}
@@ -4084,10 +4150,10 @@ class H(BaseHTTPRequestHandler):
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
             name = os.path.basename(str(b.get("file") or ""))
-            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut")})
+            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix"))})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
-            record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"),
+            record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
@@ -4409,8 +4475,19 @@ def run_window(url, own_server):
     except Exception:
         pass
     try:
-        webview.create_window("Reel-Generator", url, width=1440, height=920, min_size=(1000, 680),
-                              background_color="#0b0d14", text_select=True)
+        win = webview.create_window("Reel-Generator", url, width=1440, height=920, min_size=(1000, 680),
+                                    background_color="#0b0d14", text_select=True)
+        if own_server:
+            # v2.0: Fenster zu = Prozess sofort weg. Vorher lief Python fensterlos weiter (Cocoa beendet die App nicht
+            # mit dem letzten Fenster) → macOS hat beim nächsten Öffnen nur den unsichtbaren Prozess aktiviert.
+            def closing():
+                if any(j.state == "running" for j in JOBS.values()) and not ask_quit():
+                    return False                          # weiter rendern, Fenster bleibt offen
+            def closed():
+                logline("BEENDET (Fenster geschlossen)")
+                os._exit(0)
+            win.events.closing += closing
+            win.events.closed += closed
         store = os.path.join(HOME, "fenster")
         os.makedirs(store, exist_ok=True)
         def icon():
@@ -4440,6 +4517,17 @@ def run_window(url, own_server):
         logline("BEENDET (Fenster geschlossen)")
         os._exit(0)
     return True
+
+
+def ask_quit():
+    """Mac-Dialog beim Schließen, wenn noch gerendert wird. True = trotzdem beenden."""
+    try:
+        r = subprocess.run(["osascript", "-e", 'display dialog "Es wird gerade noch gerendert. Wenn du jetzt schließt, '
+                            'ist das Video weg." buttons {"Weiter rendern", "Beenden"} default button 1 '
+                            'with title "Reel-Generator"'], capture_output=True, text=True, timeout=300)
+        return "Beenden" in r.stdout
+    except Exception:
+        return True
 
 
 def show_ui(url, own_server=True):
@@ -4522,14 +4610,14 @@ def main():
         return
     logline("START v%s%s" % (VERSION, " (App)" if RUN_AS_APP else ""))
     print("\n  Reel-Generator v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
+    if RUN_AS_APP:      # Sicherheitsnetz: ohne offenes Fenster (kein /api/ping) nach 15 min von selbst beenden
+        threading.Thread(target=idle_watch, daemon=True).start()
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         show_ui(url)                                      # blockiert, bis das Fenster zu ist
         if not RUN_AS_APP:
             return
     else:
-        if RUN_AS_APP:
-            threading.Thread(target=idle_watch, daemon=True).start()
         show_ui(url)
     try:
         srv.serve_forever()

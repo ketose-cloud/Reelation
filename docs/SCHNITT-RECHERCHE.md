@@ -142,6 +142,32 @@ ein starkes, ruhiges erstes Bild, danach Aufbau; fast nur harte Schnitte; Bewegu
 - Lo-Fi-Behauptungen (nur Hersteller, schwach): https://brandlens.io/blog/the-rise-of-lo-fi-video-content-what-agencies-need-to-know/
 - MoviePy: https://github.com/zulko/moviepy · OpenCV: https://opencv.org/ · Awesome Python (Audio & Video): https://awesome-python.com/categories/audio-video-processing/
 
+## Teil 3 (v2.0): Übergänge als Kamerabewegung statt Blende
+
+Anlass: Nutzer 05.12. – *„die Übergänge sind so billig und immer gleich, auch wenn ich neu schneiden lasse … das ist
+das Herzstück“*. Befund im Code: (1) die Übergänge waren ffmpeg-`xfade`-Vorlagen (slideleft, circleopen, zoomin,
+fadeblack, pixelize) – zwei Bilder werden ineinander geschoben/geblendet, das ist genau der Präsentations-Look;
+(2) der Zufall wurde aus dem Zeitstempel des Videos abgeleitet → „neuer Schnitt“ rechnete exakt dieselben Übergänge.
+
+Wie Cutter in Musikvideos/Edits „unsichtbare“ Übergänge bauen: Die Bewegung trägt über einen **harten Schnitt**.
+Die alte Einstellung beschleunigt weg (Reißschwenk, Zoom, Fokus weg, Überbelichtung), Schnitt, die neue landet in
+derselben Bewegung und beruhigt sich. Das Auge folgt der Bewegung und sieht den Schnitt nicht (vgl. Match-Action/Edit
+Blindness, Teil 2). Es werden nie zwei Bilder übereinander gezeigt.
+
+Umsetzung (`edge_filters()`, läuft pro Einstellung in derselben Filterkette wie Kamera und Look):
+
+| Art | raus (letzte ~0,2 s) | rein (erste ~0,2–0,3 s) | wann |
+|---|---|---|---|
+| Reißschwenk | Zoom bis 1,24 + Verschiebung 11 % mit ease-in, Bewegungsunschärfe in 4 Stufen bis σ 46 | aus derselben Richtung, ease-out | Phrasen, Hook-Ausgang |
+| Zoom-Durchflug | Zoom bis 1,65 (quadratisch) + Unschärfe | startet bei 1,45 und setzt sich | Drop, Hook |
+| Unschärfe-Schnitt | Fokus weg (σ 26), leicht heller | Fokus kommt zurück | ruhige Looks (Traum, Dusk, Organisch) |
+| Blitz-Schnitt | Überbelichtung steigt | weiß, fällt schnell ab | Drop, Film/VHS |
+| Glitch | RGB-Versatz + Zittern 3 Stufen | dito | nur mit Chaos |
+
+Regeln: höchstens an Phrasen-Grenzen (4 Takte), aus dem Hook, auf dem Drop; ≥ 2,5 s Abstand; nie dieselbe Art
+zweimal hintereinander; Dauer ±10–15 % gewürfelt. Gemessen: Renderzeit pro Einstellung unverändert (1080×1920,
+60 Bilder ~5,3 s mit und ohne Übergang), Bildstreifen um den Schnitt geprüft.
+
 ## Spracherkennung für Gesang – Kandidaten (Nutzer-Hinweis 05.12., geprüft)
 | Modell | Gesang + Musik? | Wortzeiten | Lokal auf dem Mac | Einschätzung |
 |---|---|---|---|---|

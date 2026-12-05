@@ -46,6 +46,23 @@
 - [x] Port belegt durch ältere Version (offener Tab hält sie per Ping am Leben) → alte Version wird per `/api/quit` beendet
 - [x] Startfehler als App → Mac-Dialog + `STARTFEHLER` in log.txt (vorher: still nichts)
 
+## v2.0 – erledigt (2026-12-05): „Übergänge billig und immer gleich“ + „lässt sich nach Schließen nicht mehr starten“
+- [x] xfade-Übergänge (slide/circle/zoomin/fadeblack/pixelize) komplett raus → Kamera-Übergänge in den Einstellungen
+      selbst (`edge_filters()`): Reißschwenk, Zoom-Durchflug, Unschärfe-Schnitt, Blitz-Schnitt, Glitch (nur Chaos);
+      harter Schnitt in der Mitte, Zusammenfügen per concat. Kein Mehraufwand beim Rendern (gemessen: gleiche Zeit pro Einstellung)
+- [x] `plan_transitions()` nach Kontext: Hook-Ausgang, Drop, Phrasen-Grenzen; ≥ 2,5 s Abstand, nie zweimal dieselbe Art,
+      Dauer ±10–15 % gewürfelt, Gewichte je Look (`EDGE_BY_LOOK`)
+- [x] Seed pro Render, im Rezept gespeichert: neuer Look = gleiche Schnitte, neuer Schnitt / 🎲 Neu mischen = alles neu
+      (vorher: Seed aus dem Zeitstempel → jedes Neu-Rendern identisch)
+- [x] Fenster zu → `os._exit` über `window.events.closed` (Cocoa beendet die App nicht mit dem letzten Fenster; der
+      fensterlose Prozess hat jeden Neustart „geschluckt“). Rendert noch etwas → Rückfrage. `idle_watch` jetzt auch im Fenster-Modus
+- [x] Version 2.0 statt 1.10: `reelgen-1.41.py` (Chat-Zeit) wäre für das Self-Update sonst „neuer“
+
+## v2.0 – auf dem Mac prüfen
+- [ ] Fenster schließen → App direkt wieder öffnen geht; Schließen während des Renderns fragt nach
+- [ ] Übergänge im echten Song: Reißschwenk-Richtung passt, Zoom-Durchflug auf dem Drop, nicht zu viele
+- [ ] 🎲 Neu mischen liefert sichtbar andere Schnitte/Übergänge
+
 ## v1.9 – auf dem Mac prüfen
 - [ ] Fenster-Modus: Song per Datei-Auswahl und per Drag & Drop laden, Audio abspielen, `confirm()`-Dialoge, Links nach außen
 - [ ] Dock-Symbol/Name: zeigt es „Reel-Generator“ oder „Python“?

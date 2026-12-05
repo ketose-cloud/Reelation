@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -76,7 +76,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()` (`TRANS_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
@@ -234,3 +234,11 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - *Startprobleme:* Ein offener Browser-Tab pingt die alte Version am Leben → Port 8765 belegt → neue Version öffnete
   nur den alten Server. Jetzt: Version per `/api/ping` prüfen, ältere per `/api/quit` (Token aus `.token`) beenden.
   Startfehler in App-Modus → `osascript`-Dialog.
+
+**v2.0 (2026-12-05)** – „Übergänge billig und immer gleich“ + „lässt sich nach Schließen nicht mehr starten“
+- *Kein xfade mehr:* Übergänge sind Kamerabewegungen über einen harten Schnitt (`edge_filters()` am Ende/Anfang jeder
+  Einstellung: Reißschwenk, Zoom-Durchflug, Unschärfe, Blitz, Glitch), danach concat. Details `docs/SCHNITT-RECHERCHE.md` Teil 3.
+- *Seed im Rezept* (`seed`): neuer Look = gleiche Schnitte; neuer Schnitt / „🎲 Neu mischen“ (`/api/relook` `remix`) = neu gewürfelt.
+- *Fenster zu:* `window.events.closed` → `os._exit(0)`; Cocoa beendet die App sonst nicht, der unsichtbare Prozess
+  blockierte jeden Neustart (der Launcher `exec`t Python, macOS aktiviert dann nur den alten Prozess).
+- *Versionsnummer 2.0* statt 1.10, weil `vtuple("1.41")` > `vtuple("1.10")` (alte Chat-Datei in Downloads).
