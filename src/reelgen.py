@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "1.8"
+VERSION = "1.9"
 CHANGELOG = [
+    ("1.9", ["Eigenes App-Fenster statt Browser-Tab (wird beim ersten Start einmal im Hintergrund eingerichtet, bis dahin ein Chrome/Edge-Fenster ohne Tabs)",
+             "Fenster zu = Programm aus (ein laufendes Video wird vorher noch fertig gebaut)",
+             "Startet die App nicht, weil noch eine alte Version läuft? Die alte wird jetzt automatisch beendet",
+             "Startfehler erscheinen als Hinweisfenster statt still nichts zu tun"]),
     ("1.8", ["Clip-Auswahl neu: ◀ ▶ blättert durch ALLE Treffer, am Ende wird automatisch nachgeladen (Pixabay, Pexels, Archiv, Wikimedia seitenweise) – nichts verschwindet mehr",
              "▦ Alle: jeder Begriff auch als großes Raster · Vorschauen laden erst, wenn sie sichtbar sind",
              "Text: Zeitleiste mit Blöcken über der Wellenform – ziehen, Ränder ziehen, Doppelklick = anhören",
@@ -4351,6 +4355,124 @@ def load_token():
             pass
 
 
+# ---------------------------------------------------------------- Eigenes Fenster (v1.9)
+# Statt eines Browser-Tabs: ein richtiges Mac-Fenster (pywebview = WebKit wie Safari, aber ohne Tabs/Adressleiste).
+# Fehlt pywebview, wird es im Hintergrund nachinstalliert; bis dahin öffnet sich Chrome/Edge/Brave im App-Modus
+# (auch ohne Tabs), notfalls der normale Browser. In config.json: "window": "browser" = immer Browser.
+CHROMIUMS = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium", "Vivaldi"]
+
+
+def want_window():
+    return sys.platform == "darwin" and load_json(CFG, {}).get("window", "app") != "browser" \
+        and os.environ.get("REELGEN_BROWSER") != "1"
+
+
+def webview_ready():
+    try:
+        __import__("webview")
+        return True
+    except Exception:
+        return False
+
+
+def install_webview_bg():
+    def run():
+        logline("Fenster-Modus: installiere pywebview im Hintergrund …")
+        ok = pip_install(["pywebview"], ["--use-pep517"])
+        logline("Fenster-Modus: pywebview %s – ab dem nächsten Start eigenes Fenster" % ("installiert" if ok else "NICHT installiert"))
+    threading.Thread(target=run, daemon=True).start()
+
+
+def open_browser_window(url):
+    """Chromium-Browser im App-Modus (eigenes Fenster ohne Tabs), sonst normaler Browser."""
+    if sys.platform == "darwin" and want_window():
+        for name in CHROMIUMS:
+            for base in ("/Applications", os.path.expanduser("~/Applications")):
+                if os.path.isdir(os.path.join(base, name + ".app")):
+                    try:
+                        subprocess.Popen(["open", "-na", os.path.join(base, name + ".app"), "--args", "--app=" + url,
+                                          "--window-size=1440,920"])
+                        return
+                    except OSError:
+                        pass
+    webbrowser.open(url)
+
+
+def run_window(url, own_server):
+    """Eigenes Fenster (läuft im Haupt-Thread). Fenster zu = Programm aus. False, wenn es nicht geht."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    except Exception:
+        pass
+    try:
+        webview.create_window("Reel-Generator", url, width=1440, height=920, min_size=(1000, 680),
+                              background_color="#0b0d14", text_select=True)
+        store = os.path.join(HOME, "fenster")
+        os.makedirs(store, exist_ok=True)
+        def icon():
+            try:                                          # Dock-Symbol: unser Icon statt der Python-Rakete
+                from AppKit import NSApplication, NSImage
+                ic = os.path.join(bundle_arg() or "", "icon.icns")
+                from PyObjCTools import AppHelper
+                if os.path.isfile(ic):
+                    AppHelper.callAfter(lambda: NSApplication.sharedApplication().setApplicationIconImage_(
+                        NSImage.alloc().initWithContentsOfFile_(ic)))
+                def front():                              # normales Programm mit Dock + Menü, Fenster nach vorn
+                    app = NSApplication.sharedApplication()
+                    app.setActivationPolicy_(0)
+                    app.activateIgnoringOtherApps_(True)
+                AppHelper.callAfter(front)
+            except Exception:
+                pass
+        webview.start(icon, private_mode=False, storage_path=store)
+    except Exception as e:
+        logline("Eigenes Fenster ging nicht (%r) → Browser" % e)
+        return False
+    if own_server:
+        if any(j.state == "running" for j in JOBS.values()):
+            logline("Fenster zu – warte, bis der laufende Job fertig ist")
+            while any(j.state == "running" for j in JOBS.values()):
+                time.sleep(2)
+        logline("BEENDET (Fenster geschlossen)")
+        os._exit(0)
+    return True
+
+
+def show_ui(url, own_server=True):
+    """Oberfläche öffnen: eigenes Fenster, sonst Browser. Blockiert im Fenster-Modus bis zum Schließen."""
+    if want_window():
+        if webview_ready():
+            if run_window(url, own_server):
+                return
+        else:
+            install_webview_bg()
+    threading.Timer(0.8 if own_server else 0, lambda: open_browser_window(url)).start()
+
+
+def stop_old_server():
+    """Läuft noch eine ältere Version (z. B. offener Tab von gestern)? Dann sauber beenden, damit die neue starten kann.
+    Gibt die Version des laufenden Servers zurück (oder "")."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/ping" % PORT, timeout=3) as r:
+            v = json.loads(r.read().decode() or "{}").get("version", "")
+    except Exception:
+        return ""
+    if v and vtuple(v) < vtuple(VERSION):
+        try:
+            tok = open(os.path.join(HOME, ".token"), encoding="utf-8").read().strip()
+            req = urllib.request.Request("http://127.0.0.1:%d/api/quit" % PORT, data=b"{}", method="POST",
+                                         headers={"X-RG-Token": tok, "Content-Type": "application/json", "Host": "localhost"})
+            urllib.request.urlopen(req, timeout=3).read()
+            logline("Alte Version v%s lief noch – beendet, starte v%s" % (v, VERSION))
+        except Exception as e:
+            logline("Alte Version v%s ließ sich nicht beenden: %r" % (v, e))
+    return v
+
+
 def main():
     if "--build-app" in sys.argv:
         i = sys.argv.index("--build-app")
@@ -4381,23 +4503,63 @@ def main():
     for d in (HOME, CLIPS, OUT, TMP, SONGS):
         os.makedirs(d, exist_ok=True)
     load_token()
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
-    except OSError:
-        print("Der Reel-Generator läuft schon. Öffne http://localhost:%d" % PORT)
-        webbrowser.open("http://localhost:%d" % PORT)
-        return
     url = "http://localhost:%d" % PORT
+    srv = None
+    for attempt in range(6):
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+            break
+        except OSError:
+            if attempt == 0:
+                v = stop_old_server()
+                if v and vtuple(v) >= vtuple(VERSION):
+                    break                                  # gleiche/neuere Version läuft schon → nur Fenster öffnen
+            time.sleep(0.7)
+    if srv is None:
+        print("Der Reel-Generator läuft schon. Öffne %s" % url)
+        logline("Läuft schon – öffne nur das Fenster")
+        show_ui(url, own_server=False)
+        return
     logline("START v%s%s" % (VERSION, " (App)" if RUN_AS_APP else ""))
-    if RUN_AS_APP:
-        threading.Thread(target=idle_watch, daemon=True).start()
     print("\n  Reel-Generator v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
-    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    if want_window() and webview_ready():
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        show_ui(url)                                      # blockiert, bis das Fenster zu ist
+        if not RUN_AS_APP:
+            return
+    else:
+        if RUN_AS_APP:
+            threading.Thread(target=idle_watch, daemon=True).start()
+        show_ui(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nBeendet.")
 
 
+def crash_dialog(e):
+    """Als App gibt es kein Terminal: Fehler beim Start als Mac-Dialog zeigen statt still nichts zu tun."""
+    msg = ("Der Reel-Generator konnte nicht starten:\n%s\n\nDetails stehen in ~/ReelGenerator/app.log – "
+           "schick die Datei gern an Claude." % str(e)[:300]).replace('"', "'").replace("\\", "/")
+    try:
+        subprocess.run(["osascript", "-e", 'display dialog "%s" buttons {"OK"} default button 1 with title "Reel-Generator"' % msg],
+                       timeout=120)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        try:
+            logline("STARTFEHLER: %r" % e)
+        except Exception:
+            pass
+        if RUN_AS_APP and sys.platform == "darwin":
+            crash_dialog(e)
+        raise

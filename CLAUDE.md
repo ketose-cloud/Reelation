@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -23,7 +23,7 @@
 - **Python-Pakete** (werden zur Laufzeit automatisch per `pip install --user` nachinstalliert,
   keine festen Versionen im Code – siehe `requirements.txt`):
   `certifi`, `imageio-ffmpeg` (nur ohne System-ffmpeg), `pillow` (Untertitel),
-  `numpy` + `faster-whisper` (Spracherkennung), **optional KI-Takt:** `torch` (2.15, ~140 MB, nur
+  `numpy` + `faster-whisper` (Spracherkennung), `pywebview` (eigenes Fenster, nur Mac, im Hintergrund nachinstalliert), **optional KI-Takt:** `torch` (2.15, ~140 MB, nur
   macOS 14+ auf Apple Silicon), `soxr`, `einops`, `rotary-embedding-torch`, `beat-this` 1.1.0 (`--no-deps`!).
 - **Externe Dienste:** Pixabay-API (Schlüssel nötig), Pexels-API (optional, Schlüssel),
   archive.org (ohne Schlüssel), commons.wikimedia.org (ohne Schlüssel),
@@ -81,7 +81,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
-| Mac-App | `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
+| Mac-App | `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
 ### Laufzeitdaten (NICHT im Repo) – alles unter `~/ReelGenerator/`
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
@@ -225,3 +225,12 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - *Schnitt/Ästhetik:* siehe `docs/SCHNITT-RECHERCHE.md` Teil 2 (Studienlage + was umgesetzt ist). MoviePy geprüft und
   verworfen (langsamer, kein Mehrwert), OpenCV als optionaler nächster Schritt.
 - *Layout:* `.lay` = Inhalt + Seitenleiste (368 px) rechts in Text/Clips/Video, Abstände 4er-Raster, Variablen in `:root`.
+
+**v1.9 (2026-12-05)** – „App geht nicht mehr auf“ + „das Browser-Ding stört“
+- *Eigenes Fenster:* pywebview (WebKit) im Haupt-Thread, Server im Hintergrund-Thread; `private_mode=False` +
+  `storage_path=~/ReelGenerator/fenster`, sonst vergisst localStorage alles. Dock-Icon/Aktivierung per PyObjC
+  (`AppHelper.callAfter`, nur im Haupt-Thread). Fehlt pywebview: Installation im Hintergrund (`--use-pep517`, weil
+  `proxy_tools` nur als sdist existiert), bis dahin Chrome/Edge/Brave mit `--app=`. Fenster zu → `os._exit` (wartet auf laufenden Job).
+- *Startprobleme:* Ein offener Browser-Tab pingt die alte Version am Leben → Port 8765 belegt → neue Version öffnete
+  nur den alten Server. Jetzt: Version per `/api/ping` prüfen, ältere per `/api/quit` (Token aus `.token`) beenden.
+  Startfehler in App-Modus → `osascript`-Dialog.

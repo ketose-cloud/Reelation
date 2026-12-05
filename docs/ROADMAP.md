@@ -40,6 +40,17 @@
       Übergänge, organische Kamera, neuer Look „Organisch“ → `docs/SCHNITT-RECHERCHE.md` Teil 2 (Studien)
 - [x] Layout: ein Raster (Inhalt + Seitenleiste rechts) für alle Schritte, Suchleiste oben, größere Clip-Karten
 
+## v1.9 – erledigt (2026-12-05): „App geht nicht mehr auf“ + „Browser stört“
+- [x] Eigenes Fenster per pywebview (WebKit), lazy im Hintergrund installiert; bis dahin Chromium-Browser im
+      App-Modus (`--app=`), sonst Standardbrowser. Fenster zu = Programm aus. `config.json` `"window": "browser"` = alter Weg
+- [x] Port belegt durch ältere Version (offener Tab hält sie per Ping am Leben) → alte Version wird per `/api/quit` beendet
+- [x] Startfehler als App → Mac-Dialog + `STARTFEHLER` in log.txt (vorher: still nichts)
+
+## v1.9 – auf dem Mac prüfen
+- [ ] Fenster-Modus: Song per Datei-Auswahl und per Drag & Drop laden, Audio abspielen, `confirm()`-Dialoge, Links nach außen
+- [ ] Dock-Symbol/Name: zeigt es „Reel-Generator“ oder „Python“?
+- [ ] Ursache „geht nicht auf“ bestätigen (app.log): alte Version lief noch? Gatekeeper nach neuem ZIP?
+
 ## v1.8 – auf dem Mac prüfen
 - [ ] Stimm-Erkennung mit echten Songs: werden Pausen erkannt oder schaltet sie sich ab (zu viel „Stimme“ → bewusst aus)?
 - [ ] Live einsprechen: passt die Reaktionszeit-Korrektur (60 ms)? Sonst `HOLD_LAT` anpassen
