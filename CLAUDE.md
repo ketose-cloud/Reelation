@@ -10,24 +10,25 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5.
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
-- **Sprache:** Python 3 (getestet mit 3.13; läuft mit der System-/python.org-Python auf macOS)
-- **Architektur:** Eine einzige Datei `src/reelgen.py` (~2800 Zeilen):
+- **Sprache:** Python 3.10+ (Nutzer-Mac: python.org **3.14**, Apple Silicon; getestet im Container mit 3.13)
+- **Architektur:** Eine einzige Datei `src/reelgen.py` (~3300 Zeilen):
   HTTP-Server aus der Standardbibliothek (`ThreadingHTTPServer`) + eingebettete
   Web-Oberfläche (HTML/CSS/JS im String `PAGE`) + Render-Pipeline über `ffmpeg`-Subprozesse.
 - **Externe Programme:** `ffmpeg` (aus PATH, sonst automatisch über `imageio-ffmpeg`),
-  macOS-Bordmittel `sips`, `iconutil`, `open` (nur für App-Installation/Finder).
+  macOS `open`/`osascript` (Finder, Hinweisdialog). Das App-Icon (.icns) wird in reinem Python geschrieben.
 - **Python-Pakete** (werden zur Laufzeit automatisch per `pip install --user` nachinstalliert,
   keine festen Versionen im Code – siehe `requirements.txt`):
   `certifi`, `imageio-ffmpeg` (nur ohne System-ffmpeg), `pillow` (Untertitel),
-  `numpy` + `faster-whisper` (Spracherkennung).
+  `numpy` + `faster-whisper` (Spracherkennung), **optional KI-Takt:** `torch` (2.15, ~140 MB, nur
+  macOS 14+ auf Apple Silicon), `soxr`, `einops`, `rotary-embedding-torch`, `beat-this` 1.1.0 (`--no-deps`!).
 - **Externe Dienste:** Pixabay-API (Schlüssel nötig), Pexels-API (optional, Schlüssel),
   archive.org (ohne Schlüssel), commons.wikimedia.org (ohne Schlüssel),
   api.datamuse.com (Begriffs-Ideen), Google-Fonts-Repo auf GitHub (Schriften-Download),
-  Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal).
+  Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
 - **Zielplattform:** macOS (primär, inkl. selbst gebauter .app). Linux läuft für Suche/Render
   (getestet), Mac-spezifische Teile (App, iCloud-Export, Schrift-Fallbacks) nicht.
 
@@ -43,11 +44,19 @@ python3 src/reelgen.py
 # Als Mac-App installieren (/Applications/Reel-Generator.app)
 python3 src/reelgen.py --install
 
+# Fertige Mac-App bauen (geht auch unter Linux), danach zippen – zip erhält das Ausführbar-Bit
+python3 src/reelgen.py --build-app dist
+(cd dist && zip -qry Reel-Generator-$(grep -m1 '^VERSION' ../src/reelgen.py | cut -d'"' -f2)-mac.zip Reel-Generator.app)
+
 # Schnellcheck ohne Browser, in einem Test-HOME (Daten landen in $HOME/ReelGenerator)
 HOME=/tmp/rg-test BROWSER=true python3 src/reelgen.py
 curl -s localhost:8765/api/ping
+# Alle POST-Routen und GET /api/config, /api/insights brauchen das Token:
+curl -s -H "X-RG-Token: $(cat /tmp/rg-test/ReelGenerator/.token)" localhost:8765/api/insights
 ```
-Es gibt keinen Build-Schritt und (noch) keine Tests. Syntax-Check: `python3 -m py_compile src/reelgen.py`.
+Kein Build-Schritt. Checks: `python3 -m pyflakes src/reelgen.py` (muss sauber sein) und `python3 -m py_compile src/reelgen.py`.
+**Achtung beim Testen:** `pip install torch` ohne Index zieht unter Linux die CUDA-Variante (GBs) –
+für Tests eine venv mit `--index-url https://download.pytorch.org/whl/cpu` nehmen.
 
 ## Struktur
 ```
@@ -63,18 +72,23 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Abschnitt | Inhalt |
 |---|---|
 | Setup | Pfade, `VERSION`, `CHANGELOG`, `FORMATS`, `ensure_deps()` |
-| Lernen | `learn()`, `rank()`, `record_event()` – Vorlieben in `prefs.json` / `events.jsonl` |
+| Lernen | `learn()`, `rank()`, `learn_video()` (starke Signale), `record_event()` inkl. Bedienungs-Log (`type: ui`) |
+| Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `search_pixabay/pexels/archive/wikimedia`, `http_json()` mit 24-h-Cache, `download()` |
-| Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()`, `measure_activity()`, `detect_crop()` |
+| Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()`, `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
 | Jobs | `Job`, `build()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()`, `render_variant()`, `relook()`, `look_previews()` |
+| Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Text | `transcribe()` (faster-whisper), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
-| Mac-App | `install_app()`, `self_update()`, `idle_watch()`, `main()` |
+| Mac-App | `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
 ### Laufzeitdaten (NICHT im Repo) – alles unter `~/ReelGenerator/`
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
-Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet).
+Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
+`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `.token` (API-Token, 0600),
+`insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
+des Nutzers zuerst lesen**, wenn er einen schickt).
 
 ## Arbeitsregeln für Claude
 1. **Erst lesen, dann ändern.** Vor größeren Änderungen kurz den Plan nennen.
@@ -154,3 +168,33 @@ Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-A
 - *Lernen aus Verhalten:* Gezeigt/gewählt/weggeklickt pro Quelle, Länge, Format und Clip-ID;
   Ranking mit Glättung + Zufall (0,6–1,4); Clips, die 3× ungewählt blieben, fliegen raus;
   die letzten 3000 benutzten Clip-IDs werden nach hinten sortiert.
+
+**v1.6 (2026-12-05)**
+- *KI-Takt mit Beat This!* (CPJKU, ISMIR 2024) statt nur der Autokorrelation im Browser: Die alte
+  JS-Erkennung hatte z. B. 113 BPM für einen 86-BPM-Song geliefert, Schnitte lagen daneben. Ablauf:
+  Song laden → `/api/beats` startet `analyze_beats()` im Hintergrund → UI rastet Ausschnitt auf echte
+  Downbeats → `build()`/`relook()` legen jeden Schnitt per `snap_to_beats()` auf Schlag oder Achtel
+  (gleicht Tempo-Schwankungen aus). Geprüft: Schnitte ≤ 15 ms neben dem Beat. Ohne KI (Intel-Mac,
+  macOS < 14, Fehler) fällt alles auf die alte Erkennung zurück.
+- *torchaudio-Ersatz:* Für Python 3.14 auf dem Mac gibt es kein torchaudio-Wheel. Beat This! braucht
+  nur `MelSpectrogram` → in `_torchaudio_shim()` nachgebaut (Slaney-Mel, `normalized="frame_length"`
+  = `torch.stft(normalized=True)`), gegen das Original geprüft: Abweichung 0.0. Deshalb `beat-this`
+  mit `--no-deps` installieren.
+- *Modell selbst laden* (`download()` mit certifi) statt `torch.hub` – python.org-Python hat sonst SSL-Probleme.
+- *Harte Schnitte im Quellmaterial* (`find_shot_cuts()`) aus den ohnehin gemessenen Bewegungsdaten,
+  adaptiver Schwellwert. PySceneDetect 0.7.3 (`AdaptiveDetector`) fand in dunklem Archiv-Material
+  0 von 8 visuell bestätigten Schnitten, die eigene Erkennung alle 8 → keine neue Abhängigkeit.
+- *Sicherheit:* Host-Prüfung (gegen DNS-Rebinding) + Token `X-RG-Token` für alle POSTs und
+  `/api/config`, `/api/insights`. Das Token steht im ausgelieferten HTML; `window.fetch` hängt es an.
+  Medien-GETs (`/v/`, `/song/`, `/lp/`, `/font/`) bleiben ohne Token (werden von `<video>`/`<img>` geladen).
+- *Lern-Log:* Browser schickt alle 8 s gesammelte Aktionen (`type: ui`: click/set/play/pause/seeked/
+  ended/hide/show/jserr) → je eine Zeile in `events.jsonl` + eine Zusammenfassung „BEDIENUNG“ in `log.txt`.
+  API-Schlüssel-Felder werden als `***` geloggt. `events.jsonl` rotiert ab 20 MB (wird umbenannt, nicht gelöscht).
+- *Starke Lernsignale* über das Rezept des Videos (`learn_video`): gesendet +3, 👍 +2, 👎 −2,
+  Look/Schnitt ersetzt −1 → `v_look`, `v_style`, `v_chaos`, `v_cut`, `v_format`, Clip-IDs, Quellen.
+- *Mac-App:* Starter sucht selbst ein Python ≥ 3.10 (python.org 3.15…3.10, Homebrew), sonst Dialog +
+  python.org. Die App enthält ihr Programm (`Resources/reelgen.py`); `self_update()` nimmt die neueste
+  Version aus Downloads, `pys/` oder der App und bringt eine alte App-Hülle automatisch auf Stand.
+  Ungesignierte App → beim ersten Öffnen „Trotzdem öffnen“ (Systemeinstellungen → Datenschutz & Sicherheit).
+- *Wikimedia:* eigene Programm-Kennung statt Browser-UA (optional `"contact"` in config.json) +
+  Wiederholung bei 429/503 mit `Retry-After`. Aus dem Cloud-Container weiter 429 (IP-Sperre) – auf dem Mac prüfen.

@@ -6,3 +6,8 @@ pillow            # Untertitel als Bild
 numpy             # Spracherkennung (Audio-Array)
 faster-whisper    # Spracherkennung (lädt beim ersten Mal ~1,6 GB Modell)
 imageio-ffmpeg    # nur nötig, wenn kein ffmpeg im PATH ist
+
+# Optional: KI-Takterkennung (macOS 14+ auf Apple Silicon). beat-this OHNE Abhängigkeiten installieren,
+# weil torchaudio für Python 3.14 auf dem Mac fehlt (das Programm bringt einen Ersatz mit):
+#   python3 -m pip install --user torch numpy soxr einops rotary-embedding-torch
+#   python3 -m pip install --user --no-deps beat-this==1.1.0

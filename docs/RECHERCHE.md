@@ -40,6 +40,12 @@ genau wie heute schon faster-whisper.
 - **montage-ai** (mfahsold): lokaler Beat-Sync-Editor mit OTIO/EDL-Export für Premiere/DaVinci. Idee: Reelation-Schnitte als EDL exportieren, um sie im Schnittprogramm nachzubearbeiten.
 - **Forschung:** MVAA (2025, arXiv 2506.18881): Video an Musikrhythmus anpassen, ohne Inhalte zu zerstören. Code nicht bestätigt.
 
+## Umgesetzt in v1.6
+- Nr. 1 Wikimedia-User-Agent ✔ · Nr. 2 Beat This! ✔ (mit eigenem torchaudio-Ersatz für Python 3.14) ·
+  Nr. 4 Szenenerkennung ✔ – aber **eigene** Erkennung: PySceneDetect 0.7.3 fand im Test 0 von 8 echten
+  Schnitten in dunklem Archivmaterial, die eigene alle 8 · Sicherheits-Token ✔
+- Offen: stable-ts (Nr. 3), all-in-one (Nr. 5), ntsc-rs (Nr. 6), animierte Wort-Untertitel (Nr. 7)
+
 ## Vorgeschlagene Reihenfolge
 1. `fix:` Wikimedia-User-Agent (5 Minuten, sofort spürbar)
 2. `fix:` Sicherheits-Token für die lokale API (siehe ROADMAP)

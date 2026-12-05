@@ -8,22 +8,32 @@
 - [ ] Auf dem Mac testen: App-Installation, Self-Update, iCloud-Export, Spracherkennung
       (wurde im Container nicht getestet – 1,6-GB-Modell)
 
+## v1.6 – erledigt (2026-12-05)
+- [x] KI-Takt (Beat This!) inkl. torchaudio-Ersatz, Ausschnitt rastet auf Downbeats, Schnitte auf Schlag/Achtel
+- [x] Harte Schnitte im Quellmaterial erkennen und meiden
+- [x] Lern-Log (Klicks, Einstellungen, Ansehen) + starke Lernsignale + 🧠-Auswertung + „Bericht für Claude“
+- [x] Sicherheits-Token + Host-Prüfung für die lokale API
+- [x] Mac-App als fertiges Paket (`--build-app`), findet Python selbst, Self-Update aktualisiert alte App-Hülle
+- [x] pyflakes sauber, toter Code (`fd`, `ctx`, doppelte Imports) entfernt
+
+## v1.6 – auf dem Mac prüfen
+- [ ] Erster Start der KI-Takterkennung: Installation von PyTorch (~140 MB) + Modell (81 MB) mit Python 3.14
+- [ ] Ungesignierte App: Öffnen über Systemeinstellungen → Datenschutz & Sicherheit → „Trotzdem öffnen“
+- [ ] Wikimedia-Suche (im Container wegen IP-Sperre nicht prüfbar)
+
 ## Bekannte Bugs / Risiken
-- [ ] **Wikimedia antwortet mit HTTP 429** (Too Many Requests) – im Container reproduziert.
-      Vermutlich User-Agent: Wikimedia verlangt einen eindeutigen UA mit Kontakt,
-      der Code sendet einen Browser-UA (`UA` oben in der Datei). Auf dem Mac prüfen.
+- [ ] **Wikimedia HTTP 429:** v1.6 sendet eine eigene Programm-Kennung (optional mit `"contact"` in
+      config.json) und wiederholt mit `Retry-After`. Aus dem Container bleibt es 429 (Cloud-IP gesperrt) – auf dem Mac prüfen.
 - [ ] **Self-Update führt jede `reelgen*.py` aus ~/Downloads aus**, die eine höhere VERSION hat –
       ungeprüfter Code wird gestartet. Besser: GitHub-Releases + Prüfsumme.
-- [ ] **Lokaler Server ohne Schutz vor fremden Webseiten:** Jede geöffnete Webseite kann
-      POST-Anfragen an `localhost:8765` schicken (`/api/quit`, `/api/export`, `/api/config`
-      überschreibt Schlüssel). Abhilfe: Token im Seiten-HTML + `Origin`/`Host`-Prüfung.
+- [x] ~~Lokaler Server ohne Schutz vor fremden Webseiten~~ → v1.6: Token + Host-Prüfung.
 - [ ] `JOBS` wird nie geleert (wächst pro Sitzung; harmlos bei kurzen Laufzeiten).
-- [ ] `job.rec_ctx` wird gesetzt, aber nicht ins Rezept geschrieben; `relook()` liest `rec.get("ctx")`
-      ohne es zu benutzen (toter Code).
+- [ ] `job.rec_ctx` wird gesetzt, aber nicht ins Rezept geschrieben (der tote Lesezugriff in `relook()` ist entfernt).
 - [ ] Untertitel-Seed nutzt `hash(stamp)` – in Python pro Prozess zufällig, d. h. nach einem
       Neustart wäre der Seed nicht reproduzierbar (wird aber in der Meta-JSON gespeichert, daher nur kosmetisch).
-- [ ] Kleinkram aus pyflakes: doppelte Imports (`certifi`, `imageio_ffmpeg`), ungenutzte
-      Variablen `fd`, `ctx`, `PIL`, Import `ImageChops`.
+- [x] ~~Kleinkram aus pyflakes~~ → v1.6 sauber.
+- [ ] Log-Meldung „5 Clips, Schnitt: …“ nennt bei automatischer Suche immer 5, auch wenn `clips` anders ist (kosmetisch).
+- [ ] Mac-App ist nicht signiert/notarisiert (dafür bräuchte es einen Apple-Developer-Account, 99 $/Jahr).
 
 ## Technische Schulden
 - [ ] `src/reelgen.py` aufteilen (Server / Quellen / Schnitt / Text / UI als eigene Dateien,
@@ -34,7 +44,12 @@
 - [ ] Hartkodierte Mac-Pfade (iCloud „clip transfer“, Schriften) über `config.json` steuerbar machen.
 
 ## Nächste Features (Ideen, siehe auch `docs/RECHERCHE.md`)
-- [ ] Echte Beat-/Takt-Erkennung aus dem Song statt manueller BPM/Drop-Eingabe
-- [ ] Gesang vor der Erkennung vom Beat trennen (bessere Untertitel bei Rap über lauten Beats)
-- [ ] Genaueres Wort-Timing (Forced Alignment) für Karaoke-/Wort-für-Wort-Untertitel
-- [ ] Szenenwechsel in Quellclips erkennen, damit Schnitte nicht über harte Cuts im Material laufen
+- [x] ~~Echte Beat-/Takt-Erkennung~~ (v1.6)
+- [x] ~~Szenenwechsel in Quellclips erkennen~~ (v1.6)
+- [ ] Drop/Refrain automatisch aus der Songstruktur (all-in-one) statt Energie-Schätzung im Browser
+- [ ] Genaueres Wort-Timing (stable-ts `align()` mit faster-whisper testen) für Wort-für-Wort-Untertitel
+- [ ] Gesang vor der Erkennung trennen – nur als A/B-Test (Studien: oft schlechter, siehe RECHERCHE)
+- [ ] Lern-Log nutzen, um Vorschläge aktiv zu steuern: z. B. Standard-Look = Gewinner-Look, Begriffe
+      mit vielen „neue Clips“ automatisch um verwandte Begriffe erweitern
+- [ ] Aus den echten Nutzerdaten (Stand 05.12.): nur 19 % der Videos werden gesendet, Kommentare
+      „zu stock-footage-mäßig“ → mehr Look/Material-Varianz, kürzere Clips (< 8 s werden 5,6× lieber gewählt)

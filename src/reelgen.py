@@ -7,11 +7,11 @@ Holt zu deinen Suchbegriffen echte, freie Clips von Pixabay (und optional Pexels
 schneidet sie zusammen, legt einen Look drüber (VHS, Traum, Film, Nacht …)
 und speichert ein fertiges MP4. Deinen Song legst du danach drunter.
 
-Start (im Terminal):   python3 reelgen.py
+Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: python3 reelgen.py --install)
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib
+import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -42,12 +42,22 @@ TMP = os.path.join(HOME, "tmp")
 CFG = os.path.join(HOME, "config.json")
 USED = os.path.join(HOME, "used.json")
 SONGS = os.path.join(HOME, "songs")
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ReelGenerator/1.0"
+# Eindeutiger Programm-Name statt Browser-Kennung (Wikimedia & Co. verlangen das, sonst HTTP 429/403).
+# Wer mag, trägt in config.json unter "contact" eine Kontaktadresse ein – sie wird dann angehängt.
+UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "1.5"
+VERSION = "1.6"
 CHANGELOG = [
+    ("1.6", ["KI-Takterkennung (Beat This!): echtes Tempo und echte Taktanfänge aus deinem Song – Schnitte sitzen genau auf dem Beat, auch wenn das Tempo schwankt",
+             "Ausschnitt rastet auf echte Taktanfänge ein",
+             "Harte Schnitte im Quellmaterial werden erkannt und nicht mehr mitten in eine Einstellung gelegt",
+             "🧠 Lern-Log: jeder Klick, jede Einstellung, was du wie lange anschaust – Senden/👍/👎/Neu-Rendern fließen stark ins Lernen ein",
+             "🧠-Knopf oben: „Was ich über dich gelernt habe“ mit Schlüssen + „Bericht für Claude“ als Datei",
+             "Wikimedia: korrekte Programm-Kennung + Wiederholung bei „zu viele Anfragen“",
+             "Sicherer: fremde Webseiten können dem Generator keine Befehle mehr schicken",
+             "Mac-App startet ohne Terminal-Pfad und findet Python selbst"]),
     ("1.5", ["Läuft als Mac-App (Programme → Reel-Generator), aktualisiert sich selbst aus „Downloads“",
              "Versionsnummer oben neben dem Namen",
              "Text erscheint nur noch, während du wirklich singst/rappst – keine Zeilen mehr in Pausen",
@@ -67,8 +77,8 @@ LOOKS = ["vhs", "dream", "film", "night", "clean"]
 
 
 # ---------------------------------------------------------------- Setup
-def pip_install(pkgs):
-    base = [sys.executable, "-m", "pip", "install", "--user", "--quiet", "--disable-pip-version-check"]
+def pip_install(pkgs, opts=()):
+    base = [sys.executable, "-m", "pip", "install", "--user", "--quiet", "--disable-pip-version-check"] + list(opts)
     for extra in ([], ["--break-system-packages"]):
         if subprocess.run(base + extra + pkgs).returncode == 0:
             return True
@@ -76,18 +86,21 @@ def pip_install(pkgs):
     return subprocess.run(base + pkgs).returncode == 0
 
 
+def user_agent():
+    ua = UA_BASE % (VERSION, sys.version_info[0], sys.version_info[1])
+    contact = str(load_json(CFG, {}).get("contact") or "").strip()[:120] if os.path.exists(CFG) else ""
+    return ua.replace(";", "; " + contact + ";", 1) if contact else ua
+
+
 def ensure_deps():
     global FFMPEG, SSLCTX
     missing = []
-    try:
-        import certifi  # noqa
-    except ImportError:
+    import importlib.util
+    if importlib.util.find_spec("certifi") is None:
         missing.append("certifi")
     ff = shutil.which("ffmpeg")
     if not ff:
-        try:
-            import imageio_ffmpeg  # noqa
-        except ImportError:
+        if importlib.util.find_spec("imageio_ffmpeg") is None:
             missing.append("imageio-ffmpeg")
     if missing and not os.environ.get("REELGEN_REEXEC"):
         print("Einmalige Einrichtung: installiere " + ", ".join(missing) + " … (dauert kurz)")
@@ -199,15 +212,89 @@ def rank(cands):
     return [c for _, c in out]
 
 
+_ELOCK = threading.Lock()
+UI_WORDS = {"click": "Klick", "set": "eingestellt", "play": "▶", "pause": "⏸", "ended": "⏹ zu Ende", "seeked": "⤳ gespult",
+            "hide": "Fenster verlassen", "show": "Fenster zurück", "jserr": "JS-FEHLER", "dwell": "verweilt"}
+
+
+def _clean(v, n=300):
+    if isinstance(v, str):
+        return v[:n]
+    if isinstance(v, (int, float, bool)) or v is None:
+        return v
+    return str(v)[:n]
+
+
+def _append_events(lines):
+    with _ELOCK:
+        try:
+            if os.path.isfile(EVENTS) and os.path.getsize(EVENTS) > 20 * 1024 * 1024:   # alte Daten aufheben, nicht löschen
+                os.replace(EVENTS, EVENTS[:-6] + "-" + time.strftime("%Y%m%d-%H%M%S") + ".jsonl")
+            with open(EVENTS, "a", encoding="utf-8") as f:
+                for e in lines:
+                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+
+def ui_line(x):
+    k = x.get("k")
+    w = UI_WORDS.get(k, k)
+    if k == "click":
+        return "%s „%s“%s" % (w, x.get("el"), (" in %s" % x["where"]) if x.get("where") else "")
+    if k == "set":
+        return "%s=%s" % (x.get("el"), json.dumps(x.get("v"), ensure_ascii=False)[:60])
+    if k in ("play", "pause", "seeked", "ended"):
+        return "%s %s @%ss" % (w, x.get("v"), x.get("at"))
+    if k == "dwell":
+        return "%s %ss in „%s“" % (w, x.get("v"), x.get("el"))
+    return "%s %s" % (w, x.get("msg") or "")
+
+
+def learn_video(name, weight, why):
+    """Starkes Signal für ein ganzes Video: gesendet (+3), 👍 (+2), 👎 (−2), Look ersetzt (−1).
+    Wirkt auf Look/Schnitt/Effekte/Format (Varianten-Vorschläge) und auf die benutzten Clips/Quellen (Suche)."""
+    rec = load_json(recipe_path(os.path.basename(str(name))), None) if str(name).endswith(".mp4") else None
+    if not rec:
+        return
+    with _PLOCK:
+        P = load_json(PREFS, {})
+
+        def bump(dim, key, w):
+            if key in (None, ""):
+                return
+            d = P.setdefault(dim, {}).setdefault(str(key), [0, 0])
+            d[0] += abs(w)
+            if w > 0:
+                d[1] += w
+        for dim, key in (("v_look", rec.get("look")), ("v_style", rec.get("style")), ("v_chaos", FX_KEY(rec.get("chaos"))),
+                         ("v_cut", rec.get("cut")), ("v_format", "%sx%s" % (rec.get("W"), rec.get("H")))):
+            bump(dim, key, weight)
+        for src in rec.get("sources") or []:
+            bump("id", src.get("id"), 1 if weight > 0 else -1)
+            bump("src", src_key(src), 1 if weight > 0 else -1)
+        save_json(PREFS, P)
+    logline("GELERNT (%s, %+d): %s · Look %s · Schnitt %s · %d Clips" % (why, weight, name, rec.get("look"), rec.get("cut"),
+                                                                      len(rec.get("sources") or [])))
+
+
 def record_event(e):
     e = dict(e)
     e["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        with open(EVENTS, "a", encoding="utf-8") as f:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
     typ = e.get("type")
+    if typ == "ui":
+        # Bedienung aus dem Browser (gesammelt alle paar Sekunden): jede Aktion eine eigene Zeile in events.jsonl
+        sid, lines = str(e.get("sid") or "")[:12], []
+        for x in [x for x in (e.get("items") or []) if isinstance(x, dict)][:300]:
+            y = {k: _clean(v) for k, v in x.items() if k not in ("type", "t", "sid")}
+            ts = x.get("ts")
+            y.update(type="ui", sid=sid, t=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts / 1000.0)) if isinstance(ts, (int, float)) else e["t"])
+            lines.append(y)
+        _append_events(lines)
+        if lines:
+            logline("BEDIENUNG [%s]: %s" % (lines[-1].get("tab") or "-", " · ".join(ui_line(x) for x in lines))[:1500])
+        return
+    _append_events([e])
     clip = e.get("clip") or {}
     desc = lambda c: "%s %s %.0fs „%s“ %s" % (c.get("id"), src_key(c), float(c.get("dur") or 0), c.get("term", ""), c.get("page", ""))
     if typ in ("select", "deselect", "open"):
@@ -238,8 +325,225 @@ def record_event(e):
     elif typ == "rating":
         logline("BEWERTUNG %s für %s: %s" % ({"up": "👍", "down": "👎"}.get(e.get("value"), e.get("value")),
                                              e.get("file"), e.get("comment") or "(kein Kommentar)"))
+        if e.get("value") in ("up", "down") and e.get("file"):
+            learn_video(e["file"], 2 if e["value"] == "up" else -2, "Bewertung")
+    elif typ == "export":
+        learn_video(e.get("video") or "", 3, "gesendet")
+    elif typ == "relook":
+        logline("NEU RENDERN gewünscht: %s → Look %s, Schnitt %s (vorher %s / %s)" % (e.get("video"), e.get("look"), e.get("cut"),
+                                                                                 e.get("from_look"), e.get("from_cut")))
+        learn_video(e.get("video") or "", -1, "Look/Schnitt ersetzt")
+    elif typ == "generate":
+        pass                                   # steht schon als „=== NEUES VIDEO ===“ im Log
     else:
         logline("EVENT %s: %s" % (typ, json.dumps({k: v for k, v in e.items() if k not in ("t", "type")}, ensure_ascii=False)[:300]))
+
+
+# ---------------------------------------------------------------- Auswertung: was ich über dich gelernt habe
+def read_events(limit=200000):
+    out = []
+    try:
+        with open(EVENTS, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out[-limit:]
+
+
+def _rate(d):
+    sh, se = d
+    return (se + 0.5) / (sh + 2.0)
+
+
+def build_insights():
+    """Liest alles mit, was du getan hast (events.jsonl, prefs.json, Rezepte) und zieht Schlüsse daraus.
+    Ergebnis: Markdown für die Oberfläche und ~/ReelGenerator/insights.md (für Claude lesbar)."""
+    from collections import Counter, defaultdict
+    ev = read_events()
+    P = load_json(PREFS, {})
+    T = Counter(e.get("type") for e in ev)
+    ui = [e for e in ev if e.get("type") == "ui"]
+    days = sorted({str(e.get("t", ""))[:10] for e in ev if e.get("t")})
+    md, concl = [], []
+    built = max(T["generate"], sum(1 for line in tail_log(200000) if "=== NEUES VIDEO ===" in line))
+    sent = [e.get("video") for e in ev if e.get("type") == "export"]
+    ups = [e for e in ev if e.get("type") == "rating" and e.get("value") == "up"]
+    downs = [e for e in ev if e.get("type") == "rating" and e.get("value") == "down"]
+    md += ["# Was ich über dich gelernt habe", "",
+           "_Stand %s · %d Aktionen an %d Tagen (%s bis %s)_" % (time.strftime("%d.%m.%Y %H:%M"), len(ev), len(days),
+                                                                days[0] if days else "–", days[-1] if days else "–"), "",
+           "## Überblick",
+           "- Videos gebaut: **%d** · gesendet: **%d** · 👍 %d · 👎 %d" % (built, len(sent), len(ups), len(downs)),
+           "- Clips angesehen: %d · ausgewählt: %d · „neue Clips“ verlangt: %d" % (T["open"], T["select"], T["refresh"]),
+           "- Neu gerendert (Look/Schnitt getauscht): %d · Texte erkannt: %d · Text geändert: %d" % (T["relook"], T["transcribed"], T["recaption"] + T["finish"])]
+    if built:
+        r = len(sent) / float(built)
+        concl.append("Du sendest %.0f %% deiner gebauten Videos weiter%s." % (100 * r, " – die Trefferquote ist hoch" if r >= 0.5 else
+                                                                            " – die meisten Versuche verwirfst du, ich sollte gezielter vorschlagen"))
+    # ---- Gewinner: was du sendest / gut bewertest
+    win, lose = Counter(), Counter()
+    win_cut, win_fmt = Counter(), Counter()
+    for v in sent:
+        rec = load_json(recipe_path(os.path.basename(str(v))), None) if v else None
+        if rec:
+            win[LOOK_NAMES.get(rec.get("look"), rec.get("look"))] += 1
+            win_cut[CUT_NAMES.get(rec.get("cut"), rec.get("cut"))] += 1
+            win_fmt["%sx%s" % (rec.get("W"), rec.get("H"))] += 1
+    replaced = Counter(LOOK_NAMES.get(e.get("from_look"), e.get("from_look")) for e in ev if e.get("type") == "relook" and e.get("from_look"))
+    chosen = Counter(LOOK_NAMES.get(e.get("look"), e.get("look")) for e in ev if e.get("type") == "relook" and e.get("look"))
+    for e in downs:
+        rec = load_json(recipe_path(os.path.basename(str(e.get("file") or ""))), None)
+        if rec:
+            lose[LOOK_NAMES.get(rec.get("look"), rec.get("look"))] += 1
+    md += ["", "## Looks & Schnitt"]
+    if win:
+        md.append("- Gesendet mit Look: " + ", ".join("%s (%d×)" % x for x in win.most_common()))
+        md.append("- Gesendet mit Schnitt: " + ", ".join("%s (%d×)" % x for x in win_cut.most_common()))
+        md.append("- Formate der gesendeten Videos: " + ", ".join("%s (%d×)" % x for x in win_fmt.most_common()))
+        concl.append("Dein Gewinner-Look ist **%s** (%d× gesendet)." % win.most_common(1)[0])
+    if chosen:
+        md.append("- Beim Neu-Rendern gewählt: " + ", ".join("%s (%d×)" % x for x in chosen.most_common()))
+    if replaced:
+        md.append("- Weg-gerendert (gefiel nicht): " + ", ".join("%s (%d×)" % x for x in replaced.most_common()))
+        lk, n = replaced.most_common(1)[0]
+        if n >= 2:
+            concl.append("Den Look **%s** ersetzt du oft (%d×) – ich schlage ihn seltener vor." % (lk, n))
+    if lose:
+        md.append("- 👎 bei Look: " + ", ".join("%s (%d×)" % x for x in lose.most_common()))
+    vl = P.get("v_look") or {}
+    if vl:
+        md.append("- Gelernte Look-Vorliebe (Wahl-Quote): " + ", ".join("%s %.0f %%" % (LOOK_NAMES.get(k, k), 100 * _rate(v))
+                                                                      for k, v in sorted(vl.items(), key=lambda kv: -_rate(kv[1]))))
+    # ---- Clips & Quellen
+    md += ["", "## Clips & Suche"]
+    for dim, title in (("src", "Quelle"), ("dur", "Cliplänge"), ("aspect", "Ausrichtung")):
+        d = {k: v for k, v in (P.get(dim) or {}).items() if v[0] >= 5}
+        if not d:
+            continue
+        nice = {"Internet": "Internet Archive", "Wikimedia": "Wikimedia Commons", "hoch": "Hochformat", "quer": "Querformat"}
+        rates = sorted(((nice.get(k, k), _rate(v), v) for k, v in d.items()), key=lambda x: -x[1])
+        md.append("- %s – Wahl-Quote: %s" % (title, ", ".join("%s %.0f %% (%d/%d)" % (k, 100 * r, v[1], v[0]) for k, r, v in rates)))
+        if len(rates) >= 2 and rates[-1][1] > 0 and rates[0][1] / rates[-1][1] >= 1.8:
+            concl.append("Bei der %s nimmst du **%s** deutlich lieber als %s (%.1f× so oft)." % (title, rates[0][0], rates[-1][0], rates[0][1] / rates[-1][1]))
+    terms, sel_terms, refresh_terms = Counter(), Counter(), Counter()
+    for e in ev:
+        if e.get("type") == "shown" and e.get("term"):
+            terms[e["term"].lower()] += 1
+        elif e.get("type") == "select":
+            sel_terms[str((e.get("clip") or {}).get("term") or "").lower()] += 1
+        elif e.get("type") == "refresh" and e.get("term"):
+            refresh_terms[e["term"].lower()] += 1
+    if terms:
+        md.append("- Häufigste Suchbegriffe: " + ", ".join("„%s“ (%d)" % x for x in terms.most_common(15)))
+    if sel_terms:
+        md.append("- Begriffe, aus denen du am meisten auswählst: " + ", ".join("„%s“ (%d)" % x for x in sel_terms.most_common(10) if x[0]))
+    bad = [(t, n) for t, n in refresh_terms.most_common(8) if n >= 3]
+    if bad:
+        md.append("- Hier verlangst du oft neue Clips (wenig Passendes): " + ", ".join("„%s“ (%d×)" % x for x in bad))
+        concl.append("Bei „%s“ findest du selten Passendes (%d× neue Clips verlangt) – verwandte Begriffe oder andere Quellen probieren." % bad[0])
+    # ---- Song & Takt
+    songs = [e for e in ev if e.get("type") == "song"]
+    ai = [e for e in ev if e.get("type") == "beats_ai"]
+    regions = [e for e in ev if e.get("type") == "song_region"]
+    if songs or ai:
+        md += ["", "## Song & Takt", "- Songs geladen: %d · KI-Takt erkannt: %d" % (len(songs), len(ai))]
+        bpms = [float(e.get("bpm")) for e in ai if e.get("bpm")]
+        if bpms:
+            md.append("- Tempo deiner Songs (KI): " + ", ".join("%.0f" % b for b in bpms[-10:]) + " BPM")
+        if regions:
+            lens = sorted(float(e.get("end", 0)) - float(e.get("start", 0)) for e in regions)
+            md.append("- Typische Ausschnittlänge: %.1f s (Median aus %d Einstellungen)" % (lens[len(lens) // 2], len(lens)))
+    # ---- Bedienung
+    if ui:
+        clicks = Counter(str(e.get("el")) for e in ui if e.get("k") == "click")
+        sets = defaultdict(Counter)
+        for e in ui:
+            if e.get("k") == "set":
+                sets[str(e.get("el"))][json.dumps(e.get("v"), ensure_ascii=False)[:40]] += 1
+        tabt = Counter()
+        prev = None
+        for e in ui:
+            ts = e.get("ts")
+            if isinstance(ts, (int, float)) and prev and isinstance(prev.get("ts"), (int, float)) and prev.get("sid") == e.get("sid"):
+                gap = (ts - prev["ts"]) / 1000.0
+                if 0 < gap < 120 and prev.get("k") != "hide":
+                    tabt[str(prev.get("tab") or "-")] += gap
+            prev = e
+        watch = defaultdict(float)
+        start = {}
+        for e in ui:
+            if e.get("k") == "play":
+                start[e.get("v")] = e.get("at") or 0
+            elif e.get("k") in ("pause", "ended") and e.get("v") in start:
+                watch[e.get("v")] += max(0.0, float(e.get("at") or 0) - float(start.pop(e.get("v")) or 0))
+        md += ["", "## Bedienung", "- Sitzungen im Browser: %d · erfasste Aktionen: %d" % (len({e.get("sid") for e in ui}), len(ui))]
+        if tabt:
+            md.append("- Zeit pro Schritt: " + ", ".join("%s %d min" % (k, round(v / 60)) for k, v in tabt.most_common()))
+        if clicks:
+            md.append("- Meistgeklickt: " + ", ".join("„%s“ (%d)" % x for x in clicks.most_common(12)))
+        for el, c in sorted(sets.items(), key=lambda kv: -sum(kv[1].values()))[:10]:
+            md.append("- Einstellung `%s`: " % el + ", ".join("%s (%d×)" % x for x in c.most_common(4)))
+        if watch:
+            top = sorted(watch.items(), key=lambda kv: -kv[1])[:6]
+            md.append("- Am längsten angeschaut: " + ", ".join("%s (%d s)" % (k, v) for k, v in top))
+        errs = [e for e in ui if e.get("k") == "jserr"]
+        if errs:
+            md.append("- ⚠️ Fehler in der Oberfläche: %d (zuletzt: %s)" % (len(errs), errs[-1].get("msg")))
+    # ---- Deine Worte
+    words, verdict = [], {}
+    for e in ev:
+        if e.get("type") != "rating":
+            continue
+        if e.get("value") in ("up", "down"):
+            verdict[e.get("file")] = e["value"]
+        if e.get("comment"):
+            v = e.get("value") if e.get("value") in ("up", "down") else verdict.get(e.get("file"))
+            words.append((e.get("t"), {"up": "👍", "down": "👎"}.get(v, "💬"), e.get("comment"), e.get("file") or ""))
+    if words:
+        md += ["", "## Was du gesagt hast"] + ["- %s %s „%s“ _(%s)_" % w for w in words[-25:]]
+    errs = [line for line in tail_log(3000) if "ERGEBNIS: " in line and "Fertig" not in line]
+    if errs:
+        md += ["", "## Zuletzt schiefgegangen"] + ["- " + line.strip()[:200] for line in errs[-5:]]
+    if not concl:
+        concl.append("Noch zu wenig Daten für Schlüsse – nach ein paar gesendeten oder bewerteten Videos wird es konkreter.")
+    md[4:4] = ["## Schlüsse", ""] + ["- " + c for c in concl] + [""]
+    text = "\n".join(md) + "\n"
+    try:
+        with open(os.path.join(HOME, "insights.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+    return {"md": text, "conclusions": concl}
+
+
+def tail_log(n):
+    try:
+        with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+            return f.readlines()[-n:]
+    except OSError:
+        return []
+
+
+def write_claude_report():
+    """Eine Datei mit allem, was Claude braucht, um dich zu verstehen: Auswertung + letzte Aktionen + Einstellungen."""
+    ins = build_insights()
+    cfg = load_json(CFG, {})
+    d = os.path.join(HOME, "berichte")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "claude-bericht-%s.md" % time.strftime("%Y%m%d-%H%M"))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# Reel-Generator v%s – Bericht für Claude\n\n" % VERSION)
+        f.write("> Nur lokal erzeugt. Enthält keine API-Schlüssel.\n\n")
+        f.write(ins["md"] + "\n## Letzte Einstellungen\n```json\n%s\n```\n" % json.dumps(cfg.get("last") or {}, ensure_ascii=False, indent=1))
+        f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
+            {k: v for k, v in load_json(PREFS, {}).items() if k != "id"}, ensure_ascii=False, indent=1))
+        f.write("\n## Letzte 400 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(400)))
+    logline("BERICHT FÜR CLAUDE: %s" % path)
+    return path
 
 
 # ---------------------------------------------------------------- Quellen
@@ -276,12 +580,23 @@ def http_json(url, headers=None):
     return data
 
 
-def _http_json(url, headers=None):
-    h = {"User-Agent": UA, "Accept": "application/json"}
+def _http_json(url, headers=None, tries=3):
+    h = {"User-Agent": user_agent(), "Accept": "application/json"}
     h.update(headers or {})
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=30, context=SSLCTX) as r:
-        return json.loads(r.read().decode("utf-8"))
+    for k in range(tries):
+        req = urllib.request.Request(url, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=SSLCTX) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            # Zu viele Anfragen / kurz überlastet: so lange warten, wie der Dienst sagt (höchstens 8 s)
+            if e.code not in (429, 503) or k == tries - 1:
+                raise
+            try:
+                wait = float(e.headers.get("Retry-After") or 0)
+            except (TypeError, ValueError):
+                wait = 0
+            time.sleep(min(8.0, max(1.5 * (k + 1), wait)))
 
 
 def pb_thumb(h):
@@ -444,7 +759,7 @@ def pick_variant(c, W, H):
 def download(url, path):
     if os.path.exists(path) and os.path.getsize(path) > 10000:
         return path
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent()})
     with urllib.request.urlopen(req, timeout=120, context=SSLCTX) as r, open(path + ".part", "wb") as f:
         shutil.copyfileobj(r, f, 1 << 20)
     os.replace(path + ".part", path)
@@ -595,9 +910,28 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None):
     return ",".join(p)
 
 
-def measure_activity(path, crop=None, fps=4):
+def find_shot_cuts(motion, fps=4):
+    """Harte Schnitte im Quellclip: ein einzelner Sprung der Bildänderung, deutlich über der
+    Bewegung davor und danach (adaptiver Schwellwert wie bei Szenenerkennern). Getestet an
+    dunklem Unterwasser-Material, wo Standard-Szenenerkenner die Schnitte übersehen."""
+    out = []
+    for i in range(1, len(motion)):
+        nb = sorted(motion[max(1, i - 6):i] + motion[i + 1:i + 7])
+        med = nb[len(nb) // 2] if nb else 0.0
+        if motion[i] >= 14 and motion[i] >= 2.6 * med + 5 and motion[i] == max(motion[max(1, i - 1):i + 2]):
+            out.append(round((i - 0.5) / fps, 2))
+    return out
+
+
+def crosses_cut(s, start, length, edge=0.15):
+    """Liegt ein harter Schnitt des Quellclips mitten im geplanten Stück?"""
+    return any(start + edge < c < start + length - edge for c in s.get("cuts") or ())
+
+
+def measure_activity(path, crop=None, fps=4, cuts_out=None):
     """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
-    Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht."""
+    Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht.
+    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out)."""
     W, H = 48, 27
     vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
     try:
@@ -610,14 +944,17 @@ def measure_activity(path, crop=None, fps=4):
     frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
     if len(frames) < 3:
         return None
-    out, prev = [], None
+    out, prev, mot = [], None, []
     for f in frames:
         m = sum(f) / n
         detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
         motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
         out.append(motion * 3.0 + detail * 0.15)
+        mot.append(motion)
         prev = f
     out[0] = out[1]
+    if cuts_out is not None:
+        cuts_out[:] = find_shot_cuts(mot, fps)
     return out
 
 
@@ -782,6 +1119,12 @@ def build(job):
         bpm = float(o.get("bpm") or 0)
     except ValueError:
         bpm = 0
+    grid = beat_grid(song, total) if song else None
+    if grid:
+        if not bpm or abs(bpm - grid["bpm"]) <= 1.5 or o.get("bpm_auto", True):
+            bpm = grid["bpm"]
+        drop = snap_drop(drop, grid)
+        job.say("Takt (KI): %.1f BPM, %d Schläge im Ausschnitt – Schnitte rasten auf die echten Beats ein" % (grid["bpm"], len(grid["beats"])))
     look = o.get("look", "vhs")
     rnd = random.Random()
     mode = o.get("mode")
@@ -878,7 +1221,10 @@ def build(job):
         if s["crop"]:
             job.say("  Schwarzen Rand entfernt (%s)" % s["term"])
     for s in sources:
-        s["act"] = measure_activity(s["path"], s.get("crop"))
+        s["cuts"] = []
+        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        if s["cuts"]:
+            job.say("  %s: %d harte Schnitte im Material erkannt – Einstellungen werden nicht darüber gelegt" % (s["term"], len(s["cuts"])))
         if s["act"]:
             dead = sum(1 for x in s["act"] if x < 1.2) / 4.0
             if dead >= 1.5:
@@ -901,7 +1247,7 @@ def build(job):
             logline("Bumerang fehlgeschlagen: %r" % e)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "term", "src", "page", "id", "mixlook")} for s_ in sources]
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook")} for s_ in sources]
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
@@ -910,7 +1256,8 @@ def build(job):
             vtotal = total or organic_length(sources, vstyle, bpm, rnd)
             if not total:
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
-            plans[vstyle] = plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop)
+            plans[vstyle] = snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop),
+                                          grid, vtotal)
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
@@ -936,10 +1283,12 @@ def best_start(s, need, rnd, avoid=()):
     act = s.get("act")
     top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
 
+    cands += [c + 0.05 for c in s.get("cuts") or () if 0.3 <= c + 0.05 <= hi]   # direkt nach einem Schnitt beginnen
+
     def score(x):
         a = min(1.0, window_activity(act, x, max(0.5, need - 0.9)) / top) if act else 0.5
         fresh = min(1.0, min([abs(x - u) for u in avoid] or [99]) / max(2.0, need))
-        return a + 0.4 * fresh
+        return a + 0.4 * fresh - (1.5 if crosses_cut(s, x, need) else 0.0)
     return max(cands, key=score)
 
 
@@ -976,7 +1325,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd):
             speed = max(0.6, (s["dur"] - 0.8) / L)
             need = L * speed + 0.4
         st = s["pos"]
-        if st is None or st + need > s["dur"] - 0.2:
+        if st is None or st + need > s["dur"] - 0.2 or crosses_cut(s, st, need):
             st = best_start(s, need, rnd, s["usedw"])     # Anfang bzw. neuer Abschnitt mit viel Bewegung
         st = max(0.0, min(st, s["dur"] - need - 0.1))
         s["usedw"].append(st)
@@ -1029,16 +1378,20 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
         if s["dur"] < need + 0.6:
             speed = max(0.25, (s["dur"] - 1.4) / L)
             need = L * speed + 0.9
+        vis = L * speed + 0.4                # tatsächlich sichtbarer Teil (need enthält Reserve)
         if stutter and s.get("act"):
             st0 = max(0.0, min(s["last"], s["dur"] - need - 0.3))
             top = sorted(s["act"])[int(len(s["act"]) * 0.75)] or 1.0
             if window_activity(s["act"], st0, max(0.5, need - 0.9)) < 0.45 * top:
                 stutter = False          # Rücksprung würde in eine tote Stelle laufen
+        if stutter and crosses_cut(s, max(0.0, min(s["last"], s["dur"] - need - 0.3)), vis):
+            stutter = False
         if stutter:
             start = max(0.0, min(s["last"], s["dur"] - need - 0.3))
         else:
             hi = max(0.3, s["dur"] - need - 0.3)
             cands = [rnd.uniform(0.3, hi) for _ in range(24)]
+            cands += [c + 0.05 for c in s.get("cuts") or () if 0.3 <= c + 0.05 <= hi]
             act = s.get("act")
             if act:
                 top = sorted(act)[int(len(act) * 0.75)] or 1.0
@@ -1046,10 +1399,11 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
                 def score(x):
                     fresh = min(1.0, min([abs(x - u) for u in s["usedw"]] or [99]) / max(2.0, need))
                     rep = 0.45 if fresh < 0.5 else 0.0             # fast gleiche Stelle wie schon benutzt
-                    return min(1.0, window_activity(capped, x, max(0.5, need - 0.9)) / top) + 0.25 * fresh - rep
+                    return (min(1.0, window_activity(capped, x, max(0.5, need - 0.9)) / top) + 0.25 * fresh - rep
+                            - (1.5 if crosses_cut(s, x, vis) else 0.0))
                 start = max(cands, key=score)
             else:
-                start = max(cands, key=lambda x: min([abs(x - u) for u in s["usedw"]] or [999]))
+                start = max(cands, key=lambda x: min([abs(x - u) for u in s["usedw"]] or [999]) - (999 if crosses_cut(s, x, vis) else 0))
             s["usedw"].append(start)
         s["last"] = start
         picks.append({"c": s, "L": L, "speed": speed, "need": need, "path": s["path"], "start": start})
@@ -1194,9 +1548,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         segL = p["L"] + (trans[i + 1][1] if i + 1 < len(picks) and trans[i + 1] else 0)
         seglens.append(segL)
         vf = seg_filter(W, H, segL, p["speed"], seglook, chaos, rnd, rev, p["c"].get("crop"))
-        if i == len(picks) - 1:
-            fd = min(0.8, segL / 2)
-            pass  # kein Ausblenden am Ende (Video soll sauber loopen)
+        # letzter Schnitt: kein Ausblenden am Ende (Video soll sauber loopen)
         out = os.path.join(work, "s%03d.mp4" % i)
         args = ["-ss", "%.2f" % start, "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"],
                 "-frames:v", str(int(round(segL * 30))), "-vf", vf, "-an", "-r", "30",
@@ -1309,13 +1661,15 @@ def relook(job):
         style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
-        ctx = rec.get("ctx") or {}
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
-        picks = plan_picks(sources, total, style, float(o.get("bpm") or 0) or 120, bool(o.get("slowmo")), fx == "on", rnd,
-                           float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0)
+        grid = beat_grid(o.get("song"), total)
+        bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
+        drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
+        picks = snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
+                              grid, total)
         job.say("Neuer Schnitt: %s · Look: %s" % (CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
@@ -1587,8 +1941,8 @@ def run_transcribe(job):
 
 
 def caption_png(text, style, W, H, color, rnd, out):
-    PIL = lazy_import("PIL", ["pillow"])
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+    lazy_import("PIL", ["pillow"])
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
     key = style.get("font") or "anton"
     stretch = FONTS.get(key, FONTS["anton"])[2]
     fp = font_path(key)
@@ -1798,6 +2152,230 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     return len(caps)
 
 
+# ---------------------------------------------------------------- Takt: KI-Beaterkennung (Beat This!)
+# Beat This! (CPJKU, ISMIR 2024, MIT-Lizenz) findet Schläge und Taktanfänge direkt im Song.
+# Es braucht PyTorch (nur Mac mit Apple-Chip, macOS 14+). torchaudio gibt es für Python 3.14 auf dem
+# Mac nicht – Beat This! braucht davon nur das Mel-Spektrogramm, das hier 1:1 nachgebaut ist
+# (gegen das Original geprüft: identische Werte).
+MODELS = os.path.join(HOME, "models")
+BEAT_CKPT = "final0"
+BEATS = {}                 # Song-ID → {"state": running|done|error|unavailable, "msg": …}
+_BEAT_LOCK = threading.Lock()
+_BEAT_MODEL = []
+
+
+def _torchaudio_shim(torch):
+    """Ersatz für das einzige Stück torchaudio, das Beat This! braucht (MelSpectrogram)."""
+    def hz2mel(f):
+        f_sp, min_log_hz = 200.0 / 3, 1000.0
+        m = f / f_sp
+        if f >= min_log_hz:
+            m = min_log_hz / f_sp + math.log(f / min_log_hz) / (math.log(6.4) / 27.0)
+        return m
+
+    def mel2hz(m):
+        f_sp, min_log_hz = 200.0 / 3, 1000.0
+        min_log_mel, logstep = min_log_hz / f_sp, math.log(6.4) / 27.0
+        f = f_sp * m
+        log_t = m >= min_log_mel
+        f[log_t] = min_log_hz * torch.exp(logstep * (m[log_t] - min_log_mel))
+        return f
+
+    class MelSpectrogram(torch.nn.Module):
+        def __init__(self, sample_rate=16000, n_fft=400, hop_length=None, f_min=0.0, f_max=None, n_mels=128,
+                     mel_scale="htk", normalized=False, power=2.0, **_):
+            super().__init__()
+            if mel_scale != "slaney":
+                raise ValueError("Ersatz kann nur mel_scale='slaney'")
+            self.n_fft, self.hop, self.power, self.norm = n_fft, hop_length or n_fft // 2, power, normalized
+            self.register_buffer("window", torch.hann_window(n_fft))
+            all_f = torch.linspace(0, sample_rate // 2, n_fft // 2 + 1)
+            f_pts = mel2hz(torch.linspace(hz2mel(f_min), hz2mel(f_max or sample_rate / 2.0), n_mels + 2))
+            f_diff = f_pts[1:] - f_pts[:-1]
+            slopes = f_pts.unsqueeze(0) - all_f.unsqueeze(1)
+            fb = torch.clamp(torch.min(-slopes[:, :-2] / f_diff[:-1], slopes[:, 2:] / f_diff[1:]), min=0.0)
+            self.register_buffer("fb", fb)
+
+        def forward(self, x):
+            spec = torch.stft(x, self.n_fft, self.hop, self.n_fft, self.window, center=True, pad_mode="reflect",
+                              normalized=self.norm == "frame_length", onesided=True, return_complex=True)
+            if self.norm is True or self.norm == "window":
+                spec = spec / self.window.pow(2.0).sum().sqrt()
+            spec = spec.abs().pow(self.power)
+            return torch.matmul(spec.transpose(-1, -2), self.fb).transpose(-1, -2)
+
+    ta = types.ModuleType("torchaudio")
+    ta.transforms = types.ModuleType("torchaudio.transforms")
+    ta.transforms.MelSpectrogram = MelSpectrogram
+
+    def _no_load(*a, **k):
+        raise RuntimeError("torchaudio.load ist im Ersatz nicht verfügbar")
+    ta.load = _no_load
+    return ta
+
+
+def _user_site_refresh():
+    import importlib
+    import site
+    try:
+        site.addsitedir(site.getusersitepackages())
+    except Exception:
+        pass
+    importlib.invalidate_caches()
+
+
+def beat_model(say=lambda m: None):
+    if _BEAT_MODEL:
+        return _BEAT_MODEL[0]
+    import importlib
+    import platform
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        raise UserError("Die Takt-KI braucht einen Mac mit Apple-Chip (M1 oder neuer)")
+    try:
+        importlib.import_module("torch")
+    except ImportError:
+        say("Einmalig: installiere die Takt-KI (PyTorch, ca. 140 MB) …")
+        if not pip_install(["torch", "numpy", "soxr", "einops", "rotary-embedding-torch"]):
+            raise UserError("PyTorch ließ sich nicht installieren (braucht macOS 14 oder neuer)")
+        _user_site_refresh()
+    try:
+        importlib.import_module("beat_this")
+    except ImportError:
+        say("Einmalig: installiere Beat This! …")
+        if not pip_install(["beat-this"], opts=["--no-deps"]):   # ohne torchaudio, siehe oben
+            raise UserError("Beat This! ließ sich nicht installieren")
+        _user_site_refresh()
+    import torch
+    try:
+        importlib.import_module("torchaudio")
+    except Exception:
+        ta = _torchaudio_shim(torch)
+        sys.modules["torchaudio"], sys.modules["torchaudio.transforms"] = ta, ta.transforms
+    from beat_this.inference import Audio2Beats, CHECKPOINT_URL
+    os.makedirs(MODELS, exist_ok=True)
+    ck = os.path.join(MODELS, "beat_this-%s.ckpt" % BEAT_CKPT)
+    if not os.path.isfile(ck):
+        say("Einmalig: lade das Takt-Modell (ca. 80 MB) …")
+        download("%s/%s.ckpt" % (CHECKPOINT_URL, BEAT_CKPT), ck)   # eigener Download → certifi-SSL
+    _BEAT_MODEL.append(Audio2Beats(checkpoint_path=ck, device="cpu", dbn=False))
+    return _BEAT_MODEL[0]
+
+
+def beats_path(sid):
+    return os.path.join(SONGS, os.path.basename(str(sid)) + ".beats.json")
+
+
+def song_beats(sid):
+    d = load_json(beats_path(sid), None) if sid else None
+    return d if d and len(d.get("beats") or []) >= 4 else None
+
+
+def analyze_beats(sid):
+    """Läuft im Hintergrund, sobald ein Song geladen ist. Ergebnis landet neben dem Song (…beats.json)."""
+    import wave
+    with _BEAT_LOCK:
+        if song_beats(sid):
+            BEATS[sid] = {"state": "done", "msg": ""}
+            return
+        st = BEATS[sid] = {"state": "running", "msg": "Takt-KI startet …"}
+
+        def say(m):
+            st["msg"] = m
+            logline("TAKT: " + m)
+        try:
+            model = beat_model(say)
+            np = lazy_import("numpy", ["numpy"])
+            with wave.open(os.path.join(SONGS, sid + ".preview.wav"), "rb") as wf:
+                sr, ch = wf.getframerate(), wf.getnchannels()
+                a = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+            if ch > 1:
+                a = a.reshape(-1, ch).mean(axis=1)
+            st["msg"] = "KI hört den Takt …"
+            t0 = time.time()
+            b, d = model(a, sr)
+            b, d = [round(float(x), 3) for x in b], [round(float(x), 3) for x in d]
+            if len(b) < 4:
+                raise UserError("Kein klarer Takt gefunden")
+            ibi = sorted(b[i + 1] - b[i] for i in range(len(b) - 1))
+            bpm = 60.0 / ibi[len(ibi) // 2]
+            save_json(beats_path(sid), {"bpm": round(bpm, 2), "beats": b, "downbeats": d, "model": "beat_this-" + BEAT_CKPT})
+            st.update(state="done", msg="")
+            logline("TAKT ERKANNT: %s → %.1f BPM, %d Schläge, %d Takte (%.1f s)" % (sid, bpm, len(b), len(d), time.time() - t0))
+        except UserError as e:
+            st.update(state="unavailable", msg=str(e))
+            logline("TAKT-KI NICHT VERFÜGBAR: %s" % e)
+        except Exception as e:
+            import traceback
+            logline(traceback.format_exc())
+            st.update(state="error", msg="Takt-KI hat nicht geklappt (%s)" % str(e)[:120])
+
+
+def beat_status(sid, retry=False):
+    sid = os.path.basename(str(sid or ""))
+    if not sid or not os.path.isfile(os.path.join(SONGS, sid + ".preview.wav")):
+        return {"state": "error", "msg": "Song nicht gefunden"}
+    d = song_beats(sid)
+    if d:
+        return {"state": "done", "bpm": d["bpm"], "beats": d["beats"], "downbeats": d["downbeats"]}
+    st = BEATS.get(sid)
+    if not st or (retry and st["state"] in ("error", "unavailable")):
+        BEATS[sid] = {"state": "running", "msg": "Takt-KI startet …"}
+        threading.Thread(target=analyze_beats, args=(sid,), daemon=True).start()
+        st = BEATS[sid]
+    return dict(st)
+
+
+def beat_grid(song, total):
+    """Schläge/Taktanfänge des Songs relativ zum gewählten Ausschnitt (oder None ohne KI-Takt)."""
+    d = song_beats(os.path.basename(str((song or {}).get("id") or "")))
+    if not d:
+        return None
+    st = float(song.get("start") or 0)
+    b = [x - st for x in d["beats"] if -0.05 <= x - st <= total + 0.05]
+    dn = [x - st for x in d["downbeats"] if -0.05 <= x - st <= total + 0.05]
+    if len(b) < 4:
+        return None
+    ibi = sorted(b[i + 1] - b[i] for i in range(len(b) - 1))
+    return {"beats": b, "downs": dn, "bpm": 60.0 / ibi[len(ibi) // 2]}
+
+
+def snap_drop(drop, grid):
+    if not grid or not drop or not grid["downs"]:
+        return drop
+    return max(0.0, min(grid["downs"], key=lambda x: abs(x - drop)))
+
+
+def snap_to_beats(picks, grid, total):
+    """Jeden Schnitt auf den nächsten echten Schlag schieben (gleicht Tempo-Schwankungen aus).
+    Die Gesamtlänge bleibt gleich, die Clip-Startpunkte bleiben, nur die Längen ändern sich minimal."""
+    if not grid or len(picks) < 2:
+        return picks
+    period = 60.0 / grid["bpm"]
+    bs = grid["beats"]
+    pts = sorted(bs + [(a + b) / 2.0 for a, b in zip(bs, bs[1:])])      # Schläge + Achtel dazwischen (Salven)
+    t, ends = 0.0, []
+    for p in picks[:-1]:
+        t += p["L"]
+        near = min(pts, key=lambda b: abs(b - t))
+        x = near if abs(near - t) <= 0.3 * period else t
+        ends.append(round(x * 30) / 30.0)
+    ends.append(round(total * 30) / 30.0)
+    out, a = [], 0.0
+    for p, e in zip(picks, ends):
+        L = round(e - a, 4)
+        if L < 0.15:
+            return picks                      # zu eng → lieber ungeschoben lassen
+        q = dict(p)
+        q["need"] = p["need"] + (L - p["L"]) * p["speed"]
+        dur = float(q["c"].get("dur") or 0)
+        if dur and q["start"] + q["need"] > dur - 0.05:
+            q["start"] = max(0.0, dur - q["need"] - 0.05)
+        q["L"] = L
+        out.append(q)
+        a = e
+    return out
+
+
 # ---------------------------------------------------------------- Web-Oberfläche
 PAGE = r"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Reel-Generator</title>
@@ -1824,6 +2402,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100
 .sqGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:8px 0 12px;align-items:center}
 .sq{cursor:pointer;border:3px solid transparent;border-radius:8px;padding:4px;background:#000;text-align:center}.sq.on{border-color:var(--acc)}
 .sq video{width:100%;object-fit:fill;display:block}.sq span{font-size:12px;color:var(--mut)}.empty{color:var(--mut);padding:40px;text-align:center}
+.learn h3{margin:16px 0 6px}.learn .li{padding:3px 0 3px 14px;position:relative;font-size:14px;line-height:1.45}.learn .li:before{content:"•";position:absolute;left:2px;color:var(--acc)}.learn code{background:#0006;padding:0 4px;border-radius:4px}
 .recent{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .recent button{min-height:38px;font-size:13px;font-weight:500;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .err{color:#ff8080}
@@ -1896,7 +2475,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 @media(max-width:900px){.cols2,.cols-clips,.cols-res,.tabs.big{grid-template-columns:1fr}.side{position:static;max-height:none}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span></div><nav class="stepper" id="stepper"></nav>
-<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
+<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2><p class="hint">Danach geht's Schritt für Schritt weiter: Song → (Text) → Clips → Video.</p>
@@ -1986,6 +2565,8 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
 <div id="sheetRecent"><div class="recent" id="recent"></div>
 <p class="hint">☁️ Senden verschiebt ein Video in deinen iCloud-Ordner „clip transfer“ und löscht es vom Mac.</p></div>
+<div id="sheetLearn"><div class="btns"><button id="lReport" class="pri">📄 Bericht für Claude speichern</button><button id="lRefresh">↻ Neu auswerten</button></div>
+<p class="hint" id="lMsg">Alles bleibt auf deinem Mac (~/ReelGenerator/events.jsonl). Den Bericht kannst du Claude in den Chat ziehen.</p><div id="learnBody" class="learn"></div></div>
 <div id="sheetSettings"><div id="keys">
 <h3>Schlüssel</h3>
 <label for="kPix">Pixabay-API-Schlüssel</label><input type="text" id="kPix" autocomplete="off" placeholder="kostenlos auf pixabay.com/api/docs">
@@ -2006,10 +2587,11 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div id="modal" hidden><div class="mbox"><div id="mBody"></div><div class="mbar"><span id="mInfo" class="hint"></span>
 <a id="mLink" target="_blank">Quelle ↗</a><button class="pri" id="mSel" style="width:auto;margin:0">Auswählen</button><button id="mClose">Schließen</button></div></div></div>
 <script>
+const TOKEN='__TOKEN__';{const f0=window.fetch.bind(window);window.fetch=(u,o)=>{o=Object.assign({},o||{});o.headers=Object.assign({},o.headers||{},{'X-RG-Token':TOKEN});return f0(u,o)}}
 const $=id=>document.getElementById(id);
 let cur=null,last=null;
 const fields=['terms','length','bpm','drop','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','pixabay','pexels','archive','wikimedia'];
-function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};
+function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};o.bpm_auto=!!$('bpm').dataset.auto;
  o.mode='auto';o.look=sel.size===1?o.lookEins:o.lookMulti;o.tab=TAB;o.format=TAB==='text'?'reel':'squash';o.pad916=false;if(TAB==='text'){const c=capsClean();if(c.length){o.captions=c;o.capstyle=capStyle()}}return o}
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
 async function init(){const c=await api('/api/config');$('kPix').value=c.pixabay||'';$('kPex').value=c.pexels||'';if(!c.pixabay)openSheet('settings');
@@ -2156,20 +2738,35 @@ function curBpm(){const v=parseFloat($('bpm').value);return v>0?v:song.an.bpm}
 function phraseLen(len){const p=32*60/curBpm();return Math.max(p,Math.round(len/p)*p)}
 function loudest(len){const an=song.an,w=Math.max(1,Math.floor(len*an.fps)),f=an.full;if(w>=f.length)return 0;let s=0;for(let i=0;i<w;i++)s+=f[i];let best=s,bi=0;for(let i=w;i<f.length;i++){s+=f[i]-f[i-w];if(s>best){best=s;bi=i-w+1}}return snapBeat(bi/an.fps)}
 function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(t*an.fps),b=Math.floor((t+bar*2)*an.fps);let s=0,c=0;for(let i=a;i<b&&i<an.full.length;i++){s+=an.full[i];c++}return c?s/c:0};
- let best=1.3,drop=0;for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
+ let best=1.3,drop=0;const ts=[];if(useDowns())song.an.downs.forEach(t=>{if(t>=song.start+bar*2-0.01&&t<song.end-bar*2)ts.push(t)});else for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar)ts.push(t);
+ for(const t of ts){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
 function barLen(){return 4*60/curBpm()}
-function snapBar(t,fine){if(fine)return snapBeat(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
+function useDowns(){return !!(song&&song.an.downs&&song.an.downs.length>1&&$('bpm').dataset.auto)}
+function nearDown(t){const D=song.an.downs;let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if(!song||song.id!==id)return;let r;
+  try{r=await api('/api/beats?id='+encodeURIComponent(id)+(retry&&!k?'&retry=1':''))}catch(e){return}
+  if(!song||song.id!==id)return;
+  if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
+   if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
+   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';setRegion(song.start,song.end);ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+  if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
+  if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
+function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
 function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)*bar)}
-function setRegion(a,b){const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
+function setRegion(a,b){if(useDowns()){const D=song.an.downs,d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
+  const s0=D[i],want=Math.max(0.5,b-a);let j=i+1;while(j+1<D.length&&Math.abs(D[j+1]-s0-want)<Math.abs(D[j]-s0-want))j++;
+  song.start=s0;song.end=Math.min(d,D[j]);const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();return}
+ const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
  while(song.start+len>d+0.05&&len>bar)len-=bar;song.end=Math.min(d,song.start+len);
  const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw()}
-function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?' (erkannt)':'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+Math.round(len/barLen())+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
+function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
  $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
 function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
  const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
  const per=an.full.length/W;let mx=0;for(const v of an.full)if(v>mx)mx=v;
  for(let i=0;i<W;i++){let m=0;for(let j=Math.floor(i*per);j<Math.floor((i+1)*per);j++)m=Math.max(m,an.full[j]||0);const h=Math.max(1,m/mx*H*.9);const inR=i>=x(song.start)&&i<=x(song.end);c.fillStyle=inR?'#ffd60a':'#4a5070';c.fillRect(i,(H-h)/2,1,h)}
- const bar=barLen(),z=song.an.bar0||0;let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++){const big=bi%4===0;c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)}
+ const bar=barLen(),z=song.an.bar0||0;const line=(t,big)=>{c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)};
+ if(useDowns())song.an.downs.forEach((t,i)=>line(t,i%4===0));else{let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++)line(t,bi%4===0)}
  c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
  const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
  if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
@@ -2181,7 +2778,7 @@ async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade 
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';beatsAI(j.id);
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
@@ -2230,7 +2827,28 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
  $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann links „Video bauen“.',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 $('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
-function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':'⚙️ Einstellungen';if(w==='recent')recent();else appInfo()}
+function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';
+ $('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':w==='learn'?'🧠 Was ich über dich gelernt habe':'⚙️ Einstellungen';if(w==='recent')recent();else if(w==='learn')learn();else appInfo()}
+function mdHtml(t){const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');return t.split('\n').map(l=>{l=esc(l).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>').replace(/^_(.+)_$/,'<i>$1</i>');
+ return l.startsWith('# ')?'':l.startsWith('## ')?'<h3>'+l.slice(3)+'</h3>':l.startsWith('- ')?'<div class="li">'+l.slice(2)+'</div>':l?'<p class="hint">'+l+'</p>':''}).join('')}
+async function learn(){$('learnBody').innerHTML='<p class="hint">Werte aus …</p>';try{const r=await api('/api/insights');$('learnBody').innerHTML=mdHtml(r.md||'')}catch(e){$('learnBody').textContent='Auswertung ging nicht.'}}
+$('btnLearn').onclick=()=>openSheet('learn');$('lRefresh').onclick=learn;
+$('lReport').onclick=async()=>{uFlush();$('lMsg').textContent='Schreibe Bericht …';const r=await api('/api/report',{});$('lMsg').textContent=r.error||('Gespeichert: '+r.path+' – im Finder markiert. Zieh die Datei einfach zu Claude in den Chat.')};
+// ---- Lern-Log: jeder Klick, jede Einstellung, was du dir wie lange ansiehst (bleibt lokal)
+const SID=Math.random().toString(36).slice(2,10);let UQ=[],uTab0=Date.now();
+function uLabel(el){const t=(el.getAttribute('aria-label')||el.title||el.textContent||el.value||'').replace(/\s+/g,' ').trim().slice(0,50);return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||el.tagName.toLowerCase())}
+function uWhere(el){const c=el.closest('.card,.sbox,.mbox,section');const h=c&&c.querySelector('h2,h3,b');return h?h.textContent.trim().slice(0,30):''}
+function uPush(e){e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
+function uFlush(){if(!UQ.length)return;const items=UQ;UQ=[];fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items})}).catch(()=>{})}
+setInterval(uFlush,8000);window.addEventListener('pagehide',uFlush);
+document.addEventListener('visibilitychange',()=>{uPush({k:document.hidden?'hide':'show'});if(document.hidden)uFlush()});
+document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('button,a,label,summary,select,video,canvas,img,[id]');if(!el||el.id==='sheet')return;uPush({k:'click',el:uLabel(el),where:uWhere(el)})},true);
+document.addEventListener('change',e=>{const el=e.target;if(!el||!(el.id||el.name))return;let v=el.type==='checkbox'||el.type==='radio'?el.checked:el.value;
+ if(/^k(Pix|Pex)$/.test(el.id)||el.type==='password')v=v?'***':'';if(typeof v==='string')v=v.slice(0,300);uPush({k:'set',el:el.id||el.name,v,where:uWhere(el)})},true);
+const vName=v=>decodeURIComponent((v.currentSrc||v.src||'').split('/').pop()||'video').slice(0,80);
+['play','pause','ended','seeked'].forEach(t=>document.addEventListener(t,e=>{const v=e.target;if(v&&v.tagName==='VIDEO'&&!(t==='pause'&&v.ended))uPush({k:t,v:vName(v),at:+(v.currentTime||0).toFixed(1)})},true));
+window.addEventListener('error',e=>uPush({k:'jserr',msg:String(e.message||e).slice(0,200)}));
+window.addEventListener('unhandledrejection',e=>uPush({k:'jserr',msg:'Promise: '+String(e.reason&&e.reason.message||e.reason).slice(0,200)}));
 function closeSheet(){$('sheet').hidden=true}
 async function appInfo(){let r={};try{r=await api('/api/appinfo')}catch(e){return}
  $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert. Danach startest du alles mit einem Klick aus „Programme“ – ohne Terminal.';
@@ -2331,6 +2949,18 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def guard(self, token):
+        """Nur Anfragen von dieser Seite selbst: Host muss localhost sein (gegen DNS-Rebinding),
+        Befehle brauchen das geheime Token aus der Seite (gegen fremde Webseiten im selben Browser)."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            self.send_error(403)
+            return False
+        if token and self.headers.get("X-RG-Token") != TOKEN:
+            self.send_json({"error": "Sicherheitsprüfung fehlgeschlagen – bitte die Seite neu laden (⌘R)."}, 403)
+            return False
+        return True
+
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         try:
@@ -2340,8 +2970,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if not self.guard(u.path in ("/api/config", "/api/insights")):
+            return
         if u.path == "/":
-            b = PAGE.replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
+            b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
                 "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2356,6 +2988,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"state": "error", "error": "Unbekannter Auftrag", "log": [], "progress": 0})
             self.send_json({"state": j.state, "progress": round(j.progress, 1), "log": j.log[-40:],
                             "file": j.file, "files": j.files, "error": j.error, "result": j.result})
+        elif u.path == "/api/beats":
+            q = urllib.parse.parse_qs(u.query)
+            self.send_json(beat_status((q.get("id") or [""])[0], bool(q.get("retry"))))
+        elif u.path == "/api/insights":
+            try:
+                self.send_json(build_insights())
+            except Exception as e:
+                logline("AUSWERTUNG FEHLER: %r" % e)
+                self.send_json({"md": "Auswertung fehlgeschlagen: %s" % e, "conclusions": []})
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
             self.send_json(related_terms(q, []) if len(q) >= 3 else [])
@@ -2469,6 +3110,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if not self.guard(True):
+            return
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 300 * 1024 * 1024:
@@ -2553,6 +3196,10 @@ class H(BaseHTTPRequestHandler):
             save_json(CFG, c)
             j = Job(b)
             JOBS[j.id] = j
+            record_event({"type": "generate", "opts": c["last"], "n_selected": len(b.get("selected") or []),
+                          "selected": [{"id": x.get("id"), "src": src_key(x), "term": x.get("term"), "dur": x.get("dur")}
+                                       for x in (b.get("selected") or []) if isinstance(x, dict)][:30],
+                          "captions": len(b.get("captions") or [])})
             print("\nNeues Video: %s" % b.get("terms", "").replace("\n", " "))
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
@@ -2596,7 +3243,9 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut")})
             JOBS[j.id] = j
-            record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut")})
+            old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
+            record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"),
+                          "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
         elif u.path == "/api/transcribe":
@@ -2625,6 +3274,15 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/event":
             record_event(b)
             self.send_json({"ok": True})
+        elif u.path == "/api/report":
+            try:
+                path = write_claude_report()
+            except Exception as e:
+                logline("BERICHT FEHLER: %r" % e)
+                return self.send_json({"error": "Bericht ging nicht: %s" % e})
+            if sys.platform == "darwin":
+                subprocess.run(["open", "-R", path])
+            self.send_json({"path": path})
         elif u.path == "/api/reveal":
             path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
             if os.path.isfile(path) and sys.platform == "darwin":
@@ -2639,6 +3297,7 @@ class H(BaseHTTPRequestHandler):
 APP_DIR = os.path.join(HOME, "app")
 APP_NAME = "Reel-Generator.app"
 RUN_AS_APP = "--app" in sys.argv
+TOKEN = ""
 LAST_PING = time.time()
 ICON_PNG = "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"
 
@@ -2668,6 +3327,80 @@ def installed_app():
     return None
 
 
+APP_LAUNCHER = r"""#!/bin/bash
+# Reel-Generator: startet ohne Terminal. Sucht ein Python ab 3.10, nimmt die neueste Programmversion
+# (~/ReelGenerator/app/reelgen.py oder die in der App eingebaute) und öffnet die Oberfläche im Browser.
+RES="$(cd "$(dirname "$0")/../Resources" && pwd)"
+RG="$HOME/ReelGenerator"
+mkdir -p "$RG"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/bin:/bin"
+export LANG="de_DE.UTF-8"
+SCRIPT="$RG/app/reelgen.py"
+[ -f "$SCRIPT" ] || SCRIPT="$RES/reelgen.py"
+PY=""
+for c in __PREFERRED__ /Library/Frameworks/Python.framework/Versions/3.15/bin/python3 /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 \
+         /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 \
+         /Library/Frameworks/Python.framework/Versions/3.11/bin/python3 /Library/Frameworks/Python.framework/Versions/3.10/bin/python3 \
+         /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  if [ -x "$c" ] && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then PY="$c"; break; fi
+done
+if [ -z "$PY" ]; then
+  osascript -e 'display dialog "Für den Reel-Generator brauchst du Python 3 (ab Version 3.10). Ich öffne die Download-Seite – nach der Installation die App einfach nochmal starten." buttons {"OK"} default button 1 with title "Reel-Generator"' >/dev/null 2>&1
+  open "https://www.python.org/downloads/macos/"
+  exit 1
+fi
+cd "$RG"
+exec "$PY" "$SCRIPT" --app --bundle "$RES" >> "$RG/app.log" 2>&1
+"""
+
+
+def icns_bytes(png):
+    """Mac-Icon (.icns) ohne Zusatzprogramme: ein 512-px-PNG im Eintrag „ic09“."""
+    entry = b"ic09" + struct.pack(">I", len(png) + 8) + png
+    return b"icns" + struct.pack(">I", len(entry) + 8) + entry
+
+
+def write_app_bundle(app, preferred_python=""):
+    """Schreibt das komplette .app-Paket. Läuft überall (auch zum Vorab-Bauen auf Linux)."""
+    import base64
+    mac, res = os.path.join(app, "Contents", "MacOS"), os.path.join(app, "Contents", "Resources")
+    os.makedirs(mac, exist_ok=True)
+    os.makedirs(res, exist_ok=True)
+    pref = ('"%s"' % preferred_python) if preferred_python and '"' not in preferred_python else ""
+    launcher = os.path.join(mac, "reelgen")
+    with open(launcher, "w", encoding="utf-8", newline="\n") as f:
+        f.write(APP_LAUNCHER.replace("__PREFERRED__", pref))
+    os.chmod(launcher, 0o755)
+    shutil.copyfile(os.path.abspath(__file__), os.path.join(res, "reelgen.py"))
+    with open(os.path.join(res, "icon.icns"), "wb") as f:
+        f.write(icns_bytes(base64.b64decode(ICON_PNG)))
+    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+             '<key>CFBundleName</key><string>Reel-Generator</string>'
+             '<key>CFBundleDisplayName</key><string>Reel-Generator</string>'
+             '<key>CFBundleIdentifier</key><string>de.macbookmike.reelgenerator</string>'
+             '<key>CFBundleExecutable</key><string>reelgen</string>'
+             '<key>CFBundleIconFile</key><string>icon</string>'
+             '<key>CFBundlePackageType</key><string>APPL</string>'
+             '<key>CFBundleShortVersionString</key><string>%s</string>'
+             '<key>CFBundleVersion</key><string>%s</string>'
+             '<key>LSMinimumSystemVersion</key><string>11.0</string>'
+             '<key>LSUIElement</key><true/>'
+             '<key>NSHighResolutionCapable</key><true/></dict></plist>\n' % (VERSION, VERSION))
+    with open(os.path.join(app, "Contents", "Info.plist"), "w", encoding="utf-8") as f:
+        f.write(plist)
+    return app
+
+
+def bundle_version(app):
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), encoding="utf-8") as f:
+            m = re.search(r"CFBundleShortVersionString</key><string>([\d.]+)<", f.read())
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
 def install_app():
     """Baut eine echte Mac-App (Programme → Reel-Generator). Sie startet den Generator ohne Terminal
     und öffnet ihn im Browser. Das Programm selbst liegt in ~/ReelGenerator/app/reelgen.py."""
@@ -2691,54 +3424,26 @@ def install_app():
                 continue
     if not app:
         raise UserError("Kein Ordner „Programme“ beschreibbar.")
-    mac, res = os.path.join(app, "Contents", "MacOS"), os.path.join(app, "Contents", "Resources")
-    os.makedirs(mac, exist_ok=True)
-    os.makedirs(res, exist_ok=True)
-    path_env = ":".join(dict.fromkeys(["/opt/homebrew/bin", "/usr/local/bin"] + os.environ.get("PATH", "").split(":") + ["/usr/bin", "/bin"]))
-    with open(os.path.join(mac, "reelgen"), "w", encoding="utf-8") as f:
-        f.write('#!/bin/bash\nexport PATH="%s"\nexport LANG="de_DE.UTF-8"\ncd "%s"\n'
-                'exec "%s" "%s" --app >> "%s" 2>&1\n' % (path_env, HOME, sys.executable, dst, os.path.join(HOME, "app.log")))
-    os.chmod(os.path.join(mac, "reelgen"), 0o755)
-    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
-             '<key>CFBundleName</key><string>Reel-Generator</string>'
-             '<key>CFBundleDisplayName</key><string>Reel-Generator</string>'
-             '<key>CFBundleIdentifier</key><string>de.macbookmike.reelgenerator</string>'
-             '<key>CFBundleExecutable</key><string>reelgen</string>'
-             '<key>CFBundleIconFile</key><string>icon</string>'
-             '<key>CFBundlePackageType</key><string>APPL</string>'
-             '<key>CFBundleShortVersionString</key><string>%s</string>'
-             '<key>CFBundleVersion</key><string>%s</string>'
-             '<key>LSMinimumSystemVersion</key><string>10.13</string>'
-             '<key>LSUIElement</key><true/>'
-             '<key>NSHighResolutionCapable</key><true/></dict></plist>\n' % (VERSION, VERSION))
-    with open(os.path.join(app, "Contents", "Info.plist"), "w", encoding="utf-8") as f:
-        f.write(plist)
-    try:   # Icon: PNG → .icns mit Bordmitteln (sips/iconutil)
-        import base64
-        tmpd = os.path.join(TMP, "icon.iconset")
-        shutil.rmtree(tmpd, ignore_errors=True)
-        os.makedirs(tmpd)
-        png = os.path.join(TMP, "icon512.png")
-        open(png, "wb").write(base64.b64decode(ICON_PNG))
-        for sz in (16, 32, 64, 128, 256, 512):
-            for scale, suffix in ((1, ""), (2, "@2x")):
-                px = sz * scale
-                if px > 1024:
-                    continue
-                subprocess.run(["sips", "-z", str(px), str(px), png, "--out",
-                                os.path.join(tmpd, "icon_%dx%d%s.png" % (sz, sz, suffix))], capture_output=True, timeout=30)
-        subprocess.run(["iconutil", "-c", "icns", tmpd, "-o", os.path.join(res, "icon.icns")], capture_output=True, timeout=30)
-    except Exception as e:
-        logline("Icon nicht erstellt: %r" % e)
+    write_app_bundle(app, sys.executable)
     subprocess.run(["touch", app], capture_output=True)
     return app
 
 
+def bundle_arg():
+    if "--bundle" in sys.argv:
+        i = sys.argv.index("--bundle")
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return ""
+
+
 def self_update():
-    """Liegt in Downloads (oder ~/ReelGenerator/pys) eine neuere reelgen*.py, wird sie übernommen."""
+    """Neueste Version gewinnt: eine reelgen*.py in „Downloads“ oder ~/ReelGenerator/pys,
+    oder die in der App eingebaute (nach dem Ersetzen der App). Die eigene Kopie wird mitgezogen."""
+    me, dst = os.path.abspath(__file__), os.path.join(APP_DIR, "reelgen.py")
     best, bestv = None, VERSION
-    for d in (os.path.expanduser("~/Downloads"), os.path.join(HOME, "pys")):
+    dirs = [os.path.expanduser("~/Downloads"), os.path.join(HOME, "pys")] + ([bundle_arg()] if bundle_arg() else [])
+    for d in dirs:
         try:
             names = os.listdir(d)
         except OSError:
@@ -2748,12 +3453,20 @@ def self_update():
                 v = file_version(os.path.join(d, n))
                 if v and vtuple(v) > vtuple(bestv):
                     best, bestv = os.path.join(d, n), v
+    os.makedirs(APP_DIR, exist_ok=True)
     if best:
-        os.makedirs(APP_DIR, exist_ok=True)
-        dst = os.path.join(APP_DIR, "reelgen.py")
         shutil.copyfile(best, dst)
         logline("UPDATE: v%s → v%s (%s)" % (VERSION, bestv, best))
         os.execv(sys.executable, [sys.executable, dst] + sys.argv[1:])
+    if me != dst and vtuple(VERSION) > vtuple(file_version(dst) or "0"):
+        shutil.copyfile(me, dst)                     # Start aus der App heraus: Arbeitskopie aktuell halten
+    app = installed_app()
+    if app and vtuple(VERSION) > vtuple(bundle_version(app) or "0"):
+        try:                                         # alte App-Hülle (z. B. v1.5) auf den neuen Starter bringen
+            write_app_bundle(app, sys.executable)
+            logline("App-Hülle auf v%s aktualisiert" % VERSION)
+        except OSError as e:
+            logline("App-Hülle nicht aktualisierbar: %r" % e)
 
 
 def idle_watch():
@@ -2765,7 +3478,30 @@ def idle_watch():
             os._exit(0)
 
 
+def load_token():
+    """Geheimes Token für die Oberfläche (bleibt gleich, damit offene Tabs nach einem Neustart weiter gehen)."""
+    global TOKEN
+    p = os.path.join(HOME, ".token")
+    try:
+        TOKEN = open(p, encoding="utf-8").read().strip()
+    except OSError:
+        TOKEN = ""
+    if len(TOKEN) < 24:
+        TOKEN = uuid.uuid4().hex + uuid.uuid4().hex
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(TOKEN)
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+
+
 def main():
+    if "--build-app" in sys.argv:
+        i = sys.argv.index("--build-app")
+        out = sys.argv[i + 1] if i + 1 < len(sys.argv) else "."
+        print("App gebaut: %s" % write_app_bundle(os.path.join(out, APP_NAME)))
+        return
     if "--install" in sys.argv:
         for d in (HOME, TMP):
             os.makedirs(d, exist_ok=True)
@@ -2789,6 +3525,7 @@ def main():
     ensure_deps()
     for d in (HOME, CLIPS, OUT, TMP, SONGS):
         os.makedirs(d, exist_ok=True)
+    load_token()
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     except OSError:
