@@ -1,0 +1,2595 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Reel-Generator
+--------------
+Holt zu deinen Suchbegriffen echte, freie Clips von Pixabay (und optional Pexels),
+schneidet sie zusammen, legt einen Look drüber (VHS, Traum, Film, Nacht …)
+und speichert ein fertiges MP4. Deinen Song legst du danach drunter.
+
+Start (im Terminal):   python3 reelgen.py
+Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
+Videos landen in:      ~/ReelGenerator/videos
+"""
+import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib
+import urllib.request, urllib.parse, urllib.error
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from concurrent.futures import ThreadPoolExecutor
+
+PORT = 8765
+HOME = os.path.join(os.path.expanduser("~"), "ReelGenerator")
+CLIPS = os.path.join(HOME, "clips")
+OUT = os.path.join(HOME, "videos")
+EXPORT_DEFAULT = os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs/clip transfer")
+
+
+def export_dir():
+    d = (load_json(CFG, {}).get("export_dir") if os.path.exists(CFG) else "") or EXPORT_DEFAULT
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return OUT
+
+
+def copy_sources(src_video, dst_name):
+    """Quellenliste bleibt im Arbeitsordner ~/ReelGenerator/videos, passend zum exportierten Video benannt."""
+    q = src_video[:-4] + "_quellen.txt"
+    dst = os.path.join(OUT, dst_name[:-4] + "_quellen.txt")
+    if os.path.isfile(q) and os.path.abspath(q) != os.path.abspath(dst):
+        shutil.copyfile(q, dst)
+TMP = os.path.join(HOME, "tmp")
+CFG = os.path.join(HOME, "config.json")
+USED = os.path.join(HOME, "used.json")
+SONGS = os.path.join(HOME, "songs")
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ReelGenerator/1.0"
+FFMPEG = None
+SSLCTX = None
+
+FORMATS = {
+    "squash":    (1920, 1080, "Squash (16:9 bauen, danach selbst stauchen)"),
+    "wide":      (1920, 408,  "Ultra-Wide-Streifen (wie 3you)"),
+    "cinema":    (1920, 816,  "Kino 2.35:1"),
+    "reel":      (1080, 1920, "Reel 9:16 (Vollbild)"),
+    "square":    (1080, 1080, "Quadrat 1:1"),
+    "landscape": (1920, 1080, "Quer 16:9"),
+}
+LOOKS = ["vhs", "dream", "film", "night", "clean"]
+
+
+# ---------------------------------------------------------------- Setup
+def pip_install(pkgs):
+    base = [sys.executable, "-m", "pip", "install", "--user", "--quiet", "--disable-pip-version-check"]
+    for extra in ([], ["--break-system-packages"]):
+        if subprocess.run(base + extra + pkgs).returncode == 0:
+            return True
+    subprocess.run([sys.executable, "-m", "ensurepip", "--user"])
+    return subprocess.run(base + pkgs).returncode == 0
+
+
+def ensure_deps():
+    global FFMPEG, SSLCTX
+    missing = []
+    try:
+        import certifi  # noqa
+    except ImportError:
+        missing.append("certifi")
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        try:
+            import imageio_ffmpeg  # noqa
+        except ImportError:
+            missing.append("imageio-ffmpeg")
+    if missing and not os.environ.get("REELGEN_REEXEC"):
+        print("Einmalige Einrichtung: installiere " + ", ".join(missing) + " … (dauert kurz)")
+        if not pip_install(missing):
+            print("\nInstallation hat nicht geklappt. Schick mir die Meldung oben, dann helfe ich weiter.")
+            sys.exit(1)
+        os.environ["REELGEN_REEXEC"] = "1"
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+    if not ff:
+        try:
+            import imageio_ffmpeg
+            ff = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            print("ffmpeg konnte nicht eingerichtet werden.")
+            sys.exit(1)
+    FFMPEG = ff
+    try:
+        import certifi
+        SSLCTX = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        SSLCTX = ssl.create_default_context()
+
+
+def load_json(p, d):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return d
+
+
+def save_json(p, v):
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(v, f, ensure_ascii=False, indent=1)
+    os.replace(p + ".tmp", p)
+
+
+class UserError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- Lernen aus deinem Verhalten
+PREFS = os.path.join(HOME, "prefs.json")
+EVENTS = os.path.join(HOME, "events.jsonl")
+_PLOCK = threading.Lock()
+
+
+def src_key(c):
+    return (c.get("src") or "?").split(" ")[0]
+
+
+def dur_key(c):
+    d = float(c.get("dur") or 0)
+    return "<8s" if d < 8 else "8-20s" if d < 20 else "20-60s" if d < 60 else ">60s"
+
+
+def aspect_key(c):
+    try:
+        w, h = max(c["var"], key=lambda v: v[0] * v[1])[:2]
+        return "hoch" if h > w else "quer"
+    except Exception:
+        return "?"
+
+
+def learn(ev, c=None):
+    """Zählt pro Merkmal, wie oft etwas gezeigt und wie oft es gewählt wurde."""
+    if not c:
+        return
+    with _PLOCK:
+        P = load_json(PREFS, {})
+        for dim, key in (("src", src_key(c)), ("dur", dur_key(c)), ("aspect", aspect_key(c)), ("id", c.get("id"))):
+            d = P.setdefault(dim, {})
+            sh, se = d.get(key, [0, 0])
+            if ev == "shown":
+                sh += 1
+            elif ev == "select":
+                se += 1
+            elif ev == "deselect":
+                se = max(0, se - 1)
+            elif ev == "reject":
+                sh += 1  # weggeklickt = zählt wie nochmal gezeigt ohne Wahl
+            d[key] = [sh, se]
+        save_json(PREFS, P)
+
+
+def rank(cands):
+    """Sortiert Vorschläge nach deinem bisherigen Geschmack, abgelehnte Clips fliegen raus."""
+    P = load_json(PREFS, {})
+
+    def rate(dim, key):
+        d = P.get(dim, {})
+        tot_sh = sum(v[0] for v in d.values()) or 1
+        tot_se = sum(v[1] for v in d.values())
+        base = (tot_se + 1.0) / (tot_sh + 4.0)
+        sh, se = d.get(key, [0, 0])
+        return ((se + base * 4) / (sh + 4)) / base
+
+    out = []
+    for c in cands:
+        sh, se = P.get("id", {}).get(c["id"], [0, 0])
+        if sh >= 3 and se == 0:
+            continue
+        sc = rate("src", src_key(c)) * rate("dur", dur_key(c)) * rate("aspect", aspect_key(c))
+        if sh and not se:
+            sc *= 0.5
+        sc *= random.uniform(0.6, 1.4)
+        out.append((sc, c))
+    out.sort(key=lambda x: -x[0])
+    return [c for _, c in out]
+
+
+def record_event(e):
+    e = dict(e)
+    e["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with open(EVENTS, "a", encoding="utf-8") as f:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    typ = e.get("type")
+    clip = e.get("clip") or {}
+    desc = lambda c: "%s %s %.0fs „%s“ %s" % (c.get("id"), src_key(c), float(c.get("dur") or 0), c.get("term", ""), c.get("page", ""))
+    if typ in ("select", "deselect", "open"):
+        logline({"select": "AUSGEWÄHLT", "deselect": "ABGEWÄHLT", "open": "ANGESEHEN"}[typ] + ": " + desc(clip))
+        if typ != "open":
+            learn(typ, clip)
+    elif typ == "shown":
+        for c in e.get("clips") or []:
+            learn("shown", c)
+        logline("GEZEIGT (%s): %s" % (e.get("term"), ", ".join(c.get("id", "") for c in e.get("clips") or [])))
+    elif typ == "refresh":
+        for c in e.get("rejected") or []:
+            learn("reject", c)
+        logline("NEUE GEWÜNSCHT (%s), weggeklickt: %s" % (e.get("term"), ", ".join(desc(c) for c in e.get("rejected") or [])))
+    elif typ == "variant_pick":
+        with _PLOCK:
+            P = load_json(PREFS, {})
+            for v in e.get("shown") or []:
+                for dim, key in (("v_look", v.get("look")), ("v_style", v.get("style")), ("v_chaos", FX_KEY(v.get("chaos")))):
+                    d = P.setdefault(dim, {})
+                    d.setdefault(key, [0, 0])[0] += 1
+            v = e.get("picked") or {}
+            for dim, key in (("v_look", v.get("look")), ("v_style", v.get("style")), ("v_chaos", FX_KEY(v.get("chaos")))):
+                P.setdefault(dim, {}).setdefault(key, [0, 0])[1] += 1
+            save_json(PREFS, P)
+        logline("FAVORIT ⭐ %s (%s) aus: %s" % (v.get("name"), v.get("label"),
+                                              " | ".join("%s: %s" % (x.get("name"), x.get("label")) for x in e.get("shown") or [])))
+    elif typ == "rating":
+        logline("BEWERTUNG %s für %s: %s" % ({"up": "👍", "down": "👎"}.get(e.get("value"), e.get("value")),
+                                             e.get("file"), e.get("comment") or "(kein Kommentar)"))
+    else:
+        logline("EVENT %s: %s" % (typ, json.dumps({k: v for k, v in e.items() if k not in ("t", "type")}, ensure_ascii=False)[:300]))
+
+
+# ---------------------------------------------------------------- Quellen
+LOGFILE = os.path.join(HOME, "log.txt")
+_CACHE_LOCK = threading.Lock()
+
+
+def logline(msg):
+    try:
+        with open(LOGFILE, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+
+def http_json(url, headers=None):
+    """JSON holen; Suchergebnisse werden 24 h zwischengespeichert (Pixabay verlangt das)."""
+    ckey = re.sub(r"([?&])key=[^&]*", r"\1", url)
+    cpath = os.path.join(HOME, "search_cache.json")
+    with _CACHE_LOCK:
+        cache = load_json(cpath, {})
+        hit = cache.get(ckey)
+        if hit and time.time() - hit[0] < 86400:
+            return hit[1]
+    data = _http_json(url, headers)
+    with _CACHE_LOCK:
+        cache = load_json(cpath, {})
+        cache = {k: v for k, v in cache.items() if time.time() - v[0] < 86400}
+        cache[ckey] = [time.time(), data]
+        try:
+            save_json(cpath, cache)
+        except Exception:
+            pass
+    return data
+
+
+def _http_json(url, headers=None):
+    h = {"User-Agent": UA, "Accept": "application/json"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, headers=h)
+    with urllib.request.urlopen(req, timeout=30, context=SSLCTX) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def pb_thumb(h):
+    for k in ("tiny", "small", "medium"):
+        t = ((h.get("videos") or {}).get(k) or {}).get("thumbnail")
+        if t:
+            return t
+    return ""
+
+
+def search_pixabay(key, term, n=50):
+    out, ids = [], set()
+    for lang in ("en", "de"):
+        q = urllib.parse.urlencode({"key": key, "q": term[:100], "per_page": n,
+                                    "safesearch": "true", "lang": lang, "video_type": "film"})
+        try:
+            data = http_json("https://pixabay.com/api/videos/?" + q)
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 401, 403):
+                raise UserError("Pixabay lehnt den Schlüssel ab. Prüf ihn oben unter „Schlüssel“.")
+            raise
+        for h in data.get("hits", []):
+            vid = "pb%s" % h.get("id")
+            if vid in ids:
+                continue
+            ids.add(vid)
+            var = []
+            for v in (h.get("videos") or {}).values():
+                if v.get("url") and v.get("width"):
+                    var.append((int(v["width"]), int(v["height"]), v["url"]))
+            if var:
+                out.append({"id": vid, "dur": float(h.get("duration") or 0), "var": var,
+                            "term": term, "src": "Pixabay", "page": h.get("pageURL", ""), "tags": h.get("tags", ""),
+                            "thumb": pb_thumb(h), "preview": ((h.get("videos") or {}).get("tiny") or {}).get("url", "")})
+        if len(out) >= 10:
+            break
+    return out
+
+
+def search_pexels(key, term, orientation=None, n=40):
+    params = {"query": term, "per_page": n}
+    if orientation:
+        params["orientation"] = orientation
+    data = None
+    for base in ("https://api.pexels.com/videos/search", "https://api.pexels.com/v1/videos/search"):
+        try:
+            data = http_json(base + "?" + urllib.parse.urlencode(params), {"Authorization": key})
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            if e.code in (401, 403):
+                raise UserError("Pexels lehnt den Schlüssel ab. Prüf ihn oben unter „Schlüssel“.")
+            raise
+    out = []
+    for v in (data or {}).get("videos", []):
+        var = [(int(f["width"]), int(f["height"]), f["link"]) for f in v.get("video_files", [])
+               if f.get("link") and f.get("width") and f.get("height") and "mp4" in (f.get("file_type") or "mp4")]
+        if var:
+            out.append({"id": "px%s" % v.get("id"), "dur": float(v.get("duration") or 0), "var": var,
+                        "term": term, "src": "Pexels", "page": v.get("url", ""), "thumb": v.get("image", ""),
+                        "preview": min(var, key=lambda x: x[0] * x[1])[2]})
+    return out
+
+
+def parse_len(v):
+    try:
+        if isinstance(v, (int, float)):
+            return float(v)
+        parts = [float(x) for x in str(v).split(":")]
+        s = 0.0
+        for p in parts:
+            s = s * 60 + p
+        return s
+    except Exception:
+        return 0.0
+
+
+def search_archive(term, n=30, take=8):
+    """Internet Archive: nur gemeinfreie Filme (Prelinger-Sammlung oder Public-Domain-Lizenz)."""
+    q = '(%s) AND mediatype:(movies) AND (collection:(prelinger) OR licenseurl:(*publicdomain*))' % term
+    params = [("q", q), ("fl[]", "identifier"), ("rows", str(n)), ("output", "json")]
+    data = http_json("https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params))
+    ids = [d["identifier"] for d in data.get("response", {}).get("docs", []) if d.get("identifier")]
+    random.shuffle(ids)
+
+    def meta(ident):
+        try:
+            m = http_json("https://archive.org/metadata/%s" % urllib.parse.quote(ident))
+        except Exception:
+            return None
+        files = []
+        for f in m.get("files", []):
+            name = f.get("name", "")
+            if not name.lower().endswith((".mp4", ".mpeg4", ".m4v")):
+                continue
+            size = int(f.get("size") or 0)
+            if size <= 0 or size > 400 * 1024 * 1024:
+                continue
+            files.append((size, name, parse_len(f.get("length")), int(f.get("width") or 640), int(f.get("height") or 480)))
+        if not files:
+            return None
+        files.sort()
+        size, name, length, w, h = files[0]  # kleinste Datei reicht für den Look
+        if length < 4:
+            return None
+        url = "https://archive.org/download/%s/%s" % (urllib.parse.quote(ident), urllib.parse.quote(name))
+        return {"id": "ia_" + re.sub(r"[^\w-]", "_", ident)[:60], "dur": length, "var": [(w, h, url)],
+                "term": term, "src": "Internet Archive (gemeinfrei)",
+                "page": "https://archive.org/details/%s" % ident,
+                "thumb": "https://archive.org/services/img/%s" % urllib.parse.quote(ident), "preview": ""}
+
+    with ThreadPoolExecutor(4) as ex:
+        res = [r for r in ex.map(meta, ids[:take]) if r]
+    return res
+
+
+def search_wikimedia(term, n=40):
+    """Wikimedia Commons: nur Videos mit Public Domain oder CC0."""
+    params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": "6",
+              "gsrsearch": "filetype:video %s" % term, "gsrlimit": str(n), "prop": "videoinfo",
+              "viprop": "url|size|mime|extmetadata|derivatives", "viurlwidth": "320"}
+    data = http_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params))
+    out, stems = [], set()
+    for p in (data.get("query") or {}).get("pages", {}).values():
+        stem = re.sub(r"\(.*?\)|\d+|file:|\.\w+$", "", (p.get("title") or "").lower())
+        stem = re.sub(r"[^a-z]+", " ", stem).strip()[:28]
+        if stem in stems:
+            continue
+        stems.add(stem)
+        vi = (p.get("videoinfo") or [{}])[0]
+        lic = ((vi.get("extmetadata") or {}).get("LicenseShortName") or {}).get("value", "").lower()
+        if not ("public domain" in lic or "cc0" in lic or lic.startswith("pd")):
+            continue
+        dur = float(vi.get("duration") or 0)
+        var = []
+        for d in vi.get("derivatives") or []:
+            if d.get("src") and d.get("width") and d.get("height"):
+                var.append((int(d["width"]), int(d["height"]), d["src"]))
+        if not var and vi.get("url") and vi.get("width"):
+            var.append((int(vi["width"]), int(vi["height"]), vi["url"]))
+        if var and dur >= 3:
+            out.append({"id": "wm%s" % p.get("pageid"), "dur": dur, "var": var, "term": term,
+                        "src": "Wikimedia Commons (%s)" % lic, "page": vi.get("descriptionurl", ""),
+                        "thumb": vi.get("thumburl", ""),
+                        "preview": next((d["src"] for d in sorted(vi.get("derivatives") or [], key=lambda d: d.get("width") or 9999)
+                                         if "mp4" in (d.get("type") or "")), "")})
+    return out
+
+
+def pick_variant(c, W, H):
+    var = sorted(c["var"], key=lambda x: x[0] * x[1])
+    capped = [v for v in var if max(v[0], v[1]) <= 2560] or var[:1]
+    for v in capped:
+        if max(W / v[0], H / v[1]) <= 1.05:
+            return v
+    return capped[-1]
+
+
+def download(url, path):
+    if os.path.exists(path) and os.path.getsize(path) > 10000:
+        return path
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=120, context=SSLCTX) as r, open(path + ".part", "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    os.replace(path + ".part", path)
+    return path
+
+
+# ---------------------------------------------------------------- Schnitt
+def even(x):
+    return int(round(x / 2.0)) * 2
+
+
+STYLES = {"calm": "Ruhig (alle 2–4 Takte)", "slow": "Langsam", "mid": "Mittel", "fast": "Schnell", "hook": "Hook (ruhig → Drop → schnell)",
+          "flow": "Fluss (lang + Überblendungen)", "burst": "Salven (harte schnelle Schnitte)"}
+
+
+def plan_rhythm(total, tempo, bpm, rnd, drop=None):
+    """Schnittrhythmus im Takt. Stile:
+    slow/mid/fast  normale Schnitte, lange Halter, gelegentliche Salven
+    hook           vor dem Drop nur lange Einstellungen, danach schnell mit Salven
+    flow           lange Einstellungen (für Überblendungen)
+    burst          fast nur harte schnelle Schnitte und Salven"""
+    if tempo not in STYLES:
+        tempo = "mid"
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+
+    def fit(base):
+        while base * b < 0.3:
+            base *= 2
+        return base
+
+    if tempo == "hook":
+        # Drop: angegebene Sekunde oder ca. 35 % der Länge, auf den nächsten Takt (4 Schläge) gerundet
+        d = drop if drop and 0 < drop < total else total * 0.35
+        bar = 4 * b
+        d = max(bar, round(d / bar) * bar)
+    L = []
+    while sum(L) < total - 0.05:
+        t = sum(L)
+        r = rnd.random()
+        if tempo == "calm":
+            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)   # 2–4 Takte pro Einstellung, keine Salven
+        elif tempo == "flow":
+            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)
+        elif tempo == "burst":
+            base = fit(1)
+            if r < 0.35 and len(L) > 1:
+                half = base / 2.0 if base * b / 2 >= 0.18 else base
+                L += [half * b] * rnd.choice([4, 6, 8])
+            elif r < 0.45:
+                L.append(base * 4 * b)
+            else:
+                L.append(base * rnd.choice([1, 1, 2]) * b)
+        elif tempo == "hook" and t < d - 0.01:
+            seg = fit(4) * rnd.choice([2, 2, 4]) * b
+            L.append(min(seg, d - t))                    # genau auf den Drop schneiden
+        else:
+            base = fit({"slow": 4, "mid": 2, "fast": 1, "hook": 1}[tempo])
+            if r < (0.25 if tempo == "hook" else 0.15) and len(L) > 1:
+                half = base / 2.0 if base * b / 2 >= 0.2 else base
+                L += [half * b] * 4                      # Salve: 4 schnelle Schnitte
+            elif r < 0.35:
+                L.append(base * 4 * b)                   # langer Halter
+            else:
+                L.append(base * rnd.choice([1, 2, 2]) * b)
+    while len(L) > 1 and sum(L) - L[-1] >= total:
+        L.pop()
+    L[-1] = total - (sum(L) - L[-1])
+    if L[-1] < 0.25 and len(L) > 1:
+        L[-2] += L.pop()
+    return L
+
+
+def plan_lengths(total, tempo, bpm, rnd):
+    L = []
+    if bpm and bpm > 0:
+        b = 60.0 / bpm
+        opts = {"slow": [8, 8, 4], "mid": [4, 4, 2, 8], "fast": [2, 2, 1, 4]}[tempo]
+        while sum(L) < total - 0.05:
+            k = rnd.choice(opts)
+            while k * b < 0.4:
+                k *= 2
+            L.append(k * b)
+    else:
+        lo, hi = {"slow": (2.8, 5.0), "mid": (1.4, 2.8), "fast": (0.6, 1.4)}[tempo]
+        while sum(L) < total - 0.05:
+            L.append(rnd.uniform(lo, hi))
+    over = sum(L) - total
+    if over > 0:
+        L[-1] -= over
+        if L[-1] < 0.35 and len(L) > 1:
+            L[-2] += L.pop()
+    return L
+
+
+def look_chain(look, W, H, rnd, chaos, seglen=1.0):
+    if look == "mix":
+        look = rnd.choice(["vhs", "dream", "film", "night", "dusk"])
+    lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
+    L = {
+        "clean": ["eq=saturation=1.08:contrast=1.03"],
+        "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
+                "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],
+        "vhs": [lowres(4), "gblur=sigma=1.1", "rgbashift=rh=-4:bh=4:rv=1",
+                "eq=saturation=1.45:contrast=1.08:brightness=0.03:gamma=1.05", "noise=alls=18:allf=t+u", "vignette=PI/4.5"],
+        "dream": [lowres(2.5), "split[a][b];[b]gblur=sigma=14[g];[a][g]blend=all_mode=screen:all_opacity=0.55",
+                  "eq=saturation=1.3:brightness=0.02", "noise=alls=12:allf=t+u", "vignette=PI/5"],
+        "film": ["eq=contrast=0.92:saturation=0.8:brightness=0.03",
+                 "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rh=0.04:bh=-0.04", "noise=alls=20:allf=t+u", "vignette=PI/4"],
+        "dusk": [lowres(2), "gblur=sigma=0.7",
+                 "curves=all='0/0.07 0.5/0.47 1/0.93'",
+                 "colorbalance=rs=0.05:gs=-0.02:bs=0.16:rm=0.03:bm=0.09:rh=-0.02:bh=0.05",
+                 "eq=saturation=0.85:contrast=1.04:brightness=-0.03", "noise=alls=9:allf=t+u", "vignette=PI/4"],
+        "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
+                  "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
+    }[look]
+    extra = []
+    rate = 0.7 if chaos in (True, "on") else (0.45 if seglen <= 2.0 else 0.0) if chaos == "light" else 0
+    if rate and rnd.random() < rate:
+        fx = {
+            "farbe": "hue=h=t*%d" % rnd.choice([120, 240, 360]),            # Farben laufen durch
+            "sw": "hue=s=0,eq=contrast=1.35",                                  # hartes Schwarzweiß
+            "rgb": "rgbashift=rh=-16:bh=16:gv=6",                              # starker Farbversatz
+            "spiegel": "crop=%d:%d:0:0,split[ma][mb];[mb]hflip[mc];[ma][mc]hstack" % (even(W / 2), H),
+            "invert": "negate",
+            "blitz": "eq=brightness=0.55:enable='lt(t,0.07)'",                 # Blitz am Schnitt
+            "flip": "hflip",
+        }
+        keys = rnd.sample(list(fx), rnd.choice([1, 1, 2]))
+        extra += [fx[k] for k in keys]
+    return L + extra
+
+
+def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None):
+    p = []
+    if reverse:
+        p.append("reverse")
+    if crop:
+        p.append(crop)
+    if abs(speed - 1) > 0.01:
+        p.append("setpts=PTS/%.3f" % speed)
+    z = rnd.uniform(1.06, 1.18)
+    p.append("scale=%d:%d:force_original_aspect_ratio=increase" % (even(W * z), even(H * z)))
+    x0, x1, y0, y1 = rnd.random(), rnd.random(), rnd.random(), rnd.random()
+    p.append("crop=%d:%d:x='(iw-ow)*(%.3f+(%.3f)*t/%.3f)':y='(ih-oh)*(%.3f+(%.3f)*t/%.3f)'"
+             % (W, H, x0, x1 - x0, L, y0, y1 - y0, L))
+    p += look_chain(look, W, H, rnd, chaos, L)
+    p.append("fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3")
+    return ",".join(p)
+
+
+def measure_activity(path, crop=None, fps=4):
+    """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
+    Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht."""
+    W, H = 48, 27
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-t", "300", "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        raw = r.stdout
+    except Exception:
+        return None
+    n = W * H
+    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
+    if len(frames) < 3:
+        return None
+    out, prev = [], None
+    for f in frames:
+        m = sum(f) / n
+        detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
+        motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
+        out.append(motion * 3.0 + detail * 0.15)
+        prev = f
+    out[0] = out[1]
+    return out
+
+
+def window_activity(act, start, length, fps=4):
+    if not act:
+        return 1.0
+    a, b = int(start * fps), max(int(start * fps) + 1, int((start + length) * fps))
+    seg = act[a:b] or act[-1:]
+    seg = sorted(seg)
+    # schwächstes Viertel zählt stark: ein toter Moment ruiniert den ganzen Schnitt
+    low = seg[:max(1, len(seg) // 4)]
+    return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
+
+
+def detect_crop(path, dur):
+    """Findet nur echte eingebaute Balken: an 3 Stellen gemessen, auf beiden Seiten gleich breit
+    und mindestens 4 % groß. Dunkle Bildinhalte (Weltall, Nacht) werden so nicht angeschnitten."""
+    boxes, iw, ih = [], 0, 0
+    for frac in (0.2, 0.5, 0.8):
+        try:
+            ss = max(0.0, min(dur * frac, dur - 2))
+            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5",
+                                "-vf", "cropdetect=limit=16:round=2:reset=0", "-an", "-f", "null", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            err = r.stderr.decode("utf-8", "ignore")
+            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
+            c = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", err)
+            if m and c:
+                iw, ih = int(m.group(1)), int(m.group(2))
+                boxes.append(tuple(map(int, c[-1])))
+        except Exception:
+            pass
+    if len(boxes) < 2 or not iw:
+        return None
+    # Gesamtfläche, die irgendwann Bild zeigt: alles außerhalb ist wirklich immer schwarz
+    x0 = min(b[2] for b in boxes); y0 = min(b[3] for b in boxes)
+    x1 = max(b[2] + b[0] for b in boxes); y1 = max(b[3] + b[1] for b in boxes)
+    left, right, top, bottom = x0, iw - x1, y0, ih - y1
+    sym = lambda a, b, size: a >= size * 0.04 and b >= size * 0.04 and abs(a - b) <= size * 0.02
+    pillar = sym(left, right, iw) and top <= ih * 0.01 and bottom <= ih * 0.01
+    letter = sym(top, bottom, ih) and left <= iw * 0.01 and right <= iw * 0.01
+    if pillar or letter:
+        w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
+        return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
+    return None
+
+
+def run_ff(args):
+    r = subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error"] + args,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.decode("utf-8", "ignore")[-600:])
+
+
+def slug(s):
+    s = re.sub(r"[^a-zA-Z0-9äöüÄÖÜß]+", "-", s).strip("-").lower()
+    return s[:30] or "reel"
+
+
+# ---------------------------------------------------------------- Jobs
+JOBS = {}
+
+
+class Job:
+    def __init__(self, opts):
+        self.id = uuid.uuid4().hex[:8]
+        self.opts = opts
+        self.log = []
+        self.progress = 0.0
+        self.state = "running"
+        self.file = None
+        self.error = None
+        self.result = None
+        self.credits = []
+        self.files = []
+
+    def say(self, msg, p=None):
+        self.log.append(msg)
+        print("  " + msg)
+        logline(msg)
+        if p is not None:
+            self.progress = p
+
+
+def run_job(job):
+    o = {k: v for k, v in job.opts.items() if k not in ("selected", "captions", "lyrics")}
+    if job.opts.get("captions"):
+        o["captions"] = "%d Zeilen: %s" % (len(job.opts["captions"]), " / ".join(str(c.get("t")) for c in job.opts["captions"])[:300])
+    selp = ["%s(%s,%.0fs,„%s“)" % (c.get("id"), src_key(c), float(c.get("dur") or 0), c.get("term", ""))
+            for c in job.opts.get("selected") or []]
+    logline(("=== NEU RENDERN === " if job.opts.get("_relook") else "=== NEUES VIDEO === ") + json.dumps(o, ensure_ascii=False) + (" | AUSWAHL: " + ", ".join(selp) if selp else " | AUTOMATISCH"))
+    try:
+        relook(job) if job.opts.get("_relook") else build(job)
+        job.state = "done"
+        job.progress = 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:  # noqa
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Fehler: %s" % e
+    print("  " + (job.error or "Fertig: %s" % job.file))
+    logline("ERGEBNIS: " + (job.error or "Fertig: %s" % job.file))
+
+
+def search_all(job, terms, o, cfg, W, H):
+    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
+    use_px = o.get("pexels", True) and cfg.get("pexels")
+    use_ia = bool(o.get("archive"))
+    use_wm = bool(o.get("wikimedia"))
+    if not (use_pb or use_px or use_ia or use_wm):
+        raise UserError("Trag deinen Pixabay-Schlüssel ein (oben unter „Schlüssel“) "
+                        "oder hak Internet Archive / Wikimedia an.")
+    pools = {}
+    for i, t in enumerate(terms):
+        job.say("Suche „%s“ …" % t, 2 + 8.0 * i / len(terms))
+        c = []
+        for name, fn in (("Pixabay", use_pb and (lambda: search_pixabay(cfg["pixabay"], t))),
+                         ("Pexels", use_px and (lambda: search_pexels(cfg["pexels"], t, "portrait" if H > W else "landscape"))),
+                         ("Internet Archive", use_ia and (lambda: search_archive(t))),
+                         ("Wikimedia", use_wm and (lambda: search_wikimedia(t)))):
+            if not fn:
+                continue
+            try:
+                c += fn()
+            except UserError:
+                raise
+            except Exception as e:
+                job.say("  %s nicht erreichbar (%s)" % (name, e))
+        c = [x for x in c if x["dur"] >= 2]
+        pools[t] = c
+        job.say("  %d Clips gefunden" % len(c))
+    active = [t for t in terms if pools.get(t)]
+    if not active:
+        raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
+                        "z. B. „purple sky“, „crows“, „city lights night“.")
+
+    return pools
+
+
+def build(job):
+    o, cfg = job.opts, load_json(CFG, {})
+    terms = [t.strip() for t in re.split(r"[,\n;]+", o.get("terms", "")) if t.strip()][:12]
+    fmt = o.get("format", "wide")
+    W, H = FORMATS.get(fmt, FORMATS["wide"])[:2]
+    total = None if str(o.get("length") or "auto") == "auto" else max(5.0, min(120.0, float(o.get("length"))))
+    song = o.get("song") or None
+    if song:
+        song["path"] = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+        if not os.path.isfile(song["path"]):
+            raise UserError("Song-Datei nicht gefunden. Bitte den Song nochmal reinziehen.")
+        song["start"] = max(0.0, float(song.get("start") or 0))
+        song["end"] = float(song.get("end") or 0)
+        total = max(3.0, min(180.0, song["end"] - song["start"]))
+        job.say("Song-Ausschnitt: %.1f s ab %d:%04.1f" % (total, song["start"] // 60, song["start"] % 60))
+    tempo = o.get("tempo") if o.get("tempo") in STYLES else "mid"
+    try:
+        drop = float(o.get("drop") or 0)
+    except ValueError:
+        drop = 0
+    try:
+        bpm = float(o.get("bpm") or 0)
+    except ValueError:
+        bpm = 0
+    look = o.get("look", "vhs")
+    rnd = random.Random()
+    mode = o.get("mode")
+    nsel = len([c for c in (o.get("selected") or []) if isinstance(c, dict)])
+    if mode == "auto":
+        # Anzahl der Clips entscheidet: 1 Clip = eine durchgehende Einstellung, ab 2 = Schnitte im Takt
+        mode = "eins" if nsel == 1 else "multi"
+        o["mode"] = mode
+        tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
+        look = o.get("look") if o.get("look") in LOOK_NAMES else ("roh" if mode == "eins" else "vhs")
+        job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or 5, CUT_NAMES.get(o.get("cut"), "Normal")),
+                                    LOOK_NAMES.get(look, look)))
+    elif mode in MODES:
+        look, tempo, fx = MODES[mode]
+    else:
+        fx = o.get("fx") or ("on" if o.get("chaos") else "off")
+    chaos = {"on": "on", "light": "light"}.get(fx, 0)
+    slowmo = bool(o.get("slowmo"))
+    # Varianten: (Look, Schnitt-Stil, Chaos, Name)
+    if o.get("variants"):
+        variants = choose_variants(look, tempo, fx, rnd)
+    elif fx == "both":
+        variants = [(look, tempo, 0, "Normal"), (look, tempo, "on", "Chaos")]
+    else:
+        variants = [(look, tempo, chaos, "")]
+
+    sel = [c for c in (o.get("selected") or []) if isinstance(c, dict) and c.get("var") and c.get("id")]
+    if sel:
+        for c in sel:
+            c["dur"] = float(c.get("dur") or 0)
+            c["var"] = [tuple(v) for v in c["var"]]
+            c["id"] = re.sub(r"[^\w-]", "_", str(c["id"]))[:80]
+        if mode == "eins" and len(sel) > 1:
+            job.say("Eine Einstellung: nehme nur deinen ersten Clip (%s)" % sel[0].get("term", ""), 10)
+            sel = sel[:1]
+        job.say("%d ausgewählte Clips" % len(sel), 10)
+        nsrc, inter = len(sel), sel
+    else:
+        if not terms:
+            raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
+        pools = search_all(job, terms, o, cfg, W, H)
+        active = [t for t in terms if pools.get(t)]
+        if not active:
+            raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
+                            "z. B. „purple sky“, „crows“, „city lights night“.")
+
+        # 2) Wenige Quellclips auswählen (abwechselnd aus allen Suchbegriffen)
+        nsrc = max(2, min(12, int(o.get("clips") or 5)))
+        used = set(load_json(USED, []))
+        order = active[:]
+        rnd.shuffle(order)
+        for t in order:
+            pools[t] = rank(pools[t])
+            pools[t].sort(key=lambda c: c["id"] in used)
+        iters = {t: iter([c for c in pools[t] if c["dur"] >= 3]) for t in order}
+        inter, ids = [], set()
+        while len(inter) < nsrc + 8 and iters:
+            for t in list(iters):
+                c = next(iters[t], None)
+                if c is None:
+                    del iters[t]
+                elif c["id"] not in ids:
+                    ids.add(c["id"])
+                    inter.append(c)
+        if not inter:
+            raise UserError("Keine passenden Clips gefunden. Probier andere Suchbegriffe.")
+
+    # 3) Laden (fehlgeschlagene Clips werden durch Reserve ersetzt)
+    def dl(c):
+        v = pick_variant(c, W, H)
+        path = os.path.join(CLIPS, "%s_%dx%d.mp4" % (c["id"], v[0], v[1]))
+        download(v[2], path)
+        return path
+
+    job.say("Lade %d Clips …" % min(nsrc, len(inter)), 12)
+    sources, queue = [], inter[:]
+    while len(sources) < nsrc and queue:
+        batch = [queue.pop(0) for _ in range(min(nsrc - len(sources), len(queue)))]
+        with ThreadPoolExecutor(4) as ex:
+            futs = [(c, ex.submit(dl, c)) for c in batch]
+        for c, f in futs:
+            try:
+                c = dict(c)
+                c["path"] = f.result()
+                sources.append(c)
+            except Exception as e:
+                job.say("  Clip übersprungen (%s): %s" % (c["src"], str(e)[:90]))
+                logline("Download-Fehler %s: %r" % (c.get("page"), e))
+        job.progress = 12 + 38.0 * len(sources) / nsrc
+    if not sources:
+        raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
+    for s in sources:
+        s["crop"] = detect_crop(s["path"], s["dur"])
+        if s["crop"]:
+            job.say("  Schwarzen Rand entfernt (%s)" % s["term"])
+    for s in sources:
+        s["act"] = measure_activity(s["path"], s.get("crop"))
+        if s["act"]:
+            dead = sum(1 for x in s["act"] if x < 1.2) / 4.0
+            if dead >= 1.5:
+                job.say("  %s: ca. %.0f s ohne viel Bewegung – die Stellen werden gemieden" % (s["term"], dead))
+    for s in sources:
+        s["mixlook"] = rnd.choice(["vhs", "dream", "film", "night", "dusk"])
+        s["last"] = None
+    job.say("  %d Clips: %s" % (len(sources), ", ".join(s["term"] for s in sources)))
+    if mode == "eins" and len(sources) == 1 and total and sources[0]["dur"] < total * 0.8:
+        s0 = sources[0]
+        reps = max(1, int(math.ceil(total / (2 * max(1.0, s0["dur"] - 0.2)))))
+        boom = os.path.join(TMP, "boom_%s.mp4" % re.sub(r"\W", "", str(s0.get("id", "x")))[:40])
+        try:
+            run_ff(["-i", s0["path"], "-filter_complex",
+                    "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=%d:32767:0,setpts=N/FRAME_RATE/TB[v]" % (reps - 1),
+                    "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", boom])
+            s0["path"], s0["dur"] = boom, s0["dur"] * 2 * reps
+            job.say("  Clip kürzer als dein Ausschnitt → läuft vor und zurück (Bumerang) statt in Zeitlupe")
+        except Exception as e:
+            logline("Bumerang fehlgeschlagen: %r" % e)
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "term", "src", "page", "id", "mixlook")} for s_ in sources]
+    job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
+    job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
+    plans = {}
+    for vi, (vlook, vstyle, vchaos, vname) in enumerate(variants):
+        if vstyle not in plans:   # gleicher Stil = gleiche Schnitte (fairer Vergleich Normal/Chaos)
+            vtotal = total or organic_length(sources, vstyle, bpm, rnd)
+            if not total:
+                job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
+            plans[vstyle] = plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop)
+        render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
+                       vlook, vstyle, vname)
+    _finish_build(job, [p for pl in plans.values() for p in pl])
+
+
+def organic_length(sources, style, bpm, rnd, lo=15.0, hi=40.0):
+    """Länge nach Material und Stil, eingerastet auf volle 8-Takt-Abschnitte (32 Schläge)."""
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    material = sum(min(float(s.get("dur") or 0), 25.0) for s in sources)
+    factor = {"flow": 1.3, "slow": 1.2, "hook": 1.0, "mid": 1.0, "fast": 0.85, "burst": 0.75}.get(style, 1.0)
+    want = max(lo, min(hi, material * 1.3 * factor * rnd.uniform(0.85, 1.15)))
+    for unit in (32 * b, 16 * b, 4 * b):          # 8 Takte, sonst 4 Takte, sonst 1 Takt
+        cands = [k * unit for k in range(1, 400) if lo - 0.01 <= k * unit <= hi + 0.01]
+        if cands:
+            return min(cands, key=lambda x: abs(x - want))
+    return want
+
+
+def best_start(s, need, rnd, avoid=()):
+    """Startpunkt mit viel Bewegung, möglichst nicht dort, wo der Clip schon lief."""
+    hi = max(0.3, s["dur"] - need - 0.3)
+    cands = [rnd.uniform(0.3, hi) for _ in range(24)] + [0.3]
+    act = s.get("act")
+    top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
+
+    def score(x):
+        a = min(1.0, window_activity(act, x, max(0.5, need - 0.9)) / top) if act else 0.5
+        fresh = min(1.0, min([abs(x - u) for u in avoid] or [99]) / max(2.0, need))
+        return a + 0.4 * fresh
+    return max(cands, key=score)
+
+
+def plan_phrase(sources, total, bpm, slowmo, rnd):
+    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
+    Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
+    bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
+    while bar < 1.4:
+        bar *= 2
+    nbars = max(1, int(round(total / bar)))
+    pattern = []
+    while sum(pattern) < nbars:
+        r = rnd.random()
+        pattern.append(1 if r < 0.2 else (4 if r > 0.85 and 4 * bar <= 6.5 and nbars - sum(pattern) >= 4 else 2))
+    over = sum(pattern) - nbars
+    if over > 0:
+        pattern[-1] -= over
+        if pattern[-1] <= 0:
+            pattern.pop()
+    lens = [n * bar for n in pattern]
+    lens[-1] += total - sum(lens)                 # Rest auf den letzten Schnitt
+    order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
+    for s in order:
+        s["pos"], s["usedw"] = None, []
+    picks, idx = [], rnd.randrange(len(order))
+    for L in lens:
+        if L <= 0.05:
+            continue
+        s = order[idx % len(order)]
+        idx += 1
+        speed = 0.8 if slowmo and L >= 2 * bar - 0.01 and rnd.random() < 0.25 else 1.0
+        need = L * speed + 0.6
+        if need > s["dur"] - 0.2:
+            speed = max(0.6, (s["dur"] - 0.8) / L)
+            need = L * speed + 0.4
+        st = s["pos"]
+        if st is None or st + need > s["dur"] - 0.2:
+            st = best_start(s, need, rnd, s["usedw"])     # Anfang bzw. neuer Abschnitt mit viel Bewegung
+        st = max(0.0, min(st, s["dur"] - need - 0.1))
+        s["usedw"].append(st)
+        s["pos"] = st + L * speed                       # nächstes Mal geht's dort weiter
+        picks.append({"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True})
+    return picks
+
+
+def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
+    if style == "mid" and 2 <= len(sources) <= 4:
+        return plan_phrase(sources, total, bpm, slowmo, rnd)
+    """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
+    außer als bewusster Rücksprung (Stotterer)."""
+    for s in sources:
+        s["last"], s["usedw"] = None, []
+    rstyle = style
+    if len(sources) <= 2 and style in ("mid", "fast"):
+        rstyle = {"mid": "slow", "fast": "mid"}[style]   # wenig Material → weniger, längere Schnitte
+    raw = plan_rhythm(total, rstyle, bpm, rnd, drop)
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    cap = max(2 * 4 * b, 3.0)                     # höchstens ~2 Takte am Stück
+    if style != "flow":
+        r2 = []
+        for x in raw:
+            while x > cap + 0.01:
+                r2.append(cap); x -= cap
+            r2.append(x)
+        raw = r2
+    if len(sources) == 1 and style in ("calm", "slow", "flow"):
+        raw = [total]          # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
+    cuts, acc = [0], 0.0
+    for x in raw:
+        acc += x
+        cuts.append(int(round(acc * 30)))
+    lengths = [(cuts[i + 1] - cuts[i]) / 30.0 for i in range(len(raw)) if cuts[i + 1] > cuts[i]]
+    picks, prev = [], None
+    for L in lengths:
+        stutter = style != "flow" and prev is not None and prev["last"] is not None and rnd.random() < 0.12
+        if stutter:
+            s = prev
+        elif prev is not None and len(sources) <= 3 and style != "flow" and float(prev.get("dur") or 0) >= 15 and rnd.random() < 0.3:
+            s = prev                     # Sprung an eine andere Stelle im selben Clip
+        else:
+            pool = [x for x in sources if x is not prev] or sources
+            s = rnd.choices(pool, [min(30.0, max(3.0, float(x.get("dur") or 10))) for x in pool])[0]   # lange Clips öfter
+        speed = rnd.choice([0.5, 0.6, 0.75]) if slowmo and L >= 1.0 and rnd.random() < 0.4 else 1.0
+        if speedups and rnd.random() < 0.2:
+            speed = rnd.choice([1.6, 2.0])
+        need = L * speed + 1.0
+        if s["dur"] < need + 0.6:
+            speed = max(0.25, (s["dur"] - 1.4) / L)
+            need = L * speed + 0.9
+        if stutter and s.get("act"):
+            st0 = max(0.0, min(s["last"], s["dur"] - need - 0.3))
+            top = sorted(s["act"])[int(len(s["act"]) * 0.75)] or 1.0
+            if window_activity(s["act"], st0, max(0.5, need - 0.9)) < 0.45 * top:
+                stutter = False          # Rücksprung würde in eine tote Stelle laufen
+        if stutter:
+            start = max(0.0, min(s["last"], s["dur"] - need - 0.3))
+        else:
+            hi = max(0.3, s["dur"] - need - 0.3)
+            cands = [rnd.uniform(0.3, hi) for _ in range(24)]
+            act = s.get("act")
+            if act:
+                top = sorted(act)[int(len(act) * 0.75)] or 1.0
+                capped = [min(v, top * 1.5) for v in act]      # harte Schnitte im Clip nicht überbewerten
+                def score(x):
+                    fresh = min(1.0, min([abs(x - u) for u in s["usedw"]] or [99]) / max(2.0, need))
+                    rep = 0.45 if fresh < 0.5 else 0.0             # fast gleiche Stelle wie schon benutzt
+                    return min(1.0, window_activity(capped, x, max(0.5, need - 0.9)) / top) + 0.25 * fresh - rep
+                start = max(cands, key=score)
+            else:
+                start = max(cands, key=lambda x: min([abs(x - u) for u in s["usedw"]] or [999]))
+            s["usedw"].append(start)
+        s["last"] = start
+        picks.append({"c": s, "L": L, "speed": speed, "need": need, "path": s["path"], "start": start})
+        prev = s
+    return picks
+
+
+FX_NAMES = {"light": " · Effekte leicht", "on": " · Chaos", True: " · Chaos"}
+FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus")
+CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
+CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
+MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
+LOOK_NAMES = {"roh": "VHS dezent", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix"}
+
+
+def choose_variants(look, tempo, fx, rnd):
+    """A = dein Modus. B = gleicher Schnitt, anderer Look. C = gleicher Look, anderer Schnitt bzw. andere
+    Effekt-Stärke. So siehst du genau, was eine einzelne Änderung bewirkt. Gewichtet nach deinen Favoriten."""
+    P = load_json(PREFS, {})
+
+    def w(dim, key):
+        sh, se = P.get(dim, {}).get(key, [0, 0])
+        return (se + 1.0) / (sh + 2.0)
+
+    chaos = {"on": "on", "light": "light"}.get(fx, 0)
+    looks = [l for l in ("vhs", "dusk", "dream", "film", "night") if l != look]
+    styles = [t for t in ("mid", "fast", "hook", "burst", "flow", "slow") if t != tempo]
+    lk = rnd.choices(looks, [w("v_look", l) for l in looks])[0]
+    if rnd.random() < 0.5:
+        st, ch = rnd.choices(styles, [w("v_style", t) for t in styles])[0], chaos
+    else:
+        levels = [c for c in (0, "light", "on") if c != chaos]
+        st, ch = tempo, rnd.choices(levels, [w("v_chaos", FX_KEY(c)) for c in levels])[0]
+    return [(look, tempo, chaos, "A"), (lk, tempo, chaos, "B"), (look, st, ch, "C")]
+
+
+LUMA_EXPR = r"A*(1-if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1)))+B*if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1))"
+
+
+def plan_transitions(picks, style, chaos, level, rnd):
+    """Entscheidet pro Schnitt: harter Schnitt oder dezenter Übergang. Salven bleiben immer harte Schnitte."""
+    n = len(picks)
+    trans = [None] * n
+    if level == "off" or n < 2:
+        return trans
+    if all(p.get("phrase") for p in picks):
+        # ruhige Montage: fast nur harte Schnitte, ab und zu eine weiche Blende auf einer 4-Takt-Grenze
+        t_acc = 0.0
+        for i in range(1, n):
+            t_acc += picks[i - 1]["L"]
+            if rnd.random() < (0.45 if level == "viel" else 0.2) and min(picks[i - 1]["L"], picks[i]["L"]) >= 1.5:
+                trans[i] = ("fade", round(min(0.5, 0.25 * min(picks[i - 1]["L"], picks[i]["L"])), 2))
+        return trans
+    pal = {"luma": 3, "fade": 2, "hblur": 2, "smoothleft": 1, "smoothright": 1, "zoomin": 1, "fadegrays": 1, "fadewhite": 1}
+    if chaos:
+        pal.update({"pixelize": 2, "fadewhite": 2})
+    names, weights = list(pal), list(pal.values())
+    since = 9
+    for i in range(1, n):
+        a, b = picks[i - 1]["L"], picks[i]["L"]
+        if style == "flow":
+            if min(a, b) >= 0.8:
+                trans[i] = (rnd.choice(["luma", "fade", "fade", "fadegrays"]), round(min(0.6, 0.45 * min(a, b)), 2))
+            continue
+        if min(a, b) < 0.6:          # in schnellen Salven nie überblenden
+            since += 1
+            continue
+        chance = (0.6 if since >= 1 else 0) if level == "viel" else (0.35 if since >= 2 else 0)
+        if rnd.random() < chance:
+            t = rnd.choices(names, weights)[0]
+            d = {"fadewhite": 0.2, "pixelize": 0.25}.get(t, rnd.uniform(0.25, 0.45))
+            trans[i] = (t, round(min(d, 0.4 * min(a, b)), 2))
+            since = 0
+        else:
+            since += 1
+    return trans
+
+
+def xfade_args(t, d, offset):
+    tr = "transition=custom:expr=%s" % LUMA_EXPR if t == "luma" else "transition=%s" % t
+    return "xfade=%s:duration=%.2f:offset=%.3f" % (tr, d, offset)
+
+
+IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
+beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
+the and of a in on with people person man woman men women""".split())
+
+
+def related_terms(term, hits, n=3):
+    """2–3 thematisch passende Suchbegriffe: Wortassoziationen (Datamuse, kostenlos) + Schlagwörter der Treffer."""
+    words = set(term.lower().split())
+    out = []
+
+    def ok(w):
+        w = w.strip().lower()
+        return (len(w) >= 3 and w not in IDEA_STOP and w not in out and not set(w.split()) <= words
+                and not any(x in w for x in words) and len(w.split()) <= 2)
+    q = urllib.parse.quote(term)
+    for url in ("https://api.datamuse.com/words?rel_trg=%s&md=p&max=25" % q,
+                "https://api.datamuse.com/words?ml=%s&md=p&max=25" % q):
+        try:
+            for d in http_json(url):
+                if len(out) >= 2:
+                    break
+                if "n" in (d.get("tags") or []) and ok(d.get("word", "")):
+                    out.append(d["word"].lower())
+        except Exception as e:
+            logline("Begriffs-Ideen (%s) nicht erreichbar: %r" % (term, e))
+        if len(out) >= 2:
+            break
+    cnt = {}
+    for c in hits:
+        for tag in str(c.get("tags") or "").lower().split(","):
+            if ok(tag):
+                cnt[tag.strip()] = cnt.get(tag.strip(), 0) + 1
+    for t, k in sorted(cnt.items(), key=lambda x: -x[1]):
+        if len(out) >= n:
+            break
+        if k >= 2 and t not in out:
+            out.append(t)
+    return out[:n]
+
+
+def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname=""):
+    rnd = random.Random(zlib.crc32(stamp.encode()) + vi)
+    work = os.path.join(TMP, "%s_%d" % (job.id, vi))
+    os.makedirs(work, exist_ok=True)
+    segs = []
+    label = "%s · %s%s" % (LOOK_NAMES.get(look, look), STYLES.get(style, style).split(" (")[0], FX_NAMES.get(chaos, ""))
+    tag = " [%s: %s]" % (vname, label) if nv > 1 else ""
+    trans = plan_transitions(picks, style, chaos, "off" if o.get("mode") == "eins" else (o.get("trans") or "dezent"), rnd)
+    ntr = sum(1 for t in trans if t)
+    if ntr:
+        job.say("  %d Übergänge: %s%s" % (ntr, ", ".join(sorted(set(t[0] for t in trans if t))), tag))
+    seglens = []
+    p0, pw = 50 + 45.0 * vi / nv, 45.0 / nv
+    for i, p in enumerate(picks):
+        job.say("Schnitt %d/%d (%s)%s" % (i + 1, len(picks), p["c"]["term"], tag), p0 + pw * i / len(picks))
+        start = p["start"]
+        rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
+        seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
+        segL = p["L"] + (trans[i + 1][1] if i + 1 < len(picks) and trans[i + 1] else 0)
+        seglens.append(segL)
+        vf = seg_filter(W, H, segL, p["speed"], seglook, chaos, rnd, rev, p["c"].get("crop"))
+        if i == len(picks) - 1:
+            fd = min(0.8, segL / 2)
+            pass  # kein Ausblenden am Ende (Video soll sauber loopen)
+        out = os.path.join(work, "s%03d.mp4" % i)
+        args = ["-ss", "%.2f" % start, "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"],
+                "-frames:v", str(int(round(segL * 30))), "-vf", vf, "-an", "-r", "30",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", out]
+        try:
+            run_ff(args)
+        except RuntimeError:
+            run_ff(["-ss", "0", "-i", p["path"]] + args[6:])  # Fallback ohne Sprung
+        segs.append(out)
+        job.credits.append("%s · %s" % (p["c"]["src"], p["c"]["page"]))
+
+    # 5) Zusammenfügen
+    job.say("Füge zusammen …%s" % tag, p0 + pw)
+    lst = os.path.join(work, "list.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        for s in segs:
+            f.write("file '%s'\n" % s.replace("'", "'\\''"))
+    name = "%s_%s%s.mp4" % (slug(terms[0] if terms else picks[0]["c"].get("term", "reel")), stamp,
+                             "_" + slug(vname + "-" + label) if nv > 1 else "")
+    final = os.path.join(OUT, name)
+    padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
+    if ntr:
+        # Kette aus harten Schnitten (concat) und Übergängen (xfade); jeder Übergang startet auf dem Beat
+        args, fc, cur, curlen = [], [], "[v0]", seglens[0]
+        for i, sg in enumerate(segs):
+            args += ["-i", sg]
+            fc.append("[%d:v]settb=1/30,setpts=N,fps=30,format=yuv420p,setsar=1[v%d]" % (i, i))
+        for i in range(1, len(segs)):
+            outl = "[x%d]" % i
+            if trans[i]:
+                t, d = trans[i]
+                fc.append("%s[v%d]%s,settb=1/30%s" % (cur, i, xfade_args(t, d, curlen - d), outl))
+                curlen += seglens[i] - d
+            else:
+                fc.append("%s[v%d]concat=n=2:v=1:a=0,settb=1/30%s" % (cur, i, outl))
+                curlen += seglens[i]
+            cur = outl
+        if padf:
+            fc.append("%s%s[xp]" % (cur, padf))
+            cur = "[xp]"
+        run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
+                       "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", final])
+    elif padf:
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-vf", padf,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", final])
+    else:
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", final])
+    shutil.rmtree(work, ignore_errors=True)
+    song = o.get("song")
+    if song and song.get("path"):
+        job.say("Lege deinen Song drunter …%s" % tag)
+        vdur = sum(p["L"] for p in picks)
+        tmpf = final[:-4] + ".audio.mp4"
+        run_ff(["-i", final, "-ss", "%.3f" % song["start"], "-t", "%.3f" % vdur, "-i", song["path"],
+                "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
+                "-af", "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, vdur - 0.03),
+                "-shortest", "-movflags", "+faststart", tmpf])
+        os.replace(tmpf, final)
+    lofi = o.get("lofi") or "leicht"
+    if o.get("captions") or LOFI.get(lofi):
+        job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
+    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=hash(stamp) % 100000 + vi)
+    if r["lines"]:
+        job.say("  %d Textzeilen eingeblendet" % r["lines"])
+    try:
+        with open(final[:-4] + "_quellen.txt", "w", encoding="utf-8") as f:
+            f.write("Clips in %s\n\n" % name + "\n".join(sorted(set(job.credits))) + "\n")
+    except Exception:
+        pass
+    save_recipe(name, {"o": {k: v for k, v in o.items() if k not in ("selected", "captions", "lyrics")},
+                       "sources": job.rec_sources, "picks": [dict(p, c=job.rec_sources_idx[id(p["c"])]) for p in picks],
+                       "W": W, "H": H, "stamp": stamp, "vi": vi, "look": look, "style": style, "chaos": chaos,
+                       "terms": terms, "cut": o.get("cut") or "normal"})
+    job.files.append({"file": name, "label": label, "name": vname, "look": look, "style": style, "chaos": chaos})
+    job.file = job.files[0]["file"]
+    job.say("Fertig: %s" % name)
+
+
+def recipe_path(name):
+    return os.path.join(TMP, "recipe_" + os.path.basename(name)[:-4] + ".json")
+
+
+def save_recipe(name, rec):
+    try:
+        json.dump(rec, open(recipe_path(name), "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception as e:
+        logline("Rezept nicht gespeichert: %r" % e)
+
+
+def relook(job):
+    """Gleiche Clips, gleicher Song – nur neuer Look (gleiche Schnitte) oder neuer Schnitt."""
+    name = os.path.basename(job.opts["_relook"])
+    rec = load_json(recipe_path(name), None)
+    if not rec:
+        raise UserError("Zu diesem Video fehlen die Bau-Infos – bitte einmal neu bauen.")
+    sources = rec["sources"]
+    if not all(os.path.isfile(s_["path"]) for s_ in sources):
+        raise UserError("Die Clips dazu sind nicht mehr da – bitte neu bauen.")
+    o = rec["o"]
+    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    o["captions"], o["capstyle"], o["lofi"] = m.get("captions") or [], m.get("capstyle") or {}, m.get("lofi") or o.get("lofi") or "leicht"
+    if o.get("song") and not os.path.isfile(o["song"].get("path") or ""):
+        raise UserError("Der Song dazu ist nicht mehr da.")
+    look = job.opts.get("look") if job.opts.get("look") in LOOK_NAMES else rec["look"]
+    style, chaos, cut = rec["style"], rec["chaos"], rec.get("cut") or "normal"
+    picks = [dict(p, c=sources[p["c"]]) for p in rec["picks"]]
+    newcut = job.opts.get("cut")
+    if newcut in CUTS and newcut != cut and o.get("mode") != "eins":
+        style, fx = CUTS[newcut]
+        chaos = {"on": "on", "light": "light"}.get(fx, 0)
+        cut = o["cut"] = newcut
+        ctx = rec.get("ctx") or {}
+        total = sum(p["L"] for p in picks)
+        for s_ in sources:
+            s_["last"], s_["usedw"] = None, []
+        rnd = random.Random()
+        picks = plan_picks(sources, total, style, float(o.get("bpm") or 0) or 120, bool(o.get("slowmo")), fx == "on", rnd,
+                           float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0)
+        job.say("Neuer Schnitt: %s · Look: %s" % (CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+    else:
+        job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
+    job.rec_sources = sources
+    job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
+    final = os.path.join(OUT, name)
+    drop_base(final)
+    o["cut"] = cut
+    render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "")
+    if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
+        try:
+            os.remove(final)
+        except OSError:
+            pass
+    logline("NEU GERENDERT: %s → Look %s, Schnitt %s" % (name, look, cut))
+
+
+PICK_LOOKS = ["roh", "vhs", "film", "dusk", "night", "dream", "clean"]
+
+
+def look_previews(name):
+    """Kleine Standbilder: dein Material in jedem Look – zum Vergleichen, bevor neu gerendert wird."""
+    rec = load_json(recipe_path(name), None)
+    if not rec:
+        return None
+    W, H = rec["W"], rec["H"]
+    w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2
+    p = max(rec["picks"], key=lambda q: q["L"])
+    src = rec["sources"][p["c"]]
+    if not os.path.isfile(src["path"]):
+        return None
+    t = p["start"] + min(p["L"] * p["speed"] * 0.4, 2.0)
+    key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
+    out = {}
+
+    def one(lk):
+        f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
+        if not os.path.isfile(f):
+            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"))
+            try:
+                run_ff(["-ss", "%.2f" % t, "-i", src["path"], "-vf", vf, "-frames:v", "1", "-q:v", "3", f])
+            except Exception as e:
+                logline("Look-Vorschau %s: %s" % (lk, str(e)[-200:]))
+                return
+        out[lk] = os.path.basename(f)
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, PICK_LOOKS))
+    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
+            "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
+            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k]} for k in PICK_LOOKS if k in out]}
+
+
+def _finish_build(job, picks):
+    used =list(load_json(USED, [])) + [p["c"]["id"] for p in picks]
+    save_json(USED, used[-3000:])
+
+
+# ---------------------------------------------------------------- Text: Erkennung + Untertitel
+FONTS_DIR = os.path.join(HOME, "fonts")
+FONTS = {
+    "anton":   ("Anton", "ofl/anton/Anton-Regular.ttf", 1.5),
+    "bebas":   ("Bebas Neue", "ofl/bebasneue/BebasNeue-Regular.ttf", 1.55),
+    "archivo": ("Archivo Black", "ofl/archivoblack/ArchivoBlack-Regular.ttf", 1.2),
+}
+FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
+                 "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+                 "/Library/Fonts/Arial Black.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+CAP_BASE = 0.08          # Schriftgröße bei 100 % (Anteil der Videobreite)
+CAP_COLORS = ["#c8fff4", "#4b4bff", "#ff3b1f", "#ff3cf0", "#b8ff1a", "#c9a8ff", "#e01b1b", "#3fe0ff"]
+HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
+WHISPER_MODELS = {}
+
+
+def lazy_import(mod, pkgs, job=None, msg=None):
+    """Importiert ein Paket; fehlt es, wird es einmalig installiert (ohne Neustart)."""
+    import importlib
+    try:
+        return importlib.import_module(mod)
+    except ImportError:
+        pass
+    if job and msg:
+        job.say(msg)
+    if not pip_install(pkgs):
+        raise UserError("Konnte %s nicht installieren. Schick mir das Terminal-Fenster." % ", ".join(pkgs))
+    import site
+    try:
+        site.addsitedir(site.getusersitepackages())
+    except Exception:
+        pass
+    importlib.invalidate_caches()
+    return importlib.import_module(mod)
+
+
+def font_path(key):
+    name, rel, _ = FONTS.get(key, FONTS["anton"])
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    dst = os.path.join(FONTS_DIR, os.path.basename(rel))
+    if os.path.isfile(dst) and os.path.getsize(dst) > 10000:
+        return dst
+    for local in (os.path.expanduser("~/Library/Fonts/" + os.path.basename(rel)),
+                  "/Library/Fonts/" + os.path.basename(rel),
+                  "/usr/share/fonts/truetype/google-fonts/" + rel):
+        if os.path.isfile(local):
+            shutil.copyfile(local, dst)
+            return dst
+    for base in ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/"):
+        try:
+            return download(base + rel, dst)
+        except Exception as e:
+            logline("Schrift %s nicht ladbar über %s: %r" % (name, base, e))
+    for f in FONT_FALLBACK:
+        if os.path.isfile(f):
+            return f
+    raise UserError("Schrift „%s“ konnte nicht geladen werden (Internet?)." % name)
+
+
+def norm_word(w):
+    return re.sub(r"[^\w']+", "", w.lower().replace("’", "'"))
+
+
+def align_lyrics(words, lyrics):
+    """Erkannte Wörter (mit Zeiten) auf deinen eingefügten Songtext legen: Schreibweise von dir, Timing von der Erkennung."""
+    import difflib
+    lyr, brk = [], set()
+    for line in lyrics.strip().splitlines():
+        ws = [w for w in line.split() if norm_word(w)]
+        lyr += ws
+        if ws:
+            brk.add(len(lyr) - 1)              # Zeilenende im Songtext = natürliche Pause
+    if not lyr or not words:
+        return words
+    a, b = [norm_word(w["w"]) for w in words], [norm_word(w) for w in lyr]
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    blocks = [m for m in sm.get_matching_blocks() if m.size]
+    if not blocks or sum(m.size for m in blocks) < max(2, len(words) * 0.25):
+        return words                       # passt nicht zusammen → Erkennung behalten
+    # Bereich im Songtext, der im Ausschnitt vorkommt (erste bis letzte Übereinstimmung)
+    j0 = max(0, blocks[0].b - blocks[0].a)
+    j1 = min(len(lyr), blocks[-1].b + blocks[-1].size + (len(a) - blocks[-1].a - blocks[-1].size))
+    times = {}
+    for m in blocks:
+        for k in range(m.size):
+            times[m.b + k] = (words[m.a + k]["s"], words[m.a + k]["e"], m.a + k)
+    t_first, t_last = words[0]["s"], words[-1]["e"]
+    out, j, la = [], j0, -1
+    while j < j1:
+        if j in times:
+            s, e, la = times[j]
+            out.append({"w": lyr[j], "s": s, "e": e, "br": j in brk})
+            j += 1
+            continue
+        k = j
+        while k < j1 and k not in times:
+            k += 1
+        na = times[k][2] if k in times else len(words)
+        # Zeitspanne der erkannten (aber anders geschriebenen) Wörter zwischen den Treffern
+        ps = words[la + 1]["s"] if la + 1 < na else (out[-1]["e"] if out else t_first)
+        ns = words[na - 1]["e"] if na - 1 > la else (times[k][0] if k in times else t_last)
+        n = k - j
+        step = max(0.08, (ns - ps) / max(1, n))
+        for q in range(n):
+            out.append({"w": lyr[j + q], "s": ps + q * step, "e": ps + (q + 1) * step, "br": (j + q) in brk})
+        j = k
+    return out or words
+
+
+def transcribe(job):
+    o = job.opts
+    song = o.get("song") or {}
+    path = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+    if not os.path.isfile(path):
+        raise UserError("Erst einen Song laden und den Ausschnitt wählen.")
+    start, end = float(song.get("start") or 0), float(song.get("end") or 0)
+    if end - start < 1:
+        raise UserError("Der Ausschnitt ist zu kurz.")
+    fw = lazy_import("faster_whisper", ["faster-whisper"], job,
+                     "Einmalig: installiere die Spracherkennung (faster-whisper) … das dauert 1–3 Minuten.")
+    quality = o.get("quality") or "best"
+    name = "large-v3-turbo" if quality == "best" else "small"
+    wav = os.path.join(TMP, "asr_%s.wav" % job.id)
+    job.say("Schneide den Ausschnitt für die Erkennung …", 10)
+    # Stimme hervorheben: Mitte (L+R), Bass und Zischen raus
+    run_ff(["-ss", "%.3f" % max(0, start - 0.3), "-t", "%.3f" % (end - start + 0.6), "-i", path,
+            "-af", "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=140,lowpass=f=7500,dynaudnorm", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+    # Audio selbst einlesen und als Zahlen übergeben – so braucht faster-whisper kein PyAV zum Dekodieren
+    # (manche PyAV-Versionen passen nicht zu faster-whisper → „unexpected keyword argument 'metadata_errors'“)
+    import wave
+    np = lazy_import("numpy", ["numpy"])
+    with wave.open(wav, "rb") as wf:
+        audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    if name not in WHISPER_MODELS:
+        job.say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
+        try:
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+        except Exception as e:
+            if name == "small":
+                raise
+            logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
+            name = "medium"
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+    model = WHISPER_MODELS[name]
+    job.say("Höre zu und schreibe mit …", 45)
+    lyrics = (o.get("lyrics") or "").strip()
+    lang = o.get("lang") or None
+    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
+                                  condition_on_previous_text=False, initial_prompt=lyrics[-700:] or None)
+    words = []
+    for sg in segs:
+        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+            continue
+        for w in sg.words or []:
+            t = (w.word or "").strip()
+            if not t:
+                continue
+            s, e = w.start - 0.3, w.end - 0.3           # wieder auf den Ausschnitt beziehen
+            if e <= 0 or s >= end - start:
+                continue
+            words.append({"w": t, "s": round(max(0.0, s), 3), "e": round(min(end - start, e), 3),
+                          "p": round(getattr(w, "probability", 1.0), 2)})
+    try:
+        os.remove(wav)
+    except OSError:
+        pass
+    if lyrics:
+        n0 = len(words)
+        words = align_lyrics(words, lyrics)
+        job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
+    job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
+    logline("TEXT ERKANNT: " + " ".join(w["w"] for w in words)[:600])
+    job.result = {"words": words, "lang": getattr(info, "language", "")}
+
+
+def run_transcribe(job):
+    try:
+        transcribe(job)
+        job.state = "done"
+        job.progress = 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Spracherkennung fehlgeschlagen: %s" % e
+    logline("ERKENNUNG: " + (job.error or "ok"))
+
+
+def caption_png(text, style, W, H, color, rnd, out):
+    PIL = lazy_import("PIL", ["pillow"])
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
+    key = style.get("font") or "anton"
+    stretch = FONTS.get(key, FONTS["anton"])[2]
+    fp = font_path(key)
+    if style.get("upper", True):
+        text = text.upper()
+    text = text.replace("'", "’")
+    words = text.split()
+    lines = [text]
+    if (len(words) == 2 and min(len(w) for w in words) >= 3 and max(len(w) for w in words) <= 5
+            and max(len(w) for w in words) <= 1.7 * min(len(w) for w in words) and rnd.random() < 0.5):
+        lines = words                                   # gestapelt wie „MOVE / OUT“ – nie bei „I / SEE“
+    size = int(W * CAP_BASE * float(style.get("size") or 1.0) * (0.82 if key == "archivo" else 1.0))
+    maxw = W * (0.94 if style.get("look") != "clean" else 0.88)
+
+    def measure(sz):
+        f = ImageFont.truetype(fp, sz)
+        ws = [f.getbbox(l)[2] - f.getbbox(l)[0] for l in lines]
+        return f, max(ws)
+    f, tw = measure(size)
+    if tw > maxw * 1.45 and len(words) >= 3 and len(lines) == 1:
+        half = (len(words) + 1) // 2                    # zu lang für eine Zeile → zweizeilig statt winzig
+        lines = [" ".join(words[:half]), " ".join(words[half:])]
+        f, tw = measure(size)
+    while tw > maxw and size > 30:   # lange Zeilen schrumpfen, kurze bleiben groß
+        size = int(size * maxw / tw * 0.98)
+        f, tw = measure(size)
+    hb = f.getbbox("H")
+    lh = int((hb[3] - hb[1]) * 1.22)
+    pad = int(size * 0.4)
+    cw, ch = int(tw + 2 * pad), int(lh * len(lines) + 2 * pad)
+    mask = Image.new("L", (cw, ch), 0)
+    d = ImageDraw.Draw(mask)
+    for i, l in enumerate(lines):
+        lw = f.getbbox(l)[2] - f.getbbox(l)[0]
+        d.text(((cw - lw) / 2 - f.getbbox(l)[0], pad + i * lh - hb[1]), l, font=f, fill=255)
+    mask = mask.resize((cw, int(ch * stretch)), Image.LANCZOS)
+    cw, ch = mask.size
+    look = style.get("look") or "vhs"
+    if look == "vhs":
+        # VHS: horizontal verschmiert, weich, einzelne Zeilen versetzt
+        sm = mask.resize((max(8, cw // 7), max(8, int(ch / 2.2))), Image.BILINEAR).resize((cw, ch), Image.BICUBIC)
+        mask = Image.blend(mask.filter(ImageFilter.GaussianBlur(2.2)), sm, 0.5)
+        mask = mask.point(lambda v: min(255, int(v * 1.35)))
+        for _ in range(rnd.randint(0, 3)):
+            y0 = rnd.randint(0, max(1, ch - 12)); hh = rnd.randint(2, max(3, ch // 30))
+            band = mask.crop((0, y0, cw, y0 + hh))
+            mask.paste(0, (0, y0, cw, y0 + hh))
+            mask.paste(band, (rnd.choice([-1, 1]) * rnd.randint(2, max(3, cw // 160)), y0))
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    if look == "vhs":
+        off = max(2, cw // 260)
+        ghost_r = Image.new("RGBA", (cw, ch), (255, 40, 60, 0)); ghost_r.putalpha(mask.point(lambda v: v * 0.45))
+        ghost_b = Image.new("RGBA", (cw, ch), (40, 90, 255, 0)); ghost_b.putalpha(mask.point(lambda v: v * 0.45))
+        layer.alpha_composite(ghost_r, (-off, 0)); layer.alpha_composite(ghost_b, (off, 0))
+    else:
+        sh = Image.new("RGBA", (cw, ch), (0, 0, 0, 0)); sh.putalpha(mask.filter(ImageFilter.GaussianBlur(size / 18)).point(lambda v: v * 0.55))
+        layer.alpha_composite(sh, (0, max(2, size // 40)))
+    body = Image.new("RGBA", (cw, ch), rgb + (0,)); body.putalpha(mask)
+    layer.alpha_composite(body)
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cy = {"mitte": 0.47, "unten": 0.72, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    frame.alpha_composite(layer, (int((W - cw) / 2), int(H * cy - ch / 2)))
+    frame.save(out, optimize=False, compress_level=1)
+    return out
+
+
+def caption_colors(n, style, rnd):
+    mode = style.get("color") or "bunt"
+    if mode == "weiss":
+        return [["#f4f4f0"]] * n
+    if mode == "eigen" and re.match(r"^#[0-9a-fA-F]{6}$", str(style.get("custom") or "")):
+        return [[style["custom"]]] * n
+    out, prev = [], None
+    for _ in range(n):
+        c = rnd.choice([x for x in CAP_COLORS if x != prev])
+        seq = [c]
+        if rnd.random() < 0.3:                         # Farbe springt mitten in der Zeile (wie im Beispiel)
+            seq.append(rnd.choice([x for x in CAP_COLORS if x != c]))
+        out.append(seq)
+        prev = seq[-1]
+    return out
+
+
+def video_size(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
+    return (int(m.group(1)), int(m.group(2))) if m else FORMATS["reel"][:2]
+
+
+LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
+
+
+def clean_caps(captions):
+    caps = []
+    for c in captions or []:
+        try:
+            t, s_, e = str(c.get("t") or "").strip(), float(c.get("s")), float(c.get("e"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if t and e > s_ + 0.05:
+            caps.append((t[:60], s_, e))
+    return caps
+
+
+def lofi_pass(src, dst, level, W, H):
+    """Leicht pixelig / low quality wie abgefilmt: klein rechnen, grob komprimieren, wieder hochskalieren."""
+    f, q = LOFI[level]
+    lw, lh = int(W / f) // 2 * 2, int(H / f) // 2 * 2
+    low = os.path.join(TMP, "lofi_%s.avi" % uuid.uuid4().hex[:6])
+    try:
+        run_ff(["-i", src, "-vf", "scale=%d:%d:flags=area,format=yuv420p" % (lw, lh), "-c:v", "mpeg4", "-q:v", str(q), "-an", low])
+        run_ff(["-i", low, "-i", src, "-map", "0:v", "-map", "1:a?", "-vf",
+                "scale=%d:%d:flags=bicubic,unsharp=5:5:0.45,setsar=1,format=yuv420p" % (W, H),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", dst])
+    finally:
+        try:
+            os.remove(low)
+        except OSError:
+            pass
+
+
+def base_paths(video):
+    b = os.path.join(TMP, "base_" + os.path.basename(video))
+    return b, b[:-4] + ".json"
+
+
+def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
+    """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
+    damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
+    base, meta = base_paths(video)
+    if not os.path.isfile(base):
+        shutil.copyfile(video, base)
+    m = {}
+    try:
+        m = json.load(open(meta, encoding="utf-8"))
+    except Exception:
+        pass
+    if captions is not None:
+        m["captions"] = captions
+    if capstyle is not None:
+        m["capstyle"] = capstyle
+    if lofi is not None:
+        m["lofi"] = lofi if lofi in LOFI else "aus"
+    if seed is not None or "seed" not in m:
+        m["seed"] = seed if seed is not None else random.randint(0, 99999)
+    W, H = video_size(base)
+    cur, tmps = base, []
+    caps = clean_caps(m.get("captions"))
+    if caps:
+        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
+        burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
+        cur = t1
+    if LOFI.get(m.get("lofi") or "aus"):
+        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)
+        lofi_pass(cur, t2, m["lofi"], W, H)
+        cur = t2
+    try:
+        if cur == base:
+            shutil.copyfile(base, video)
+        else:
+            os.replace(cur, video)
+    finally:
+        for t in tmps:
+            if os.path.isfile(t):
+                os.remove(t)
+    json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
+    return {"lines": len(caps), "lofi": m.get("lofi") or "aus"}
+
+
+def drop_base(video):
+    for f in base_paths(video):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+def burn_captions(src, dst, caps, style, W, H, seed=0):
+    try:
+        sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
+    except (TypeError, ValueError):
+        sh = 0.0
+    caps = [(t, max(0.0, a + sh), max(0.05, b + sh)) for t, a, b in caps]
+    rnd = random.Random(seed)
+    work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
+    os.makedirs(work, exist_ok=True)
+    cols = caption_colors(len(caps), style, rnd)
+    inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
+    for i, (t, s, e) in enumerate(caps):
+        seq = cols[i]
+        parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
+        r2 = random.Random(seed * 1000 + i)
+        for (a, b), col in zip(parts, seq):
+            k += 1
+            png = caption_png(t, style, W, H, col, random.Random(r2.random()), os.path.join(work, "c%03d.png" % k))
+            inputs += ["-i", png]
+            jit = "(random(0)-0.5)*%d*gt(random(1),0.75)" % (8 if (style.get("look") or "vhs") == "vhs" else 0)
+            fc.append("%s[%d:v]overlay=x='%s':y=0:eval=frame:enable='between(t,%.3f,%.3f)'[o%d]" % (cur, k, jit, a, b, k))
+            cur = "[o%d]" % k
+    try:
+        run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
+                         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                         "-movflags", "+faststart", dst])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return len(caps)
+
+
+# ---------------------------------------------------------------- Web-Oberfläche
+PAGE = r"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reel-Generator</title>
+<style>
+:root{--bg:#0b0d14;--card:#151826;--line:#2a2f45;--ink:#f3f4fa;--mut:#9aa1bd;--acc:#ffd60a;--acc2:#8b7bff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 70% -10%,#2a1f5c 0,transparent 60%),var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter",sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:28px 20px 60px}h1{font:600 34px/1.1 -apple-system,sans-serif;margin:0 0 4px;letter-spacing:-.5px}
+.sub{color:var(--mut);margin:0 0 22px}.grid{display:grid;gap:18px}@media(min-width:900px){.grid{grid-template-columns:420px 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 10px}label{display:block;font-size:14px;color:var(--mut);margin:12px 0 4px}
+input[type=text],input[type=number],textarea,select{width:100%;font:16px inherit;font-family:inherit;color:var(--ink);background:#0d0f19;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+textarea{min-height:90px;resize:vertical}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.chk{display:flex;gap:8px;align-items:center;color:var(--ink);margin:8px 0}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+button{font:600 16px inherit;font-family:inherit;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:#20243a;color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100%;margin-top:16px}button:disabled{opacity:.5}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}summary{cursor:pointer;font-weight:600}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}a{color:var(--acc2)}
+.bar{height:6px;background:#0d0f19;border-radius:3px;overflow:hidden;margin:6px 0 10px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+#log{font:13px/1.5 ui-monospace,Menlo,monospace;color:var(--mut);max-height:160px;overflow:auto;white-space:pre-wrap}
+.stage{background:#000;border-radius:12px;display:flex;align-items:center;justify-content:center;min-height:260px;overflow:hidden}
+.stage video{max-width:100%;max-height:70vh;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}.chip{min-height:30px;padding:4px 10px;font-size:13px;font-weight:500;border-radius:999px}
+.chips.rel{margin:0 auto 0 12px}.rowhead{flex-wrap:wrap;gap:6px}
+.sqGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:8px 0 12px;align-items:center}
+.sq{cursor:pointer;border:3px solid transparent;border-radius:8px;padding:4px;background:#000;text-align:center}.sq.on{border-color:var(--acc)}
+.sq video{width:100%;object-fit:fill;display:block}.sq span{font-size:12px;color:var(--mut)}.empty{color:var(--mut);padding:40px;text-align:center}
+.recent{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.recent button{min-height:38px;font-size:13px;font-weight:500;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.err{color:#ff8080}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}.modes button{min-height:58px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 12px}
+.modes button b{font-size:15px}.modes button span{font-size:12px;color:var(--mut);font-weight:400}.modes button.on{border-color:var(--acc);background:#2a2610}
+.wave{position:relative;height:120px;background:#0d0f19;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:crosshair;margin-top:10px}
+.wave canvas{position:absolute;inset:0;width:100%;height:100%}.info{font-size:14px;margin:8px 0 0}
+details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}details.more summary{color:var(--mut);font-weight:500;font-size:15px}
+#up.on,.vstar.on{background:#1f7a3a;border-color:#3fd36a}.vplay.on{border-color:var(--acc)}.vbar .btns{margin-top:6px}#down.on{background:#7a1f2a;border-color:#ff5a6a}
+.pickhead{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.trow{margin:14px 0}.rowhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.rowhead b{font-size:15px}.rowhead button{min-height:34px;font-size:14px;padding:0 12px}
+.strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.clip{position:relative;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000;cursor:pointer;border:3px solid transparent}
+.clip video,.clip img{width:100%;height:100%;object-fit:cover;display:block}
+.clip.on{border-color:var(--acc)}.clip .tag{position:absolute;left:4px;bottom:4px;font-size:11px;background:rgba(0,0,0,.65);padding:1px 5px;border-radius:4px}
+.clip .num{position:absolute;right:4px;top:4px;background:var(--acc);color:#14121f;font-weight:700;font-size:12px;border-radius:10px;padding:0 7px;display:none}
+.clip.on .num{display:block}
+.clip .zoom{position:absolute;left:4px;top:4px;min-height:28px;width:30px;padding:0;font-size:15px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
+.clip .rm{position:absolute;right:4px;bottom:4px;min-height:26px;width:28px;padding:0;border-radius:7px;background:rgba(0,0,0,.7);border:0}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:9;padding:20px}
+#modal[hidden]{display:none}.mbox{width:min(1100px,100%)}#mBody video,#mBody img{width:100%;max-height:75vh;background:#000;border-radius:10px;display:block}
+.mbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}.mbar .hint{flex:1;margin:0}.selbar{display:flex;gap:10px;flex-wrap:wrap}.selbar .pri{width:auto;flex:1;margin-top:0}
+@media(max-width:700px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 18px}.tabs button{min-height:64px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 16px}
+.tabs button b{font-size:17px}.tabs button span{font-size:13px;color:var(--mut);font-weight:400}.tabs button.on{border-color:var(--acc);background:#2a2610}
+.caps{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:340px;overflow:auto}
+.cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);border-radius:8px}
+.cap button{min-height:36px;padding:0;font-size:14px}.cap input{padding:6px 8px;font-size:15px}.cap input[type=number]{font-size:13px;padding:6px 4px}
+.fonts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fonts button{min-height:70px;font-size:22px;font-weight:400;line-height:1;overflow:hidden;white-space:nowrap;padding:6px 4px}.fonts button.on{border-color:var(--acc);background:#2a2610}
+.fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
+.txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
+.capPrev span{position:absolute;left:4px;right:4px;top:47%;text-align:center;line-height:1;white-space:pre-line;transform-origin:center}
+.warn{color:#ffb35a}.tapbtn.on{background:#7a1f2a;border-color:#ff5a6a}
+.grid>div{counter-reset:none}.wrap{counter-reset:st}.step{counter-increment:st}
+.step>h2{display:flex;align-items:center;gap:10px;font-size:17px}.step>h2::before{content:counter(st);display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--acc);color:#14121f;font-size:14px;font-weight:700;flex:none}
+h3{font-size:14px;margin:18px 0 4px;color:var(--ink);text-transform:uppercase;letter-spacing:.06em;opacity:.75}h3:first-of-type{margin-top:6px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.seg button{min-height:52px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;padding:4px 8px;font-size:15px}
+.seg button small{font-size:11px;color:var(--mut);font-weight:400}.seg button.on{border-color:var(--acc);background:#2a2610}
+.filebtn{display:flex;align-items:center;justify-content:center;min-height:42px;margin:8px 0 0;border:1px dashed var(--line);border-radius:12px;color:var(--ink);font-weight:600;font-size:15px;cursor:pointer}
+.filebtn:hover{border-color:var(--acc)}.filebtn input{display:none}
+details.help{margin-top:12px}details.help summary{color:var(--mut);font-weight:500;font-size:14px}
+button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:14px;min-height:36px;padding:0;margin-top:10px;text-decoration:underline;width:100%}
+#pickEmpty{padding:18px 0}
+.looks{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.lk{padding:4px;min-height:0;display:flex;flex-direction:column;gap:4px;align-items:stretch;border-width:2px}
+.lk img{width:100%;display:block;border-radius:6px;background:#000;object-fit:cover}.lk span{font-size:12px;font-weight:500}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
+.wrap{max-width:1280px;padding-top:18px}
+.top{display:flex;align-items:center;gap:16px;margin:0 0 18px;flex-wrap:wrap}.brand{font:700 20px/1 -apple-system,sans-serif;letter-spacing:-.3px}
+.stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
+.st i{font-style:normal;width:24px;height:24px;border-radius:50%;background:#20243a;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
+.tools{display:flex;gap:8px}.tools button{min-height:38px;font-size:14px;padding:0 12px}
+.pane{min-height:calc(100vh - 170px)}.pane[hidden]{display:none}
+.hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
+.tabs.big{grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
+.tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
+.card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
+.cols-res{display:grid;grid-template-columns:1fr 400px;gap:18px;align-items:start}
+.rowsScroll{max-height:calc(100vh - 250px);overflow:auto;padding-right:4px}
+.side{position:sticky;top:12px;max-height:calc(100vh - 150px);overflow:auto}
+.tray{grid-template-columns:repeat(3,minmax(0,1fr))}#build{margin-top:10px}
+.navrow{display:flex;align-items:center;gap:12px;position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 35%);padding:22px 0 14px;z-index:3}
+.navrow .pri{width:auto;margin:0;padding:0 28px}#navHint{flex:1;text-align:center;margin:0}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:8;display:flex;justify-content:flex-end}.sheet[hidden]{display:none}
+.sbox{width:min(540px,100%);height:100%;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:18px 20px}.shead{display:flex;justify-content:space-between;align-items:center;font-size:18px}.shead button{min-height:36px}
+.stage{min-height:320px}.stage video{max-height:72vh}#pickCard .empty{padding:80px 20px}
+@media(max-width:900px){.cols2,.cols-clips,.cols-res,.tabs.big{grid-template-columns:1fr}.side{position:static;max-height:none}}
+</style></head><body><div class="wrap">
+<header class="top"><div class="brand">Reel-Generator</div><nav class="stepper" id="stepper"></nav>
+<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
+
+<section class="pane" id="p-format"><div class="hero">
+<h2>Was für ein Video machst du?</h2><p class="hint">Danach geht's Schritt für Schritt weiter: Song → (Text) → Clips → Video.</p>
+<div class="tabs big" id="tabs">
+<button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Aesthetic-Video ohne Text – am Ende schmal gestaucht, wie bei 3you.</span></button>
+<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochkant. Was du rappst oder singst, läuft als Untertitel mit.</span></button></div></div></section>
+
+<section class="pane" id="p-song" hidden><div class="card solo">
+<h2>Song &amp; Ausschnitt</h2>
+<div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
+<div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
+<p class="hint" id="songWait">Oder einfach eine Audiodatei ins Fenster ziehen.</p>
+<div id="songUI" hidden>
+<div class="wave"><canvas id="wave"></canvas></div>
+<p class="info" id="songInfo"></p>
+<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
+<p class="hint">Ziehen = neuer Ausschnitt · ins Fenster greifen = verschieben · Ränder = länger/kürzer · rastet auf Takten ein (Shift = auf jeden Schlag) · Leertaste = abspielen. Das Video bekommt genau diesen Ausschnitt als Ton.</p></div></div></section>
+
+<section class="pane" id="p-text" hidden><div id="textCard"><div class="cols2">
+<div class="card"><h2>Text erkennen</h2>
+<details><summary>Songtext einfügen (optional – macht's deutlich genauer)</summary>
+<textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
+<div class="row"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
+<div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div></div>
+<button class="pri" id="txGo">🎤 Text aus dem Ausschnitt erkennen</button>
+<p class="hint" id="txMsg"></p>
+<div class="caps" id="caps"></div>
+<div class="btns"><button id="capTap" class="tapbtn">🎯 Timing klopfen</button><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button>
+<label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
+<div class="row"><div><label for="wpc">Wörter pro Einblendung</label><select id="wpc"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div><div></div></div>
+<p class="hint" id="tapHint">Tippfehler direkt korrigieren · Enter = Zeile teilen · Rücktaste am Zeilenanfang = mit vorheriger Zeile zusammen · ▶ = Zeile anhören.<br>🎯 <b>Timing klopfen</b>: Song läuft, du drückst bei jeder neuen Zeile die Leertaste – dann sitzt alles genau.</p></div>
+<div class="card"><h2>Aussehen</h2><div class="txwrap"><div>
+<div class="fonts" id="fonts"></div>
+<div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="weiss">Weiß</option><option value="eigen">Eigene Farbe</option></select>
+<input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
+<div><label for="capLook">Schrift-Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option></select></div></div>
+<label for="capShift">Timing: <b id="capShiftV">−0.10 s</b> <span class="hint">(links = Text kommt früher)</span></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="-0.1">
+<div class="row"><div><label for="capSize">Größe: <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
+<div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
+<label class="chk"><input type="checkbox" id="capUpper" checked> GROSSBUCHSTABEN</label></div>
+<div><div class="capPrev" id="capPrev"><span id="capPrevT"></span></div><p class="hint" style="text-align:center">Vorschau – läuft bei<br>„Mit Text anhören“ mit</p></div></div></div>
+</div></div></section>
+
+<section class="pane" id="p-clips" hidden><div class="cols-clips">
+<div class="card side"><h2>Clips finden</h2>
+<label for="terms">Wonach suchen? (Komma trennt, Englisch findet mehr)</label>
+<textarea id="terms" placeholder="smoke, nebula, purple sky, night city"></textarea>
+<div class="chips" id="typeIdeas"></div>
+<button class="pri" id="find">🔎 Clips suchen</button>
+<details class="help"><summary>Quellen</summary>
+<label class="chk"><input type="checkbox" id="pixabay" checked> Pixabay</label>
+<label class="chk"><input type="checkbox" id="pexels" checked> Pexels (nur mit Schlüssel)</label>
+<label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
+<label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></details>
+<h3>Deine Auswahl</h3><p class="hint" id="selInfo">Tippe rechts Clips an.</p><div class="strip tray" id="tray"></div>
+<p class="hint">1 Clip = eine durchgehende Einstellung · ab 2 Clips = Schnitte im Takt. Look und Schnitt wählst du danach.</p>
+<button class="pri" id="build" disabled>🎬 Video bauen</button>
+<div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></div>
+<div class="card" id="pickCard"><div id="pickEmpty" class="empty">Links Suchbegriffe eingeben und „Clips suchen“ – dann erscheinen sie hier zum Antippen.</div>
+<div id="pickBody" hidden><div id="rows" class="rowsScroll"></div></div></div></div></section>
+
+<section class="pane" id="p-result" hidden><div class="cols-res">
+<div class="card" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
+<div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
+<div id="vbox"></div></div>
+<div class="card side" id="post" hidden>
+<div id="lookBox" hidden><h3>Look</h3><p class="hint">Dein Material in jedem Look – antippen = neu rendern (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
+<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, Überblendungen</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div></div>
+<h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
+<p class="hint" id="finMsg"></p>
+<div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
+<label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
+<label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
+<div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
+<button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
+<button id="exportBtn" class="pri">☁️ An Clip Transfer senden</button>
+<div class="btns"><button id="again">🔀 Neu mischen</button><button id="reveal">Im Finder</button></div>
+<h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
+<div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein? (optional)"><button id="rSend">Senden</button></div>
+</div></div></section>
+
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
+
+<input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="roh"><input type="hidden" id="lookMulti" value="vhs"><input type="hidden" id="lofi" value="leicht">
+
+<div class="sheet" id="sheet" hidden><div class="sbox">
+<div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
+<div id="sheetRecent"><div class="recent" id="recent"></div>
+<p class="hint">☁️ Senden verschiebt ein Video in deinen iCloud-Ordner „clip transfer“ und löscht es vom Mac.</p></div>
+<div id="sheetSettings"><div id="keys">
+<h3>Schlüssel</h3>
+<label for="kPix">Pixabay-API-Schlüssel</label><input type="text" id="kPix" autocomplete="off" placeholder="kostenlos auf pixabay.com/api/docs">
+<p class="hint">Bei Pixabay anmelden, dann auf <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a> runterscrollen: dort steht dein Key (grün markiert).</p>
+<label for="kPex">Pexels-API-Schlüssel (optional)</label><input type="text" id="kPex" autocomplete="off" placeholder="leer lassen, wenn du keinen hast">
+<div class="btns"><button id="saveKeys">Speichern</button><span class="hint" id="keyMsg"></span></div>
+<h3>Feintuning</h3>
+<div class="row"><div><label for="trans">Übergänge</label><select id="trans"><option value="dezent" selected>Dezent</option><option value="viel">Viele</option><option value="off">Keine</option></select></div>
+<div><label for="length">Länge ohne Song</label><select id="length"><option value="auto" selected>Organisch (15–40 s)</option><option>15</option><option>30</option><option>45</option><option>60</option><option>90</option></select></div></div>
+<div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
+<div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
+<label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
+<p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p></div></div></div></div>
+</div>
+<div id="modal" hidden><div class="mbox"><div id="mBody"></div><div class="mbar"><span id="mInfo" class="hint"></span>
+<a id="mLink" target="_blank">Quelle ↗</a><button class="pri" id="mSel" style="width:auto;margin:0">Auswählen</button><button id="mClose">Schließen</button></div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+let cur=null,last=null;
+const fields=['terms','length','bpm','drop','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','pixabay','pexels','archive','wikimedia'];
+function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};
+ o.mode='auto';o.look=sel.size===1?o.lookEins:o.lookMulti;o.tab=TAB;o.format=TAB==='text'?'reel':'squash';o.pad916=false;if(TAB==='text'){const c=capsClean();if(c.length){o.captions=c;o.capstyle=capStyle()}}return o}
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
+async function init(){const c=await api('/api/config');$('kPix').value=c.pixabay||'';$('kPex').value=c.pexels||'';if(!c.pixabay)openSheet('settings');
+ const l=c.last||{};fields.forEach(f=>{if(l[f]!==undefined)$(f).value=l[f]});checks.forEach(k=>{if(l[k]!==undefined)$(k).checked=l[k]});recent();setLofi($('lofi').value||'leicht');setTab(TAB)}
+$('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value.trim(),pexels:$('kPex').value.trim()});$('keyMsg').textContent='Gespeichert.';if($('kPix').value.trim())closeSheet()};
+const SQ=[['Smash',408],['Kino',698],['3you',768],['Schlitz',256]];let sqH=0,sqW=1920;
+function sqApply(h,w){sqH=h;sqW=w||1920;const v=$('stage').querySelector('video');if(!v)return;
+ if(h||sqW<1920){const hh=h||1080;v.style.width=(sqW/1920*100)+'%';v.style.aspectRatio=sqW+'/'+hh;v.style.objectFit='fill';v.style.height='auto';v.style.margin='0 auto'}else{v.style.width='';v.style.aspectRatio='';v.style.objectFit=''}
+ $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920))}
+function sqSetup(f,v){v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return;
+ const g=$('sqGrid');g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
+  const m=document.createElement('video');m.src=v.src;m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.style.aspectRatio='1920/'+h;d.appendChild(m);
+  const s=document.createElement('span');s.textContent=n+' '+h;d.appendChild(s);d.onclick=()=>sqApply(h,1920);g.appendChild(d);m.play().catch(()=>{})});
+ sqApply(0);$('sqMsg').textContent=''},{once:true})}
+let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');let f=last;
+ if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent=q.error;return}f=q.file}
+ btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
+ $('exportBtn').textContent=j.error?j.error:'✓ Gesendet: '+f;if(!j.error){ev('sent',{file:f});lastSq='';recent()}setTimeout(()=>$('exportBtn').textContent='☁️ An Clip Transfer senden',3500)};
+$('sqH').oninput=e=>sqApply(+e.target.value,sqW);$('sqW').oninput=e=>sqApply(sqH||1080,+e.target.value);$('sqOff').onclick=()=>sqApply(0,1920);
+function show(f){lastSq='';$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
+ $('recap').hidden=!(TAB==='text');api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(f=>{const b=document.createElement('button');b.textContent=f;b.title=f;b.onclick=()=>show(f);$('recent').appendChild(b)})}
+function busyUI(msg){goStep('result');$('post').hidden=true;$('stage').innerHTML='<div class="empty"></div>';$('stage').firstChild.textContent=msg||'Wird gebaut …';$('vbox').innerHTML=''}
+async function go(){$('go').disabled=true;$('again').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
+ const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}cur=r.id;poll()}
+async function poll(){const s=await api('/api/status?id='+cur);$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
+ if(s.state==='running'){setTimeout(poll,600);return}$('go').disabled=false;$('again').disabled=false;$('build').disabled=!sel.size;
+ if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt – Grund steht unten.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
+ $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files);recent()}
+function variantBar(files){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
+ h.textContent='A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
+ files.forEach(f=>{const r=document.createElement('div');r.className='btns';const pl=document.createElement('button');pl.textContent='▶ '+f.name+': '+f.label;
+  pl.onclick=()=>{show(f.file);box.querySelectorAll('.vplay').forEach(x=>x.classList.remove('on'));pl.classList.add('on')};pl.className='vplay';
+  const st=document.createElement('button');st.textContent='⭐ Favorit';st.onclick=()=>{ev('variant_pick',{picked:f,shown:files});box.querySelectorAll('.vstar').forEach(x=>{x.classList.remove('on');x.textContent='⭐ Favorit'});st.classList.add('on');st.textContent='⭐ Gemerkt'};st.className='vstar';
+  r.append(pl,st);box.appendChild(r)});box.querySelector('.vplay').classList.add('on');$('vbox').appendChild(box)}
+
+let pools={},ptr={},rowItems={},everShown=new Set(),sel=new Map(),lastMode='auto';
+const ev=(type,extra)=>api('/api/event',Object.assign({type},extra||{})).catch(()=>{});
+let tiT=0,tiQ='';$('terms').addEventListener('input',()=>{clearTimeout(tiT);tiT=setTimeout(async()=>{const parts=$('terms').value.split(/[,\n;]+/);const q=(parts[parts.length-1]||'').trim();if(q===tiQ)return;tiQ=q;const box=$('typeIdeas');box.innerHTML='';if(q.length<3)return;
+ let arr=[];try{arr=await api('/api/related?q='+encodeURIComponent(q))}catch(e){}if(tiQ!==q)return;arr.forEach(t=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent='+ '+t;b.onclick=()=>{addTerm(t);b.remove()};box.appendChild(b)})},500)});
+function addTerm(t){const cur=$('terms').value.split(/[,\n;]+/).map(x=>x.trim()).filter(Boolean);if(!cur.includes(t))cur.push(t);$('terms').value=cur.join(', ');ev('idea',{term:t})}
+function chip(t,box){const b=document.createElement('button');b.type='button';b.className='chip';b.textContent='+ '+t;b.title='Als weitere Suche hinzufügen';b.onclick=()=>{addTerm(t);find()};box.appendChild(b)}
+const slim=c=>({id:c.id,src:c.src,dur:c.dur,term:c.term,page:c.page,var:c.var});
+const sid=t=>'strip_'+t.replace(/\W/g,'_');
+async function find(){const o=opts();if(!o.terms.trim()){$('terms').focus();return}$('find').disabled=true;$('find').textContent='Suche …';
+ $('pickEmpty').hidden=false;$('pickEmpty').textContent='Suche Clips …';
+ const r=await api('/api/search',o);$('find').disabled=false;$('find').textContent='🔎 Clips suchen';
+ if(r.error){$('pickEmpty').innerHTML='<span class="err"></span>';$('pickEmpty').firstChild.textContent=r.error;if(/Schlüssel/.test(r.error))openSheet('settings');return}
+ pools=r.pools;ptr={};rowItems={};$('rows').innerHTML='';
+ for(const t of Object.keys(pools)){ptr[t]=0;rowItems[t]=[];const row=document.createElement('div');row.className='trow';
+  const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t+' ('+pools[t].length+')';
+  const rb=document.createElement('button');rb.textContent='↻ Neue';rb.onclick=()=>fill(t,true);
+  const ch=document.createElement('span');ch.className='chips rel';((r.ideas||{})[t]||[]).forEach(x=>chip(x,ch));h.append(b,ch,rb);
+  const st=document.createElement('div');st.className='strip';st.id=sid(t);row.append(h,st);$('rows').appendChild(row);fill(t,false)}
+ $('pickEmpty').hidden=true;$('pickBody').hidden=false;renderTray();$('rows').scrollTop=0}
+function nextFrom(t){const P=pools[t];while(ptr[t]<P.length){const c=P[ptr[t]++];if(!everShown.has(c.id)&&!sel.has(c.id))return c}return null}
+function fill(t,isRefresh){const keep=rowItems[t].filter(c=>sel.has(c.id)),gone=rowItems[t].filter(c=>!sel.has(c.id));
+ if(isRefresh&&gone.length)ev('refresh',{term:t,rejected:gone.map(slim)});
+ const fresh=[];while(keep.length+fresh.length<5){const c=nextFrom(t);if(!c)break;everShown.add(c.id);fresh.push(c)}
+ // ausgewählte bleiben an ihrem Platz, der Rest wird ersetzt
+ const items=[];let fi=0;for(const c of rowItems[t]){if(sel.has(c.id))items.push(c);else if(fi<fresh.length)items.push(fresh[fi++])}
+ while(fi<fresh.length)items.push(fresh[fi++]);rowItems[t]=items;
+ if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
+ const st=$(sid(t));st.innerHTML='';if(!items.length){st.textContent='Keine weiteren Clips für diesen Begriff.';return}
+ items.forEach(c=>st.appendChild(card(c)));if(typeof modalClip!=='undefined')upd();if(isRefresh&&!fresh.length){const n=document.createElement('p');n.className='hint';n.textContent='Keine neuen mehr, probier einen anderen Begriff.';st.after(n);setTimeout(()=>n.remove(),3000)}}
+function mediaEl(c,big){let m;const src=big?bigSrc(c):c.preview;
+ if(src){m=document.createElement('video');m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.preload='auto';if(c.thumb)m.poster=c.thumb;
+  if(big){m.controls=true;const alts=[src].concat((c.var||[]).map(v=>v[2]).filter(u=>u!==src));alts.slice(0,4).forEach(u=>{const so=document.createElement('source');so.src=u;m.appendChild(so)});
+   m.addEventListener('loadedmetadata',()=>{if(m.duration>60)m.currentTime=m.duration*0.3})}else m.src=src}
+ else{m=document.createElement('img');m.src=c.thumb||'';m.alt=''}return m}
+function bigSrc(c){const v=(c.var||[]).slice().sort((a,b)=>a[0]*a[1]-b[0]*b[1]);const ok=v.find(x=>Math.max(x[0],x[1])>=960&&/\.(mp4|webm)(\?|$)/i.test(x[2]))||v.find(x=>/\.(mp4|webm)(\?|$)/i.test(x[2]))||v[v.length-1];return ok?ok[2]:c.preview}
+function card(c,inTray){const d=document.createElement('div');d.className='clip'+(sel.has(c.id)?' on':'');d.title=c.src+' · '+Math.round(c.dur)+' s · '+c.term;
+ const m=mediaEl(c,false);const tg=document.createElement('span');tg.className='tag';tg.textContent=c.src.split(' ')[0]+' · '+Math.round(c.dur)+'s';
+ const n=document.createElement('span');n.className='num';const z=document.createElement('button');z.className='zoom';z.textContent='⤢';z.title='Groß ansehen';
+ z.onclick=e=>{e.stopPropagation();openModal(c)};d.append(m,tg,n,z);d.dataset.id=c.id;
+ d.onclick=()=>toggle(c);d.ondblclick=e=>{e.preventDefault();openModal(c)};return d}
+function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)})}else{sel.set(c.id,c);ev('select',{clip:slim(c)})}upd()}
+function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
+ $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Tippe Clips an, die rein sollen. ⤢ = groß ansehen.';$('build').disabled=!ids.length;buildLabel();renderTray();
+ if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}}
+function renderTray(){const tr=$('tray');tr.innerHTML='';if(!sel.size){tr.innerHTML='<p class="hint">Noch nichts ausgewählt.</p>';return}
+ [...sel.values()].forEach(c=>{const d=card(c,true);const x=document.createElement('button');x.className='rm';x.textContent='×';x.title='Entfernen';
+  x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);tr.appendChild(d)});upd2()}
+function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip').forEach(e=>{e.querySelector('.num').textContent=ids.indexOf(e.dataset.id)+1})}
+let modalClip=null;
+function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b.innerHTML='';b.appendChild(mediaEl(c,true));
+ $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
+function closeModal(){$('modal').hidden=true;$('mBody').innerHTML='';modalClip=null}
+$('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
+$('mSel').onclick=()=>{if(modalClip)toggle(modalClip)};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+async function buildSel(nv){const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
+ const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}cur=r.id;lastMode='sel';lastNv=nv;poll()}
+$('find').onclick=find;$('build').onclick=()=>buildSel(1);
+function buildLabel(){const n=sel.size;$('build').textContent=n===0?'🎬 Video bauen':n===1?'🎬 Video bauen · eine Einstellung':'🎬 Video bauen · '+n+' Clips im Takt'}
+let curInfo=null;
+async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
+ if(f!==last||!r.looks||!r.looks.length)return;curInfo=r;const g=$('looks');g.innerHTML='';
+ r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');b.innerHTML='<img alt=""><span></span>';
+  const im=b.querySelector('img');im.src=l.img;im.style.aspectRatio=r.ratio;b.querySelector('span').textContent=l.name;b.onclick=()=>{if(l.key!==r.look)relook({look:l.key})};g.appendChild(b)});
+ $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
+async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
+ const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.look?'Rendert mit neuem Look …':'Rendert mit neuem Schnitt …');cur=r.id;poll();ev('relook_ui',x)}
+document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
+let curRating=null;
+function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
+ if(v!=='comment'){curRating=v;$('up').classList.toggle('on',v==='up');$('down').classList.toggle('on',v==='down')}
+ ev('rating',{value:v,file:last,comment:c,mode:lastMode,selected:[...sel.keys()]});
+ $('rMsg').textContent=v==='comment'?'✓ Kommentar gespeichert':'✓ Bewertung gespeichert';$('rComment').value=''}
+$('up').onclick=()=>rate('up');$('down').onclick=()=>rate('down');$('rSend').onclick=()=>rate('comment');
+$('go').onclick=()=>{lastMode='auto';go()};$('again').onclick=()=>lastMode==='sel'?buildSel(lastNv):go();let lastNv=1;$('reveal').onclick=()=>api('/api/reveal',{file:last});
+
+
+/* ---------- Finish (Lo-Fi) ---------- */
+function setLofi(l){$('lofi').value=l;document.querySelectorAll('#lofiBtns button').forEach(b=>b.classList.toggle('on',b.dataset.l===l))}
+function finUI(l){document.querySelectorAll('#finBtns button').forEach(b=>b.classList.toggle('on',b.dataset.l===l))}
+document.querySelectorAll('#lofiBtns button').forEach(b=>b.onclick=()=>setLofi(b.dataset.l));
+document.querySelectorAll('#finBtns button').forEach(b=>b.onclick=async()=>{if(!last||b.classList.contains('on'))return;const l=b.dataset.l;
+ document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um … (ein paar Sekunden)';
+ const r=await api('/api/refinish',{file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
+ if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Umgestellt – gilt ab jetzt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
+ const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}});
+
+/* ---------- Song: laden, analysieren, Ausschnitt wählen ---------- */
+let song=null,AC=null,srcNode=null,playT0=0,raf=0;
+const fmt=t=>Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');
+function ac(){if(!AC){const C=window.AudioContext||window.webkitAudioContext;AC=new C()}return AC}
+function analyze(buf){const sr=buf.sampleRate,hop=512,n=Math.floor(buf.length/hop),A=buf.getChannelData(0),B=buf.numberOfChannels>1?buf.getChannelData(1):A;
+ const low=new Float32Array(n),full=new Float32Array(n),k=Math.exp(-2*Math.PI*160/sr);let lp=0;
+ for(let i=0;i<n;i++){let sl=0,sf=0;const o=i*hop;for(let j=0;j<hop;j++){const x=(A[o+j]+B[o+j])*.5;lp=k*lp+(1-k)*x;sl+=lp*lp;sf+=x*x}low[i]=Math.sqrt(sl/hop);full[i]=Math.sqrt(sf/hop)}
+ const fps=sr/hop,on=new Float32Array(n);for(let i=1;i<n;i++)on[i]=Math.max(0,Math.log1p(low[i]*60)-Math.log1p(low[i-1]*60))*1.5+Math.max(0,Math.log1p(full[i]*60)-Math.log1p(full[i-1]*60));
+ const P=new Float64Array(n+1);for(let i=0;i<n;i++)P[i+1]=P[i]+on[i];const o2=new Float32Array(n),W=8;for(let i=0;i<n;i++){const a=Math.max(0,i-W),b=Math.min(n,i+W+1);o2[i]=Math.max(0,on[i]-(P[b]-P[a])/(b-a))}
+ const minL=Math.floor(60*fps/200),maxL=Math.ceil(60*fps/60),N=Math.min(n,Math.floor(fps*90)),st=Math.max(0,Math.floor(n/2-N/2)),sc=new Float32Array(maxL+2);let best=0,bl=Math.round(fps/2);
+ for(let l=minL;l<=maxL;l++){let s=0;for(let i=st;i<st+N-l;i++)s+=o2[i]*o2[i+l];const bpm=60*fps/l;sc[l]=s*Math.exp(-.5*Math.pow(Math.log2(bpm/120),2));if(sc[l]>best){best=sc[l];bl=l}}
+ let lag=bl;if(bl>minL&&bl<maxL){const y0=sc[bl-1],y1=sc[bl],y2=sc[bl+1],d=y0-2*y1+y2;if(d<0)lag=bl+.5*(y0-y2)/d}
+ let bpm=60*fps/lag;while(bpm<70){bpm*=2;lag/=2}while(bpm>180){bpm/=2;lag*=2}
+ let bp=0,bs=-1;for(let p=0;p<lag;p+=.5){let s=0;for(let x=p;x<n;x+=lag)s+=o2[Math.round(x)]||0;if(s>bs){bs=s;bp=p}}
+ const beats=[];for(let x=bp;x<n;x+=lag)beats.push(x/fps);
+ const kick=i=>{let m=0;for(let j=-2;j<=2;j++){const q=i+j;if(q>0&&q<n)m=Math.max(m,Math.log1p(low[q]*60)-Math.log1p(low[q-1]*60))}return m};
+ const ph=[0,0,0,0];beats.forEach((b,i)=>{ph[i%4]+=kick(Math.round(b*fps))});const k0=ph.indexOf(Math.max(...ph));
+ return{bpm,period:lag/fps,beats,bar0:beats[k0]||0,full,fps,dur:buf.duration}}
+function snapBeat(t){const b=song.an.beats;let m=b[0]||0;for(const x of b)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+function curBpm(){const v=parseFloat($('bpm').value);return v>0?v:song.an.bpm}
+function phraseLen(len){const p=32*60/curBpm();return Math.max(p,Math.round(len/p)*p)}
+function loudest(len){const an=song.an,w=Math.max(1,Math.floor(len*an.fps)),f=an.full;if(w>=f.length)return 0;let s=0;for(let i=0;i<w;i++)s+=f[i];let best=s,bi=0;for(let i=w;i<f.length;i++){s+=f[i]-f[i-w];if(s>best){best=s;bi=i-w+1}}return snapBeat(bi/an.fps)}
+function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(t*an.fps),b=Math.floor((t+bar*2)*an.fps);let s=0,c=0;for(let i=a;i<b&&i<an.full.length;i++){s+=an.full[i];c++}return c?s/c:0};
+ let best=1.3,drop=0;for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
+function barLen(){return 4*60/curBpm()}
+function snapBar(t,fine){if(fine)return snapBeat(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
+function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)*bar)}
+function setRegion(a,b){const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
+ while(song.start+len>d+0.05&&len>bar)len-=bar;song.end=Math.min(d,song.start+len);
+ const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw()}
+function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?' (erkannt)':'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+Math.round(len/barLen())+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
+ $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
+function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
+ const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
+ const per=an.full.length/W;let mx=0;for(const v of an.full)if(v>mx)mx=v;
+ for(let i=0;i<W;i++){let m=0;for(let j=Math.floor(i*per);j<Math.floor((i+1)*per);j++)m=Math.max(m,an.full[j]||0);const h=Math.max(1,m/mx*H*.9);const inR=i>=x(song.start)&&i<=x(song.end);c.fillStyle=inR?'#ffd60a':'#4a5070';c.fillRect(i,(H-h)/2,1,h)}
+ const bar=barLen(),z=song.an.bar0||0;let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++){const big=bi%4===0;c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)}
+ c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
+ const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
+ if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
+async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade Song hoch …';let j;
+ try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
+ catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm im Terminal noch?';return}
+ if(j.error){w.textContent=j.error;return}
+ await useSong(j,f.name);songLib()}
+async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
+ try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
+  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';
+  ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
+ catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
+let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+window.addEventListener('dragover',e=>{e.preventDefault()});
+window.addEventListener('drop',e=>{e.preventDefault();const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
+$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();
+function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
+function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
+ srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
+ const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
+$('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
+$('sPlay').onclick=playSong;
+
+$('sClear').onclick=()=>{stopSong();song=null;$('songUI').hidden=true;$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
+$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});
+(()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
+ cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
+  drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
+ cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
+  cv.style.cursor=(Math.abs(t-song.start)<px||Math.abs(t-song.end)<px)?'ew-resize':(t>song.start&&t<song.end)?'grab':'crosshair'});
+ window.addEventListener('mousemove',e=>{if(!drag||!song)return;const t=tAt(e);
+  const bar=barLen(),d=song.an.dur;
+  const f=e.shiftKey;
+  if(drag==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,song.end-snapLen(song.end-st))}
+  else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
+  else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
+  else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
+ window.addEventListener('mouseup',()=>{if(!drag||!song)return;drag=null;setRegion(song.start,song.end);$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+ window.addEventListener('resize',()=>song&&draw());
+ document.addEventListener('keydown',e=>{if(e.code==='Space'&&song&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();playSong()}})})();
+
+/* ---------- Abteile: Squash / Reel + Text ---------- */
+const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
+function setTab(t){TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+ $('textCard').hidden=t!=='text';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper()}
+/* ---------- Schritte ---------- */
+const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
+function steps(){return STEPS.filter(x=>x[0]!=='text'||TAB==='text')}
+function goStep(k){if(!steps().some(x=>x[0]===k))k='song';STEP=k;document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+ if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30)}
+function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
+ st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(l);
+  b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
+ const nx=st[i+1];$('navBack').style.visibility=i>0?'visible':'hidden';
+ const showNext=nx&&!(STEP==='clips'&&!last)&&STEP!=='format';$('navNext').hidden=!showNext;if(nx)$('navNext').textContent='Weiter: '+nx[1]+' →';
+ $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann links „Video bauen“.',result:''}[STEP]||''}
+$('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
+$('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
+function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':'⚙️ Einstellungen';if(w==='recent')recent()}
+function closeSheet(){$('sheet').hidden=true}
+$('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>openSheet('settings');$('sheetClose').onclick=closeSheet;$('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dataset.t);ev('tab',{tab:b.dataset.t});goStep('song')});
+(()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
+ Object.entries(FONTS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.dataset.f=k;b.style.fontFamily="'rg-"+k+"',Impact,sans-serif";
+  b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+(k==='archivo'?17:24)+'px">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();prevShow()};$('fonts').appendChild(b)});fontsUI()})();
+function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
+function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,size:(+$('capSize').value)/100,pos:$('capPos').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
+function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim(),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
+function group(ws,n){const out=[],phr=[];let cur=null;
+ // erst in Phrasen (Pausen, Satzzeichen, Zeilenenden im Songtext), dann jede Phrase gleichmäßig auf Einblendungen verteilen
+ ws.forEach((w,i)=>{const p=ws[i-1];if(!p||w.s-p.e>0.45||/[.,!?;:]$/.test(p.w)||p.br)phr.push([]);phr[phr.length-1].push(w)});
+ for(const ph of phr){let k=Math.ceil(ph.length/n);while(k<ph.length&&ph.length/k>1&&ph.reduce((a,w)=>a+w.w.length+1,0)/k>19)k++;
+  for(let j=0;j<k;j++){const part=ph.slice(Math.round(j*ph.length/k),Math.round((j+1)*ph.length/k));if(!part.length)continue;
+   out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e})}}
+ out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.6;let e=Math.min(c.e+0.2,lim);if(e-c.s<0.4)e=Math.min(c.s+0.4,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
+ return out.map(({t,s,e})=>({t,s,e}))}
+function capsUI(){const box=$('caps');box.innerHTML='';
+ if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';return}
+ CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
+  const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.onclick=()=>playCaps(c.s,c.e);
+  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow()};
+  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value};
+  const t=document.createElement('input');t.type='text';t.value=c.t;t.oninput=()=>{c.t=t.value;prevShow(c)};t.onfocus=()=>prevShow(c);
+  t.onkeydown=ev2=>{if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();const p=CAPS[i-1],pl=p.t.length;
+    p.t=(p.t+' '+c.t).trim();p.e=c.e;CAPS.splice(i,1);capsUI();const pv=$('caps').querySelectorAll('input[type=text]')[i-1];if(pv){pv.focus();pv.setSelectionRange(pl,pl)}return}
+   if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart,a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;
+   const mid=+(c.s+(c.e-c.s)*a.length/(a.length+b.length)).toFixed(2);CAPS.splice(i+1,0,{t:b,s:mid,e:c.e});c.t=a;c.e=+(mid-0.02).toFixed(2);capsUI();
+   const nx=$('caps').querySelectorAll('input[type=text]')[i+1];if(nx)nx.focus()};
+  const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.onclick=()=>{CAPS.splice(i,1);capsUI()};
+  const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)})}
+function capColor(i){const m=$('capColor').value;if(m==='weiss')return'#f4f4f0';if(m==='eigen')return $('capCustom').value;return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
+function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
+ let t=st.upper?c.t.toUpperCase():c.t;sp.textContent=t;sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.color=capColor(i);
+ const fs=112*0.08*st.size*(st.font==='archivo'?0.82:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
+ sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';
+ sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':'0 2px 4px rgba(0,0,0,.6)';
+ document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
+['capColor','capLook','capSize','capPos','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
+ const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
+let capSrc=null,capRaf=0;
+function playCaps(a,b){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
+ const from=song.start+(a||0),to=b!=null?song.start+b:song.end;capSrc.start(0,from,Math.max(0.05,to-from));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
+ capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);if(TAP)tapStop()}};
+ const tick=()=>{if(capSrc!==me)return;const t=(a||0)+A.currentTime-t0,sh=+$('capShift').value;if(TAP)tapT=t;prevShow(TAP?(CAPS[TAP.k-1]||null):(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null));draw(song.start+t);capRaf=requestAnimationFrame(tick)};tick()}
+let TAP=null,tapT=0;
+function tapStop(){if(!TAP)return;const last=CAPS[TAP.k-1];if(last&&TAP.k>0){const len=TAP.len[TAP.k-1]||1.2;last.e=+Math.min(last.s+Math.max(0.4,len),song.end-song.start).toFixed(2)}
+ TAP=null;$('capTap').textContent='🎯 Timing klopfen';$('capTap').classList.remove('on');try{capSrc&&capSrc.stop()}catch(e){}capsUI();ev('tap_sync',{lines:CAPS.length})}
+$('capTap').onclick=()=>{if(TAP){tapStop();return}if(!CAPS.length||!song)return;TAP={k:0,len:CAPS.map(c=>c.e-c.s)};$('capTap').textContent='■ Fertig (Esc)';$('capTap').classList.add('on');
+ $('txMsg').textContent='Leertaste drücken, sobald Zeile 1 beginnt („'+CAPS[0].t+'“) …';playCaps(0);$('capTap').blur()};
+document.addEventListener('keydown',e=>{if(!TAP)return;if(e.key==='Escape'){tapStop();e.preventDefault();e.stopImmediatePropagation();return}
+ if(e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();const t=+tapT.toFixed(2),k=TAP.k;if(k>=CAPS.length){tapStop();return}
+ CAPS[k].s=t;if(k>0)CAPS[k-1].e=+Math.max(CAPS[k-1].s+0.15,t-0.02).toFixed(2);TAP.k++;
+ document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===k));
+ $('txMsg').textContent=TAP.k<CAPS.length?'✓ Zeile '+(k+1)+' bei '+t.toFixed(2)+' s – weiter: „'+CAPS[TAP.k].t+'“':'✓ Alle Zeilen gesetzt. Esc oder Fertig.';if(TAP.k>=CAPS.length)setTimeout(tapStop,1500)},true);
+$('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
+$('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
+$('wpc').onchange=()=>{if(!WORDS.length)return;if(CAPS.length&&!confirm('Zeilen neu aufteilen? Deine Korrekturen in den Zeilen gehen dabei verloren.'))return;CAPS=group(WORDS,+$('wpc').value);capsUI()};
+$('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
+ if(CAPS.length&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
+ $('txGo').disabled=true;$('txMsg').textContent='Starte …';
+ const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value});
+ if(r.error){$('txMsg').textContent=r.error;$('txGo').disabled=false;return}
+ const tp=async()=>{const st=await api('/api/status?id='+r.id);$('txMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
+  if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
+  if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
+  WORDS=st.result.words||[];CAPS=group(WORDS,+$('wpc').value);capsFor=song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);capsUI();
+  $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt. Lies kurz drüber und korrigier, was falsch ist.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
+  ev('transcribed',{words:WORDS.length,lines:CAPS.length})};tp()};
+setInterval(()=>{if(TAB!=='text'||!CAPS.length||!song||!capsFor)return;const k=song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
+ const w=k!==capsFor;if(w&&!$('txMsg').classList.contains('warn')){$('txMsg').classList.add('warn');$('txMsg').textContent='⚠️ Ausschnitt geändert – die Zeiten passen nicht mehr. Bitte Text neu erkennen.'}else if(!w)$('txMsg').classList.remove('warn')},1000);
+$('recap').onclick=async()=>{if(!last)return;const c=capsClean();$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';
+ const r=await api('/api/refinish',{file:last,captions:c,capstyle:capStyle()});$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';
+ if(r.error){$('log').textContent=r.error;return}ev('recaption',{file:last,lines:c.length,style:capStyle()});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}};
+capsUI();
+try{setTab(localStorage.getItem('tab')==='text'?'text':'squash')}catch(e){setTab('squash')}goStep('format');
+init();
+</script></body></html>"""
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/":
+            b = PAGE.replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
+                "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        elif u.path == "/api/config":
+            self.send_json(load_json(CFG, {}))
+        elif u.path == "/api/status":
+            j = JOBS.get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
+            if not j:
+                return self.send_json({"state": "error", "error": "Unbekannter Auftrag", "log": [], "progress": 0})
+            self.send_json({"state": j.state, "progress": round(j.progress, 1), "log": j.log[-40:],
+                            "file": j.file, "files": j.files, "error": j.error, "result": j.result})
+        elif u.path == "/api/related":
+            q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
+            self.send_json(related_terms(q, []) if len(q) >= 3 else [])
+        elif u.path == "/api/songs":
+            out = []
+            for f in os.listdir(SONGS):
+                if not f.endswith(".preview.wav"):
+                    continue
+                sid = f[:-len(".preview.wav")]
+                if not os.path.isfile(os.path.join(SONGS, sid)):
+                    continue
+                meta = load_json(os.path.join(SONGS, sid + ".json"), {})
+                name = meta.get("name") or re.sub(r"^\d{8}-\d{6}_", "", sid)
+                out.append((os.path.getmtime(os.path.join(SONGS, f)), {"id": sid, "name": name,
+                            "preview": "/song/" + urllib.parse.quote(f)}))
+            seen, res = set(), []
+            for _, d in sorted(out, key=lambda x: -x[0]):
+                if d["name"] not in seen:
+                    seen.add(d["name"])
+                    res.append(d)
+            self.send_json(res)
+        elif u.path == "/api/videos":
+            fs = sorted((f for f in os.listdir(OUT) if f.endswith(".mp4")),
+                        key=lambda f: os.path.getmtime(os.path.join(OUT, f)), reverse=True)
+            self.send_json(fs[:24])
+        elif u.path.startswith("/song/"):
+            path = os.path.join(SONGS, os.path.basename(urllib.parse.unquote(u.path[6:])))
+            if not os.path.isfile(path):
+                self.send_error(404)
+                return
+            self.serve_file(path)
+        elif u.path == "/api/lookprev":
+            f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
+            try:
+                r = look_previews(f)
+            except Exception as e:
+                logline("Look-Vorschau Fehler: %r" % e)
+                r = None
+            self.send_json(r or {"looks": []})
+        elif u.path.startswith("/lp/"):
+            f = os.path.join(TMP, os.path.basename(u.path[4:]))
+            if f.endswith(".jpg") and os.path.isfile(f):
+                b = open(f, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            else:
+                self.send_error(404)
+        elif u.path == "/api/finish_info":
+            f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
+            m = load_json(base_paths(os.path.join(OUT, f))[1], {})
+            self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or [])})
+        elif u.path.startswith("/font/"):
+            key = os.path.basename(u.path[6:])
+            try:
+                self.serve_file(font_path(key if key in FONTS else "anton"))
+            except Exception:
+                self.send_error(404)
+        elif u.path.startswith("/v/"):
+            name = os.path.basename(urllib.parse.unquote(u.path[3:]))
+            path = os.path.join(OUT, name)
+            if not os.path.isfile(path):
+                self.send_error(404)
+                return
+            self.serve_file(path)
+        else:
+            self.send_error(404)
+
+    def serve_file(self, path):
+        size = os.path.getsize(path)
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
+        if m:
+            if m.group(1):
+                start = int(m.group(1))
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+            elif m.group(2):
+                start = max(0, size - int(m.group(2)))
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", "audio/wav" if path.endswith(".wav") else "font/ttf" if path.endswith((".ttf", ".otf")) else "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 16, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/song":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 300 * 1024 * 1024:
+                return self.send_json({"error": "Datei zu groß oder leer."})
+            raw = urllib.parse.unquote(self.headers.get("X-Filename") or "song.mp3")
+            ext = os.path.splitext(raw)[1].lower()[:6] or ".mp3"
+            sid = "%s_%s%s" % (time.strftime("%Y%m%d-%H%M%S"), slug(os.path.splitext(raw)[0]), ext)
+            with open(os.path.join(SONGS, sid), "wb") as f:
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            src = os.path.join(SONGS, sid)
+            if os.path.getsize(src) < n:
+                logline("SONG FEHLER: Upload abgebrochen (%s)" % raw)
+                return self.send_json({"error": "Upload abgebrochen – probier es nochmal."})
+            # Vorschau-Kopie, die jeder Browser lesen kann (das Original bleibt für den Ton im Video)
+            proxy = sid + ".preview.wav"
+            try:
+                run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le",
+                        os.path.join(SONGS, proxy)])
+            except Exception as e:
+                logline("SONG FEHLER: ffmpeg kann %s nicht lesen: %s" % (raw, str(e)[-300:]))
+                try:
+                    os.remove(src)
+                except OSError:
+                    pass
+                return self.send_json({"error": "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
+            save_json(src + ".json", {"name": raw})
+            logline("SONG geladen: %s" % raw)
+            return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy)})
+        b = self.body()
+        if u.path == "/api/squash":
+            name = os.path.basename(str(b.get("file") or ""))
+            src = os.path.join(OUT, name)
+            if not name.endswith(".mp4") or not os.path.isfile(src):
+                return self.send_json({"error": "Video nicht gefunden."})
+            h = max(120, min(1080, int(float(b.get("h") or 408)))) // 2 * 2
+            w = max(240, min(1920, int(float(b.get("w") or 1920)))) // 2 * 2
+            out = re.sub(r"(_squash[\dx]+)?\.mp4$", "", name) + ("_squash%d.mp4" % h if w == 1920 else "_squash%dx%d.mp4" % (w, h))
+            dest = OUT
+            try:
+                run_ff(["-i", src, "-vf", "scale=%d:%d,setsar=1" % (w, h), "-c:v", "libx264", "-preset", "veryfast",
+                        "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+                        os.path.join(dest, out)])
+                copy_sources(src, out)
+            except Exception as e:
+                logline("SQUASH FEHLER: %s" % str(e)[-300:])
+                return self.send_json({"error": "Stauchen hat nicht geklappt."})
+            record_event({"type": "squash", "video": name, "h": h, "w": w})
+            logline("SQUASH: %s → %d×%d" % (name, w, h))
+            return self.send_json({"file": out})
+        if u.path == "/api/export":
+            name = os.path.basename(str(b.get("file") or ""))
+            src = os.path.join(OUT, name)
+            if not name.endswith(".mp4") or not os.path.isfile(src):
+                return self.send_json({"error": "Video nicht gefunden."})
+            dest = export_dir()
+            if dest == OUT:
+                return self.send_json({"error": "Ordner „clip transfer“ nicht erreichbar."})
+            copy_sources(src, name)
+            shutil.move(src, os.path.join(dest, name))
+            drop_base(src)
+            record_event({"type": "export", "video": name})
+            logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
+            return self.send_json({"file": name, "dir": os.path.basename(dest)})
+        if u.path == "/api/config":
+            c = load_json(CFG, {})
+            for k in ("pixabay", "pexels"):
+                if k in b:
+                    c[k] = str(b[k]).strip()
+            save_json(CFG, c)
+            self.send_json({"ok": True})
+        elif u.path == "/api/generate":
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
+            c = load_json(CFG, {})
+            c["last"] = {k: v for k, v in b.items() if k not in ("captions", "selected", "lyrics")}
+            save_json(CFG, c)
+            j = Job(b)
+            JOBS[j.id] = j
+            print("\nNeues Video: %s" % b.get("terms", "").replace("\n", " "))
+            threading.Thread(target=run_job, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
+        elif u.path == "/api/search":
+            j = Job(b)
+            try:
+                cfg = load_json(CFG, {})
+                W, H = FORMATS.get(b.get("format"), FORMATS["wide"])[:2]
+                terms = [t.strip() for t in re.split(r"[,\n;]+", b.get("terms", "")) if t.strip()][:12]
+                if not terms:
+                    raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
+                pools = search_all(j, terms, b, cfg, W, H)
+                keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
+                out = {}
+                for t, cs in pools.items():
+                    cs = rank([c for c in cs if c["dur"] >= 3])
+                    out[t] = [{k: c.get(k, "") for k in keep} for c in cs]
+                ideas = {t: related_terms(t, cs) for t, cs in pools.items()}
+                logline("SUCHE: %s → %s" % (", ".join(terms), ", ".join("%s: %d" % (t, len(v)) for t, v in out.items())))
+                self.send_json({"pools": out, "log": j.log, "ideas": ideas})
+            except UserError as e:
+                self.send_json({"error": str(e)})
+            except Exception as e:
+                logline("Suche-Fehler: %r" % e)
+                self.send_json({"error": "Fehler bei der Suche: %s" % e})
+        elif u.path == "/api/relook":
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
+            name = os.path.basename(str(b.get("file") or ""))
+            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut")})
+            JOBS[j.id] = j
+            record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut")})
+            threading.Thread(target=run_job, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
+        elif u.path == "/api/transcribe":
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
+            j = Job(b)
+            JOBS[j.id] = j
+            logline("=== TEXT ERKENNEN === %s" % json.dumps({k: b.get(k) for k in ("song", "lang", "quality")}, ensure_ascii=False)
+                    + (" | mit Songtext (%d Zeichen)" % len(b.get("lyrics") or "") if b.get("lyrics") else ""))
+            threading.Thread(target=run_transcribe, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
+        elif u.path in ("/api/refinish", "/api/recaption"):
+            name = os.path.basename(str(b.get("file") or ""))
+            path = os.path.join(OUT, name)
+            if not os.path.isfile(path):
+                return self.send_json({"error": "Video nicht gefunden."})
+            try:
+                r = finish_video(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
+            except UserError as e:
+                return self.send_json({"error": str(e)})
+            except Exception as e:
+                logline("SCHLIFF FEHLER: %s" % str(e)[-400:])
+                return self.send_json({"error": "Konnte das nicht anwenden."})
+            logline("NACHBEARBEITET: %s → %s" % (name, json.dumps({"text": r["lines"], "lofi": r["lofi"], "stil": b.get("capstyle")}, ensure_ascii=False)))
+            return self.send_json({"file": name, "lines": r["lines"], "lofi": r["lofi"]})
+        elif u.path == "/api/event":
+            record_event(b)
+            self.send_json({"ok": True})
+        elif u.path == "/api/reveal":
+            path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
+            if os.path.isfile(path) and sys.platform == "darwin":
+                subprocess.run(["open", "-R", path])
+            elif os.path.isfile(path):
+                subprocess.run(["explorer", "/select,", path] if os.name == "nt" else ["xdg-open", OUT])
+            self.send_json({"ok": True})
+        else:
+            self.send_error(404)
+
+
+def main():
+    ensure_deps()
+    for d in (HOME, CLIPS, OUT, TMP, SONGS):
+        os.makedirs(d, exist_ok=True)
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    except OSError:
+        print("Der Reel-Generator läuft schon. Öffne http://localhost:%d" % PORT)
+        webbrowser.open("http://localhost:%d" % PORT)
+        return
+    url = "http://localhost:%d" % PORT
+    print("\n  Reel-Generator läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (url, OUT))
+    threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBeendet.")
+
+
+if __name__ == "__main__":
+    main()
