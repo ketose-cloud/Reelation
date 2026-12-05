@@ -54,7 +54,7 @@ Es gibt keinen Build-Schritt und (noch) keine Tests. Syntax-Check: `python3 -m p
 src/reelgen.py        Das komplette Programm (Server, UI, Pipeline, App-Installer)
 docs/UEBERGABE.md     Übergabe Chat → Claude Code, was übernommen wurde und was nicht
 docs/ROADMAP.md       Bugs, offene Punkte, nächste Schritte
-docs/RECHERCHE.md     Vergleichbare Projekte / Bibliotheken zum Übernehmen (folgt)
+docs/RECHERCHE.md     Vergleichbare Projekte / Bibliotheken zum Übernehmen
 config.example.json   Vorlage für ~/ReelGenerator/config.json (ohne Schlüssel)
 scripts/              Hilfsskripte (Repo-Setup)
 ```
