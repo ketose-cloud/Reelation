@@ -48,8 +48,18 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "1.6"
+VERSION = "1.7"
 CHANGELOG = [
+    ("1.7", ["📚 Song-Gedächtnis: Text wird pro Song gemerkt – jeden Teil machst du nur einmal, mit der Zeit kennt er den ganzen Songtext",
+             "Gleicher Song nochmal hochgeladen? Er erkennt ihn wieder (Takt + Text bleiben)",
+             "Zeilen werden wie von Hand getrennt: an Pausen, nie nach „der/von/und“ – und so, wie DU sonst trennst",
+             "Zweizeilige Einblendungen (neue Standard-Einstellung) · Shift+Enter = Umbruch an deiner Stelle",
+             "Enter teilt eine Zeile genau am Wort (echte Wortzeiten statt geschätzt)",
+             "Schnitt: keine weichen Überblendungen mehr – harte Schnitte auf dem Beat, ein Bild vor dem Schlag (wie Cutter es machen)",
+             "Neue Übergänge an Phrasen-Grenzen: Whip-Pan, Lichtmaske, Zoom-Durchflug, Schwarzblitz",
+             "Akzente auf dem Beat: Zoom-Punch, Licht-Leck, Wackler – stark auf dem Drop, sonst sparsam",
+             "Auf dem Drop sitzt immer ein Schnitt · Textzeilen ziehen Schnitte an",
+             "Lern-Log: Text-Korrekturen werden mitgeschrieben, kein Datenmüll mehr bei Klicks in der Textliste"]),
     ("1.6", ["KI-Takterkennung (Beat This!): echtes Tempo und echte Taktanfänge aus deinem Song – Schnitte sitzen genau auf dem Beat, auch wenn das Tempo schwankt",
              "Ausschnitt rastet auf echte Taktanfänge ein",
              "Harte Schnitte im Quellmaterial werden erkannt und nicht mehr mitten in eine Einstellung gelegt",
@@ -380,6 +390,14 @@ def build_insights():
            "- Videos gebaut: **%d** · gesendet: **%d** · 👍 %d · 👎 %d" % (built, len(sent), len(ups), len(downs)),
            "- Clips angesehen: %d · ausgewählt: %d · „neue Clips“ verlangt: %d" % (T["open"], T["select"], T["refresh"]),
            "- Neu gerendert (Look/Schnitt getauscht): %d · Texte erkannt: %d · Text geändert: %d" % (T["relook"], T["transcribed"], T["recaption"] + T["finish"])]
+    try:
+        lyr = [load_json(os.path.join(LYRICS_DIR, f), {}) for f in os.listdir(LYRICS_DIR) if f.endswith(".json")]
+    except OSError:
+        lyr = []
+    if lyr:
+        md.append("- 📚 Song-Gedächtnis: %d Songs, %d Textzeilen gespeichert (%s)" % (
+            len(lyr), sum(len(d.get("lines") or []) for d in lyr),
+            ", ".join("%s: %d Zeilen" % (os.path.splitext(d.get("name") or "?")[0], len(d.get("lines") or [])) for d in lyr[:6])))
     if built:
         r = len(sent) / float(built)
         concl.append("Du sendest %.0f %% deiner gebauten Videos weiter%s." % (100 * r, " – die Trefferquote ist hoch" if r >= 0.5 else
@@ -460,10 +478,14 @@ def build_insights():
     # ---- Bedienung
     if ui:
         clicks = Counter(str(e.get("el")) for e in ui if e.get("k") == "click")
-        sets = defaultdict(Counter)
+        sets, txedits = defaultdict(Counter), []
         for e in ui:
             if e.get("k") == "set":
-                sets[str(e.get("el"))][json.dumps(e.get("v"), ensure_ascii=False)[:40]] += 1
+                el = str(e.get("el"))
+                if el.startswith(("Textzeile", "Zeile geteilt", "Zeilen verbunden", "Zeile gelöscht")):
+                    txedits.append((el.split(" ")[0] if el.startswith("Textzeile") else el, str(e.get("v"))))
+                else:
+                    sets[el][json.dumps(e.get("v"), ensure_ascii=False)[:120]] += 1
         tabt = Counter()
         prev = None
         for e in ui:
@@ -490,6 +512,12 @@ def build_insights():
         if watch:
             top = sorted(watch.items(), key=lambda kv: -kv[1])[:6]
             md.append("- Am längsten angeschaut: " + ", ".join("%s (%d s)" % (k, v) for k, v in top))
+        if txedits:
+            kinds = Counter(k for k, _ in txedits)
+            md += ["", "## Deine Text-Korrekturen", "- " + ", ".join("%s: %d×" % kv for kv in kinds.most_common())]
+            md += ["- %s: „%s“" % (k, v[:140]) for k, v in txedits[-15:]]
+            if kinds.get("Zeile geteilt", 0) + kinds.get("Zeilen verbunden", 0) >= 3:
+                concl.append("Du teilst/verbindest Textzeilen oft von Hand – daraus lerne ich, welche Wörter bei dir zusammenbleiben.")
         errs = [e for e in ui if e.get("k") == "jserr"]
         if errs:
             md.append("- ⚠️ Fehler in der Oberfläche: %d (zuletzt: %s)" % (len(errs), errs[-1].get("msg")))
@@ -1135,7 +1163,7 @@ def build(job):
         o["mode"] = mode
         tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
         look = o.get("look") if o.get("look") in LOOK_NAMES else ("roh" if mode == "eins" else "vhs")
-        job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or 5, CUT_NAMES.get(o.get("cut"), "Normal")),
+        job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or (int(o["clips"]) if str(o.get("clips") or "").isdigit() else 5), CUT_NAMES.get(o.get("cut"), "Normal")),
                                     LOOK_NAMES.get(look, look)))
     elif mode in MODES:
         look, tempo, fx = MODES[mode]
@@ -1257,7 +1285,7 @@ def build(job):
             if not total:
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
             plans[vstyle] = snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop),
-                                          grid, vtotal)
+                                          grid, vtotal, cap_starts(o), drop)
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
@@ -1441,50 +1469,168 @@ def choose_variants(look, tempo, fx, rnd):
 
 
 LUMA_EXPR = r"A*(1-if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1)))+B*if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1))"
+# Übergänge wie im Schnittprogramm statt Überblendungen: Profis schneiden fast immer hart und setzen
+# Übergänge nur an Phrasen-Grenzen (alle 4 Takte) – dann aber „motiviert“: Whip-Pan, Lichtmaske, Zoom.
+TRANS_NAMES = {"luma": "Lichtmaske", "zoom": "Zoom-Durchflug", "whipleft": "Whip-Pan", "whipright": "Whip-Pan",
+               "whipup": "Whip-Pan", "iris": "Kreisblende", "glitch": "Glitch", "dip": "Schwarzblitz"}
+TRANS_BY_LOOK = {   # Name: Gewicht – passend zum Look
+    "dusk": {"luma": 4, "zoom": 2, "whipleft": 1, "whipright": 1, "dip": 1},
+    "dream": {"luma": 4, "zoom": 2, "iris": 1, "whipup": 1},
+    "film": {"luma": 3, "whipleft": 2, "whipright": 1, "dip": 2},
+    "night": {"luma": 3, "zoom": 2, "dip": 2, "iris": 1},
+    "vhs": {"whipleft": 2, "whipright": 2, "luma": 2, "zoom": 1, "dip": 2},
+    "roh": {"whipleft": 2, "whipright": 1, "luma": 2, "dip": 2},
+    "clean": {"zoom": 3, "whipleft": 2, "whipright": 2, "luma": 1},
+}
 
 
-def plan_transitions(picks, style, chaos, level, rnd):
-    """Entscheidet pro Schnitt: harter Schnitt oder dezenter Übergang. Salven bleiben immer harte Schnitte."""
+def cut_times(picks):
+    t, out = 0.0, []
+    for p in picks[:-1]:
+        t += p["L"]
+        out.append(t)
+    return out
+
+
+def phrase_marks(grid, n_cuts_times):
+    """Welche Schnitte liegen auf einem Taktanfang bzw. auf dem Anfang einer 4-Takt-Phrase?"""
+    downs = (grid or {}).get("downs") or []
+    tol = 0.14
+    res = []
+    for t in n_cuts_times:
+        k = min(range(len(downs)), key=lambda i: abs(downs[i] - t)) if downs else -1
+        on = k >= 0 and abs(downs[k] - t) <= tol
+        res.append((on, on and k % 4 == 0))
+    return res
+
+
+def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0):
+    """Pro Schnitt: harter Schnitt (Standard) oder ein „motivierter“ Übergang an einer Phrasen-Grenze.
+    Salven und der Drop bleiben immer harte Schnitte – dort sitzen stattdessen Akzente (plan_accents)."""
     n = len(picks)
     trans = [None] * n
     if level == "off" or n < 2:
         return trans
-    if all(p.get("phrase") for p in picks):
-        # ruhige Montage: fast nur harte Schnitte, ab und zu eine weiche Blende auf einer 4-Takt-Grenze
-        t_acc = 0.0
-        for i in range(1, n):
-            t_acc += picks[i - 1]["L"]
-            if rnd.random() < (0.45 if level == "viel" else 0.2) and min(picks[i - 1]["L"], picks[i]["L"]) >= 1.5:
-                trans[i] = ("fade", round(min(0.5, 0.25 * min(picks[i - 1]["L"], picks[i]["L"])), 2))
-        return trans
-    pal = {"luma": 3, "fade": 2, "hblur": 2, "smoothleft": 1, "smoothright": 1, "zoomin": 1, "fadegrays": 1, "fadewhite": 1}
+    pal = dict(TRANS_BY_LOOK.get(look if look in TRANS_BY_LOOK else "vhs"))
     if chaos:
-        pal.update({"pixelize": 2, "fadewhite": 2})
+        pal["glitch"] = 3 if chaos in (True, "on") else 1
     names, weights = list(pal), list(pal.values())
-    since = 9
+    times = cut_times(picks)
+    marks = phrase_marks(grid, times)
+    calm = all(p.get("phrase") for p in picks)
+    last_t, prev = -9.0, None
     for i in range(1, n):
         a, b = picks[i - 1]["L"], picks[i]["L"]
-        if style == "flow":
-            if min(a, b) >= 0.8:
-                trans[i] = (rnd.choice(["luma", "fade", "fade", "fadegrays"]), round(min(0.6, 0.45 * min(a, b)), 2))
+        t = times[i - 1]
+        on_bar, on_phrase = marks[i - 1]
+        if not grid:                                    # ohne KI-Takt: grob jede ~4. längere Einstellung
+            on_bar, on_phrase = min(a, b) >= 1.2, min(a, b) >= 1.2 and rnd.random() < 0.35
+        if min(a, b) < 0.6 or (drop and abs(t - drop) < 0.2) or t - last_t < 2.0:
             continue
-        if min(a, b) < 0.6:          # in schnellen Salven nie überblenden
-            since += 1
-            continue
-        chance = (0.6 if since >= 1 else 0) if level == "viel" else (0.35 if since >= 2 else 0)
-        if rnd.random() < chance:
-            t = rnd.choices(names, weights)[0]
-            d = {"fadewhite": 0.2, "pixelize": 0.25}.get(t, rnd.uniform(0.25, 0.45))
-            trans[i] = (t, round(min(d, 0.4 * min(a, b)), 2))
-            since = 0
+        if level == "viel":
+            chance = 0.85 if on_phrase else 0.35 if on_bar else 0.0
+        elif style == "flow" or calm:
+            chance = 0.7 if on_phrase else 0.3 if on_bar else 0.0
         else:
-            since += 1
+            chance = 0.55 if on_phrase else 0.0
+        if rnd.random() >= chance:
+            continue
+        cand = [(k, w) for k, w in zip(names, weights) if k != prev] or list(zip(names, weights))
+        tname = rnd.choices([k for k, _ in cand], [w for _, w in cand])[0]
+        d = {"luma": rnd.uniform(0.4, 0.7), "zoom": 0.3, "iris": 0.45, "glitch": 0.2, "dip": 0.12}.get(tname, 0.22)
+        trans[i] = (tname, round(min(d, 0.45 * min(a, b)), 2))
+        last_t, prev = t, tname
     return trans
 
 
 def xfade_args(t, d, offset):
-    tr = "transition=custom:expr=%s" % LUMA_EXPR if t == "luma" else "transition=%s" % t
-    return "xfade=%s:duration=%.2f:offset=%.3f" % (tr, d, offset)
+    tr = {"luma": "custom:expr=%s" % LUMA_EXPR, "zoom": "zoomin", "iris": "circleopen", "glitch": "pixelize",
+          "dip": "fadeblack", "whipleft": "slideleft", "whipright": "slideright", "whipup": "slideup"}.get(t, t)
+    f = "xfade=transition=%s:duration=%.2f:offset=%.3f" % (tr, d, offset)
+    if t.startswith("whip"):    # Bewegungsunschärfe nur während des Schwenks – wirkt wie eine echte Reißschwenk-Kamera
+        # (kein tmix: mit Zeitfenster zerstört es in ffmpeg 6 die Farben → grüne Bilder)
+        f += ",gblur=sigma=%d:sigmaV=%s:enable='between(t\\,%.3f\\,%.3f)'" % (
+            26, "0.01" if t != "whipup" else "26", offset + 0.1 * d, offset + 0.9 * d)
+        if t == "whipup":
+            f = f.replace("sigma=26:sigmaV=26", "sigma=0.01:sigmaV=26")
+    return f
+
+
+LEAK_COLORS = {"dusk": (255, 110, 150), "film": (255, 150, 60), "dream": (255, 225, 190), "vhs": (255, 70, 140),
+               "roh": (255, 130, 80), "night": (90, 140, 255), "clean": (255, 200, 140)}
+
+
+def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
+    """Akzente direkt auf dem Schnitt statt Überblendung: kurzer Zoom-Punch, Licht-Leck / Blitz, Wackler.
+    Nicht auf jeden Schnitt (das wirkt maschinell) – stark auf dem Drop, deutlich an Phrasen-Anfängen,
+    sonst nur ab und zu. Rückgabe: [(Zeit, Art, Stärke)]."""
+    if level == "off" or len(picks) < 2:
+        return []
+    k = 1.5 if level == "viel" else 1.0
+    times = cut_times(picks)
+    marks = phrase_marks(grid, times)
+    acc, prev_salvo = [], False
+    for i, t in enumerate(times, start=1):
+        if trans[i]:
+            continue
+        a, b = picks[i - 1]["L"], picks[i]["L"]
+        on_bar, on_phrase = marks[i - 1]
+        salvo = min(a, b) < 0.6
+        if drop and abs(t - drop) < 0.2:
+            acc += [(t, "punch", 0.11 * k), (t, "leak", 1.0), (t, "shake", 1.0)]
+            if chaos:
+                acc.append((t, "flash", 0.22))
+        elif salvo:
+            if not prev_salvo:
+                acc.append((t, "punch", 0.05 * k))
+            elif rnd.random() < 0.3:
+                acc.append((t, "punch", 0.025 * k))
+        elif on_phrase and rnd.random() < 0.75:
+            acc.append((t, "punch", 0.055 * k))
+            if rnd.random() < 0.6:
+                acc.append((t, "leak", 0.6 + 0.3 * rnd.random()))
+            elif chaos:
+                acc.append((t, "flash", 0.14))
+        elif (on_bar or not grid) and rnd.random() < (0.55 if level == "viel" else 0.35):
+            acc.append((t, "punch", (0.03 + 0.02 * rnd.random()) * k))
+        prev_salvo = salvo
+    return acc
+
+
+def accent_filters(cur, acc, W, H, total, look):
+    """ffmpeg-Filter für die Akzente (alles in einem Durchgang, ausgewertet pro Bild)."""
+    if not acc:
+        return [], cur
+    fc = []
+    pun = [(t, s) for t, kd, s in acc if kd == "punch"]
+    shk = [(t, s) for t, kd, s in acc if kd == "shake"]
+    fl = [(t, s) for t, kd, s in acc if kd == "flash"]
+    lk = [(t, s) for t, kd, s in acc if kd == "leak"]
+    out = cur
+    if pun:
+        # Punch: springt auf 1+s und federt in ~0,25 s zurück
+        P = "+".join("%.3f*exp(-(t-%.3f)*11)*gte(t\\,%.3f)" % (s, t, t) for t, s in pun)
+        S = "+".join("%.1f*sin(t*71)*exp(-(t-%.3f)*7)*gte(t\\,%.3f)" % (W * 0.012 * s, t, t) for t, s in shk) or "0"
+        fc.append("%sscale=w='2*trunc(%d*(1+%s)/2)':h=-2:eval=frame:flags=bicubic,"
+                  "crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+0.6*(%s)))',setsar=1[ac1]"
+                  % (out, W, P, W, H, S, S))
+        out = "[ac1]"
+    if fl:
+        B = "+".join("%.3f*exp(-(t-%.3f)*16)*gte(t\\,%.3f)" % (s, t, t) for t, s in fl)
+        fc.append("%seq=brightness='%s':eval=frame[ac2]" % (out, B))
+        out = "[ac2]"
+    if lk:
+        # Licht-Leck: weiches, warmes Licht wandert kurz durchs Bild (klein berechnet, groß gezogen)
+        r, g, b = LEAK_COLORS.get(look, LEAK_COLORS["dusk"])
+        I = "+".join("%.2f*exp(-pow((T-%.3f)/0.22\\,2))" % (s, t) for t, s in lk)
+        G = "exp(-(pow(X/W-0.5-0.55*sin(T*1.3)\\,2)*2.2+pow(Y/H-0.35+0.25*cos(T*0.9)\\,2)*1.6))"
+        en = "+".join("between(t\\,%.3f\\,%.3f)" % (t - 0.6, t + 0.6) for t, s in lk)
+        fc.append("color=c=black:s=36x64:r=30:d=%.3f,format=rgb24,geq=r='min(255\\,%d*(%s)*%s)':g='min(255\\,%d*(%s)*%s)':b='min(255\\,%d*(%s)*%s)',"
+                  "scale=%d:%d:flags=bilinear,setsar=1,format=gbrp[lkl]" % (total + 0.5, r, I, G, g, I, G, b, I, G, W, H))
+        fc.append("%ssetsar=1,format=gbrp[lkm]" % out)
+        fc.append("[lkm][lkl]blend=all_mode=screen:shortest=1:enable='%s',format=yuv420p[ac3]" % en)
+        out = "[ac3]"
+    return fc, out
 
 
 IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
@@ -1534,10 +1680,27 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     segs = []
     label = "%s · %s%s" % (LOOK_NAMES.get(look, look), STYLES.get(style, style).split(" (")[0], FX_NAMES.get(chaos, ""))
     tag = " [%s: %s]" % (vname, label) if nv > 1 else ""
-    trans = plan_transitions(picks, style, chaos, "off" if o.get("mode") == "eins" else (o.get("trans") or "dezent"), rnd)
+    level = "off" if o.get("mode") == "eins" else (o.get("trans") or "dezent")
+    total = sum(p["L"] for p in picks)
+    grid = beat_grid(o.get("song"), total) if o.get("song") else None
+    try:
+        drop = float(o.get("drop") or 0) if o.get("song") else 0.0
+    except (TypeError, ValueError):
+        drop = 0.0
+    drop = snap_drop(drop, grid) if drop else 0.0
+    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop)
+    acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd)
     ntr = sum(1 for t in trans if t)
     if ntr:
-        job.say("  %d Übergänge: %s%s" % (ntr, ", ".join(sorted(set(t[0] for t in trans if t))), tag))
+        tt = cut_times(picks)
+        job.say("  %d Übergänge: %s%s" % (ntr, ", ".join("%s @%.1fs" % (TRANS_NAMES.get(t[0], t[0]), tt[i - 1])
+                                                       for i, t in enumerate(trans) if t), tag))
+    if acc:
+        kinds = {"punch": "Zoom-Punch", "leak": "Licht-Leck", "flash": "Blitz", "shake": "Wackler"}
+        cnt = {}
+        for _, kd, _ in acc:
+            cnt[kinds[kd]] = cnt.get(kinds[kd], 0) + 1
+        job.say("  Akzente auf dem Beat: %s%s" % (", ".join("%d× %s" % (v, k) for k, v in cnt.items()), tag))
     seglens = []
     p0, pw = 50 + 45.0 * vi / nv, 45.0 / nv
     for i, p in enumerate(picks):
@@ -1570,9 +1733,10 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
     final = os.path.join(OUT, name)
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
+    args, fc = [], []
     if ntr:
         # Kette aus harten Schnitten (concat) und Übergängen (xfade); jeder Übergang startet auf dem Beat
-        args, fc, cur, curlen = [], [], "[v0]", seglens[0]
+        cur, curlen = "[v0]", seglens[0]
         for i, sg in enumerate(segs):
             args += ["-i", sg]
             fc.append("[%d:v]settb=1/30,setpts=N,fps=30,format=yuv420p,setsar=1[v%d]" % (i, i))
@@ -1586,15 +1750,16 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                 fc.append("%s[v%d]concat=n=2:v=1:a=0,settb=1/30%s" % (cur, i, outl))
                 curlen += seglens[i]
             cur = outl
-        if padf:
-            fc.append("%s%s[xp]" % (cur, padf))
-            cur = "[xp]"
+    else:
+        args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"
+    afc, cur = accent_filters(cur, acc, W, H, total, look if look != "mix" else "dusk")
+    fc += afc
+    if padf:
+        fc.append("%s%s[xp]" % (cur, padf))
+        cur = "[xp]"
+    if fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
                        "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", final])
-    elif padf:
-        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-vf", padf,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart", final])
     else:
         run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", final])
     shutil.rmtree(work, ignore_errors=True)
@@ -1669,7 +1834,7 @@ def relook(job):
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
         picks = snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
-                              grid, total)
+                              grid, total, cap_starts(o), snap_drop(drop, grid))
         job.say("Neuer Schnitt: %s · Look: %s" % (CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
@@ -1897,8 +2062,17 @@ def transcribe(job):
     job.say("Höre zu und schreibe mit …", 45)
     lyrics = (o.get("lyrics") or "").strip()
     lang = o.get("lang") or None
+    prompt = lyrics[-700:]
+    if not lyrics:
+        # Song-Gedächtnis: deine Zeilen rund um den Ausschnitt als Schreibweise-Vorlage (Namen, Slang, Englisch)
+        _, mem = lyrics_load(song.get("id"))
+        near = [l["t"].replace("/", " ") for l in sorted(mem["lines"], key=lambda l: l["s"])
+                if l["e"] > start - 40 and l["s"] < end + 40]
+        prompt = " ".join(near)[-700:]
+        if near:
+            job.say("Nehme %d bekannte Zeilen aus dem Song-Gedächtnis als Vorlage" % len(near), 46)
     segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
-                                  condition_on_previous_text=False, initial_prompt=lyrics[-700:] or None)
+                                  condition_on_previous_text=False, initial_prompt=prompt or None)
     words = []
     for sg in segs:
         if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
@@ -1940,6 +2114,164 @@ def run_transcribe(job):
     logline("ERKENNUNG: " + (job.error or "ok"))
 
 
+# ---------------------------------------------------------------- Songtext-Gedächtnis
+# Pro Song (erkannt am Dateinamen, egal wie oft du ihn hochlädst) wird jede fertig bearbeitete Zeile mit
+# ihrer Zeit im GANZEN Song gespeichert. Jeder Teil muss nur einmal erkannt/korrigiert werden – mit der
+# Zeit liegt der komplette Songtext vor. Gespeichert in ~/ReelGenerator/lyrics/<song>.json.
+LYRICS_DIR = os.path.join(HOME, "lyrics")
+_LY_LOCK = threading.Lock()
+# Wörter, auf denen eine Zeile ungern endet (gehören zum nächsten Wort: „von | der Brücke“ ist schlecht)
+FUNC_WORDS = set("""der die das den dem des ein eine einen einem einer eines und oder aber doch denn weil dass wenn als
+ob wie mit von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur nach über uber unter vor hinter neben durch
+gegen ohne um bis ich du er sie es wir ihr mein meine meinen meinem dein deine deinen deinem sein seine kein keine the a an and or but
+of to in on at for with from by my your his her our their i you we they he she it is i'm im it's its no not just like""".split())
+
+
+def file_sha1(path):
+    import hashlib
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def song_key(sid):
+    """Stabiler Schlüssel für einen Song: Dateiname ohne Endung (Upload-Zeitstempel egal)."""
+    sid = os.path.basename(str(sid or ""))
+    meta = load_json(os.path.join(SONGS, sid + ".json"), {})
+    name = meta.get("name") or re.sub(r"^\d{8}-\d{6}_", "", sid)
+    key = re.sub(r"[^a-z0-9äöüß]+", "-", os.path.splitext(name)[0].lower()).strip("-")[:60] or "song"
+    return key, name
+
+
+def song_duration(sid):
+    import wave
+    try:
+        with wave.open(os.path.join(SONGS, os.path.basename(sid) + ".preview.wav"), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except Exception:
+        return 0.0
+
+
+def _merge_iv(ivs):
+    out = []
+    for a, b in sorted((float(a), float(b)) for a, b in ivs if b > a):
+        if out and a <= out[-1][1] + 0.3:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [[round(a, 2), round(b, 2)] for a, b in out]
+
+
+def lyrics_load(sid):
+    key, name = song_key(sid)
+    d = load_json(os.path.join(LYRICS_DIR, key + ".json"), {})
+    d.setdefault("lines", [])
+    d.setdefault("covered", [])
+    d.setdefault("name", name)
+    return key, d
+
+
+def lyrics_text(d):
+    """Ganzer bekannter Songtext (deine Schreibweise, deine Zeilen) – für die Erkennung als Vorlage."""
+    own = "\n".join(re.sub(r"\s*/\s*", " ", l["t"]) for l in sorted(d.get("lines") or [], key=lambda l: l["s"]))
+    pasted = (d.get("pasted") or "").strip()
+    return pasted if len(pasted) > len(own) else own
+
+
+def lyrics_bonds():
+    """Aus allen gespeicherten, von dir bearbeiteten Zeilen: welche Wortpaare du zusammenlässt (+) oder trennst (−),
+    und wie viele Wörter deine Zeilen im Schnitt haben."""
+    bond, lens = {}, []
+    try:
+        files = [f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")]
+    except OSError:
+        files = []
+    for f in files:
+        ls = sorted(load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or [], key=lambda l: l["s"])
+        for i, l in enumerate(ls):
+            if not l.get("u"):
+                continue
+            ws = [norm_word(w) for w in re.sub(r"/", " ", l["t"]).split() if norm_word(w)]
+            lens.append(len(ws))
+            for a, b in zip(ws, ws[1:]):
+                bond[a + "|" + b] = bond.get(a + "|" + b, 0) + 1
+            nx = ls[i + 1] if i + 1 < len(ls) else None
+            if nx and nx["s"] - l["e"] < 0.5 and ws:
+                nws = [norm_word(w) for w in nx["t"].split() if norm_word(w)]
+                if nws:
+                    k = ws[-1] + "|" + nws[0]
+                    bond[k] = bond.get(k, 0) - 1
+    top = dict(sorted(bond.items(), key=lambda x: -abs(x[1]))[:3000])
+    return {"bond": top, "avg": round(sum(lens) / len(lens), 2) if lens else 0, "n": len(lens)}
+
+
+def lyrics_region(sid, start, end):
+    key, d = lyrics_load(sid)
+    start, end = float(start), float(end)
+    lines = []
+    for l in sorted(d["lines"], key=lambda l: l["s"]):
+        if l["e"] <= start + 0.05 or l["s"] >= end - 0.05:
+            continue
+        lines.append({"t": l["t"], "s": round(max(0.0, l["s"] - start), 2), "e": round(min(end - start, l["e"] - start), 2)})
+    cov = [[round(max(a, start) - start, 2), round(min(b, end) - start, 2)] for a, b in d["covered"] if b > start and a < end]
+    frac = sum(b - a for a, b in cov) / max(0.1, end - start)
+    dur, ddur = song_duration(sid), float(d.get("dur") or 0)
+    return {"key": key, "name": d["name"], "lines": lines, "covered": cov, "frac": round(min(1.0, frac), 3),
+            "text": lyrics_text(d), "pasted": d.get("pasted") or "", "parts": len(d["covered"]),
+            "total_lines": len(d["lines"]), "dur_mismatch": bool(ddur and dur and abs(dur - ddur) > 1.0)}
+
+
+def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
+    """Zeilen eines Ausschnitts ins Song-Gedächtnis legen (ersetzt, was dort vorher stand)."""
+    start, end = float(start), float(end)
+    with _LY_LOCK:
+        key, d = lyrics_load(sid)
+        new = []
+        for l in lines or []:
+            t = re.sub(r"\s+", " ", str(l.get("t") or "")).strip()[:200]
+            try:
+                s, e = float(l["s"]) + start, float(l["e"]) + start
+            except (KeyError, TypeError, ValueError):
+                continue
+            if t and e > s:
+                new.append({"t": t, "s": round(s, 2), "e": round(e, 2), "u": 1 if edited else 0})
+
+        def inside(l):      # liegt eine alte Zeile überwiegend in diesem Ausschnitt?
+            ov = min(l["e"], end) - max(l["s"], start)
+            return ov > 0.5 * (l["e"] - l["s"])
+        keep = [l for l in d["lines"] if not inside(l)]
+        for l in new:       # angeschnittene Zeilen am Rand nicht doppelt speichern
+            if not any(min(l["e"], k["e"]) - max(l["s"], k["s"]) > 0.5 * (l["e"] - l["s"]) for k in keep):
+                keep.append(l)
+        d["lines"] = sorted(keep, key=lambda l: l["s"])
+        d["covered"] = _merge_iv(d["covered"] + [[start, end]])
+        if pasted is not None and len(pasted.strip()) > 20:
+            d["pasted"] = pasted.strip()[:20000]
+        d["dur"] = round(song_duration(sid), 2) or d.get("dur") or 0
+        d["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        os.makedirs(LYRICS_DIR, exist_ok=True)
+        save_json(os.path.join(LYRICS_DIR, key + ".json"), d)
+    return key, len(new), len(d["lines"])
+
+
+def split_two(words):
+    """Beste Stelle für einen Umbruch in zwei Zeilen: möglichst gleich breit, nie nach „der/von/und …“."""
+    best, bi = None, 1
+    tot = sum(len(w) for w in words) + len(words) - 1
+    for i in range(1, len(words)):
+        left = sum(len(w) for w in words[:i]) + i - 1
+        c = abs(2 * left - tot) / max(1, tot) * 4
+        if norm_word(words[i - 1]) in FUNC_WORDS:
+            c += 3
+        if re.search(r"[,;:.!?]$", words[i - 1]):
+            c -= 1.5
+        if best is None or c < best:
+            best, bi = c, i
+    return [" ".join(words[:bi]), " ".join(words[bi:])]
+
+
 def caption_png(text, style, W, H, color, rnd, out):
     lazy_import("PIL", ["pillow"])
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -1949,9 +2281,15 @@ def caption_png(text, style, W, H, color, rnd, out):
     if style.get("upper", True):
         text = text.upper()
     text = text.replace("'", "’")
+    forced = [x.strip() for x in text.split("/") if x.strip()]
+    text = " ".join(forced)
     words = text.split()
     lines = [text]
-    if (len(words) == 2 and min(len(w) for w in words) >= 3 and max(len(w) for w in words) <= 5
+    if len(forced) > 1:
+        lines = forced[:3]                              # „/“ im Text = hier umbrechen (von dir gesetzt)
+    elif len(words) >= 3 and len(text) > 15:
+        lines = split_two(words)                        # längere Zeilen zweizeilig statt winzig
+    elif (len(words) == 2 and min(len(w) for w in words) >= 3 and max(len(w) for w in words) <= 5
             and max(len(w) for w in words) <= 1.7 * min(len(w) for w in words) and rnd.random() < 0.5):
         lines = words                                   # gestapelt wie „MOVE / OUT“ – nie bei „I / SEE“
     size = int(W * CAP_BASE * float(style.get("size") or 1.0) * (0.82 if key == "archivo" else 1.0))
@@ -1963,8 +2301,7 @@ def caption_png(text, style, W, H, color, rnd, out):
         return f, max(ws)
     f, tw = measure(size)
     if tw > maxw * 1.45 and len(words) >= 3 and len(lines) == 1:
-        half = (len(words) + 1) // 2                    # zu lang für eine Zeile → zweizeilig statt winzig
-        lines = [" ".join(words[:half]), " ".join(words[half:])]
+        lines = split_two(words)                        # zu lang für eine Zeile → zweizeilig statt winzig
         f, tw = measure(size)
     while tw > maxw and size > 30:   # lange Zeilen schrumpfen, kurze bleiben groß
         size = int(size * maxw / tw * 0.98)
@@ -2044,7 +2381,7 @@ def clean_caps(captions):
         except (TypeError, ValueError, AttributeError):
             continue
         if t and e > s_ + 0.05:
-            caps.append((t[:60], s_, e))
+            caps.append((t[:120], s_, e))
     return caps
 
 
@@ -2345,21 +2682,49 @@ def snap_drop(drop, grid):
     return max(0.0, min(grid["downs"], key=lambda x: abs(x - drop)))
 
 
-def snap_to_beats(picks, grid, total):
+def cap_starts(o):
+    out = []
+    for c in o.get("captions") or []:
+        try:
+            out.append(float(c.get("s")))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return out
+
+
+CUT_LEAD = 1 / 30.0      # Schnitt ein Bild VOR dem Schlag – so machen es Cutter, wirkt „auf den Punkt“ statt verspätet
+
+
+def snap_to_beats(picks, grid, total, anchors=None, drop=0):
     """Jeden Schnitt auf den nächsten echten Schlag schieben (gleicht Tempo-Schwankungen aus).
+    Gibt es Text, ziehen Zeilenanfänge Schnitte an (Schnitt, wenn eine neue Zeile einsetzt – wirkt geplant).
     Die Gesamtlänge bleibt gleich, die Clip-Startpunkte bleiben, nur die Längen ändern sich minimal."""
     if not grid or len(picks) < 2:
         return picks
     period = 60.0 / grid["bpm"]
     bs = grid["beats"]
     pts = sorted(bs + [(a + b) / 2.0 for a, b in zip(bs, bs[1:])])      # Schläge + Achtel dazwischen (Salven)
-    t, ends = 0.0, []
+    anc = sorted(min(pts, key=lambda b: abs(b - a)) for a in (anchors or []) if 0.3 < a < total - 0.3)
+    t, ends, used = 0.0, [], set()
     for p in picks[:-1]:
         t += p["L"]
         near = min(pts, key=lambda b: abs(b - t))
-        x = near if abs(near - t) <= 0.3 * period else t
-        ends.append(round(x * 30) / 30.0)
+        snapped = abs(near - t) <= 0.3 * period
+        x = near if snapped else t
+        if p["L"] >= 0.6 and anc:                     # nicht in Salven
+            a = min(anc, key=lambda b: abs(b - t))
+            if abs(a - t) <= 0.55 * period and a not in used and (not ends or a - ends[-1] > 0.5):
+                x, snapped = a, True
+                used.add(a)
+        ends.append(round((x - (CUT_LEAD if snapped else 0)) * 30) / 30.0)
     ends.append(round(total * 30) / 30.0)
+    if drop and 0.5 < drop < total - 0.5 and len(ends) > 1:
+        # Auf dem Drop MUSS ein Schnitt sein: nächsten Schnitt dorthin ziehen, wenn's nicht zu weit ist
+        i = min(range(len(ends) - 1), key=lambda k: abs(ends[k] - drop))
+        x = round((drop - CUT_LEAD) * 30) / 30.0
+        lo, hi = (ends[i - 1] if i else 0.0), ends[i + 1]
+        if abs(ends[i] - drop) > 0.1 and abs(ends[i] - drop) <= 1.5 and x - lo >= 0.45 and hi - x >= 0.45:
+            ends[i] = x
     out, a = [], 0.0
     for p, e in zip(picks, ends):
         L = round(e - a, 4)
@@ -2505,8 +2870,8 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="caps" id="caps"></div>
 <div class="btns"><button id="capTap" class="tapbtn">🎯 Timing klopfen</button><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button>
 <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
-<div class="row"><div><label for="wpc">Wörter pro Einblendung</label><select id="wpc"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div><div></div></div>
-<p class="hint" id="tapHint">Tippfehler direkt korrigieren · Enter = Zeile teilen · Rücktaste am Zeilenanfang = mit vorheriger Zeile zusammen · ▶ = Zeile anhören.<br>🎯 <b>Timing klopfen</b>: Song läuft, du drückst bei jeder neuen Zeile die Leertaste – dann sitzt alles genau.</p></div>
+<div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
+<p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch in der Einblendung (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen · ▶ = anhören. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.<br>🎯 <b>Timing klopfen</b>: Song läuft, du drückst bei jeder neuen Zeile die Leertaste – dann sitzt alles genau.</p></div>
 <div class="card"><h2>Aussehen</h2><div class="txwrap"><div>
 <div class="fonts" id="fonts"></div>
 <div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="weiss">Weiß</option><option value="eigen">Eigene Farbe</option></select>
@@ -2682,7 +3047,7 @@ function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b
 function closeModal(){$('modal').hidden=true;$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 $('mSel').onclick=()=>{if(modalClip)toggle(modalClip)};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
-async function buildSel(nv){const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
+async function buildSel(nv){if(TAB==='text'&&song&&regKey()!==capsFor)await memLoad();memSave(true);const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}cur=r.id;lastMode='sel';lastNv=nv;poll()}
 $('find').onclick=find;$('build').onclick=()=>buildSel(1);
 function buildLabel(){const n=sel.size;$('build').textContent=n===0?'🎬 Video bauen':n===1?'🎬 Video bauen · eine Einstellung':'🎬 Video bauen · '+n+' Clips im Takt'}
@@ -2817,7 +3182,7 @@ function setTab(t){TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.qu
 /* ---------- Schritte ---------- */
 const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 function steps(){return STEPS.filter(x=>x[0]!=='text'||TAB==='text')}
-function goStep(k){if(!steps().some(x=>x[0]===k))k='song';STEP=k;document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+function goStep(k){if(!steps().some(x=>x[0]===k))k='song';if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30)}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
  st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(l);
@@ -2836,17 +3201,20 @@ $('btnLearn').onclick=()=>openSheet('learn');$('lRefresh').onclick=learn;
 $('lReport').onclick=async()=>{uFlush();$('lMsg').textContent='Schreibe Bericht …';const r=await api('/api/report',{});$('lMsg').textContent=r.error||('Gespeichert: '+r.path+' – im Finder markiert. Zieh die Datei einfach zu Claude in den Chat.')};
 // ---- Lern-Log: jeder Klick, jede Einstellung, was du dir wie lange ansiehst (bleibt lokal)
 const SID=Math.random().toString(36).slice(2,10);let UQ=[],uTab0=Date.now();
-function uLabel(el){const t=(el.getAttribute('aria-label')||el.title||el.textContent||el.value||'').replace(/\s+/g,' ').trim().slice(0,50);return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||el.tagName.toLowerCase())}
+function uLabel(el){const tag=el.tagName,inp=tag==='INPUT'||tag==='TEXTAREA',box=!inp&&tag!=='BUTTON'&&tag!=='SELECT'&&el.children.length>2;
+ // Eingabefelder nie mit Inhalt loggen (Schlüssel!), Container nur mit Namen statt mit ihrem ganzen Text
+ const t=(el.getAttribute('aria-label')||el.title||(inp?el.placeholder||'':box?'':el.textContent||el.value)||'').replace(/\s+/g,' ').trim().slice(0,50);
+ return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||tag.toLowerCase())}
 function uWhere(el){const c=el.closest('.card,.sbox,.mbox,section');const h=c&&c.querySelector('h2,h3,b');return h?h.textContent.trim().slice(0,30):''}
 function uPush(e){e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
 function uFlush(){if(!UQ.length)return;const items=UQ;UQ=[];fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items})}).catch(()=>{})}
 setInterval(uFlush,8000);window.addEventListener('pagehide',uFlush);
 document.addEventListener('visibilitychange',()=>{uPush({k:document.hidden?'hide':'show'});if(document.hidden)uFlush()});
-document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('button,a,label,summary,select,video,canvas,img,[id]');if(!el||el.id==='sheet')return;uPush({k:'click',el:uLabel(el),where:uWhere(el)})},true);
+document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('button,a,label,summary,select,input,textarea,video,canvas,img,[id]');if(!el||el.id==='sheet')return;uPush({k:'click',el:uLabel(el),where:uWhere(el)})},true);
 document.addEventListener('change',e=>{const el=e.target;if(!el||!(el.id||el.name))return;let v=el.type==='checkbox'||el.type==='radio'?el.checked:el.value;
  if(/^k(Pix|Pex)$/.test(el.id)||el.type==='password')v=v?'***':'';if(typeof v==='string')v=v.slice(0,300);uPush({k:'set',el:el.id||el.name,v,where:uWhere(el)})},true);
-const vName=v=>decodeURIComponent((v.currentSrc||v.src||'').split('/').pop()||'video').slice(0,80);
-['play','pause','ended','seeked'].forEach(t=>document.addEventListener(t,e=>{const v=e.target;if(v&&v.tagName==='VIDEO'&&!(t==='pause'&&v.ended))uPush({k:t,v:vName(v),at:+(v.currentTime||0).toFixed(1)})},true));
+const vName=v=>decodeURIComponent((v.currentSrc||v.src||'').split('?')[0].split('/').pop()||'video').slice(0,80);
+['play','pause','ended','seeked'].forEach(t=>document.addEventListener(t,e=>{const v=e.target;if(v&&v.tagName==='VIDEO'&&!(t==='pause'&&v.ended)&&!(v.loop&&(t==='seeked'||t==='ended')&&(v.currentTime||0)<0.3))uPush({k:t,v:vName(v),at:+(v.currentTime||0).toFixed(1)})},true));
 window.addEventListener('error',e=>uPush({k:'jserr',msg:String(e.message||e).slice(0,200)}));
 window.addEventListener('unhandledrejection',e=>uPush({k:'jserr',msg:'Promise: '+String(e.reason&&e.reason.message||e.reason).slice(0,200)}));
 function closeSheet(){$('sheet').hidden=true}
@@ -2865,32 +3233,73 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dat
   b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+(k==='archivo'?17:24)+'px">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();prevShow()};$('fonts').appendChild(b)});fontsUI()})();
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
 function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,size:(+$('capSize').value)/100,pos:$('capPos').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
-function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim(),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
-function group(ws,n){const out=[],phr=[];let cur=null;
- // erst in Phrasen (Pausen, Satzzeichen, Zeilenenden im Songtext), dann jede Phrase gleichmäßig auf Einblendungen verteilen
+function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
+/* ---- Zeilen bilden: wie ein Mensch – an Pausen und Satzzeichen, nie nach „der/von/und …“, und so, wie DU sonst trennst */
+const FW=new Set(__FUNCWORDS__);let LEARN={bond:{},avg:0,n:0};
+const nw=w=>String(w).toLowerCase().replace(/’/g,"'").replace(/[^\p{L}\p{N}']+/gu,'');
+function wpcN(){return +$('wpc').value||3}
+function group(ws,n){const out=[],phr=[];const two=n>=6,tgt=two?Math.max(4,Math.min(7,LEARN.n>=8&&LEARN.avg>2?LEARN.avg+1:5)):n,maxc=two?38:(n<=2?16:26),maxw=two?9:n+2;
  ws.forEach((w,i)=>{const p=ws[i-1];if(!p||w.s-p.e>0.35||/[.,!?;:]$/.test(p.w)||p.br)phr.push([]);phr[phr.length-1].push(w)});
- for(const ph of phr){let k=Math.ceil(ph.length/n);while(k<ph.length&&ph.length/k>1&&ph.reduce((a,w)=>a+w.w.length+1,0)/k>19)k++;
-  for(let j=0;j<k;j++){const part=ph.slice(Math.round(j*ph.length/k),Math.round((j+1)*ph.length/k));if(!part.length)continue;
-   out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e})}}
+ const cost=(ph,i,j)=>{const k=j-i;let ch=-1;for(let q=i;q<j;q++)ch+=ph[q].w.length+1;
+  let c=(k>tgt?0.9:0.35)*(k-tgt)*(k-tgt);if(ch>maxc)c+=(ch-maxc)*0.7;
+  if(j<ph.length){const a=nw(ph[j-1].w),b=nw(ph[j].w),bd=LEARN.bond[a+'|'+b]||0;
+   if(FW.has(a))c+=3;if(bd>0)c+=2.5*Math.min(3,bd);else if(bd<0)c-=1.5*Math.min(3,-bd);
+   c-=Math.min(0.3,Math.max(0,ph[j].s-ph[j-1].e))*8;if(/[,;:!?.]$/.test(ph[j-1].w))c-=2}
+  if(k===1&&tgt>1&&ph.length>1)c+=nw(ph[i].w).length<6?1.2:0.4;return c};
+ for(const ph of phr){const m=ph.length,best=[0],from=[0];
+  for(let j=1;j<=m;j++){best[j]=1e9;for(let i=Math.max(0,j-maxw);i<j;i++){const v=best[i]+cost(ph,i,j);if(v<best[j]){best[j]=v;from[j]=i}}}
+  const cuts=[];for(let j=m;j>0;j=from[j])cuts.unshift([from[j],j]);
+  cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>({w:w.w,s:w.s,e:w.e}))})})}
  out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.3;let e=Math.min(c.e+0.1,lim);if(e-c.s<0.35)e=Math.min(c.s+0.35,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
- return out.map(({t,s,e})=>({t,s,e}))}
+ return out}
+function splitTwo(ws){let best=1e9,bi=1;const tot=ws.join(' ').length;for(let i=1;i<ws.length;i++){const l=ws.slice(0,i).join(' ').length;let c=Math.abs(2*l-tot)/Math.max(1,tot)*4;
+ if(FW.has(nw(ws[i-1])))c+=3;if(/[,;:.!?]$/.test(ws[i-1]))c-=1.5;if(c<best){best=c;bi=i}}return[ws.slice(0,bi).join(' '),ws.slice(bi).join(' ')]}
+function capLines(t){const f=t.split('/').map(x=>x.trim()).filter(Boolean);if(f.length>1)return f.slice(0,3);const ws=f.join(' ').split(/\s+/).filter(Boolean),j=ws.join(' ');
+ return ws.length>=3&&j.length>15?splitTwo(ws):[j]}
+/* ---- Song-Gedächtnis: jeder Teil nur einmal, mit der Zeit kennt er den ganzen Songtext */
+let MEM=null,CAPS_EDITED=false,memDirty=false,memTimer=0,memLogged='',memBusy=false;
+const regKey=()=>song?song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'';
+async function memSave(log,key){key=key||capsFor;if(!key||!song)return;const [id,st,en]=key.split('|');clearTimeout(memTimer);
+ if(!memDirty&&!(log&&memLogged!==key&&CAPS.length))return;memDirty=false;if(log)memLogged=key;
+ try{await api('/api/lyrics',{song:{id,start:+st,end:+en},lines:capsClean(),pasted:$('lyrics').value,edited:CAPS_EDITED,log:!!log})}catch(e){}}
+function memSoon(edited){if(edited)CAPS_EDITED=true;memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500)}
+async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!force&&k===capsFor)return;memBusy=true;
+ try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
+  const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
+  MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
+  capsFor=k;WORDS=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();
+  let m='';$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
+  if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='🎤 Trotzdem neu erkennen'}
+  else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % dieses Ausschnitts kennt er schon. „Text erkennen“ ergänzt nur den Rest – deine Zeilen bleiben.';
+  else if(r.total_lines)m='📚 Von „'+r.name+'“ sind schon '+r.total_lines+' Zeilen gespeichert (andere Stellen). Dieser Teil ist neu.';
+  if(r.dur_mismatch)m+=' ⚠️ Die Songdatei ist anders lang als beim letzten Mal – kurz prüfen, ob die Zeiten passen.';
+  $('txMsg').textContent=m;if(r.frac>0)ev('lyrics_mem',{frac:r.frac,lines:CAPS.length})}
+ catch(e){}finally{memBusy=false}}
 function capsUI(){const box=$('caps');box.innerHTML='';
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';return}
+ const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus();if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
-  const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.onclick=()=>playCaps(c.s,c.e);
-  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow()};
-  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value};
-  const t=document.createElement('input');t.type='text';t.value=c.t;t.oninput=()=>{c.t=t.value;prevShow(c)};t.onfocus=()=>prevShow(c);
+  const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,c.e);
+  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow();memSoon(true)};
+  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value;memSoon(true)};
+  const t=document.createElement('input');t.type='text';t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t;
+  t.oninput=()=>{c.t=t.value;if(c.w&&c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length!==c.w.length)delete c.w;prevShow(c)};t.onfocus=()=>{before=c.t;prevShow(c)};
+  t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
   t.onkeydown=ev2=>{if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();const p=CAPS[i-1],pl=p.t.length;
-    p.t=(p.t+' '+c.t).trim();p.e=c.e;CAPS.splice(i,1);capsUI();const pv=$('caps').querySelectorAll('input[type=text]')[i-1];if(pv){pv.focus();pv.setSelectionRange(pl,pl)}return}
-   if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart,a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;
-   const mid=+(c.s+(c.e-c.s)*a.length/(a.length+b.length)).toFixed(2);CAPS.splice(i+1,0,{t:b,s:mid,e:c.e});c.t=a;c.e=+(mid-0.02).toFixed(2);capsUI();
-   const nx=$('caps').querySelectorAll('input[type=text]')[i+1];if(nx)nx.focus()};
-  const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.onclick=()=>{CAPS.splice(i,1);capsUI()};
+    uPush({k:'set',el:'Zeilen verbunden',v:p.t+' + '+c.t,where:'Text erkennen'});
+    p.t=(p.t+' '+c.t).trim();p.w=p.w&&c.w?p.w.concat(c.w):undefined;p.e=c.e;CAPS.splice(i,1);capsUI();focusRow(i-1,pl);memSoon(true);return}
+   if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart;
+   if(ev2.shiftKey){c.t=(c.t.slice(0,pos).trim()+' / '+c.t.slice(pos).trim()).trim();t.value=c.t;prevShow(c);memSoon(true);return}
+   const a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;
+   const na=a.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;let mid,wa,wb;
+   if(c.w&&na<c.w.length){mid=c.w[na].s;wa=c.w.slice(0,na);wb=c.w.slice(na)}else mid=c.s+(c.e-c.s)*a.length/(a.length+b.length);
+   mid=+mid.toFixed(2);uPush({k:'set',el:'Zeile geteilt',v:a+' | '+b,where:'Text erkennen'});
+   CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
+  const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
   const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)})}
 function capColor(i){const m=$('capColor').value;if(m==='weiss')return'#f4f4f0';if(m==='eigen')return $('capCustom').value;return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
 function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
- let t=st.upper?c.t.toUpperCase():c.t;sp.textContent=t;sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.color=capColor(i);
+ let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.color=capColor(i);
  const fs=112*0.08*st.size*(st.font==='archivo'?0.82:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
  sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';
  sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':'0 2px 4px rgba(0,0,0,.6)';
@@ -2904,7 +3313,7 @@ function playCaps(a,b){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catc
  const tick=()=>{if(capSrc!==me)return;const t=(a||0)+A.currentTime-t0,sh=+$('capShift').value;if(TAP)tapT=t;prevShow(TAP?(CAPS[TAP.k-1]||null):(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null));draw(song.start+t);capRaf=requestAnimationFrame(tick)};tick()}
 let TAP=null,tapT=0;
 function tapStop(){if(!TAP)return;const last=CAPS[TAP.k-1];if(last&&TAP.k>0){const len=TAP.len[TAP.k-1]||1.2;last.e=+Math.min(last.s+Math.max(0.4,len),song.end-song.start).toFixed(2)}
- TAP=null;$('capTap').textContent='🎯 Timing klopfen';$('capTap').classList.remove('on');try{capSrc&&capSrc.stop()}catch(e){}capsUI();ev('tap_sync',{lines:CAPS.length})}
+ TAP=null;$('capTap').textContent='🎯 Timing klopfen';$('capTap').classList.remove('on');try{capSrc&&capSrc.stop()}catch(e){}capsUI();memSoon(true);ev('tap_sync',{lines:CAPS.length})}
 $('capTap').onclick=()=>{if(TAP){tapStop();return}if(!CAPS.length||!song)return;TAP={k:0,len:CAPS.map(c=>c.e-c.s)};$('capTap').textContent='■ Fertig (Esc)';$('capTap').classList.add('on');
  $('txMsg').textContent='Leertaste drücken, sobald Zeile 1 beginnt („'+CAPS[0].t+'“) …';playCaps(0);$('capTap').blur()};
 document.addEventListener('keydown',e=>{if(!TAP)return;if(e.key==='Escape'){tapStop();e.preventDefault();e.stopImmediatePropagation();return}
@@ -2913,22 +3322,32 @@ document.addEventListener('keydown',e=>{if(!TAP)return;if(e.key==='Escape'){tapS
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===k));
  $('txMsg').textContent=TAP.k<CAPS.length?'✓ Zeile '+(k+1)+' bei '+t.toFixed(2)+' s – weiter: „'+CAPS[TAP.k].t+'“':'✓ Alle Zeilen gesetzt. Esc oder Fertig.';if(TAP.k>=CAPS.length)setTimeout(tapStop,1500)},true);
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
-$('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
-$('wpc').onchange=()=>{if(!WORDS.length)return;if(CAPS.length&&!confirm('Zeilen neu aufteilen? Deine Korrekturen in den Zeilen gehen dabei verloren.'))return;CAPS=group(WORDS,+$('wpc').value);capsUI()};
+$('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
+$('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=WORDS.length?WORDS:CAPS.some(c=>c.w)?CAPS.flatMap(c=>c.w||[]):null;if(!src)return;
+ if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? Deine Korrekturen in den Zeilen gehen dabei verloren.'))return;CAPS=group(src,wpcN());capsUI();memSoon(false)};
+try{const w=localStorage.getItem('wpc');if(w&&[...$('wpc').options].some(o=>o.value===w))$('wpc').value=w}catch(e){}
 $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
- if(CAPS.length&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
- $('txGo').disabled=true;$('txMsg').textContent='Starte …';
+ if(regKey()!==capsFor)await memLoad();
+ const full=MEM&&MEM.frac>=0.9;if(full&&!confirm('Diesen Teil hast du schon fertig. Alles neu erkennen? Deine gespeicherten Zeilen hier werden ersetzt.'))return;
+ if(!full&&CAPS_EDITED&&!(MEM&&MEM.frac>0)&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
+ $('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
  const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value});
  if(r.error){$('txMsg').textContent=r.error;$('txGo').disabled=false;return}
  const tp=async()=>{const st=await api('/api/status?id='+r.id);$('txMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
   if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
-  WORDS=st.result.words||[];CAPS=group(WORDS,+$('wpc').value);capsFor=song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);capsUI();
-  $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt. Lies kurz drüber und korrigier, was falsch ist.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
-  ev('transcribed',{words:WORDS.length,lines:CAPS.length})};tp()};
-setInterval(()=>{if(TAB!=='text'||!CAPS.length||!song||!capsFor)return;const k=song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
- const w=k!==capsFor;if(w&&!$('txMsg').classList.contains('warn')){$('txMsg').classList.add('warn');$('txMsg').textContent='⚠️ Ausschnitt geändert – die Zeiten passen nicht mehr. Bitte Text neu erkennen.'}else if(!w)$('txMsg').classList.remove('warn')},1000);
-$('recap').onclick=async()=>{if(!last)return;const c=capsClean();$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';
+  if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
+  WORDS=st.result.words||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
+  const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
+  if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}
+  capsFor=key;capsUI();memSoon(false);$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';
+  $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'. Lies kurz drüber und korrigier, was falsch ist – wird automatisch gemerkt.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
+  ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
+let regSeen='',regAt=0;
+setInterval(()=>{if(TAB!=='text'||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
+ if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
+$('lyrics').addEventListener('change',()=>memSoon(false));
+$('recap').onclick=async()=>{if(!last)return;memSave(true);const c=capsClean();$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';
  const r=await api('/api/refinish',{file:last,captions:c,capstyle:capStyle()});$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';
  if(r.error){$('log').textContent=r.error;return}ev('recaption',{file:last,lines:c.length,style:capStyle()});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}};
 capsUI();
@@ -2970,11 +3389,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
-        if not self.guard(u.path in ("/api/config", "/api/insights")):
+        if not self.guard(u.path in ("/api/config", "/api/insights", "/api/lyrics")):
             return
         if u.path == "/":
             b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
-                "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).encode("utf-8")
+                "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).replace(
+                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -2997,6 +3417,16 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("AUSWERTUNG FEHLER: %r" % e)
                 self.send_json({"md": "Auswertung fehlgeschlagen: %s" % e, "conclusions": []})
+        elif u.path == "/api/lyrics":
+            q = urllib.parse.parse_qs(u.query)
+            sid = os.path.basename((q.get("id") or [""])[0])
+            try:
+                a, e = float((q.get("start") or [0])[0]), float((q.get("end") or [0])[0])
+            except ValueError:
+                a, e = 0.0, 0.0
+            r = lyrics_region(sid, a, e) if sid and e > a else {"lines": [], "covered": [], "frac": 0, "text": ""}
+            r["learn"] = lyrics_bonds()
+            self.send_json(r)
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
             self.send_json(related_terms(q, []) if len(q) >= 3 else [])
@@ -3131,6 +3561,22 @@ class H(BaseHTTPRequestHandler):
             if os.path.getsize(src) < n:
                 logline("SONG FEHLER: Upload abgebrochen (%s)" % raw)
                 return self.send_json({"error": "Upload abgebrochen – probier es nochmal."})
+            # Gleiche Datei schon mal hochgeladen? Dann den alten Song nehmen (Takt, Text bleiben erhalten)
+            digest = file_sha1(src)
+            for m in sorted(os.listdir(SONGS), reverse=True):
+                if not m.endswith(".json") or m.endswith(".beats.json"):
+                    continue
+                old_sid, meta = m[:-5], load_json(os.path.join(SONGS, m), {})
+                op = os.path.join(SONGS, old_sid)
+                if old_sid == sid or not os.path.isfile(op) or not os.path.isfile(op + ".preview.wav"):
+                    continue
+                if not meta.get("sha1") and os.path.getsize(op) == os.path.getsize(src):
+                    meta["sha1"] = file_sha1(op)          # ältere Uploads ohne Prüfsumme nachtragen
+                    save_json(os.path.join(SONGS, m), meta)
+                if meta.get("sha1") == digest:
+                    os.remove(src)
+                    logline("SONG geladen: %s (schon bekannt – nehme die gespeicherte Analyse)" % raw)
+                    return self.send_json({"id": old_sid, "name": raw, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
             # Vorschau-Kopie, die jeder Browser lesen kann (das Original bleibt für den Ton im Video)
             proxy = sid + ".preview.wav"
             try:
@@ -3143,7 +3589,7 @@ class H(BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 return self.send_json({"error": "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
-            save_json(src + ".json", {"name": raw})
+            save_json(src + ".json", {"name": raw, "sha1": digest})
             logline("SONG geladen: %s" % raw)
             return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy)})
         b = self.body()
@@ -3248,6 +3694,22 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path == "/api/lyrics":
+            song = b.get("song") or {}
+            sid = os.path.basename(str(song.get("id") or ""))
+            if not os.path.isfile(os.path.join(SONGS, sid)):
+                return self.send_json({"error": "Song nicht gefunden."})
+            try:
+                key, n, tot = lyrics_store(sid, song.get("start") or 0, song.get("end") or 0, b.get("lines") or [],
+                                           b.get("pasted"), bool(b.get("edited")))
+            except (TypeError, ValueError) as e:
+                return self.send_json({"error": "Konnte Text nicht speichern: %s" % e})
+            if b.get("log"):
+                logline("TEXT GESPEICHERT (%s, %.1f–%.1f s, %d Zeilen, %s): %s" % (
+                    key, float(song.get("start") or 0), float(song.get("end") or 0), n,
+                    "von dir bearbeitet" if b.get("edited") else "unbearbeitet",
+                    " | ".join(str(l.get("t")) for l in (b.get("lines") or []))[:900]))
+            self.send_json({"ok": True, "key": key, "lines": n, "total": tot})
         elif u.path == "/api/transcribe":
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})

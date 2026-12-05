@@ -16,6 +16,25 @@
 - [x] Mac-App als fertiges Paket (`--build-app`), findet Python selbst, Self-Update aktualisiert alte App-Hülle
 - [x] pyflakes sauber, toter Code (`fd`, `ctx`, doppelte Imports) entfernt
 
+## v1.7 – erledigt (2026-12-05), aus dem Bericht vom 05.12. 21:15
+- [x] Song-Gedächtnis für Texte (`~/ReelGenerator/lyrics/<song>.json`): jeder Teil nur einmal, Schlüssel = Dateiname,
+      gleiche Datei wird beim Hochladen per SHA-1 wiedererkannt (Takt-Analyse bleibt)
+- [x] Zeilen-Aufteilung mit Kostenfunktion (Pausen, Satzzeichen, Funktionswörter, gelernte Wortpaare aus deinen
+      Korrekturen), Standard „Zweizeilig“, `/` bzw. Shift+Enter = eigener Umbruch, Enter teilt an echten Wortzeiten
+- [x] Schnitt: Überblendungen raus; Übergänge nur an 4-Takt-Phrasen (Whip-Pan, Lichtmaske, Zoom, Schwarzblitz),
+      Akzente (Zoom-Punch, Licht-Leck, Wackler, Blitz), Schnitt 1 Bild vor dem Schlag, Drop-Schnitt erzwungen,
+      Textzeilen ziehen Schnitte an → siehe `docs/SCHNITT-RECHERCHE.md`
+- [x] Lern-Log: Klicks in der Textliste ergaben Datenmüll („caps: ▶×▶×…“), Textkorrekturen fehlten ganz,
+      Videonamen mit `?t=…`, Endlos-Vorschauen erzeugten „gespult @0s“ → behoben; Insights zeigen Text-Korrekturen
+- [x] **Sicherheit:** Ein Klick ins Schlüsselfeld hat den API-Schlüssel ins Lern-Log geschrieben (Label nahm `value`) → behoben
+- [x] Log „5 Clips, Schnitt …“ zeigt die echte Anzahl
+
+## v1.7 – auf dem Mac prüfen
+- [ ] Neue Übergänge/Akzente mit eigenen Songs ansehen: zu viel/zu wenig? (Stärke über „Übergänge: dezent/viel“)
+- [ ] Song-Gedächtnis: gleichen Song zweimal laden, anderen Teil erkennen → beide Teile da?
+- [ ] Alte `events.jsonl` prüfen: falls dort ein Klick ins Schlüsselfeld steht, enthält die Zeile den Pixabay-Schlüssel
+      (nur lokal, aber ggf. Zeile löschen / Schlüssel neu erzeugen)
+
 ## v1.6 – auf dem Mac prüfen
 - [ ] Erster Start der KI-Takterkennung: Installation von PyTorch (~140 MB) + Modell (81 MB) mit Python 3.14
 - [ ] Ungesignierte App: Öffnen über Systemeinstellungen → Datenschutz & Sicherheit → „Trotzdem öffnen“
@@ -32,7 +51,8 @@
 - [ ] Untertitel-Seed nutzt `hash(stamp)` – in Python pro Prozess zufällig, d. h. nach einem
       Neustart wäre der Seed nicht reproduzierbar (wird aber in der Meta-JSON gespeichert, daher nur kosmetisch).
 - [x] ~~Kleinkram aus pyflakes~~ → v1.6 sauber.
-- [ ] Log-Meldung „5 Clips, Schnitt: …“ nennt bei automatischer Suche immer 5, auch wenn `clips` anders ist (kosmetisch).
+- [x] ~~Log-Meldung „5 Clips, Schnitt: …“~~ (v1.7)
+- [ ] ffmpeg 6.1: `tmix` mit `enable=` erzeugt grüne Bilder → nicht verwenden (Whip nutzt nur `gblur`).
 - [ ] Mac-App ist nicht signiert/notarisiert (dafür bräuchte es einen Apple-Developer-Account, 99 $/Jahr).
 
 ## Technische Schulden
@@ -51,5 +71,7 @@
 - [ ] Gesang vor der Erkennung trennen – nur als A/B-Test (Studien: oft schlechter, siehe RECHERCHE)
 - [ ] Lern-Log nutzen, um Vorschläge aktiv zu steuern: z. B. Standard-Look = Gewinner-Look, Begriffe
       mit vielen „neue Clips“ automatisch um verwandte Begriffe erweitern
+- [ ] Schnitt auf Bewegung / Match-Cuts nach Bewegungsrichtung, Speed-Ramp in den Drop (siehe SCHNITT-RECHERCHE)
+- [ ] Song-Gedächtnis: Zeitversatz erkennen, wenn eine neue Songversion anders beginnt (heute nur Warnung)
 - [ ] Aus den echten Nutzerdaten (Stand 05.12.): nur 19 % der Videos werden gesendet, Kommentare
       „zu stock-footage-mäßig“ → mehr Look/Material-Varianz, kürzere Clips (< 8 s werden 5,6× lieber gewählt)

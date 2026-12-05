@@ -46,6 +46,9 @@ genau wie heute schon faster-whisper.
   Schnitten in dunklem Archivmaterial, die eigene alle 8 · Sicherheits-Token ✔
 - Offen: stable-ts (Nr. 3), all-in-one (Nr. 5), ntsc-rs (Nr. 6), animierte Wort-Untertitel (Nr. 7)
 
+## Schnitt & Übergänge
+Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
+
 ## Vorgeschlagene Reihenfolge
 1. `fix:` Wikimedia-User-Agent (5 Minuten, sofort spürbar)
 2. `fix:` Sicherheits-Token für die lokale API (siehe ROADMAP)

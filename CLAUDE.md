@@ -10,12 +10,12 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
 - **Sprache:** Python 3.10+ (Nutzer-Mac: python.org **3.14**, Apple Silicon; getestet im Container mit 3.13)
-- **Architektur:** Eine einzige Datei `src/reelgen.py` (~3300 Zeilen):
+- **Architektur:** Eine einzige Datei `src/reelgen.py` (~3800 Zeilen):
   HTTP-Server aus der Standardbibliothek (`ThreadingHTTPServer`) + eingebettete
   Web-Oberfläche (HTML/CSS/JS im String `PAGE`) + Render-Pipeline über `ffmpeg`-Subprozesse.
 - **Externe Programme:** `ffmpeg` (aus PATH, sonst automatisch über `imageio-ffmpeg`),
@@ -76,8 +76,9 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `search_pixabay/pexels/archive/wikimedia`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()`, `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()`, `render_variant()`, `relook()`, `look_previews()` |
+| Jobs | `Job`, `build()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()` (`TRANS_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
+| Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `transcribe()` (faster-whisper), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
 | Mac-App | `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
@@ -86,7 +87,8 @@ scripts/              Hilfsskripte (Repo-Setup)
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
-`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `.token` (API-Token, 0600),
+`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
 
@@ -198,3 +200,17 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   Ungesignierte App → beim ersten Öffnen „Trotzdem öffnen“ (Systemeinstellungen → Datenschutz & Sicherheit).
 - *Wikimedia:* eigene Programm-Kennung statt Browser-UA (optional `"contact"` in config.json) +
   Wiederholung bei 429/503 mit `Retry-After`. Aus dem Cloud-Container weiter 429 (IP-Sperre) – auf dem Mac prüfen.
+
+**v1.7 (2026-12-05)** – aus dem Nutzerbericht („Übergänge und Timing bissl KI like“, Texte pro Song merken)
+- *Song-Gedächtnis:* Schlüssel = Dateiname ohne Endung (nicht die Upload-ID – derselbe Song bekam bei jedem Upload
+  eine neue ID). Zeilen werden mit absoluter Song-Zeit gespeichert; ein Ausschnitt ersetzt nur Zeilen, die zu > 50 %
+  darin liegen. `covered` merkt, welche Teile fertig sind → Erkennung ergänzt nur den Rest. Gleiche Datei → per SHA-1
+  auf den alten Upload umgeleitet. Zeilen aus der Nähe dienen der Erkennung als `initial_prompt` (nicht als Alignment –
+  `align_lyrics` würde bei Teil-Text Wörter an falsche Stellen legen).
+- *Zeilen-Aufteilung* (`group()` im Browser): dynamische Programmierung pro Phrase; Kosten für Länge, Ende auf
+  Funktionswort (`FUNC_WORDS`, wird ins HTML gespiegelt), Pausen/Satzzeichen als Bonus, gelernte Paare aus allen von dir
+  bearbeiteten Zeilen (`lyrics_bonds()`). „Zweizeilig“: `caption_png` bricht ab 16 Zeichen per `split_two()` um; `/` = fester Umbruch.
+- *Schnitt:* Überblendungen ersetzt (siehe `docs/SCHNITT-RECHERCHE.md`). Messwerte: `xfade` custom mit `a0()/b0()`
+  ~2 s/Bild → verworfen; `tmix` mit `enable` → grüne Bilder in ffmpeg 6.1 → verworfen. Akzente laufen in einem
+  Durchgang mit `scale/eq eval=frame`, Licht-Leck als 36×64-`geq` + `blend=screen` im Zeitfenster.
+- *Timing:* Schnitte 1 Bild vor dem Schlag (`CUT_LEAD`), Drop-Schnitt erzwungen, Textzeilen-Anfänge als Anker.
