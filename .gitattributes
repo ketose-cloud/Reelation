@@ -1,0 +1,13 @@
+# Einheitliche Zeilenenden (wichtig bei Mac + Windows)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binärdateien nicht anfassen
+*.png binary
+*.jpg binary
+*.wav binary
+*.aif binary
+*.mp3 binary
+*.ttf binary
+*.otf binary

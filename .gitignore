@@ -1,0 +1,59 @@
+# --- Secrets (niemals committen) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets/
+
+# --- Claude Code: lokale Einstellungen bleiben privat ---
+.claude/settings.local.json
+
+# --- OS / Editoren ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# --- Node / Web ---
+node_modules/
+dist/
+.next/
+.cache/
+*.log
+npm-debug.log*
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# --- C++ / CMake / JUCE / Xcode / Visual Studio ---
+build/
+Builds/
+cmake-build-*/
+out/
+JuceLibraryCode/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.vs/
+*.vcxproj.user
+*.o
+*.obj
+
+# --- Plugin-/App-Binaries (gehören in Releases, nicht ins Repo) ---
+*.vst3
+*.component
+*.aaxplugin
+*.dmg
+*.exe
+*.zip
