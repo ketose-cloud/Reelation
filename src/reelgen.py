@@ -46,6 +46,15 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ReelGenerator/1.0"
 FFMPEG = None
 SSLCTX = None
 
+VERSION = "1.5"
+CHANGELOG = [
+    ("1.5", ["Läuft als Mac-App (Programme → Reel-Generator), aktualisiert sich selbst aus „Downloads“",
+             "Versionsnummer oben neben dem Namen",
+             "Text erscheint nur noch, während du wirklich singst/rappst – keine Zeilen mehr in Pausen",
+             "Timing-Regler steht jetzt auf 0 (genau auf dem Wort)"]),
+    ("1.4", ["Schritt-für-Schritt-Aufbau, Look & Schnitt am fertigen Video wählen",
+             "Timing klopfen, Zeilen zusammenführen, kleinere Schrift, ruhigere Montage bei 2–4 Clips"]),
+]
 FORMATS = {
     "squash":    (1920, 1080, "Squash (16:9 bauen, danach selbst stauchen)"),
     "wide":      (1920, 408,  "Ultra-Wide-Streifen (wie 3you)"),
@@ -1474,6 +1483,28 @@ def align_lyrics(words, lyrics):
     return out or words
 
 
+def tidy_words(words):
+    """Whisper hängt Pausen gern an ein Wort an (Wort „beginnt“ schon in der Stille oder hört erst
+    viel später auf). Solche überlangen Wörter auf eine realistische Sprechdauer kürzen –
+    und zwar an der Seite, an der das Wort am Nachbarn „klebt“. So erscheint Text nicht in Pausen."""
+    out = [dict(w) for w in words]
+    for i, w in enumerate(out):
+        est = 0.16 + 0.07 * max(1, len(norm_word(w["w"])))
+        d = w["e"] - w["s"]
+        if d <= 2.0 * est:
+            continue
+        prev_e = out[i - 1]["e"] if i else 0.0
+        next_s = out[i + 1]["s"] if i + 1 < len(out) else w["e"] + 9
+        glued_before = w["s"] - prev_e < 0.06
+        glued_after = next_s - w["e"] < 0.06
+        keep = 1.5 * est
+        if glued_before and (not glued_after or (i == 0 and w["s"] < 0.15)):
+            w["s"] = round(w["e"] - keep, 3)      # Start lag zu früh (in der Pause davor)
+        else:
+            w["e"] = round(w["s"] + keep, 3)      # Ende lag zu spät (in der Pause danach)
+    return out
+
+
 def transcribe(job):
     o = job.opts
     song = o.get("song") or {}
@@ -1531,12 +1562,13 @@ def transcribe(job):
         os.remove(wav)
     except OSError:
         pass
+    words = tidy_words(words)
     if lyrics:
         n0 = len(words)
         words = align_lyrics(words, lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
-    logline("TEXT ERKANNT: " + " ".join(w["w"] for w in words)[:600])
+    logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
     job.result = {"words": words, "lang": getattr(info, "language", "")}
 
 
@@ -1825,7 +1857,8 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
 .txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
 .capPrev span{position:absolute;left:4px;right:4px;top:47%;text-align:center;line-height:1;white-space:pre-line;transform-origin:center}
-.warn{color:#ffb35a}.tapbtn.on{background:#7a1f2a;border-color:#ff5a6a}
+.warn{color:#ffb35a}.ver{font:600 12px/1 ui-monospace,Menlo,monospace;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:3px 6px;vertical-align:middle;margin-left:6px}
+#changelog ul{margin:4px 0 10px;padding-left:18px}#changelog b{color:var(--ink)}.tapbtn.on{background:#7a1f2a;border-color:#ff5a6a}
 .grid>div{counter-reset:none}.wrap{counter-reset:st}.step{counter-increment:st}
 .step>h2{display:flex;align-items:center;gap:10px;font-size:17px}.step>h2::before{content:counter(st);display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--acc);color:#14121f;font-size:14px;font-weight:700;flex:none}
 h3{font-size:14px;margin:18px 0 4px;color:var(--ink);text-transform:uppercase;letter-spacing:.06em;opacity:.75}h3:first-of-type{margin-top:6px}
@@ -1862,7 +1895,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .stage{min-height:320px}.stage video{max-height:72vh}#pickCard .empty{padding:80px 20px}
 @media(max-width:900px){.cols2,.cols-clips,.cols-res,.tabs.big{grid-template-columns:1fr}.side{position:static;max-height:none}}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand">Reel-Generator</div><nav class="stepper" id="stepper"></nav>
+<header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
@@ -1900,7 +1933,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="weiss">Weiß</option><option value="eigen">Eigene Farbe</option></select>
 <input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
 <div><label for="capLook">Schrift-Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option></select></div></div>
-<label for="capShift">Timing: <b id="capShiftV">−0.10 s</b> <span class="hint">(links = Text kommt früher)</span></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="-0.1">
+<label for="capShift">Timing: <b id="capShiftV">0.00 s</b> <span class="hint">(links = Text kommt früher)</span></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
 <div class="row"><div><label for="capSize">Größe: <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
 <label class="chk"><input type="checkbox" id="capUpper" checked> GROSSBUCHSTABEN</label></div>
@@ -1965,7 +1998,10 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
 <div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
-<p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p></div></div></div></div>
+<p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
+<h3>Mac-App</h3><p class="hint" id="appInfo"></p>
+<div class="btns"><button id="appInstall">🖥 Als Mac-App installieren</button><button id="appQuit">⏻ Beenden</button></div>
+<h3>Version __VERSION__ – Neu</h3><div id="changelog" class="hint"></div></div></div></div></div>
 </div>
 <div id="modal" hidden><div class="mbox"><div id="mBody"></div><div class="mbar"><span id="mInfo" class="hint"></span>
 <a id="mLink" target="_blank">Quelle ↗</a><button class="pri" id="mSel" style="width:auto;margin:0">Auswählen</button><button id="mClose">Schließen</button></div></div></div>
@@ -2194,8 +2230,16 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
  $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann links „Video bauen“.',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 $('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
-function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':'⚙️ Einstellungen';if(w==='recent')recent()}
+function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':'⚙️ Einstellungen';if(w==='recent')recent();else appInfo()}
 function closeSheet(){$('sheet').hidden=true}
+async function appInfo(){let r={};try{r=await api('/api/appinfo')}catch(e){return}
+ $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert. Danach startest du alles mit einem Klick aus „Programme“ – ohne Terminal.';
+ $('appInstall').textContent=r.installed?'🖥 App neu installieren / aktualisieren':'🖥 Als Mac-App installieren';
+ $('changelog').innerHTML='';(r.changelog||[]).forEach(([v,items])=>{const b=document.createElement('b');b.textContent='v'+v;const ul=document.createElement('ul');items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});$('changelog').append(b,ul)})}
+$('appInstall').onclick=async()=>{$('appInstall').disabled=true;$('appInfo').textContent='Installiere …';const r=await api('/api/install',{});$('appInstall').disabled=false;
+ if(r.error){$('appInfo').textContent=r.error;return}$('appInfo').textContent='✓ Installiert: '+r.path+'. Ab jetzt einfach „Reel-Generator“ in Programme / Spotlight öffnen.';ev('app_install',{path:r.path})};
+$('appQuit').onclick=async()=>{if(!confirm('Reel-Generator beenden?'))return;try{await api('/api/quit',{})}catch(e){}document.body.innerHTML='<div style="padding:80px;text-align:center;font:20px -apple-system,sans-serif;color:#9aa1bd">Reel-Generator ist beendet. Du kannst das Fenster schließen.</div>'};
+setInterval(()=>{fetch('/api/ping').catch(()=>{})},20000);
 $('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>openSheet('settings');$('sheetClose').onclick=closeSheet;$('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dataset.t);ev('tab',{tab:b.dataset.t});goStep('song')});
 (()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
@@ -2206,11 +2250,11 @@ function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capC
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim(),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
 function group(ws,n){const out=[],phr=[];let cur=null;
  // erst in Phrasen (Pausen, Satzzeichen, Zeilenenden im Songtext), dann jede Phrase gleichmäßig auf Einblendungen verteilen
- ws.forEach((w,i)=>{const p=ws[i-1];if(!p||w.s-p.e>0.45||/[.,!?;:]$/.test(p.w)||p.br)phr.push([]);phr[phr.length-1].push(w)});
+ ws.forEach((w,i)=>{const p=ws[i-1];if(!p||w.s-p.e>0.35||/[.,!?;:]$/.test(p.w)||p.br)phr.push([]);phr[phr.length-1].push(w)});
  for(const ph of phr){let k=Math.ceil(ph.length/n);while(k<ph.length&&ph.length/k>1&&ph.reduce((a,w)=>a+w.w.length+1,0)/k>19)k++;
   for(let j=0;j<k;j++){const part=ph.slice(Math.round(j*ph.length/k),Math.round((j+1)*ph.length/k));if(!part.length)continue;
    out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e})}}
- out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.6;let e=Math.min(c.e+0.2,lim);if(e-c.s<0.4)e=Math.min(c.s+0.4,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
+ out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.3;let e=Math.min(c.e+0.1,lim);if(e-c.s<0.35)e=Math.min(c.s+0.35,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
  return out.map(({t,s,e})=>({t,s,e}))}
 function capsUI(){const box=$('caps');box.innerHTML='';
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';return}
@@ -2297,7 +2341,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/":
-            b = PAGE.replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
+            b = PAGE.replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
                 "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -2343,6 +2387,14 @@ class H(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             self.serve_file(path)
+        elif u.path == "/api/ping":
+            global LAST_PING
+            LAST_PING = time.time()
+            self.send_json({"ok": True, "version": VERSION})
+        elif u.path == "/api/appinfo":
+            app = installed_app()
+            self.send_json({"version": VERSION, "installed": bool(app), "path": app or "", "running_as_app": RUN_AS_APP,
+                            "app_version": file_version(os.path.join(APP_DIR, "reelgen.py")) if app else "", "changelog": CHANGELOG})
         elif u.path == "/api/lookprev":
             f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
             try:
@@ -2526,6 +2578,18 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("Suche-Fehler: %r" % e)
                 self.send_json({"error": "Fehler bei der Suche: %s" % e})
+        elif u.path == "/api/install":
+            try:
+                path = install_app()
+                logline("APP INSTALLIERT: %s (v%s)" % (path, VERSION))
+                self.send_json({"path": path})
+            except Exception as e:
+                logline("APP-INSTALLATION FEHLER: %r" % e)
+                self.send_json({"error": "Installation hat nicht geklappt: %s" % e})
+        elif u.path == "/api/quit":
+            logline("BEENDET über den Knopf")
+            self.send_json({"ok": True})
+            threading.Timer(0.4, lambda: os._exit(0)).start()
         elif u.path == "/api/relook":
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
@@ -2572,7 +2636,156 @@ class H(BaseHTTPRequestHandler):
             self.send_error(404)
 
 
+APP_DIR = os.path.join(HOME, "app")
+APP_NAME = "Reel-Generator.app"
+RUN_AS_APP = "--app" in sys.argv
+LAST_PING = time.time()
+ICON_PNG = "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"
+
+
+def vtuple(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def file_version(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            head = f.read(6000)
+        m = re.search(r'^VERSION = "([\d.]+)"', head, re.M)
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+def installed_app():
+    for base in ("/Applications", os.path.expanduser("~/Applications")):
+        p = os.path.join(base, APP_NAME)
+        if os.path.isdir(p):
+            return p
+    return None
+
+
+def install_app():
+    """Baut eine echte Mac-App (Programme → Reel-Generator). Sie startet den Generator ohne Terminal
+    und öffnet ihn im Browser. Das Programm selbst liegt in ~/ReelGenerator/app/reelgen.py."""
+    if sys.platform != "darwin":
+        raise UserError("Die App-Installation geht nur auf dem Mac.")
+    os.makedirs(APP_DIR, exist_ok=True)
+    me, dst = os.path.abspath(__file__), os.path.join(APP_DIR, "reelgen.py")
+    if me != dst:
+        shutil.copyfile(me, dst)
+    app = installed_app()
+    if not app:
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            try:
+                os.makedirs(base, exist_ok=True)
+                t = os.path.join(base, ".rg_test")
+                open(t, "w").close()
+                os.remove(t)
+                app = os.path.join(base, APP_NAME)
+                break
+            except OSError:
+                continue
+    if not app:
+        raise UserError("Kein Ordner „Programme“ beschreibbar.")
+    mac, res = os.path.join(app, "Contents", "MacOS"), os.path.join(app, "Contents", "Resources")
+    os.makedirs(mac, exist_ok=True)
+    os.makedirs(res, exist_ok=True)
+    path_env = ":".join(dict.fromkeys(["/opt/homebrew/bin", "/usr/local/bin"] + os.environ.get("PATH", "").split(":") + ["/usr/bin", "/bin"]))
+    with open(os.path.join(mac, "reelgen"), "w", encoding="utf-8") as f:
+        f.write('#!/bin/bash\nexport PATH="%s"\nexport LANG="de_DE.UTF-8"\ncd "%s"\n'
+                'exec "%s" "%s" --app >> "%s" 2>&1\n' % (path_env, HOME, sys.executable, dst, os.path.join(HOME, "app.log")))
+    os.chmod(os.path.join(mac, "reelgen"), 0o755)
+    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
+             '<key>CFBundleName</key><string>Reel-Generator</string>'
+             '<key>CFBundleDisplayName</key><string>Reel-Generator</string>'
+             '<key>CFBundleIdentifier</key><string>de.macbookmike.reelgenerator</string>'
+             '<key>CFBundleExecutable</key><string>reelgen</string>'
+             '<key>CFBundleIconFile</key><string>icon</string>'
+             '<key>CFBundlePackageType</key><string>APPL</string>'
+             '<key>CFBundleShortVersionString</key><string>%s</string>'
+             '<key>CFBundleVersion</key><string>%s</string>'
+             '<key>LSMinimumSystemVersion</key><string>10.13</string>'
+             '<key>LSUIElement</key><true/>'
+             '<key>NSHighResolutionCapable</key><true/></dict></plist>\n' % (VERSION, VERSION))
+    with open(os.path.join(app, "Contents", "Info.plist"), "w", encoding="utf-8") as f:
+        f.write(plist)
+    try:   # Icon: PNG → .icns mit Bordmitteln (sips/iconutil)
+        import base64
+        tmpd = os.path.join(TMP, "icon.iconset")
+        shutil.rmtree(tmpd, ignore_errors=True)
+        os.makedirs(tmpd)
+        png = os.path.join(TMP, "icon512.png")
+        open(png, "wb").write(base64.b64decode(ICON_PNG))
+        for sz in (16, 32, 64, 128, 256, 512):
+            for scale, suffix in ((1, ""), (2, "@2x")):
+                px = sz * scale
+                if px > 1024:
+                    continue
+                subprocess.run(["sips", "-z", str(px), str(px), png, "--out",
+                                os.path.join(tmpd, "icon_%dx%d%s.png" % (sz, sz, suffix))], capture_output=True, timeout=30)
+        subprocess.run(["iconutil", "-c", "icns", tmpd, "-o", os.path.join(res, "icon.icns")], capture_output=True, timeout=30)
+    except Exception as e:
+        logline("Icon nicht erstellt: %r" % e)
+    subprocess.run(["touch", app], capture_output=True)
+    return app
+
+
+def self_update():
+    """Liegt in Downloads (oder ~/ReelGenerator/pys) eine neuere reelgen*.py, wird sie übernommen."""
+    best, bestv = None, VERSION
+    for d in (os.path.expanduser("~/Downloads"), os.path.join(HOME, "pys")):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            if n.startswith("reelgen") and n.endswith(".py"):
+                v = file_version(os.path.join(d, n))
+                if v and vtuple(v) > vtuple(bestv):
+                    best, bestv = os.path.join(d, n), v
+    if best:
+        os.makedirs(APP_DIR, exist_ok=True)
+        dst = os.path.join(APP_DIR, "reelgen.py")
+        shutil.copyfile(best, dst)
+        logline("UPDATE: v%s → v%s (%s)" % (VERSION, bestv, best))
+        os.execv(sys.executable, [sys.executable, dst] + sys.argv[1:])
+
+
+def idle_watch():
+    """Als App: beendet sich von selbst, wenn 15 Minuten kein Browserfenster mehr offen ist."""
+    while True:
+        time.sleep(60)
+        if time.time() - LAST_PING > 900 and not any(j.state == "running" for j in JOBS.values()):
+            logline("Beendet (kein Fenster mehr offen)")
+            os._exit(0)
+
+
 def main():
+    if "--install" in sys.argv:
+        for d in (HOME, TMP):
+            os.makedirs(d, exist_ok=True)
+        print("Installiert: %s\nAb jetzt startest du den Reel-Generator aus „Programme“." % install_app())
+        subprocess.run(["open", installed_app()])
+        return
+    if RUN_AS_APP:
+        try:
+            self_update()
+        except Exception as e:
+            logline("Update-Prüfung fehlgeschlagen: %r" % e)
+    else:
+        # Neuere Version aus dem Terminal gestartet → installierte App gleich mit aktualisieren
+        try:
+            appf = os.path.join(APP_DIR, "reelgen.py")
+            if installed_app() and os.path.isfile(appf) and vtuple(VERSION) > vtuple(file_version(appf)):
+                install_app()
+                logline("App auf v%s aktualisiert" % VERSION)
+        except Exception as e:
+            logline("App-Aktualisierung fehlgeschlagen: %r" % e)
     ensure_deps()
     for d in (HOME, CLIPS, OUT, TMP, SONGS):
         os.makedirs(d, exist_ok=True)
@@ -2583,7 +2796,10 @@ def main():
         webbrowser.open("http://localhost:%d" % PORT)
         return
     url = "http://localhost:%d" % PORT
-    print("\n  Reel-Generator läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (url, OUT))
+    logline("START v%s%s" % (VERSION, " (App)" if RUN_AS_APP else ""))
+    if RUN_AS_APP:
+        threading.Thread(target=idle_watch, daemon=True).start()
+    print("\n  Reel-Generator v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
     threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
