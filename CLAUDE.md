@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -74,12 +74,12 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Setup | Pfade, `VERSION`, `CHANGELOG`, `FORMATS`, `ensure_deps()` |
 | Lernen | `learn()`, `rank()`, `learn_video()` (starke Signale), `record_event()` inkl. Bedienungs-Log (`type: ui`) |
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
-| Quellen | `search_pixabay/pexels/archive/wikimedia`, `http_json()` mit 24-h-Cache, `download()` |
-| Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()`, `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()` (`TRANS_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Quellen | `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
+| Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `plan_transitions()` (`TRANS_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
-| Text | `transcribe()` (faster-whisper), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
+| Text | `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
 | Mac-App | `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
@@ -214,3 +214,14 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   ~2 s/Bild → verworfen; `tmix` mit `enable` → grüne Bilder in ffmpeg 6.1 → verworfen. Akzente laufen in einem
   Durchgang mit `scale/eq eval=frame`, Licht-Leck als 36×64-`geq` + `blend=screen` im Zeitfenster.
 - *Timing:* Schnitte 1 Bild vor dem Schlag (`CUT_LEAD`), Drop-Schnitt erzwungen, Textzeilen-Anfänge als Anker.
+
+**v1.8 (2026-12-05)** – aus dem Nutzerbericht („Clip-Auswahl mega kacke“, „Text passt nicht“, „immer noch KI-Look“, Layout)
+- *Clip-Browser:* `rank()` löscht nie mehr (vorher: 3× gezeigt ohne Wahl → weg, Reihen liefen leer). Alle Quellen
+  seitenweise, `/api/more` {term, page} lädt nach; JS `pools/more/pg/pos/allMode`, `showRow()`, `step()`, `loadMore()`;
+  Lernsignale `shown`/`refresh` nur einmal pro Clip (`shownOnce`, `rejOnce`). Vorschau-Videos per IntersectionObserver.
+- *Text:* Zeitleiste (`tlDraw`, Canvas, Blöcke ziehen/dehnen, Nachbarn begrenzen), Live-Einsprechen (`HOLD`, Space
+  halten, `HOLD_LAT` = 60 ms Reaktionsausgleich, `playCaps(a,b,rate)` mit Tempo). Silero-VAD auf dem Stimm-Filter,
+  bei < 4 % oder > 93 % „Stimme“ verworfen (Musik zu laut → lieber nichts kürzen).
+- *Schnitt/Ästhetik:* siehe `docs/SCHNITT-RECHERCHE.md` Teil 2 (Studienlage + was umgesetzt ist). MoviePy geprüft und
+  verworfen (langsamer, kein Mehrwert), OpenCV als optionaler nächster Schritt.
+- *Layout:* `.lay` = Inhalt + Seitenleiste (368 px) rechts in Text/Clips/Video, Abstände 4er-Raster, Variablen in `:root`.

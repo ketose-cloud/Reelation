@@ -29,6 +29,23 @@
 - [x] **Sicherheit:** Ein Klick ins Schlüsselfeld hat den API-Schlüssel ins Lern-Log geschrieben (Label nahm `value`) → behoben
 - [x] Log „5 Clips, Schnitt …“ zeigt die echte Anzahl
 
+## v1.8 – erledigt (2026-12-05), aus dem Bericht vom 05.12. 21:51
+- [x] Clip-Auswahl: Clips verschwanden nach 3× Überspringen für immer (`rank()`), Pixabay lieferte nur 1 Seite →
+      Reihen liefen leer. Jetzt: nach hinten sortieren statt löschen, ◀ ▶ durch alle Treffer (mit Rundlauf),
+      automatisches Nachladen der nächsten Seite (`/api/more`, alle 4 Quellen seitenweise), „▦ Alle“-Raster,
+      Vorschauen laden erst bei Sichtbarkeit
+- [x] Text-Timing: Zeitleiste mit ziehbaren Blöcken über der Wellenform, „🎙 Live einsprechen“ (Taste halten = Text an,
+      loslassen = aus, Tempo 65–100 %, ← = Zeile zurück), Stimm-Erkennung (Silero-VAD) kürzt Text auf Gesangsstellen
+- [x] Schnitt: Hook-Einstellung mit Ästhetik-Auswahl + Push-in, tote Bilder tauschen, weniger/keine fade-artigen
+      Übergänge, organische Kamera, neuer Look „Organisch“ → `docs/SCHNITT-RECHERCHE.md` Teil 2 (Studien)
+- [x] Layout: ein Raster (Inhalt + Seitenleiste rechts) für alle Schritte, Suchleiste oben, größere Clip-Karten
+
+## v1.8 – auf dem Mac prüfen
+- [ ] Stimm-Erkennung mit echten Songs: werden Pausen erkannt oder schaltet sie sich ab (zu viel „Stimme“ → bewusst aus)?
+- [ ] Live einsprechen: passt die Reaktionszeit-Korrektur (60 ms)? Sonst `HOLD_LAT` anpassen
+- [ ] Hook: ist das automatisch gewählte erste Bild wirklich das beste? (Log zeigt „Bild-Ästhetik“)
+- [ ] Pixabay mit echtem Schlüssel: Nachladen über mehrere Seiten (Limit 100 Anfragen/Minute)
+
 ## v1.7 – auf dem Mac prüfen
 - [ ] Neue Übergänge/Akzente mit eigenen Songs ansehen: zu viel/zu wenig? (Stärke über „Übergänge: dezent/viel“)
 - [ ] Song-Gedächtnis: gleichen Song zweimal laden, anderen Teil erkennen → beide Teile da?
@@ -67,11 +84,17 @@
 - [x] ~~Echte Beat-/Takt-Erkennung~~ (v1.6)
 - [x] ~~Szenenwechsel in Quellclips erkennen~~ (v1.6)
 - [ ] Drop/Refrain automatisch aus der Songstruktur (all-in-one) statt Energie-Schätzung im Browser
+- [ ] **Qwen3-ASR + Qwen3-ForcedAligner** (für Gesang mit Musik gebaut) als zweite Erkennung, A/B gegen faster-whisper
+      mit echten Songs; PyTorch ist durch den KI-Takt schon da (siehe SCHNITT-RECHERCHE, Spracherkennung)
 - [ ] Genaueres Wort-Timing (stable-ts `align()` mit faster-whisper testen) für Wort-für-Wort-Untertitel
 - [ ] Gesang vor der Erkennung trennen – nur als A/B-Test (Studien: oft schlechter, siehe RECHERCHE)
 - [ ] Lern-Log nutzen, um Vorschläge aktiv zu steuern: z. B. Standard-Look = Gewinner-Look, Begriffe
       mit vielen „neue Clips“ automatisch um verwandte Begriffe erweitern
 - [ ] Schnitt auf Bewegung / Match-Cuts nach Bewegungsrichtung, Speed-Ramp in den Drop (siehe SCHNITT-RECHERCHE)
+- [ ] OpenCV (optional, lazy): Gesichter für den Hook bevorzugen, Smart Reframing für 9:16 (Ausschnitt folgt dem Motiv),
+      Optical Flow für Match-Cuts (siehe SCHNITT-RECHERCHE Teil 2)
+- [ ] Clip-Vorschläge nach Bild-Ästhetik vorsortieren (Thumbnails per `frame_aesthetics`-Logik bewerten)
+- [ ] Stimm-Bereiche im Song-Gedächtnis speichern (heute nur nach frischer Erkennung sichtbar)
 - [ ] Song-Gedächtnis: Zeitversatz erkennen, wenn eine neue Songversion anders beginnt (heute nur Warnung)
 - [ ] Aus den echten Nutzerdaten (Stand 05.12.): nur 19 % der Videos werden gesendet, Kommentare
       „zu stock-footage-mäßig“ → mehr Look/Material-Varianz, kürzere Clips (< 8 s werden 5,6× lieber gewählt)

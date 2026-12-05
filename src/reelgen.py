@@ -48,8 +48,18 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "1.7"
+VERSION = "1.8"
 CHANGELOG = [
+    ("1.8", ["Clip-Auswahl neu: ◀ ▶ blättert durch ALLE Treffer, am Ende wird automatisch nachgeladen (Pixabay, Pexels, Archiv, Wikimedia seitenweise) – nichts verschwindet mehr",
+             "▦ Alle: jeder Begriff auch als großes Raster · Vorschauen laden erst, wenn sie sichtbar sind",
+             "Text: Zeitleiste mit Blöcken über der Wellenform – ziehen, Ränder ziehen, Doppelklick = anhören",
+             "🎙 Live einsprechen: Leertaste HALTEN, solange gesungen wird – Text kommt und geht genau mit dir (auch langsamer abspielbar)",
+             "Stimm-Erkennung: Text steht nur, solange wirklich gesungen wird (grüne Streifen in der Zeitleiste)",
+             "Schnitt: Hook am Anfang – die erste Einstellung steht länger und nimmt automatisch das schönste Bild, mit langsamem Push-in",
+             "Weniger ist mehr: keine Lichtmaske/Licht-Lecks mehr zwischendrin (wirkten wie Fades), meist harte Schnitte",
+             "Organische Kamera: weiche, langsame Schwenks + leichtes Atmen wie aus der Hand statt starrem Ken-Burns",
+             "Neuer Look „Organisch“: leicht warm, feines Korn, weiches Leuchten – nach Studien zu Bildästhetik",
+             "Neues Layout: ein Raster für alle Schritte, Seitenleiste immer rechts, größere Clips und Vorschau"]),
     ("1.7", ["📚 Song-Gedächtnis: Text wird pro Song gemerkt – jeden Teil machst du nur einmal, mit der Zeit kennt er den ganzen Songtext",
              "Gleicher Song nochmal hochgeladen? Er erkennt ihn wieder (Takt + Text bleiben)",
              "Zeilen werden wie von Hand getrennt: an Pausen, nie nach „der/von/und“ – und so, wie DU sonst trennst",
@@ -83,7 +93,7 @@ FORMATS = {
     "square":    (1080, 1080, "Quadrat 1:1"),
     "landscape": (1920, 1080, "Quer 16:9"),
 }
-LOOKS = ["vhs", "dream", "film", "night", "clean"]
+LOOKS = ["vhs", "organic", "dream", "film", "night", "clean"]
 
 
 # ---------------------------------------------------------------- Setup
@@ -197,7 +207,8 @@ def learn(ev, c=None):
 
 
 def rank(cands):
-    """Sortiert Vorschläge nach deinem bisherigen Geschmack, abgelehnte Clips fliegen raus."""
+    """Sortiert Vorschläge nach deinem bisherigen Geschmack. Oft übersprungene Clips rutschen nach hinten,
+    fliegen aber nie raus – man kann immer durch alle Treffer blättern (v1.8)."""
     P = load_json(PREFS, {})
 
     def rate(dim, key):
@@ -211,11 +222,11 @@ def rank(cands):
     out = []
     for c in cands:
         sh, se = P.get("id", {}).get(c["id"], [0, 0])
-        if sh >= 3 and se == 0:
-            continue
         sc = rate("src", src_key(c)) * rate("dur", dur_key(c)) * rate("aspect", aspect_key(c))
         if sh and not se:
-            sc *= 0.5
+            sc *= 0.5 if sh < 3 else 0.2
+        if c.get("dur", 0) > 300:
+            sc *= 0.6          # lange Archiv-Filme: oft Vorspann/Text, schwer zu beurteilen
         sc *= random.uniform(0.6, 1.4)
         out.append((sc, c))
     out.sort(key=lambda x: -x[0])
@@ -635,10 +646,11 @@ def pb_thumb(h):
     return ""
 
 
-def search_pixabay(key, term, n=50):
-    out, ids = [], set()
+def search_pixabay(key, term, n=60, page=1):
+    """Englisch + Deutsch, seitenweise. Gibt (Clips, gibt_es_mehr) zurück."""
+    out, ids, more = [], set(), False
     for lang in ("en", "de"):
-        q = urllib.parse.urlencode({"key": key, "q": term[:100], "per_page": n,
+        q = urllib.parse.urlencode({"key": key, "q": term[:100], "per_page": n, "page": page,
                                     "safesearch": "true", "lang": lang, "video_type": "film"})
         try:
             data = http_json("https://pixabay.com/api/videos/?" + q)
@@ -646,6 +658,9 @@ def search_pixabay(key, term, n=50):
             if e.code in (400, 401, 403):
                 raise UserError("Pixabay lehnt den Schlüssel ab. Prüf ihn oben unter „Schlüssel“.")
             raise
+        # Pixabay liefert höchstens 500 Treffer pro Suche
+        if min(int(data.get("totalHits") or 0), 500) > page * n:
+            more = True
         for h in data.get("hits", []):
             vid = "pb%s" % h.get("id")
             if vid in ids:
@@ -659,13 +674,11 @@ def search_pixabay(key, term, n=50):
                 out.append({"id": vid, "dur": float(h.get("duration") or 0), "var": var,
                             "term": term, "src": "Pixabay", "page": h.get("pageURL", ""), "tags": h.get("tags", ""),
                             "thumb": pb_thumb(h), "preview": ((h.get("videos") or {}).get("tiny") or {}).get("url", "")})
-        if len(out) >= 10:
-            break
-    return out
+    return out, more
 
 
-def search_pexels(key, term, orientation=None, n=40):
-    params = {"query": term, "per_page": n}
+def search_pexels(key, term, orientation=None, n=40, page=1):
+    params = {"query": term, "per_page": n, "page": page}
     if orientation:
         params["orientation"] = orientation
     data = None
@@ -687,7 +700,7 @@ def search_pexels(key, term, orientation=None, n=40):
             out.append({"id": "px%s" % v.get("id"), "dur": float(v.get("duration") or 0), "var": var,
                         "term": term, "src": "Pexels", "page": v.get("url", ""), "thumb": v.get("image", ""),
                         "preview": min(var, key=lambda x: x[0] * x[1])[2]})
-    return out
+    return out, bool((data or {}).get("next_page"))
 
 
 def parse_len(v):
@@ -703,13 +716,13 @@ def parse_len(v):
         return 0.0
 
 
-def search_archive(term, n=30, take=8):
+def search_archive(term, n=12, page=1):
     """Internet Archive: nur gemeinfreie Filme (Prelinger-Sammlung oder Public-Domain-Lizenz)."""
     q = '(%s) AND mediatype:(movies) AND (collection:(prelinger) OR licenseurl:(*publicdomain*))' % term
-    params = [("q", q), ("fl[]", "identifier"), ("rows", str(n)), ("output", "json")]
+    params = [("q", q), ("fl[]", "identifier"), ("rows", str(n)), ("page", str(page)), ("output", "json")]
     data = http_json("https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params))
-    ids = [d["identifier"] for d in data.get("response", {}).get("docs", []) if d.get("identifier")]
-    random.shuffle(ids)
+    resp = data.get("response", {})
+    ids = [d["identifier"] for d in resp.get("docs", []) if d.get("identifier")]
 
     def meta(ident):
         try:
@@ -737,15 +750,15 @@ def search_archive(term, n=30, take=8):
                 "page": "https://archive.org/details/%s" % ident,
                 "thumb": "https://archive.org/services/img/%s" % urllib.parse.quote(ident), "preview": ""}
 
-    with ThreadPoolExecutor(4) as ex:
-        res = [r for r in ex.map(meta, ids[:take]) if r]
-    return res
+    with ThreadPoolExecutor(6) as ex:
+        res = [r for r in ex.map(meta, ids) if r]
+    return res, int(resp.get("numFound") or 0) > page * n
 
 
-def search_wikimedia(term, n=40):
+def search_wikimedia(term, n=40, page=1):
     """Wikimedia Commons: nur Videos mit Public Domain oder CC0."""
     params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": "6",
-              "gsrsearch": "filetype:video %s" % term, "gsrlimit": str(n), "prop": "videoinfo",
+              "gsrsearch": "filetype:video %s" % term, "gsrlimit": str(n), "gsroffset": str((page - 1) * n), "prop": "videoinfo",
               "viprop": "url|size|mime|extmetadata|derivatives", "viurlwidth": "320"}
     data = http_json("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params))
     out, stems = [], set()
@@ -772,7 +785,7 @@ def search_wikimedia(term, n=40):
                         "thumb": vi.get("thumburl", ""),
                         "preview": next((d["src"] for d in sorted(vi.get("derivatives") or [], key=lambda d: d.get("width") or 9999)
                                          if "mp4" in (d.get("type") or "")), "")})
-    return out
+    return out, "continue" in data
 
 
 def pick_variant(c, W, H):
@@ -800,7 +813,7 @@ def even(x):
 
 
 STYLES = {"calm": "Ruhig (alle 2–4 Takte)", "slow": "Langsam", "mid": "Mittel", "fast": "Schnell", "hook": "Hook (ruhig → Drop → schnell)",
-          "flow": "Fluss (lang + Überblendungen)", "burst": "Salven (harte schnelle Schnitte)"}
+          "flow": "Fluss (lange, ruhige Einstellungen)", "burst": "Salven (harte schnelle Schnitte)"}
 
 
 def plan_rhythm(total, tempo, bpm, rnd, drop=None):
@@ -900,6 +913,12 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
                  "curves=all='0/0.07 0.5/0.47 1/0.93'",
                  "colorbalance=rs=0.05:gs=-0.02:bs=0.16:rm=0.03:bm=0.09:rh=-0.02:bh=0.05",
                  "eq=saturation=0.85:contrast=1.04:brightness=-0.03", "noise=alls=9:allf=t+u", "vignette=PI/4"],
+        # Organisch (v1.8): was Studien zu Filtern zeigen – etwas wärmer, heller, mehr Kontrast hilft (Bakhshi et al. 2015),
+        # aber dezent; feines Filmkorn + leichtes Leuchten der Lichter (Halation) statt digitaler Glätte.
+        "organic": ["eq=contrast=1.06:saturation=1.04:brightness=0.015:gamma=0.98",
+                    "colorbalance=rs=0.03:bs=-0.03:rm=0.03:bm=-0.02:rh=0.02:bh=-0.03",
+                    "split[oa][ob];[ob]scale=%d:%d,curves=all='0/0 0.7/0 1/1',gblur=sigma=3,scale=%d:%d[og];[oa][og]blend=all_mode=screen:all_opacity=0.22" % (even(W / 4), even(H / 4), W, H),
+                    "noise=alls=7:allf=t", "vignette=PI/5.5"],
         "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
                   "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
     }[look]
@@ -920,7 +939,11 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
     return L + extra
 
 
-def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None):
+def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False):
+    """Pro Einstellung: Ausschnitt, Tempo, Kamerabewegung, Look.
+    v1.8: „organische“ Kamera statt starrem Ken-Burns – langsamer, weich beschleunigter Schwenk (höchstens ~3 %
+    der Bildbreite pro Sekunde) plus ganz leichtes Atmen wie aus der Hand. Die Hook-Einstellung am Anfang
+    bekommt stattdessen einen langsamen Push-in (zieht hinein, ohne zu hetzen)."""
     p = []
     if reverse:
         p.append("reverse")
@@ -928,11 +951,24 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None):
         p.append(crop)
     if abs(speed - 1) > 0.01:
         p.append("setpts=PTS/%.3f" % speed)
-    z = rnd.uniform(1.06, 1.18)
+    z = rnd.uniform(1.07, 1.13)
     p.append("scale=%d:%d:force_original_aspect_ratio=increase" % (even(W * z), even(H * z)))
-    x0, x1, y0, y1 = rnd.random(), rnd.random(), rnd.random(), rnd.random()
-    p.append("crop=%d:%d:x='(iw-ow)*(%.3f+(%.3f)*t/%.3f)':y='(ih-oh)*(%.3f+(%.3f)*t/%.3f)'"
-             % (W, H, x0, x1 - x0, L, y0, y1 - y0, L))
+    E = "(1-cos(PI*min(t/%.3f\\,1)))/2" % max(0.3, L)          # weich an- und auslaufen
+    aw, ah = W * 0.0022, H * 0.0022
+    f1, f2, ph1, ph2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
+    wob = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1, ph, f2, ph * 1.7)
+    if hook:
+        k = rnd.uniform(0.06, 0.09)
+        p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, E))
+        p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
+                 % (W, H, wob(aw, ph1), wob(ah, ph2)))
+    else:
+        d = min(0.4, 0.03 * max(L, 0.3) / (z - 1))                       # Schwenk-Weg relativ zum Spielraum
+        x0, y0 = rnd.uniform(0.2, 0.8), rnd.uniform(0.25, 0.75)
+        dx, dy = d * rnd.choice([-1, 1]) * rnd.uniform(0.5, 1), d * rnd.uniform(-0.5, 0.5)
+        x0, y0 = min(max(x0, max(0, -dx)), min(1, 1 - dx)), min(max(y0, max(0, -dy)), min(1, 1 - dy))
+        p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)*(%.3f+(%.3f)*%s)+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)*(%.3f+(%.3f)*%s)+%s))'"
+                 % (W, H, x0, dx, E, wob(aw, ph1), y0, dy, E, wob(ah, ph2)))
     p += look_chain(look, W, H, rnd, chaos, L)
     p.append("fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3")
     return ",".join(p)
@@ -1088,6 +1124,28 @@ def run_job(job):
     logline("ERGEBNIS: " + (job.error or "Fertig: %s" % job.file))
 
 
+def search_term(job, t, o, cfg, W, H, page=1):
+    """Eine Seite Treffer zu einem Begriff aus allen eingeschalteten Quellen → (Clips, gibt_es_mehr)."""
+    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
+    use_px = o.get("pexels", True) and cfg.get("pexels")
+    c, more = [], False
+    for name, fn in (("Pixabay", use_pb and (lambda: search_pixabay(cfg["pixabay"], t, page=page))),
+                     ("Pexels", use_px and (lambda: search_pexels(cfg["pexels"], t, "portrait" if H > W else "landscape", page=page))),
+                     ("Internet Archive", o.get("archive") and (lambda: search_archive(t, page=page))),
+                     ("Wikimedia", o.get("wikimedia") and (lambda: search_wikimedia(t, page=page)))):
+        if not fn:
+            continue
+        try:
+            got, m = fn()
+            c += got
+            more = more or m
+        except UserError:
+            raise
+        except Exception as e:
+            job.say("  %s nicht erreichbar (%s)" % (name, e))
+    return [x for x in c if x["dur"] >= 2], more
+
+
 def search_all(job, terms, o, cfg, W, H):
     use_pb = o.get("pixabay", True) and cfg.get("pixabay")
     use_px = o.get("pexels", True) and cfg.get("pexels")
@@ -1096,25 +1154,11 @@ def search_all(job, terms, o, cfg, W, H):
     if not (use_pb or use_px or use_ia or use_wm):
         raise UserError("Trag deinen Pixabay-Schlüssel ein (oben unter „Schlüssel“) "
                         "oder hak Internet Archive / Wikimedia an.")
-    pools = {}
+    pools, job.more = {}, {}
     for i, t in enumerate(terms):
         job.say("Suche „%s“ …" % t, 2 + 8.0 * i / len(terms))
-        c = []
-        for name, fn in (("Pixabay", use_pb and (lambda: search_pixabay(cfg["pixabay"], t))),
-                         ("Pexels", use_px and (lambda: search_pexels(cfg["pexels"], t, "portrait" if H > W else "landscape"))),
-                         ("Internet Archive", use_ia and (lambda: search_archive(t))),
-                         ("Wikimedia", use_wm and (lambda: search_wikimedia(t)))):
-            if not fn:
-                continue
-            try:
-                c += fn()
-            except UserError:
-                raise
-            except Exception as e:
-                job.say("  %s nicht erreichbar (%s)" % (name, e))
-        c = [x for x in c if x["dur"] >= 2]
-        pools[t] = c
-        job.say("  %d Clips gefunden" % len(c))
+        pools[t], job.more[t] = search_term(job, t, o, cfg, W, H, 1)
+        job.say("  %d Clips gefunden" % len(pools[t]))
     active = [t for t in terms if pools.get(t)]
     if not active:
         raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
@@ -1284,8 +1328,13 @@ def build(job):
             vtotal = total or organic_length(sources, vstyle, bpm, rnd)
             if not total:
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
-            plans[vstyle] = snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop),
-                                          grid, vtotal, cap_starts(o), drop)
+            plans[vstyle] = choose_hook(snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop),
+                                                      grid, vtotal, cap_starts(o), drop), sources, rnd)
+            plans[vstyle] = polish_picks(plans[vstyle], rnd, job)
+            h0 = plans[vstyle][0]
+            if h0.get("hook") and len(plans[vstyle]) > 1:
+                job.say("  Hook: erste Einstellung %.1f s (%s)%s" % (h0["L"], h0["c"]["term"],
+                        " · Bild-Ästhetik %.2f" % h0["aesth"] if h0.get("aesth") is not None else ""))
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
@@ -1320,6 +1369,124 @@ def best_start(s, need, rnd, avoid=()):
     return max(cands, key=score)
 
 
+def frame_aesthetics(path, t, crop=None):
+    """Grobe Bild-Ästhetik eines Standbilds (64×36), angelehnt an die Forschung (siehe docs/SCHNITT-RECHERCHE.md):
+    Farbigkeit (Hasler & Süsstrunk 2003), Kontrast/Figur-Grund (Verarbeitungsflüssigkeit, Reber et al. 2004),
+    mittlere Detaildichte statt leer oder chaotisch (umgekehrtes U, Berlyne / Nadal et al. 2010) und
+    vernünftige Belichtung. Ergebnis 0…1 – oder None, wenn das Bild nicht gelesen werden kann."""
+    W, H = 64, 36
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,format=rgb24" % (W, H)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0.0, t), "-i", path, "-frames:v", "1", "-vf", vf,
+                            "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        raw = r.stdout
+    except Exception:
+        return None
+    n = W * H
+    if len(raw) < n * 3:
+        return None
+    R, G, B = raw[0:n * 3:3], raw[1:n * 3:3], raw[2:n * 3:3]
+    Y = [0.299 * r_ + 0.587 * g_ + 0.114 * b_ for r_, g_, b_ in zip(R, G, B)]
+    rg = [r_ - g_ for r_, g_ in zip(R, G)]
+    yb = [0.5 * (r_ + g_) - b_ for r_, g_, b_ in zip(R, G, B)]
+
+    def ms(v):
+        m = sum(v) / len(v)
+        return m, (sum((x - m) ** 2 for x in v) / len(v)) ** 0.5
+    mrg, srg = ms(rg)
+    myb, syb = ms(yb)
+    colorful = (srg ** 2 + syb ** 2) ** 0.5 + 0.3 * (mrg ** 2 + myb ** 2) ** 0.5
+    my, contrast = ms(Y)
+    grad = sum(abs(Y[i] - Y[i + 1]) + abs(Y[i] - Y[i + W]) for i in range(n - W - 1)) / (n - W - 1)
+    expo = 1.0 if 40 <= my <= 200 else max(0.0, 1 - min(abs(my - 40), abs(my - 200)) / 40.0)
+    mid = max(0.0, 1 - abs(grad - 14.0) / 14.0)          # Detail: nicht leer (≈0), nicht Rauschen (≫28)
+    return round(0.32 * min(1, colorful / 55.0) + 0.3 * min(1, contrast / 55.0) + 0.23 * mid + 0.15 * expo, 3)
+
+
+def choose_hook(picks, sources, rnd):
+    """Die erste Einstellung ist der Hook: sie steht länger und soll das schönste/spannendste Bild sein.
+    Probiert pro Clip ein paar Stellen und nimmt die mit der besten Bild-Ästhetik (ruhige Bewegung erlaubt)."""
+    if len(picks) < 2 or picks[0]["L"] < 1.8:
+        return picks
+    p0 = picks[0]
+    L, sp = p0["L"], p0["speed"]
+    need = L * sp + 1.0
+    best = None
+    for s_ in sources:
+        dur = float(s_.get("dur") or 0)
+        if dur < need + 0.6:
+            continue
+        hi = dur - need - 0.3
+        cands = [0.3 + (hi - 0.3) * f for f in (0.15, 0.45, 0.75)]
+        act = s_.get("act")
+        if act:
+            top = sorted(act)[int(len(act) * 0.75)] or 1.0
+        for st in cands:
+            if crosses_cut(s_, st, L * sp + 0.4):
+                continue
+            a = frame_aesthetics(s_["path"], st + L * sp * 0.5, s_.get("crop"))
+            if a is None:
+                continue
+            liv = min(1.0, window_activity(act, st, L * sp) / top) if act else 0.6
+            sc = a * (0.75 + 0.25 * liv) * rnd.uniform(0.92, 1.08)
+            if best is None or sc > best[0]:
+                best = (sc, s_, st, a)
+    if best:
+        _, s_, st, a = best
+        q = dict(p0, c=s_, path=s_["path"], start=st, need=need, hook=True, aesth=a)
+        picks = [q] + picks[1:]
+        if picks[1]["c"] is s_ and abs(picks[1]["start"] - st) < need:
+            picks[1] = dict(picks[1], start=min(max(0.0, float(s_.get("dur") or 0) - picks[1]["need"] - 0.3), st + need + 0.5))
+    else:
+        picks[0] = dict(p0, hook=True)
+    return picks
+
+
+def polish_picks(picks, rnd, job=None):
+    """Tote Bilder vermeiden: jede längere Einstellung bekommt eine Stichprobe (Ästhetik in der Mitte).
+    Ist das Bild fast leer (schwarz, Abspann, Testbild …), werden andere Stellen im selben Clip probiert."""
+    fixed = 0
+    for i, p in enumerate(picks):
+        if p.get("hook") or p["L"] < 1.0:
+            continue
+        s_, vis = p["c"], p["L"] * p["speed"]
+        a = frame_aesthetics(s_["path"], p["start"] + vis * 0.5, s_.get("crop"))
+        if a is None or a >= 0.33:
+            continue
+        dur = float(s_.get("dur") or 0)
+        hi = dur - p["need"] - 0.3
+        if hi <= 0.5:
+            continue
+        best = (a, p["start"])
+        for _ in range(4):
+            st = rnd.uniform(0.3, hi)
+            if crosses_cut(s_, st, vis + 0.4):
+                continue
+            b = frame_aesthetics(s_["path"], st + vis * 0.5, s_.get("crop"))
+            if b is not None and b > best[0] + 0.08:
+                best = (b, st)
+        if best[1] != p["start"]:
+            picks[i] = dict(p, start=best[1])
+            fixed += 1
+    if fixed and job:
+        job.say("  %d fast leere Stellen (schwarz/Abspann) durch bessere ersetzt" % fixed)
+    return picks
+
+
+def hook_lengths(lengths, bar, drop=0):
+    """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
+    if len(lengths) < 3 or sum(lengths) < 8:
+        return lengths
+    nb = 2 if bar <= 2.3 else 1
+    target = min(4.6, max(2.0, nb * bar))
+    if drop and drop < target + 1.0:
+        return lengths
+    L = list(lengths)
+    while L[0] < target - 0.05 and len(L) > 2:
+        L[0] += L.pop(1)
+    return L
+
+
 def plan_phrase(sources, total, bpm, slowmo, rnd):
     """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
@@ -1331,6 +1498,9 @@ def plan_phrase(sources, total, bpm, slowmo, rnd):
     while sum(pattern) < nbars:
         r = rnd.random()
         pattern.append(1 if r < 0.2 else (4 if r > 0.85 and 4 * bar <= 6.5 and nbars - sum(pattern) >= 4 else 2))
+    if len(pattern) > 2 and pattern[0] == 1:
+        pattern[0], pattern[1] = 2, max(0, pattern[1] - 1)   # Hook: erste Einstellung mindestens 2 Takte
+        pattern = [x for x in pattern if x > 0]
     over = sum(pattern) - nbars
     if over > 0:
         pattern[-1] -= over
@@ -1382,6 +1552,7 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
                 r2.append(cap); x -= cap
             r2.append(x)
         raw = r2
+    raw = hook_lengths(raw, 4 * b, drop)
     if len(sources) == 1 and style in ("calm", "slow", "flow"):
         raw = [total]          # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
     cuts, acc = [0], 0.0
@@ -1444,7 +1615,7 @@ FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus
 CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
 CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
 MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
-LOOK_NAMES = {"roh": "VHS dezent", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix"}
+LOOK_NAMES = {"roh": "VHS dezent", "organic": "Organisch", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix"}
 
 
 def choose_variants(look, tempo, fx, rnd):
@@ -1457,7 +1628,7 @@ def choose_variants(look, tempo, fx, rnd):
         return (se + 1.0) / (sh + 2.0)
 
     chaos = {"on": "on", "light": "light"}.get(fx, 0)
-    looks = [l for l in ("vhs", "dusk", "dream", "film", "night") if l != look]
+    looks = [l for l in ("vhs", "organic", "dusk", "dream", "film", "night") if l != look]
     styles = [t for t in ("mid", "fast", "hook", "burst", "flow", "slow") if t != tempo]
     lk = rnd.choices(looks, [w("v_look", l) for l in looks])[0]
     if rnd.random() < 0.5:
@@ -1473,14 +1644,15 @@ LUMA_EXPR = r"A*(1-if(PLANE\,1-P\,clip(((1-P)*1.3-A/255)/0.25\,0\,1)))+B*if(PLAN
 # Übergänge nur an Phrasen-Grenzen (alle 4 Takte) – dann aber „motiviert“: Whip-Pan, Lichtmaske, Zoom.
 TRANS_NAMES = {"luma": "Lichtmaske", "zoom": "Zoom-Durchflug", "whipleft": "Whip-Pan", "whipright": "Whip-Pan",
                "whipup": "Whip-Pan", "iris": "Kreisblende", "glitch": "Glitch", "dip": "Schwarzblitz"}
-TRANS_BY_LOOK = {   # Name: Gewicht – passend zum Look
-    "dusk": {"luma": 4, "zoom": 2, "whipleft": 1, "whipright": 1, "dip": 1},
-    "dream": {"luma": 4, "zoom": 2, "iris": 1, "whipup": 1},
-    "film": {"luma": 3, "whipleft": 2, "whipright": 1, "dip": 2},
-    "night": {"luma": 3, "zoom": 2, "dip": 2, "iris": 1},
-    "vhs": {"whipleft": 2, "whipright": 2, "luma": 2, "zoom": 1, "dip": 2},
-    "roh": {"whipleft": 2, "whipright": 1, "luma": 2, "dip": 2},
-    "clean": {"zoom": 3, "whipleft": 2, "whipright": 2, "luma": 1},
+TRANS_BY_LOOK = {   # Name: Gewicht – passend zum Look. v1.8: Lichtmaske raus (wirkte wie eine Überblendung)
+    "dusk": {"zoom": 2, "whipleft": 2, "whipright": 1, "whipup": 1},
+    "dream": {"zoom": 2, "whipup": 2, "whipleft": 1, "iris": 1},
+    "film": {"whipleft": 2, "whipright": 2, "dip": 1},
+    "night": {"zoom": 2, "whipleft": 1, "whipright": 1, "dip": 1},
+    "vhs": {"whipleft": 2, "whipright": 2, "zoom": 1, "dip": 1},
+    "roh": {"whipleft": 2, "whipright": 1, "zoom": 1},
+    "organic": {"whipleft": 2, "whipright": 2, "zoom": 1},
+    "clean": {"zoom": 2, "whipleft": 2, "whipright": 2},
 }
 
 
@@ -1528,11 +1700,13 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
         if min(a, b) < 0.6 or (drop and abs(t - drop) < 0.2) or t - last_t < 2.0:
             continue
         if level == "viel":
-            chance = 0.85 if on_phrase else 0.35 if on_bar else 0.0
+            chance = 0.7 if on_phrase else 0.25 if on_bar else 0.0
         elif style == "flow" or calm:
-            chance = 0.7 if on_phrase else 0.3 if on_bar else 0.0
+            chance = 0.45 if on_phrase else 0.0
         else:
-            chance = 0.55 if on_phrase else 0.0
+            chance = 0.3 if on_phrase else 0.0      # weniger ist mehr: meist harter Schnitt
+        if i == 1 and picks[0].get("hook"):
+            chance = max(chance, 0.5)               # aus dem Hook heraus darf's einmal Bewegung geben
         if rnd.random() >= chance:
             continue
         cand = [(k, w) for k, w in zip(names, weights) if k != prev] or list(zip(names, weights))
@@ -1556,7 +1730,7 @@ def xfade_args(t, d, offset):
     return f
 
 
-LEAK_COLORS = {"dusk": (255, 110, 150), "film": (255, 150, 60), "dream": (255, 225, 190), "vhs": (255, 70, 140),
+LEAK_COLORS = {"organic": (255, 170, 110), "dusk": (255, 110, 150), "film": (255, 150, 60), "dream": (255, 225, 190), "vhs": (255, 70, 140),
                "roh": (255, 130, 80), "night": (90, 140, 255), "clean": (255, 200, 140)}
 
 
@@ -1585,11 +1759,9 @@ def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
                 acc.append((t, "punch", 0.05 * k))
             elif rnd.random() < 0.3:
                 acc.append((t, "punch", 0.025 * k))
-        elif on_phrase and rnd.random() < 0.75:
-            acc.append((t, "punch", 0.055 * k))
-            if rnd.random() < 0.6:
-                acc.append((t, "leak", 0.6 + 0.3 * rnd.random()))
-            elif chaos:
+        elif on_phrase and rnd.random() < 0.6:
+            acc.append((t, "punch", 0.05 * k))
+            if chaos and rnd.random() < 0.5:
                 acc.append((t, "flash", 0.14))
         elif (on_bar or not grid) and rnd.random() < (0.55 if level == "viel" else 0.35):
             acc.append((t, "punch", (0.03 + 0.02 * rnd.random()) * k))
@@ -1636,6 +1808,11 @@ def accent_filters(cur, acc, W, H, total, look):
 IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
 beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
 the and of a in on with people person man woman men women""".split())
+
+
+def slim_clips(cs):
+    keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
+    return [{k: c.get(k, "") for k in keep} for c in rank([c for c in cs if c["dur"] >= 3])]
 
 
 def related_terms(term, hits, n=3):
@@ -1710,7 +1887,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
         segL = p["L"] + (trans[i + 1][1] if i + 1 < len(picks) and trans[i + 1] else 0)
         seglens.append(segL)
-        vf = seg_filter(W, H, segL, p["speed"], seglook, chaos, rnd, rev, p["c"].get("crop"))
+        if p.get("hook"):
+            rev = False
+        vf = seg_filter(W, H, segL, p["speed"], seglook, chaos if not p.get("hook") else 0, rnd, rev, p["c"].get("crop"), p.get("hook"))
         # letzter Schnitt: kein Ausblenden am Ende (Video soll sauber loopen)
         out = os.path.join(work, "s%03d.mp4" % i)
         args = ["-ss", "%.2f" % start, "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"],
@@ -1833,8 +2012,9 @@ def relook(job):
         grid = beat_grid(o.get("song"), total)
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
-        picks = snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
-                              grid, total, cap_starts(o), snap_drop(drop, grid))
+        picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
+                                          grid, total, cap_starts(o), snap_drop(drop, grid)), sources, rnd)
+        picks = polish_picks(picks, rnd, job)
         job.say("Neuer Schnitt: %s · Look: %s" % (CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
@@ -1852,7 +2032,7 @@ def relook(job):
     logline("NEU GERENDERT: %s → Look %s, Schnitt %s" % (name, look, cut))
 
 
-PICK_LOOKS = ["roh", "vhs", "film", "dusk", "night", "dream", "clean"]
+PICK_LOOKS = ["organic", "roh", "vhs", "film", "dusk", "night", "dream", "clean"]
 
 
 def look_previews(name):
@@ -2090,6 +2270,10 @@ def transcribe(job):
         os.remove(wav)
     except OSError:
         pass
+    voice = vocal_regions(audio)
+    if voice:
+        words = gate_words(words, voice)
+        job.say("Stimme erkannt in %d Abschnitten – Text steht nur, solange gesungen wird" % len(voice))
     words = tidy_words(words)
     if lyrics:
         n0 = len(words)
@@ -2097,7 +2281,53 @@ def transcribe(job):
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
     logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
-    job.result = {"words": words, "lang": getattr(info, "language", "")}
+    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
+
+
+def vocal_regions(audio, sr=16000, offset=0.3):
+    """Wo wird wirklich gesungen/gerappt? Silero-VAD (kommt mit faster-whisper) auf der vorgefilterten Stimme.
+    Rückgabe: [[start, ende], …] in Sekunden relativ zum Ausschnitt – oder None, wenn das Ergebnis unbrauchbar ist
+    (fast alles oder fast nichts „Stimme“ → bei lauter Musik passiert das, dann lieber nichts beschneiden)."""
+    try:
+        from faster_whisper.vad import get_speech_timestamps, VadOptions
+        ts = get_speech_timestamps(audio, VadOptions(threshold=0.5, min_speech_duration_ms=120,
+                                                     min_silence_duration_ms=200, speech_pad_ms=60), sampling_rate=sr)
+    except Exception as e:
+        logline("Stimm-Erkennung (VAD) nicht verfügbar: %r" % e)
+        return None
+    total = len(audio) / float(sr)
+    reg = [[round(t["start"] / float(sr) - offset, 3), round(t["end"] / float(sr) - offset, 3)] for t in ts]
+    reg = [[max(0.0, a), b] for a, b in reg if b > 0]
+    cover = sum(b - a for a, b in reg) / max(0.1, total)
+    if not reg or cover > 0.93 or cover < 0.04:
+        return None
+    return reg
+
+
+def gate_words(words, reg):
+    """Wörter auf die Stimm-Bereiche begrenzen: Text steht nur, solange wirklich gesungen wird.
+    Ein Wort, das in eine Pause hineinragt, wird gekürzt; eins knapp daneben in den nächsten Bereich geschoben."""
+    if not reg:
+        return words
+    out = []
+    for w in words:
+        s, e = w["s"], w["e"]
+        hit = [r for r in reg if r[0] < e and r[1] > s]
+        if hit:
+            s2, e2 = max(s, hit[0][0] - 0.04), min(e, hit[-1][1] + 0.08)
+        else:
+            r = min(reg, key=lambda r: min(abs(r[0] - e), abs(r[1] - s)))
+            gap = r[0] - e if r[0] >= e else s - r[1]
+            if gap > 0.5:
+                out.append(w)
+                continue
+            ln = min(e - s, r[1] - r[0])
+            s2 = r[0] if r[0] >= e else max(r[0], r[1] - ln)
+            e2 = s2 + ln
+        if e2 - s2 < 0.12:
+            e2 = s2 + 0.12
+        out.append(dict(w, s=round(s2, 3), e=round(e2, 3)))
+    return out
 
 
 def run_transcribe(job):
@@ -2838,6 +3068,69 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .sbox{width:min(540px,100%);height:100%;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:18px 20px}.shead{display:flex;justify-content:space-between;align-items:center;font-size:18px}.shead button{min-height:36px}
 .stage{min-height:320px}.stage video{max-height:72vh}#pickCard .empty{padding:80px 20px}
 @media(max-width:900px){.cols2,.cols-clips,.cols-res,.tabs.big{grid-template-columns:1fr}.side{position:static;max-height:none}}
+/* ---- v1.8 Layout: ein Raster für alle Schritte, gleiche Kanten, Abstände in 4er-Schritten ---- */
+:root{--gap:20px;--pad:22px;--r:16px;--r2:10px;--side:368px;--line:#262b40;--card:#141726;--field:#0c0e18}
+body{font-size:15px}
+.wrap{max-width:1320px;padding:20px 28px 0}
+.top{margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.pane{min-height:calc(100vh - 190px)}
+.card{border-radius:var(--r);padding:var(--pad);margin:0}
+.card h2{font-size:18px;font-weight:650;margin:0 0 14px;letter-spacing:-.2px}
+h3{font-size:11.5px;letter-spacing:.09em;margin:22px 0 8px;opacity:.6;font-weight:700}
+label{font-size:13px;margin:14px 0 6px}
+input[type=text],input[type=number],textarea,select{background:var(--field);border-radius:var(--r2);padding:9px 12px;font-size:15px;min-height:42px}
+input[type=range]{width:100%;accent-color:var(--acc);margin:4px 0 0}
+button{min-height:42px;border-radius:var(--r2);font-size:15px;padding:0 16px}
+button.pri{margin-top:14px}
+.btns{gap:8px;margin-top:12px}.row{gap:12px}
+.hint{font-size:13px;line-height:1.5}.center{text-align:center}
+.lay{display:grid;grid-template-columns:minmax(0,1fr) var(--side);gap:var(--gap);align-items:start}
+.lay>.side{position:sticky;top:16px;max-height:calc(100vh - 120px);overflow:auto}
+.chead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}.chead h2{margin:0}.chead .hint{margin:0;flex:1}
+/* Format */
+.hero{max-width:none;margin:4vh 0 0;text-align:left}.hero h2{font-size:28px;margin:0 0 6px}
+.tabs.big{gap:var(--gap);margin-top:24px}.tabs.big button{min-height:240px;border-radius:var(--r);padding:28px}
+/* Song */
+.card.solo{max-width:none}.card.solo .wave{height:180px}
+/* Text */
+.txtop{display:grid;grid-template-columns:160px 160px minmax(0,1fr);gap:12px;align-items:end}.txtop label{margin-top:0}.txgo .pri{margin:0;min-height:42px}
+.tl{position:relative;height:132px;background:var(--field);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;cursor:pointer;touch-action:none}
+.tl canvas{position:absolute;inset:0;width:100%;height:100%}.tlhint{margin-top:8px}
+.caps{max-height:none;margin:0;gap:6px}
+.cap{grid-template-columns:38px minmax(0,1fr) 38px;gap:8px}.cap button{min-height:38px}
+.cap input[type=text]{min-height:38px;padding:6px 10px}
+.side .capPrev{width:min(100%,176px);margin:0 auto;border-radius:12px}
+.tray .hint{grid-column:1/-1;margin:0}.tray .clip .tag{display:none}.hold .btns .pri{width:auto;margin:0}
+.side .fonts{grid-template-columns:repeat(3,1fr)}.fonts button{min-height:64px;font-size:20px}
+.hold{margin-top:14px;border:1px solid var(--acc);background:#1d1a0b;border-radius:var(--r);padding:18px}
+.holdTop{display:flex;gap:12px;align-items:center}.holdTop .hint{flex:1;margin:0}.holdTop select{width:auto;min-height:36px;padding:4px 8px;font-size:13px}
+.holdNow{font:700 26px/1.2 -apple-system,sans-serif;margin:16px 0 4px;min-height:32px}.holdNext{color:var(--mut);font-size:15px;min-height:22px}
+.holdBtn{width:100%;min-height:84px;margin-top:14px;font-size:17px;border:2px dashed var(--acc);background:transparent;user-select:none;-webkit-user-select:none}
+.holdBtn.on{background:var(--acc);color:#14121f;border-style:solid}
+/* Clips */
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
+#typeIdeas{margin:10px 0 0}#typeIdeas:empty{display:none}
+.srcs{margin-top:10px}.srcrow{display:flex;flex-wrap:wrap;gap:4px 22px}
+#pickCard .empty{padding:72px 20px}
+#rows{margin-top:6px}
+.trow{margin:0;padding:18px 0;border-top:1px solid var(--line);position:relative}.trow:first-child{border-top:0}
+.rowhead{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
+.rowhead b{font-size:16px;white-space:nowrap}.chips.rel{margin:0;flex:1;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.rnav{display:flex;align-items:center;gap:6px;flex:none}.rnav button{min-height:34px;min-width:38px;padding:0 10px;font-size:14px}
+.rnav .ghost{background:transparent}.rnav .ghost.on{border-color:var(--acc);color:var(--acc)}
+.rpos{font:500 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:92px;text-align:center}
+.strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
+.strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.moreBtn{aspect-ratio:16/9;min-height:0;border-style:dashed}
+.clip{border-radius:10px;border-width:2px}.clip .tag{font-size:11px;left:6px;bottom:6px}
+.flash{position:absolute;right:0;bottom:-4px;margin:0;color:var(--acc)}
+.tray{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+/* Ergebnis */
+.stage{min-height:360px;border-radius:var(--r2)}
+/* Navigation unten: gleiche Kanten wie der Inhalt */
+.navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
+@media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
@@ -2848,7 +3141,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Aesthetic-Video ohne Text – am Ende schmal gestaucht, wie bei 3you.</span></button>
 <button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochkant. Was du rappst oder singst, läuft als Untertitel mit.</span></button></div></div></section>
 
-<section class="pane" id="p-song" hidden><div class="card solo">
+<section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
 <div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
 <div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
@@ -2859,56 +3152,61 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
 <p class="hint">Ziehen = neuer Ausschnitt · ins Fenster greifen = verschieben · Ränder = länger/kürzer · rastet auf Takten ein (Shift = auf jeden Schlag) · Leertaste = abspielen. Das Video bekommt genau diesen Ausschnitt als Ton.</p></div></div></section>
 
-<section class="pane" id="p-text" hidden><div id="textCard"><div class="cols2">
-<div class="card"><h2>Text erkennen</h2>
-<details><summary>Songtext einfügen (optional – macht's deutlich genauer)</summary>
+<section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
+<div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
+<div class="txtop"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
+<div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div>
+<div class="txgo"><button class="pri" id="txGo">🎤 Text aus dem Ausschnitt erkennen</button></div></div>
+<details class="help"><summary>Songtext einfügen (optional – macht's deutlich genauer)</summary>
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
-<div class="row"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
-<div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div></div>
-<button class="pri" id="txGo">🎤 Text aus dem Ausschnitt erkennen</button>
-<p class="hint" id="txMsg"></p>
-<div class="caps" id="caps"></div>
-<div class="btns"><button id="capTap" class="tapbtn">🎯 Timing klopfen</button><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button>
+<h3>Zeitleiste</h3>
+<div class="tl" id="tl"><canvas id="tlc"></canvas></div>
+<p class="hint tlhint">Blöcke = Einblendungen. <b>Ziehen</b> verschiebt, <b>Ränder ziehen</b> = früher/später an/aus, <b>Doppelklick</b> = anhören, Klick daneben = ab da abspielen. Grüne Streifen = hier wird gesungen.</p>
+<div class="btns"><button id="capPlay">▶ Mit Text anhören</button><button id="capTap" class="tapbtn">🎙 Live einsprechen</button><button id="capAdd">+ Zeile</button>
 <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
+<div class="hold" id="hold" hidden><div class="holdTop"><b>🎙 Live einsprechen</b><span class="hint" id="holdStat"></span>
+<select id="holdRate" title="Abspiel-Tempo"><option value="1">Tempo 100 %</option><option value="0.8">Tempo 80 %</option><option value="0.65">Tempo 65 %</option></select></div>
+<div class="holdNow" id="holdNow"></div><div class="holdNext" id="holdNext"></div>
+<button type="button" class="holdBtn" id="holdBtn">Gedrückt halten, solange die Zeile gesungen wird</button>
+<p class="hint">Leertaste <b>runter</b> = Zeile erscheint · <b>loslassen</b> = Zeile weg · dann kommt die nächste. Verpasst? <b>←</b> = eine Zeile zurück · <b>Esc</b> = abbrechen (alles bleibt wie vorher).</p>
+<div class="btns"><button id="holdStart" class="pri">▶ Start</button><button id="holdCancel">Abbrechen</button></div></div>
+<h3>Zeilen</h3><div class="caps" id="caps"></div>
 <div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
-<p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch in der Einblendung (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen · ▶ = anhören. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.<br>🎯 <b>Timing klopfen</b>: Song läuft, du drückst bei jeder neuen Zeile die Leertaste – dann sitzt alles genau.</p></div>
-<div class="card"><h2>Aussehen</h2><div class="txwrap"><div>
-<div class="fonts" id="fonts"></div>
+<p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.</p></div>
+<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
+<h3>Schrift</h3><div class="fonts" id="fonts"></div>
 <div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="weiss">Weiß</option><option value="eigen">Eigene Farbe</option></select>
 <input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
-<div><label for="capLook">Schrift-Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option></select></div></div>
-<label for="capShift">Timing: <b id="capShiftV">0.00 s</b> <span class="hint">(links = Text kommt früher)</span></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
-<div class="row"><div><label for="capSize">Größe: <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
+<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option></select></div></div>
+<div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
-<label class="chk"><input type="checkbox" id="capUpper" checked> GROSSBUCHSTABEN</label></div>
-<div><div class="capPrev" id="capPrev"><span id="capPrevT"></span></div><p class="hint" style="text-align:center">Vorschau – läuft bei<br>„Mit Text anhören“ mit</p></div></div></div>
+<label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
+<label class="chk"><input type="checkbox" id="capUpper" checked> GROSSBUCHSTABEN</label></aside>
 </div></div></section>
 
-<section class="pane" id="p-clips" hidden><div class="cols-clips">
-<div class="card side"><h2>Clips finden</h2>
-<label for="terms">Wonach suchen? (Komma trennt, Englisch findet mehr)</label>
-<textarea id="terms" placeholder="smoke, nebula, purple sky, night city"></textarea>
+<section class="pane" id="p-clips" hidden><div class="lay">
+<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? z. B. smoke, nebula, purple sky, night city (Englisch findet mehr)"></textarea><button class="pri" id="find">🔎 Suchen</button></div>
 <div class="chips" id="typeIdeas"></div>
-<button class="pri" id="find">🔎 Clips suchen</button>
-<details class="help"><summary>Quellen</summary>
+<details class="help srcs"><summary>Quellen</summary><div class="srcrow">
 <label class="chk"><input type="checkbox" id="pixabay" checked> Pixabay</label>
-<label class="chk"><input type="checkbox" id="pexels" checked> Pexels (nur mit Schlüssel)</label>
+<label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
-<label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></details>
-<h3>Deine Auswahl</h3><p class="hint" id="selInfo">Tippe rechts Clips an.</p><div class="strip tray" id="tray"></div>
-<p class="hint">1 Clip = eine durchgehende Einstellung · ab 2 Clips = Schnitte im Takt. Look und Schnitt wählst du danach.</p>
+<label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
+<div id="pickEmpty" class="empty">Oben Suchbegriffe eingeben und „Suchen“ – dann erscheinen hier alle Treffer zum Durchblättern.</div>
+<div id="pickBody" hidden><div id="rows"></div></div></div>
+<aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
+<p class="hint">1 Clip = eine durchgehende Einstellung · ab 2 Clips = Schnitte im Takt. Der schönste Clip wird automatisch zum Hook am Anfang.</p>
 <button class="pri" id="build" disabled>🎬 Video bauen</button>
-<div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></div>
-<div class="card" id="pickCard"><div id="pickEmpty" class="empty">Links Suchbegriffe eingeben und „Clips suchen“ – dann erscheinen sie hier zum Antippen.</div>
-<div id="pickBody" hidden><div id="rows" class="rowsScroll"></div></div></div></div></section>
+<div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></aside>
+</div></section>
 
-<section class="pane" id="p-result" hidden><div class="cols-res">
-<div class="card" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
+<section class="pane" id="p-result" hidden><div class="lay">
+<div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
-<div class="card side" id="post" hidden>
+<aside class="card side" id="post" hidden>
 <div id="lookBox" hidden><h3>Look</h3><p class="hint">Dein Material in jedem Look – antippen = neu rendern (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
-<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, Überblendungen</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div></div>
+<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
@@ -2920,7 +3218,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 <div class="btns"><button id="again">🔀 Neu mischen</button><button id="reveal">Im Finder</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein? (optional)"><button id="rSend">Senden</button></div>
-</div></div></section>
+</aside></div></section>
 
 <div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
 
@@ -2993,7 +3291,7 @@ function variantBar(files){const box=document.createElement('div');box.className
   const st=document.createElement('button');st.textContent='⭐ Favorit';st.onclick=()=>{ev('variant_pick',{picked:f,shown:files});box.querySelectorAll('.vstar').forEach(x=>{x.classList.remove('on');x.textContent='⭐ Favorit'});st.classList.add('on');st.textContent='⭐ Gemerkt'};st.className='vstar';
   r.append(pl,st);box.appendChild(r)});box.querySelector('.vplay').classList.add('on');$('vbox').appendChild(box)}
 
-let pools={},ptr={},rowItems={},everShown=new Set(),sel=new Map(),lastMode='auto';
+let pools={},more={},pg={},pos={},allMode={},loading={},shownOnce=new Set(),rejOnce=new Set(),sel=new Map(),lastMode='auto';
 const ev=(type,extra)=>api('/api/event',Object.assign({type},extra||{})).catch(()=>{});
 let tiT=0,tiQ='';$('terms').addEventListener('input',()=>{clearTimeout(tiT);tiT=setTimeout(async()=>{const parts=$('terms').value.split(/[,\n;]+/);const q=(parts[parts.length-1]||'').trim();if(q===tiQ)return;tiQ=q;const box=$('typeIdeas');box.innerHTML='';if(q.length<3)return;
  let arr=[];try{arr=await api('/api/related?q='+encodeURIComponent(q))}catch(e){}if(tiQ!==q)return;arr.forEach(t=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent='+ '+t;b.onclick=()=>{addTerm(t);b.remove()};box.appendChild(b)})},500)});
@@ -3001,32 +3299,59 @@ function addTerm(t){const cur=$('terms').value.split(/[,\n;]+/).map(x=>x.trim())
 function chip(t,box){const b=document.createElement('button');b.type='button';b.className='chip';b.textContent='+ '+t;b.title='Als weitere Suche hinzufügen';b.onclick=()=>{addTerm(t);find()};box.appendChild(b)}
 const slim=c=>({id:c.id,src:c.src,dur:c.dur,term:c.term,page:c.page,var:c.var});
 const sid=t=>'strip_'+t.replace(/\W/g,'_');
+// Clip-Auswahl (v1.8): jede Reihe blättert durch ALLE Treffer (◀ ▶, am Ende wieder von vorn),
+// lädt am Ende automatisch die nächste Seite nach und kann alles als Raster zeigen (▦ Alle).
+const perPage=()=>{const w=($('rows')&&$('rows').clientWidth)||900;return Math.max(3,Math.min(6,Math.floor((w+10)/200)))};
+let PER=4;
 async function find(){const o=opts();if(!o.terms.trim()){$('terms').focus();return}$('find').disabled=true;$('find').textContent='Suche …';
- $('pickEmpty').hidden=false;$('pickEmpty').textContent='Suche Clips …';
- const r=await api('/api/search',o);$('find').disabled=false;$('find').textContent='🔎 Clips suchen';
+ $('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Suche Clips …';
+ const r=await api('/api/search',o);$('find').disabled=false;$('find').textContent='🔎 Suchen';
  if(r.error){$('pickEmpty').innerHTML='<span class="err"></span>';$('pickEmpty').firstChild.textContent=r.error;if(/Schlüssel/.test(r.error))openSheet('settings');return}
- pools=r.pools;ptr={};rowItems={};$('rows').innerHTML='';
- for(const t of Object.keys(pools)){ptr[t]=0;rowItems[t]=[];const row=document.createElement('div');row.className='trow';
-  const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t+' ('+pools[t].length+')';
-  const rb=document.createElement('button');rb.textContent='↻ Neue';rb.onclick=()=>fill(t,true);
-  const ch=document.createElement('span');ch.className='chips rel';((r.ideas||{})[t]||[]).forEach(x=>chip(x,ch));h.append(b,ch,rb);
-  const st=document.createElement('div');st.className='strip';st.id=sid(t);row.append(h,st);$('rows').appendChild(row);fill(t,false)}
- $('pickEmpty').hidden=true;$('pickBody').hidden=false;renderTray();$('rows').scrollTop=0}
-function nextFrom(t){const P=pools[t];while(ptr[t]<P.length){const c=P[ptr[t]++];if(!everShown.has(c.id)&&!sel.has(c.id))return c}return null}
-function fill(t,isRefresh){const keep=rowItems[t].filter(c=>sel.has(c.id)),gone=rowItems[t].filter(c=>!sel.has(c.id));
- if(isRefresh&&gone.length)ev('refresh',{term:t,rejected:gone.map(slim)});
- const fresh=[];while(keep.length+fresh.length<5){const c=nextFrom(t);if(!c)break;everShown.add(c.id);fresh.push(c)}
- // ausgewählte bleiben an ihrem Platz, der Rest wird ersetzt
- const items=[];let fi=0;for(const c of rowItems[t]){if(sel.has(c.id))items.push(c);else if(fi<fresh.length)items.push(fresh[fi++])}
- while(fi<fresh.length)items.push(fresh[fi++]);rowItems[t]=items;
- if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
- const st=$(sid(t));st.innerHTML='';if(!items.length){st.textContent='Keine weiteren Clips für diesen Begriff.';return}
- items.forEach(c=>st.appendChild(card(c)));if(typeof modalClip!=='undefined')upd();if(isRefresh&&!fresh.length){const n=document.createElement('p');n.className='hint';n.textContent='Keine neuen mehr, probier einen anderen Begriff.';st.after(n);setTimeout(()=>n.remove(),3000)}}
+ pools=r.pools;more=r.more||{};pg={};pos={};allMode={};loading={};$('rows').innerHTML='';
+ $('pickEmpty').hidden=true;$('pickBody').hidden=false;PER=perPage();$('rows').style.setProperty('--per',PER);
+ for(const t of Object.keys(pools)){pg[t]=1;pos[t]=0;const row=document.createElement('div');row.className='trow';row.dataset.t=t;
+  const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t;
+  const ch=document.createElement('span');ch.className='chips rel';((r.ideas||{})[t]||[]).forEach(x=>chip(x,ch));
+  const nav=document.createElement('div');nav.className='rnav';
+  const pv=document.createElement('button');pv.textContent='◀';pv.title='Zurück blättern';pv.onclick=()=>step(t,-1);
+  const ps=document.createElement('span');ps.className='rpos';
+  const nx=document.createElement('button');nx.textContent='▶';nx.title='Weitere Clips';nx.onclick=()=>step(t,1);
+  const al=document.createElement('button');al.className='ghost';al.textContent='▦ Alle';al.title='Alle Treffer als Raster zeigen';al.onclick=()=>{allMode[t]=!allMode[t];ev('click',{label:'Alle '+t,on:allMode[t]});showRow(t)};
+  nav.append(pv,ps,nx,al);h.append(b,ch,nav);
+  const st=document.createElement('div');st.className='strip';st.id=sid(t);row.append(h,st);$('rows').appendChild(row);showRow(t)}
+ renderTray();$('rows').scrollTop=0}
+function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
+function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
+ const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
+ st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips – probier einen anderen Begriff.</p>'}
+ const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
+ if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
+ const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
+ row.querySelectorAll('.rnav button:not(.ghost)').forEach(b=>b.disabled=all||P.length<=PER&&!more[t]);
+ const fresh=items.filter(c=>!shownOnce.has(c.id));fresh.forEach(c=>shownOnce.add(c.id));if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
+ upd()}
+async function loadMore(t){if(!more[t])return 0;if(loading[t])return loading[t];
+ loading[t]=(async()=>{const o=opts();o.term=t;o.page=(pg[t]||1)+1;let r={};try{r=await api('/api/more',o)}catch(e){r={error:String(e)}}
+  if(r.error){more[t]=false;return 0}pg[t]=o.page;const have=new Set(pools[t].map(c=>c.id));const add=(r.clips||[]).filter(c=>!have.has(c.id));
+  pools[t]=pools[t].concat(add);more[t]=!!r.more&&add.length>0;return add.length})();
+ const n=await loading[t];loading[t]=null;return n}
+async function step(t,dir){const P=pools[t]||[];if(!P.length)return;
+ if(dir>0){const gone=P.slice(pos[t],pos[t]+PER).filter(c=>!sel.has(c.id)&&!rejOnce.has(c.id));gone.forEach(c=>rejOnce.add(c.id));if(gone.length)ev('refresh',{term:t,rejected:gone.map(slim)});
+  let np=pos[t]+PER;if(np>=pools[t].length&&more[t]){const row=rowEl(t);row.querySelector('.rpos').textContent='lade mehr …';await loadMore(t)}
+  if(np>=pools[t].length){np=0;flash(t,'Alle '+pools[t].length+' durch – wieder von vorn.')}pos[t]=np;
+  if(more[t]&&pos[t]+2*PER>=pools[t].length)loadMore(t).then(()=>{if(!allMode[t])rowEl(t).querySelector('.rpos').textContent=(pos[t]+1)+'–'+Math.min(pools[t].length,pos[t]+PER)+' von '+pools[t].length+(more[t]?'+':'')})}
+ else{let np=pos[t]-PER;if(np<0)np=Math.max(0,Math.floor((P.length-1)/PER)*PER);pos[t]=np}
+ showRow(t)}
+function flash(t,msg){const row=rowEl(t);if(!row)return;const n=document.createElement('p');n.className='hint flash';n.textContent=msg;row.appendChild(n);setTimeout(()=>n.remove(),2600)}
+window.addEventListener('resize',()=>{const n=perPage();if(n!==PER&&Object.keys(pools).length){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}});
+// Vorschauen erst laden/abspielen, wenn sie sichtbar sind (sonst laufen 50 Videos gleichzeitig)
+const vio='IntersectionObserver' in window?new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src&&v.dataset.src)v.src=v.dataset.src;v.play().catch(()=>{})}else if(!v.paused)v.pause()}),{rootMargin:'120px'}):null;
 function mediaEl(c,big){let m;const src=big?bigSrc(c):c.preview;
- if(src){m=document.createElement('video');m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.preload='auto';if(c.thumb)m.poster=c.thumb;
-  if(big){m.controls=true;const alts=[src].concat((c.var||[]).map(v=>v[2]).filter(u=>u!==src));alts.slice(0,4).forEach(u=>{const so=document.createElement('source');so.src=u;m.appendChild(so)});
-   m.addEventListener('loadedmetadata',()=>{if(m.duration>60)m.currentTime=m.duration*0.3})}else m.src=src}
- else{m=document.createElement('img');m.src=c.thumb||'';m.alt=''}return m}
+ if(src){m=document.createElement('video');m.muted=true;m.loop=true;m.playsInline=true;if(c.thumb)m.poster=c.thumb;
+  if(big){m.autoplay=true;m.preload='auto';m.controls=true;const alts=[src].concat((c.var||[]).map(v=>v[2]).filter(u=>u!==src));alts.slice(0,4).forEach(u=>{const so=document.createElement('source');so.src=u;m.appendChild(so)});
+   m.addEventListener('loadedmetadata',()=>{if(m.duration>60)m.currentTime=m.duration*0.3})}
+  else if(vio){m.preload='none';m.dataset.src=src;vio.observe(m)}else{m.autoplay=true;m.src=src}}
+ else{m=document.createElement('img');m.src=c.thumb||'';m.alt='';m.loading='lazy'}return m}
 function bigSrc(c){const v=(c.var||[]).slice().sort((a,b)=>a[0]*a[1]-b[0]*b[1]);const ok=v.find(x=>Math.max(x[0],x[1])>=960&&/\.(mp4|webm)(\?|$)/i.test(x[2]))||v.find(x=>/\.(mp4|webm)(\?|$)/i.test(x[2]))||v[v.length-1];return ok?ok[2]:c.preview}
 function card(c,inTray){const d=document.createElement('div');d.className='clip'+(sel.has(c.id)?' on':'');d.title=c.src+' · '+Math.round(c.dur)+' s · '+c.term;
  const m=mediaEl(c,false);const tg=document.createElement('span');tg.className='tag';tg.textContent=c.src.split(' ')[0]+' · '+Math.round(c.dur)+'s';
@@ -3183,13 +3508,14 @@ function setTab(t){TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.qu
 const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 function steps(){return STEPS.filter(x=>x[0]!=='text'||TAB==='text')}
 function goStep(k){if(!steps().some(x=>x[0]===k))k='song';if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
- if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30)}
+ if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
+ if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
  st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(l);
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
  const nx=st[i+1];$('navBack').style.visibility=i>0?'visible':'hidden';
  const showNext=nx&&!(STEP==='clips'&&!last)&&STEP!=='format';$('navNext').hidden=!showNext;if(nx)$('navNext').textContent='Weiter: '+nx[1]+' →';
- $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann links „Video bauen“.',result:''}[STEP]||''}
+ $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann rechts „Video bauen“.',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 $('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
 function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';
@@ -3267,7 +3593,7 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
-  capsFor=k;WORDS=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();
+  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();
   let m='';$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='🎤 Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % dieses Ausschnitts kennt er schon. „Text erkennen“ ergänzt nur den Rest – deine Zeilen bleiben.';
@@ -3275,13 +3601,13 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
   if(r.dur_mismatch)m+=' ⚠️ Die Songdatei ist anders lang als beim letzten Mal – kurz prüfen, ob die Zeiten passen.';
   $('txMsg').textContent=m;if(r.frac>0)ev('lyrics_mem',{frac:r.frac,lines:CAPS.length})}
  catch(e){}finally{memBusy=false}}
-function capsUI(){const box=$('caps');box.innerHTML='';
- if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';return}
+function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
+ if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus();if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
   const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,c.e);
-  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow();memSoon(true)};
-  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value;memSoon(true)};
+  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow();tlDraw();memSoon(true)};
+  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value;tlDraw();memSoon(true)};
   const t=document.createElement('input');t.type='text';t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t;
   t.oninput=()=>{c.t=t.value;if(c.w&&c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length!==c.w.length)delete c.w;prevShow(c)};t.onfocus=()=>{before=c.t;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
@@ -3296,31 +3622,84 @@ function capsUI(){const box=$('caps');box.innerHTML='';
    mid=+mid.toFixed(2);uPush({k:'set',el:'Zeile geteilt',v:a+' | '+b,where:'Text erkennen'});
    CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
   const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
-  const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)})}
+  const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)});tlDraw()}
 function capColor(i){const m=$('capColor').value;if(m==='weiss')return'#f4f4f0';if(m==='eigen')return $('capCustom').value;return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
 function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.color=capColor(i);
- const fs=112*0.08*st.size*(st.font==='archivo'?0.82:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
+ const fs=($('capPrev').clientWidth||112)*0.08*st.size*(st.font==='archivo'?0.82:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
  sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';
  sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':'0 2px 4px rgba(0,0,0,.6)';
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
 ['capColor','capLook','capSize','capPos','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
-function playCaps(a,b){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
- const from=song.start+(a||0),to=b!=null?song.start+b:song.end;capSrc.start(0,from,Math.max(0.05,to-from));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
- capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);if(TAP)tapStop()}};
- const tick=()=>{if(capSrc!==me)return;const t=(a||0)+A.currentTime-t0,sh=+$('capShift').value;if(TAP)tapT=t;prevShow(TAP?(CAPS[TAP.k-1]||null):(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null));draw(song.start+t);capRaf=requestAnimationFrame(tick)};tick()}
-let TAP=null,tapT=0;
-function tapStop(){if(!TAP)return;const last=CAPS[TAP.k-1];if(last&&TAP.k>0){const len=TAP.len[TAP.k-1]||1.2;last.e=+Math.min(last.s+Math.max(0.4,len),song.end-song.start).toFixed(2)}
- TAP=null;$('capTap').textContent='🎯 Timing klopfen';$('capTap').classList.remove('on');try{capSrc&&capSrc.stop()}catch(e){}capsUI();memSoon(true);ev('tap_sync',{lines:CAPS.length})}
-$('capTap').onclick=()=>{if(TAP){tapStop();return}if(!CAPS.length||!song)return;TAP={k:0,len:CAPS.map(c=>c.e-c.s)};$('capTap').textContent='■ Fertig (Esc)';$('capTap').classList.add('on');
- $('txMsg').textContent='Leertaste drücken, sobald Zeile 1 beginnt („'+CAPS[0].t+'“) …';playCaps(0);$('capTap').blur()};
-document.addEventListener('keydown',e=>{if(!TAP)return;if(e.key==='Escape'){tapStop();e.preventDefault();e.stopImmediatePropagation();return}
- if(e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();const t=+tapT.toFixed(2),k=TAP.k;if(k>=CAPS.length){tapStop();return}
- CAPS[k].s=t;if(k>0)CAPS[k-1].e=+Math.max(CAPS[k-1].s+0.15,t-0.02).toFixed(2);TAP.k++;
- document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===k));
- $('txMsg').textContent=TAP.k<CAPS.length?'✓ Zeile '+(k+1)+' bei '+t.toFixed(2)+' s – weiter: „'+CAPS[TAP.k].t+'“':'✓ Alle Zeilen gesetzt. Esc oder Fertig.';if(TAP.k>=CAPS.length)setTimeout(tapStop,1500)},true);
+function playCaps(a,b,rate){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
+ rate=rate||1;capSrc.playbackRate.value=rate;const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
+ capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
+ const tick=()=>{if(capSrc!==me)return;const t=(a||0)+(A.currentTime-t0)*rate,sh=+$('capShift').value;capNow=t;
+  if(t>=to){try{me.stop()}catch(e){}return}
+  prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+let capNow=0;
+// ---- Zeitleiste (v1.8): Einblendungen als Blöcke über der Wellenform, direkt verschieb- und dehnbar
+let VOICE=[],TLW=null,tlDrag=null,tlSel=-1;
+function tlPeaks(W){if(!song||!song.buf)return null;const key=song.start+'|'+song.end+'|'+W;if(TLW&&TLW.key===key)return TLW;
+ const d=song.buf.getChannelData(0),sr=song.buf.sampleRate,a=Math.floor(song.start*sr),b=Math.floor(song.end*sr),step=Math.max(1,Math.floor((b-a)/W)),pk=new Float32Array(W);let mx=0.001;
+ for(let x=0;x<W;x++){let m=0;const s0=a+x*step;for(let i=s0;i<s0+step&&i<d.length;i+=3){const v=Math.abs(d[i]);if(v>m)m=v}pk[x]=m;if(m>mx)mx=m}
+ for(let x=0;x<W;x++)pk[x]/=mx;TLW={key,pk};return TLW}
+function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+ if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+ const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);const D=song.end-song.start;if(D<=0)return;const X=s=>s/D*W,sh=+$('capShift').value;
+ const P=tlPeaks(Math.max(1,Math.round(W)));if(P){g.fillStyle='rgba(154,161,189,.30)';for(let x=0;x<P.pk.length;x++){const h=Math.max(1,P.pk[x]*44);g.fillRect(x,26-h/2,1,h)}}
+ g.fillStyle='rgba(63,211,106,.55)';VOICE.forEach(([a,b])=>g.fillRect(X(a),54,Math.max(1,X(b)-X(a)),4));
+ g.fillStyle='rgba(255,255,255,.35)';g.font='11px -apple-system,sans-serif';for(let s=0;s<=D;s+=D>40?10:D>15?5:2){g.fillRect(X(s),0,1,5);if(s>0)g.fillText(s+'s',X(s)+3,11)}
+ CAPS.forEach((c,i)=>{const x0=X(c.s+sh),x1=X(c.e+sh),y=66,h=H-y-8,on=i===tlSel||(t!=null&&t>=c.s+sh&&t<c.e+sh);
+  g.fillStyle=on?'rgba(255,214,10,.9)':'rgba(139,123,255,.30)';g.beginPath();g.roundRect?g.roundRect(x0,y,Math.max(2,x1-x0),h,5):g.rect(x0,y,Math.max(2,x1-x0),h);g.fill();
+  g.fillStyle=capColor(i);g.fillRect(x0,y,2,h);
+  if(x1-x0>18){g.save();g.beginPath();g.rect(x0+5,y,x1-x0-8,h);g.clip();g.fillStyle=on?'#14121f':'#f3f4fa';g.font='600 12px -apple-system,sans-serif';g.fillText(c.t.replace(/\s*\/\s*/g,' '),x0+6,y+h/2+4);g.restore()}});
+ if(t!=null){g.fillStyle='#ffd60a';g.fillRect(X(t),0,2,H)}}
+function tlHit(x){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;let best=null;
+ CAPS.forEach((c,i)=>{const x0=(c.s+sh)/D*W,x1=(c.e+sh)/D*W;if(Math.abs(x-x0)<=7)best={i,m:'l'};else if(Math.abs(x-x1)<=7&&(!best||best.m!=='l'))best={i,m:'r'};else if(!best&&x>x0&&x<x1)best={i,m:'m'}});return best}
+(()=>{const cv=$('tlc');if(!cv)return;const tx=e=>e.clientX-cv.getBoundingClientRect().left;
+ cv.addEventListener('pointerdown',e=>{if(!song||HOLD)return;const x=tx(e),h=tlHit(x),W=cv.clientWidth,D=song.end-song.start;
+  if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
+ cv.addEventListener('pointermove',e=>{const x=tx(e);if(!tlDrag){const h=song&&tlHit(x);cv.style.cursor=h?(h.m==='m'?'grab':'ew-resize'):'pointer';return}
+  const W=cv.clientWidth,D=song.end-song.start,dt=(x-tlDrag.x0)/W*D,c=CAPS[tlDrag.i],p=CAPS[tlDrag.i-1],n=CAPS[tlDrag.i+1],lo=p?p.e+0.02:0,hi=n?n.s-0.02:D;
+  if(Math.abs(x-tlDrag.x0)>2)tlDrag.moved=true;
+  if(tlDrag.m==='l')c.s=+Math.min(Math.max(lo,tlDrag.s+dt),c.e-0.15).toFixed(2);
+  else if(tlDrag.m==='r')c.e=+Math.max(Math.min(hi,tlDrag.e+dt),c.s+0.15).toFixed(2);
+  else{const len=tlDrag.e-tlDrag.s,ns=Math.min(Math.max(lo,tlDrag.s+dt),hi-len);c.s=+ns.toFixed(2);c.e=+(ns+len).toFixed(2)}
+  if(c.w)delete c.w;tlDraw(capSrc?capNow:null)});
+ const up=()=>{if(!tlDrag)return;const d=tlDrag,c=CAPS[d.i];tlDrag=null;if(d.moved){uPush({k:'set',el:'Zeitleiste '+({l:'Anfang',r:'Ende',m:'verschoben'})[d.m],v:c.t+' '+d.s+'–'+d.e+' → '+c.s+'–'+c.e,where:'Text erkennen'});capsUI();memSoon(true)}};
+ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+ cv.addEventListener('dblclick',()=>{if(tlSel>=0&&CAPS[tlSel])playCaps(CAPS[tlSel].s,CAPS[tlSel].e)});
+ window.addEventListener('resize',()=>tlDraw())})();
+// ---- Live einsprechen (v1.8): Taste HALTEN, solange die Zeile gesungen wird → Anfang UND Ende sitzen
+let HOLD=null;const HOLD_LAT=0.06;
+function holdOpen(){if(!CAPS.length||!song){$('txMsg').textContent='Erst Text erkennen oder Zeilen anlegen.';return}
+ HOLD={k:0,old:CAPS.map(c=>({s:c.s,e:c.e,w:c.w})),down:false,run:false};$('hold').hidden=false;$('capTap').classList.add('on');holdShow();$('hold').scrollIntoView({block:'nearest',behavior:'smooth'})}
+function holdShow(){if(!HOLD)return;const k=HOLD.k,cl=x=>x.replace(/\s*\/\s*/g,' ');
+ $('holdNow').textContent=k<CAPS.length?(HOLD.run?'':'Zuerst: ')+'„'+cl(CAPS[k].t)+'“':'✓ Alle Zeilen gesetzt';$('holdNext').textContent=CAPS[k+1]?'danach: „'+cl(CAPS[k+1].t)+'“':'';
+ $('holdStat').textContent=HOLD.run?'Zeile '+Math.min(k+1,CAPS.length)+' von '+CAPS.length:'Song startet 2 s vor der ersten Zeile.';$('holdStart').textContent=HOLD.run?'↺ Von vorn':'▶ Start';
+ document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===k));$('holdBtn').classList.toggle('on',HOLD.down)}
+function holdStart(){if(!HOLD)return;HOLD.k=0;HOLD.down=false;HOLD.run=true;HOLD.done=0;CAPS.forEach((c,i)=>{c.s=HOLD.old[i].s;c.e=HOLD.old[i].e});
+ playCaps(Math.max(0,CAPS[0].s-2),null,+$('holdRate').value);holdShow();$('holdStart').blur()}
+function holdDown(){if(!HOLD||!HOLD.run||HOLD.down||HOLD.k>=CAPS.length)return;const t=+Math.max(0,capNow-HOLD_LAT).toFixed(2),k=HOLD.k,c=CAPS[k],p=CAPS[k-1];
+ const len=c.e-c.s;c.s=t;c.e=+(t+Math.max(0.3,len)).toFixed(2);if(c.w)delete c.w;if(p&&p.e>t-0.02)p.e=+Math.max(p.s+0.1,t-0.02).toFixed(2);HOLD.down=true;holdShow()}
+function holdUp(){if(!HOLD||!HOLD.down)return;const k=HOLD.k,c=CAPS[k];c.e=+Math.max(c.s+0.15,capNow-HOLD_LAT).toFixed(2);HOLD.down=false;HOLD.k++;HOLD.done=Math.max(HOLD.done,HOLD.k);
+ for(let i=HOLD.k;i<CAPS.length;i++){if(CAPS[i].s<CAPS[i-1].e+0.02){const L=CAPS[i].e-CAPS[i].s;CAPS[i].s=+(CAPS[i-1].e+0.02).toFixed(2);CAPS[i].e=+(CAPS[i].s+L).toFixed(2)}else break}
+ holdShow();tlDraw(capNow);if(HOLD.k>=CAPS.length)setTimeout(()=>holdFinish(true),700)}
+function holdBack(){if(!HOLD||!HOLD.run||HOLD.down)return;HOLD.k=Math.max(0,HOLD.k-1);const c=CAPS[HOLD.k];playCaps(Math.max(0,c.s-2),null,+$('holdRate').value);holdShow()}
+function holdEnded(){if(!HOLD)return;if(HOLD.down)holdUp();if(HOLD&&HOLD.run){HOLD.run=false;if(HOLD.k<CAPS.length&&HOLD.done){$('holdStat').textContent='Song zu Ende – '+HOLD.done+' Zeilen gesetzt. „Übernehmen“ oder nochmal von vorn.';$('holdStart').textContent='↺ Von vorn';$('holdCancel').textContent='✓ Übernehmen'}}}
+function holdFinish(keep){if(!HOLD)return;const h=HOLD;HOLD=null;try{capSrc&&capSrc.stop()}catch(e){}$('hold').hidden=true;$('capTap').classList.remove('on');$('holdCancel').textContent='Abbrechen';
+ if(!keep)CAPS.forEach((c,i)=>{if(h.old[i]){c.s=h.old[i].s;c.e=h.old[i].e;if(h.old[i].w)c.w=h.old[i].w}});
+ capsUI();if(keep){memSoon(true);ev('hold_sync',{lines:h.done,of:CAPS.length,rate:+$('holdRate').value});$('txMsg').textContent='✓ Timing von '+h.done+' Zeilen übernommen – prüf es mit „▶ Mit Text anhören“.'}}
+$('capTap').onclick=()=>{if(HOLD){holdFinish(false);return}holdOpen()};
+$('holdStart').onclick=holdStart;$('holdCancel').onclick=()=>holdFinish(!!(HOLD&&HOLD.done));
+const hb=$('holdBtn');hb.addEventListener('pointerdown',e=>{e.preventDefault();if(HOLD&&!HOLD.run)holdStart();else holdDown()});['pointerup','pointerleave','pointercancel'].forEach(n=>hb.addEventListener(n,()=>holdUp()));
+document.addEventListener('keydown',e=>{if(!HOLD)return;if(e.key==='Escape'){holdFinish(false);e.preventDefault();e.stopImmediatePropagation();return}
+ if(e.key==='ArrowLeft'){holdBack();e.preventDefault();e.stopImmediatePropagation();return}
+ if(e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;if(!HOLD.run)holdStart();else holdDown()},true);
+document.addEventListener('keyup',e=>{if(!HOLD||e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();holdUp()},true);
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
 $('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
 $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=WORDS.length?WORDS:CAPS.some(c=>c.w)?CAPS.flatMap(c=>c.w||[]):null;if(!src)return;
@@ -3337,7 +3716,7 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
-  WORDS=st.result.words||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
+  WORDS=st.result.words||[];VOICE=st.result.voice||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}
   capsFor=key;capsUI();memSoon(false);$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';
@@ -3658,14 +4037,28 @@ class H(BaseHTTPRequestHandler):
                 if not terms:
                     raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
                 pools = search_all(j, terms, b, cfg, W, H)
-                keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
-                out = {}
-                for t, cs in pools.items():
-                    cs = rank([c for c in cs if c["dur"] >= 3])
-                    out[t] = [{k: c.get(k, "") for k in keep} for c in cs]
+                out = {t: slim_clips(cs) for t, cs in pools.items()}
                 ideas = {t: related_terms(t, cs) for t, cs in pools.items()}
-                logline("SUCHE: %s → %s" % (", ".join(terms), ", ".join("%s: %d" % (t, len(v)) for t, v in out.items())))
-                self.send_json({"pools": out, "log": j.log, "ideas": ideas})
+                logline("SUCHE: %s → %s" % (", ".join(terms), ", ".join("%s: %d%s" % (t, len(v), "+" if j.more.get(t) else "")
+                                                                       for t, v in out.items())))
+                self.send_json({"pools": out, "more": j.more, "log": j.log, "ideas": ideas})
+            except UserError as e:
+                self.send_json({"error": str(e)})
+            except Exception as e:
+                logline("Suche-Fehler: %r" % e)
+                self.send_json({"error": "Fehler bei der Suche: %s" % e})
+        elif u.path == "/api/more":
+            # nächste Seite Treffer zu einem Begriff (Clip-Auswahl blättert über das Ende hinaus)
+            j = Job(b)
+            try:
+                cfg = load_json(CFG, {})
+                W, H = FORMATS.get(b.get("format"), FORMATS["wide"])[:2]
+                t = str(b.get("term") or "").strip()[:100]
+                page = max(2, min(20, int(b.get("page") or 2)))
+                cs, more = search_term(j, t, b, cfg, W, H, page)
+                out = slim_clips(cs)
+                logline("SUCHE weiter: „%s“ Seite %d → %d Clips%s" % (t, page, len(out), " (es gibt noch mehr)" if more else ""))
+                self.send_json({"clips": out, "more": more})
             except UserError as e:
                 self.send_json({"error": str(e)})
             except Exception as e:
