@@ -11,7 +11,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html
+import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.4"
+VERSION = "2.5"
 CHANGELOG = [
+    ("2.5", ["Updates kommen jetzt von selbst: Die App schaut beim Start auf GitHub nach einer neuen Version und lädt sie im Hintergrund",
+             "Ist ein Update da, steht oben „⬆ Update“ – ein Klick auf „Jetzt neu starten“, oder es ist beim nächsten Öffnen einfach aktiv",
+             "Unter ⚙️ → Updates kannst du jederzeit selbst nachschauen lassen"]),
     ("2.4", ["Text in fester Farbe war seit 2.1 unsichtbar (nur Flash ging) – behoben; Lo-Fi läuft jetzt vor dem Text, damit er scharf und knallig bleibt",
              "Neon-Röhre: echte Leuchtschrift mit fast weißem Kern und farbigem Schein, knallige Neonfarben (Pink, Cyan, Giftgrün, Gelb, Rot, Lila, Orange)",
              "⚡ Flackern wie Neon: die Zeile zündet flackernd und setzt ab und zu kurz aus (höchstens 3× pro Sekunde – sicher für lichtempfindliche Leute)",
@@ -4818,6 +4821,7 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
 .txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
 .capPrev span{position:absolute;left:4px;right:4px;top:47%;text-align:center;line-height:1;white-space:pre-line;transform-origin:center}
+.updb{font:600 12px/1 -apple-system,system-ui,sans-serif;color:#10131c;background:var(--acc);border:0;border-radius:6px;padding:4px 8px;margin-left:8px;vertical-align:middle;cursor:pointer;width:auto;min-height:0}
 .warn{color:#ffb35a}.ver{font:600 12px/1 ui-monospace,Menlo,monospace;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:3px 6px;vertical-align:middle;margin-left:6px}
 #changelog ul{margin:4px 0 10px;padding-left:18px}#changelog b{color:var(--ink)}.tapbtn.on{background:#7a1f2a;border-color:#ff5a6a}
 .grid>div{counter-reset:none}.wrap{counter-reset:st}.step{counter-increment:st}
@@ -4919,7 +4923,7 @@ button.pri{margin-top:14px}
 .navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
 @media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span></div><nav class="stepper" id="stepper"></nav>
+<header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Echte Zahlen deiner gesendeten Videos">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
@@ -5036,6 +5040,8 @@ button.pri{margin-top:14px}
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
 <label class="chk"><input type="checkbox" id="match" checked> Farben angleichen (alle Clips wie aus einem Guss)</label>
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
+<h3>Updates</h3><p class="hint" id="updInfo">Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.</p>
+<ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
 <h3>Mac-App</h3><p class="hint" id="appInfo"></p>
 <div class="btns"><button id="appInstall">🖥 Als Mac-App installieren</button><button id="appQuit">⏻ Beenden</button></div>
 <h3>Version __VERSION__ – Neu</h3><div id="changelog" class="hint"></div></div></div></div></div>
@@ -5360,7 +5366,23 @@ async function appInfo(){let r={};try{r=await api('/api/appinfo')}catch(e){retur
 $('appInstall').onclick=async()=>{$('appInstall').disabled=true;$('appInfo').textContent='Installiere …';const r=await api('/api/install',{});$('appInstall').disabled=false;
  if(r.error){$('appInfo').textContent=r.error;return}$('appInfo').textContent='✓ Installiert: '+r.path+'. Ab jetzt einfach „Reel-Generator“ in Programme / Spotlight öffnen.';ev('app_install',{path:r.path})};
 $('appQuit').onclick=async()=>{if(!confirm('Reel-Generator beenden?'))return;try{await api('/api/quit',{})}catch(e){}document.body.innerHTML='<div style="padding:80px;text-align:center;font:20px -apple-system,sans-serif;color:#9aa1bd">Reel-Generator ist beendet. Du kannst das Fenster schließen.</div>'};
-setInterval(()=>{fetch('/api/ping').catch(()=>{})},20000);
+let UPD={};
+function updUI(r){if(r)UPD=r;const ready=UPD.state==='ready'&&UPD.version;$('updBtn').hidden=!ready;$('updGo').hidden=!ready;
+ if(ready)$('updBtn').textContent='⬆ Update '+UPD.version;
+ const when=UPD.checked?' · zuletzt geschaut '+new Date(UPD.checked*1000).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):'';
+ $('updInfo').textContent=ready?('Version '+UPD.version+' ist geladen. Sie startet beim nächsten Öffnen von selbst – oder gleich mit „Jetzt neu starten“.')
+  :UPD.state==='checking'?'Schaue auf GitHub nach …':UPD.state==='current'?('Du hast die neueste Version (v'+(UPD.current||'__VERSION__')+')'+when+'.')
+  :UPD.state==='error'?('Konnte gerade nicht nachschauen ('+UPD.error+'). Ich probier es beim nächsten Start wieder.')
+  :(UPD.auto===false?'Im Terminal-Modus holt sich das Programm keine Updates von selbst – die App schon.':'Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.');
+ const ul=$('updNews');ul.innerHTML='';(ready?UPD.news||[]:[]).forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)})}
+async function updLoad(){try{updUI(await api('/api/update'))}catch(e){}}
+$('updBtn').onclick=()=>{openSheet('settings');updLoad()};
+$('updCheck').onclick=async()=>{$('updCheck').disabled=true;updUI({state:'checking'});try{updUI(await api('/api/update_check',{}))}catch(e){}$('updCheck').disabled=false};
+$('updGo').onclick=async()=>{const r=await api('/api/restart',{});if(r.error){alert(r.error);return}ev('update_restart',{to:UPD.version});
+ document.body.innerHTML='<div style="padding:80px;text-align:center;font:20px -apple-system,sans-serif;color:#9aa1bd">Starte neu mit Version '+UPD.version+' …</div>';
+ const want=UPD.version;let n=0;const t=setInterval(async()=>{n++;try{const p=await(await fetch('/api/ping')).json();if(p.version===want){clearInterval(t);location.reload()}}catch(e){}if(n>90)clearInterval(t)},1000)};
+function ping(){fetch('/api/ping').then(r=>r.json()).then(d=>{if((d.update||'')!==(UPD.state==='ready'?UPD.version:''))updLoad()}).catch(()=>{})}
+setInterval(ping,20000);setTimeout(ping,8000);updLoad();
 $('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>openSheet('settings');$('sheetClose').onclick=closeSheet;$('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dataset.t);ev('tab',{tab:b.dataset.t});goStep('song')});
 (()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
@@ -5675,7 +5697,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/ping":
             global LAST_PING
             LAST_PING = time.time()
-            self.send_json({"ok": True, "version": VERSION})
+            self.send_json({"ok": True, "version": VERSION, "update": UPDATE["version"] if UPDATE["state"] == "ready" else ""})
+        elif u.path == "/api/update":
+            self.send_json(dict(UPDATE, current=VERSION, auto=RUN_AS_APP))
         elif u.path == "/api/appinfo":
             app = installed_app()
             self.send_json({"version": VERSION, "installed": bool(app), "path": app or "", "running_as_app": RUN_AS_APP,
@@ -5921,6 +5945,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("APP-INSTALLATION FEHLER: %r" % e)
                 self.send_json({"error": "Installation hat nicht geklappt: %s" % e})
+        elif u.path == "/api/update_check":
+            self.send_json(dict(fetch_update(), current=VERSION, auto=RUN_AS_APP))
+        elif u.path == "/api/restart":
+            if UPDATE["state"] != "ready":
+                return self.send_json({"error": "Es liegt kein Update bereit."})
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade noch etwas – danach neu starten."})
+            self.send_json({"ok": True})
+            threading.Timer(0.5, restart_now).start()
         elif u.path == "/api/quit":
             logline("BEENDET über den Knopf")
             self.send_json({"ok": True})
@@ -6193,6 +6226,88 @@ def self_update():
             logline("App-Hülle nicht aktualisierbar: %r" % e)
 
 
+# v2.5: Updates kommen von selbst – die App schaut auf GitHub (Branch main) nach einer neueren VERSION, lädt sie nach
+# ~/ReelGenerator/pys/ und self_update() nimmt sie beim nächsten Start. „Jetzt neu starten“ geht auch sofort.
+UPDATE_URL = os.environ.get("REELGEN_UPDATE_URL") or "https://raw.githubusercontent.com/ketose-cloud/reelation/main/src/reelgen.py"
+UPDATE = {"state": "idle", "version": "", "news": [], "checked": 0, "error": ""}
+UPDATE_LOCK = threading.Lock()
+
+
+def changelog_of(src, ver):
+    """Die Neuerungen einer Version aus ihrem eigenen CHANGELOG lesen – nur als Daten (ast.literal_eval), nichts ausführen."""
+    try:
+        for node in ast.parse(src).body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "CHANGELOG" for t in node.targets):
+                for v, items in ast.literal_eval(node.value):
+                    if v == ver:
+                        return [str(x) for x in items][:8]
+    except Exception:
+        pass
+    return []
+
+
+def fetch_update():
+    """Neue Version von GitHub holen und prüfen (Versionszeile, vollständig, kompiliert). Startet nichts selbst."""
+    if os.environ.get("REELGEN_NO_UPDATE") == "1" or not UPDATE_LOCK.acquire(blocking=False):
+        return dict(UPDATE)
+    try:
+        UPDATE.update(state="checking", error="")
+        hdr = {"User-Agent": user_agent(), "Cache-Control": "no-cache"}
+        req = urllib.request.Request(UPDATE_URL, headers=dict(hdr, Range="bytes=0-8191"))
+        with urllib.request.urlopen(req, timeout=15, context=SSLCTX) as r:
+            head = r.read(8192).decode("utf-8", "replace")
+        m = re.search(r'^VERSION = "([\d.]+)"', head, re.M)
+        if not m:
+            raise ValueError("auf GitHub keine Versionszeile gefunden")
+        v = m.group(1)
+        UPDATE.update(checked=time.time(), remote=v)
+        if vtuple(v) <= vtuple(VERSION):
+            UPDATE.update(state="current", version="", news=[])
+            return dict(UPDATE)
+        dst = os.path.join(HOME, "pys", "reelgen-%s.py" % v)
+        if os.path.isfile(dst) and file_version(dst) == v:
+            with open(dst, encoding="utf-8") as f:
+                src = f.read()
+        else:
+            with urllib.request.urlopen(urllib.request.Request(UPDATE_URL, headers=hdr), timeout=90, context=SSLCTX) as r:
+                src = r.read(30 << 20).decode("utf-8")
+            m2 = re.search(r'^VERSION = "([\d.]+)"', src[:8192], re.M)
+            if not m2 or m2.group(1) != v or "\ndef main():" not in src or 'if __name__ == "__main__":' not in src:
+                raise ValueError("Download unvollständig – probier ich später nochmal")
+            compile(src, "reelgen-%s.py" % v, "exec")     # kaputte Datei nie übernehmen
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst + ".part", "w", encoding="utf-8") as f:
+                f.write(src)
+            os.replace(dst + ".part", dst)
+            logline("UPDATE geladen: v%s → v%s (GitHub) – aktiv nach dem Neustart" % (VERSION, v))
+        UPDATE.update(state="ready", version=v, news=changelog_of(src, v))
+    except Exception as e:
+        UPDATE.update(state="error", error=str(e)[:200], checked=time.time())
+        logline("Update-Prüfung (GitHub): %s" % str(e)[:200])
+    finally:
+        UPDATE_LOCK.release()
+    return dict(UPDATE)
+
+
+def update_loop():
+    time.sleep(5)
+    while True:
+        fetch_update()
+        time.sleep(6 * 3600)
+
+
+def restart_now():
+    """Neue Version sofort starten: gleicher Weg wie beim App-Start (self_update kopiert + startet neu)."""
+    logline("NEUSTART für das Update auf v%s" % UPDATE.get("version"))
+    os.environ.pop("REELGEN_REEXEC", None)              # die neue Version darf fehlende Pakete nachinstallieren
+    sys.stdout.flush()
+    if RUN_AS_APP:
+        self_update()                                    # findet pys/reelgen-x.y.py und ersetzt diesen Prozess
+    f = os.path.join(HOME, "pys", "reelgen-%s.py" % UPDATE.get("version"))
+    if os.path.isfile(f):
+        os.execv(sys.executable, [sys.executable, f] + sys.argv[1:])
+
+
 def idle_watch():
     """Als App: beendet sich von selbst, wenn 15 Minuten kein Browserfenster mehr offen ist."""
     while True:
@@ -6411,6 +6526,8 @@ def main():
     print("\n  Reel-Generator v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
     if RUN_AS_APP:      # Sicherheitsnetz: ohne offenes Fenster (kein /api/ping) nach 15 min von selbst beenden
         threading.Thread(target=idle_watch, daemon=True).start()
+    if RUN_AS_APP or os.environ.get("REELGEN_UPDATE_URL"):
+        threading.Thread(target=update_loop, daemon=True).start()   # Updates von GitHub (im Terminal nur zum Testen)
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
     if want_window() and webview_ready():

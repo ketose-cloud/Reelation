@@ -67,6 +67,12 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.5 – erledigt (2026-12-06): Updates automatisch von GitHub
+- [x] App lädt neue Versionen von `main` (geprüft: Version, vollständig, kompiliert), Knopf „⬆ Update“ + „Jetzt neu starten“,
+      ⚙️ → Updates → „Jetzt nach Updates schauen“. Downloads-Ordner bleibt als Notweg
+- [ ] Repo auf „Public“ stellen (macht der Nutzer auf GitHub) – vorher kommt die App nicht an die Datei
+- [ ] Auf dem Mac: 2.5 einmal von Hand installieren, danach die nächste Version über den Knopf holen
+
 ## v2.4 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 16:21
 - [x] **Bug seit v2.1:** Textzeilen in fester Farbe waren unsichtbar (nur Flash ging) – eine einzelne PNG-Eingabe
       mit `eof_action=pass` war nach dem ersten Bild zu Ende. Jetzt jede Zeile `-loop 1 -framerate 30 -t` + `setpts`

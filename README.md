@@ -22,10 +22,11 @@ Den Pixabay-Schlüssel (kostenlos auf pixabay.com/api/docs) trägst du in der Ob
 „Schlüssel“ ein. Videos landen in `~/ReelGenerator/videos`.
 
 ## Fertige Mac-App (ohne Terminal)
-- **Update von einer installierten Version:** `reelgen-2.4.py` in den Ordner „Downloads“ legen,
-  den laufenden Generator beenden (⚙️ → ⏻ Beenden) und „Reel-Generator“ aus „Programme“ starten –
-  er aktualisiert sich selbst samt App.
-- **Neu installieren:** `Reel-Generator-2.4-mac.zip` entpacken, `Reel-Generator.app` nach „Programme“ ziehen.
+- **Updates kommen von selbst (ab 2.5):** Die App schaut bei jedem Start auf GitHub (`main`) nach einer neueren
+  Version und lädt sie im Hintergrund. Oben erscheint „⬆ Update“ → „Jetzt neu starten“, sonst ist sie beim nächsten
+  Öffnen aktiv. Dafür muss dieses Repo **öffentlich** sein. Notweg wie früher: `reelgen-x.y.py` in „Downloads“ legen
+  und die App neu starten.
+- **Neu installieren:** `Reel-Generator-2.5-mac.zip` entpacken, `Reel-Generator.app` nach „Programme“ ziehen.
   Die App ist nicht von Apple signiert: beim ersten Öffnen *Systemeinstellungen → Datenschutz & Sicherheit →
   „Dennoch öffnen“*. Voraussetzung: Python ab 3.10 von python.org (die App sagt Bescheid, falls es fehlt).
 - Die App öffnet ein **eigenes Fenster** (pywebview, wird beim ersten Start im Hintergrund installiert).

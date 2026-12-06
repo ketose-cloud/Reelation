@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -29,7 +29,7 @@
   archive.org (ohne Schlüssel), commons.wikimedia.org (ohne Schlüssel),
   api.datamuse.com (Begriffs-Ideen), Google-Fonts-Repo auf GitHub (Schriften-Download),
   Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal; CLIP ViT-B/32 `pytorch_model.bin`, 600 MB),
-  raw.githubusercontent.com (LAION-Ästhetik-Kopf), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
+  raw.githubusercontent.com (LAION-Ästhetik-Kopf; Updates: `src/reelgen.py` auf `main` von `ketose-cloud/reelation`), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
 - **Zielplattform:** macOS (primär, inkl. selbst gebauter .app). Linux läuft für Suche/Render
   (getestet), Mac-spezifische Teile (App, iCloud-Export, Schrift-Fallbacks) nicht.
 
@@ -84,7 +84,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Bild-KI | `Clip` (ViT-B/32 in reinem PyTorch), `ClipTokenizer`, `clip_start()`, `clip_scan()`/`apply_clip_scan()`, `clip_judge_at()`, `clip_score_thumbs()`, `clip_penalty()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
-| Mac-App | `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
+| Mac-App | `fetch_update()`/`update_loop()`/`restart_now()` (Updates von GitHub), `changelog_of()`, `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
 ### Laufzeitdaten (NICHT im Repo) – alles unter `~/ReelGenerator/`
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
@@ -100,8 +100,10 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 1. **Erst lesen, dann ändern.** Vor größeren Änderungen kurz den Plan nennen.
 2. **Kleine, nachvollziehbare Commits** im Format *Conventional Commits*:
    `feat:`, `fix:`, `refactor:`, `docs:`, `chore:`, `test:`.
-3. **Nie direkt auf `main` experimentieren** – Features auf Branches
-   (`feat/<kurzname>`), dann Pull Request.
+3. **Nie direkt auf `main` experimentieren** – gearbeitet wird auf Branches. **Aber:** `main` ist der Update-Kanal
+   der App (jede installierte App holt sich von dort die neueste Version). Der Nutzer hat erlaubt (06.12.2026), dass
+   Claude **fertige, getestete Versionen** (VERSION hochgezählt, pyflakes/py_compile sauber, Server-Schnellcheck,
+   Generier-Test) direkt nach `main` schiebt. Halbfertiges nie nach `main` – es landet sofort bei ihm.
 4. **Keine Secrets committen** (`.env`, `config.json`, Keys). Vorlagen gehören in `config.example.json` / `.env.example`.
 5. Nach jeder Änderung: mindestens `py_compile` + Server-Schnellcheck (siehe Befehle), bevor committet wird.
 6. Bekannte offene Punkte stehen in `docs/ROADMAP.md` – dort abhaken und ergänzen.
@@ -292,3 +294,13 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   `enable='…*not(between(t,…))'`, max. 3 Aussetzer pro Sekunde (Lichtempfindlichkeit).
 - *Looks:* `PICK_LOOKS` = organic, dusk, kino, vhs, neonnoir, sw, infrarot, y2k. Infrarot = `colorchannelmixer`
   (Grün → Rot, Rot → Gelb, Blau bleibt). Alte Looks bleiben in `look_chain`, damit alte Rezepte rendern.
+
+**v2.5 (2026-12-06)** – „muss ich die App immer updaten? Am liebsten zieht sie sich das Aktuellste von GitHub“
+- *Update-Kanal = `main`:* `fetch_update()` liest per Range nur die ersten 8 KB (`VERSION`-Zeile), lädt bei neuerer Version die
+  ganze Datei, prüft Versionszeile, `def main():`/`__main__` (vollständig) und `compile()`, legt sie atomar nach `pys/`.
+  `self_update()` nimmt sie beim nächsten Start (bestehender Weg). „Jetzt neu starten“ (`/api/restart`) → `restart_now()`
+  → `self_update()` → `os.execv` (gleiche PID, Fenster geht neu auf); nicht während ein Job läuft.
+- Nur als App automatisch (`update_loop`: nach 5 s, dann alle 6 h); im Terminal nur mit `REELGEN_UPDATE_URL` (zum Testen
+  mit lokalem Server). `REELGEN_NO_UPDATE=1` schaltet es ab. Neuerungen kommen per `ast.literal_eval` aus dem CHANGELOG
+  der neuen Datei (nichts wird ausgeführt). Getestet: kaputte, abgeschnittene, gleiche Version, kein Netz → nichts übernommen.
+- Voraussetzung: Repo öffentlich (raw.githubusercontent.com ohne Token). Historie vorher geprüft: keine Schlüssel drin.
