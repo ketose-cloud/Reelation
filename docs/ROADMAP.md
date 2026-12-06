@@ -67,6 +67,18 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.8 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 20:16
+- [x] „Erster Versuch dümmer geschnitten als vorher, zweiter deutlich besser – Glücksspiel“ → `plan_best()`: 6 Schnittpläne,
+      schnell durchgerechnet, bewertet (`plan_score`), der beste geht weiter. Auch bei „Neu mischen“
+- [x] Schein-Schnitte (Clip läuft nahtlos weiter, nur Kamera ruckt) → werden zu einer Einstellung zusammengelegt, auch nach dem Hook
+- [x] Wenig Material (10 s + 16 s für 20,6 s): ein Tempo für alle (×0,8) statt einzelne Einstellungen bis ×0,55
+      → Test dein Fall: Schein-Schnitte 138 → 0, Videos mit ungleichem Tempo 102 → 0 (von 120)
+- [x] „Organischen Look mach ich immer weg“ → zuletzt gewählter/gesendeter Look ist beim nächsten Video eingestellt (`remember_look`)
+- [x] Leertaste: spielt, was im Schritt zu sehen ist (Song-Ausschnitt / Text-Vorschau / Video), in „Clips“ nichts
+- [ ] Weiter: „wie der wählt was wann wie kommt“ – Bewertung ist noch eine Faustregel. Nächster Schritt: aus deinen 👍/👎/Gesendet
+      lernen, welche Pläne gut ankommen (Schnittlängen, Anfang, Übergänge), und `plan_score` danach gewichten
+- [ ] Organisch-Look selbst überarbeiten oder aus der Auswahl nehmen? (6× weg-gerendert, 1× gesendet)
+
 ## v2.7 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 18:13
 - [x] „Zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“ + „Neu mischen hat's
       noch mehr verkackt“ → Schlussschritt `keep_sequence()` am Ende von `unique_windows()`: nie derselbe Clip direkt

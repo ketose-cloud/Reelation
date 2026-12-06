@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.7"
+VERSION = "2.8"
 CHANGELOG = [
+    ("2.8", ["Schnitt weniger Glücksspiel: Ich plane jetzt 6 Schnittfolgen, bewerte sie wie ein Cutter und nehme die beste – auch bei „Neu mischen“",
+             "Keine Schein-Schnitte mehr (gleiches Bild läuft weiter, nur die Kamera ruckt) – dann wird es eine durchgehende Einstellung",
+             "Wenig Material: alles gleichmäßig leicht in Zeitlupe statt einzelne Einstellungen zufällig stark gebremst",
+             "Der Look, den du zuletzt gewählt oder gesendet hast, ist beim nächsten Video schon eingestellt (statt immer wieder „Organisch“)",
+             "Leertaste spielt, was du gerade vor dir hast: Song-Ausschnitt, Text-Vorschau oder das fertige Video"]),
     ("2.7", ["Clips wechseln sich ab wie bei einem Cutter: nie mehr derselbe Clip direkt nochmal ein paar Sekunden später",
              "Innerhalb eines Clips geht es vorwärts durch die Zeit; reicht das Material nicht, läuft die Einstellung nahtlos weiter statt zu springen",
              "„Neu mischen“ hält sich jetzt an dieselben Regeln (vorher konnte es das Hin- und Herspringen schlimmer machen)",
@@ -2050,10 +2055,8 @@ def build(job):
             if not total:
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
             intro = pick_intro(rnd, vtotal, vstyle, len(sources))
-            plans[vstyle] = choose_hook(snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro),
-                                                      grid, vtotal, cap_starts(o), drop), sources, rnd)
-            plans[vstyle] = polish_picks(plans[vstyle], rnd, job)
-            plans[vstyle] = unique_windows(plans[vstyle], sources, rnd, job)
+            plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
+                                      grid, cap_starts(o), job)
             say_intro(job, plans[vstyle])
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
@@ -2256,6 +2259,83 @@ def pack_all(picks, sources, rnd):
                 x = min(x, b_ - sum(w[j] for j in js[js.index(k) + 1:]))
         return slowed
     return None
+
+
+def remember_look(look, mode=None):
+    """v2.8 – Bericht 20:16: „den organischen Look mach ich immer weg“. Neue Videos starteten mit dem Look vom letzten
+    BAUEN – auch wenn du danach jedes Mal umgestellt hast. Jetzt merkt sich das Programm den Look, den du zuletzt
+    gewählt oder gesendet hast, als Start für das nächste Video."""
+    if look not in LOOK_NAMES or look == "mix":
+        return
+    c = load_json(CFG, {})
+    last = c.setdefault("last", {})
+    last["lookEins" if mode == "eins" else "lookMulti"] = look
+    save_json(CFG, c)
+
+
+def plan_score(picks, style="mid"):
+    """v2.8 – Wie würde ein Cutter diesen Schnittplan finden? Höher = besser. Bewertet nur, was man sieht:
+    Clip-Sprünge, ungleich gebremste Einstellungen, tote Stellen, Mini-Schnitte ohne Grund, doppelte Stellen, Rücksprünge."""
+    n = len(picks)
+    if not n:
+        return -99.0
+    sc = 0.0
+    sc -= 3.0 * sum(same_clip_jump(a, b) for a, b in zip(picks, picks[1:]))
+    sp = [round(p["speed"], 2) for p in picks]
+    base = max(set(sp), key=lambda v: (sum(1 for x in sp if abs(x - v) < 0.01), v))
+    sc -= 0.5 * sum(max(0.0, base - x) / 0.1 for x in sp)          # einzelne gebremste Einstellungen sieht man
+    acts = []
+    for p in picks:
+        act = p["c"].get("act")
+        if act:
+            top = sorted(act)[int(len(act) * 0.75)] or 1.0
+            acts.append(min(1.0, window_activity(act, p["start"], max(0.5, p["L"] * p["speed"])) / top))
+    if acts:
+        sc += 2.0 * sum(acts) / len(acts)
+    h = next((i for i, p in enumerate(picks) if p.get("hookat")), -1)
+    if style in ("mid", "flow", "slow", "calm"):
+        sc -= 0.4 * sum(1 for i, p in enumerate(picks) if p["L"] < 0.5 and i > h)   # Mini-Schnitte nach dem Anfang
+        sc -= 0.3 * sum(1 for i, p in enumerate(picks) if p["L"] > 6.5 and i != h)  # sehr lange Standbilder
+    by = {}
+    for i, p in enumerate(picks):
+        by.setdefault(p["path"], []).append(i)
+    for idx in by.values():
+        iv = [(picks[i]["start"], picks[i]["start"] + picks[i]["L"] * picks[i]["speed"], i) for i in idx]
+        for a, b in zip(iv, iv[1:]):
+            if b[0] < a[0] - 0.1 and h not in (a[2], b[2]):
+                sc -= 0.3                                # Rücksprung in der Zeit
+        for j, a in enumerate(iv):
+            for b in iv[j + 1:]:
+                if min(a[1], b[1]) - max(a[0], b[0]) > 0.04:
+                    sc -= 3.0                            # dieselbe Stelle zweimal
+    return sc
+
+
+def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0):
+    """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
+    Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
+    Cutter bewertet (`plan_score`). Nur der beste geht weiter in Hook-Suche, Feinschliff und Rendern. Neu mischen = neue
+    Kandidaten, also trotzdem jedes Mal anders – aber nie der schlechteste Wurf."""
+    t0, cands = time.time(), []
+    for k in range(n):
+        r_ = random.Random(rnd.random())
+        pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro), grid, total, anchors, drop)
+        try:
+            test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
+            sc = plan_score(test, style)
+        except Exception as e:                           # Bewertung darf nie das Video kosten
+            logline("plan_score: %r" % e)
+            sc = -50.0
+        cands.append((sc, k, pk))
+        if time.time() - t0 > budget and cands:
+            break
+    cands.sort(key=lambda c: (-c[0], c[1]))
+    sc, k, picks = cands[0]
+    if job and len(cands) > 1:
+        job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
+    picks = choose_hook(picks, sources, rnd)
+    picks = polish_picks(picks, rnd, job)
+    return unique_windows(picks, sources, rnd, job)
 
 
 def same_clip_jump(a, b):
@@ -2523,6 +2603,24 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
         fixed += 1
     if any(bad_at(i) for i in range(1, n)):
         fixed += relabel(picks, sources, rnd, locked)
+    i = 1
+    while i < len(picks):                                # v2.8 letzter Ausweg: Sprung schlucken – die vorige läuft länger
+        if not same_clip_jump(picks[i - 1], picks[i]) or locked(i):
+            i += 1
+            continue
+        a_, b_ = picks[i - 1], picks[i]
+        dur = float(a_["c"].get("dur") or 0)
+        L = a_["L"] + b_["L"]
+        w = L * a_["speed"]
+        others = [q for k, q in enumerate(picks) if k not in (i - 1, i) and q["path"] == a_["path"]]
+        if a_["start"] + w <= dur - 0.05 and not crosses(a_["c"], a_["start"], w) and \
+                all(a_["start"] + w + 0.15 <= q["start"] or a_["start"] >= q["start"] + q["L"] * q["speed"] + 0.15 for q in others):
+            picks[i - 1:i + 1] = [dict({kk: v for kk, v in a_.items() if kk not in ("mot", "cstat")}, L=round(L, 4),
+                                       need=min(max(a_["need"], w + 0.15), dur - a_["start"]))]
+            fixed += 1
+            n = len(picks)
+            continue
+        i += 1
     # (2) vorwärts durch die Zeit: die Einstellungen eines Clips in Video-Reihenfolge neu legen (der Hook bleibt)
     chrono = 0
     for path in sorted({p["path"] for p in picks}):
@@ -2555,10 +2653,29 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
                 picks[k] = snap[k]
             continue
         chrono += 1
+    # (3) v2.8: Läuft ein Clip über einen Schnitt nahtlos weiter, ist das ein Schein-Schnitt (gleiches Bild, nur die Kamera
+    # ruckt) – das sieht man als Fehler. Dann lieber kein Schnitt: beide werden eine Einstellung.
+    merged, k = 0, 1
+    while k < len(picks):
+        a, b = picks[k - 1], picks[k]
+        if a["path"] == b["path"] and not same_clip_jump(a, b) and abs(a["speed"] - b["speed"]) < 0.01 and \
+                not locked(k) and -0.05 <= b["start"] - (a["start"] + a["L"] * a["speed"]) <= 0.25 and \
+                not any(a["start"] + 0.05 < cu < b["start"] + b["L"] * b["speed"] - 0.05 for cu in a["c"].get("cuts") or ()):
+            dur = float(a["c"].get("dur") or 0)
+            L = round(a["L"] + b["L"], 4)
+            m = dict({kk: v for kk, v in a.items() if kk not in ("mot", "cstat")}, L=L,
+                     need=min(max(a["need"], L * a["speed"] + 0.15), dur - a["start"]))
+            for kk in ("intro", "hookcam"):
+                if b.get(kk) and not m.get(kk):
+                    m[kk] = b[kk]
+            picks[k - 1:k + 1] = [m]
+            merged += 1
+            continue
+        k += 1
     used.clear()
     for q in picks:
         used.setdefault(q["path"], []).append((q["start"], q["start"] + span(q)))
-    return fixed, chrono
+    return fixed, chrono, merged
 
 
 def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
@@ -2761,7 +2878,8 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
                 break
         if not done:
             left += 1
-    fixed_n, chrono = keep_sequence(picks, sources, rnd, span, place, crosses_cut, used)
+    fixed_n, chrono, glued = keep_sequence(picks, sources, rnd, span, place, crosses_cut, used)
+    merged += glued
     if job and (moved or swapped or left or merged or packed is not None or fixed_n):
         bits = (["%d an eine freie Stelle verschoben" % moved] if moved and packed is None else []) + \
                (["alle Einstellungen neu verteilt" + (", %d etwas langsamer" % packed if packed else "")] if packed is not None else []) + \
@@ -2906,13 +3024,19 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0):
     order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
     for s in order:
         s["pos"], s["usedw"] = None, []
+    # v2.8: Wenig Material (Bericht 20:16: 10 s + 16 s für 20,6 s) → EIN Tempo für alles, leicht langsamer. Vorher wurden
+    # einzelne Einstellungen zufällig bis ×0,55 gebremst, damit alles reinpasst – das wirkte zusammengeschustert.
+    mat = sum(max(0.0, float(x.get("dur") or 0) - 0.6) for x in order) or 1.0
+    uni = 1.0
+    if slowmo and total / mat > 0.55:
+        uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, idx = [], rnd.randrange(len(order))
     for L in lens:
         if L <= 0.05:
             continue
         s = order[idx % len(order)]
         idx += 1
-        speed = 0.8 if slowmo and L >= 2 * bar - 0.01 and rnd.random() < 0.25 else 1.0
+        speed = uni if uni < 1.0 else (0.8 if slowmo and L >= 2 * bar - 0.01 and rnd.random() < 0.25 else 1.0)
         need = L * speed + 0.6
         if need > s["dur"] - 0.2:
             speed = max(0.6, (s["dur"] - 0.8) / L)
@@ -3588,10 +3712,8 @@ def relook(job):
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
         intro = pick_intro(rnd, total, style, len(sources))
-        picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro),
-                                          grid, total, cap_starts(o), snap_drop(drop, grid)), sources, rnd)
-        picks = polish_picks(picks, rnd, job)
-        picks = unique_windows(picks, sources, rnd, job)
+        picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
+                          grid, cap_starts(o), job)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
@@ -5680,7 +5802,15 @@ $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)set
   else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
  window.addEventListener('mouseup',()=>{if(!drag||!song)return;drag=null;setRegion(song.start,song.end);$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
  window.addEventListener('resize',()=>song&&draw());
- document.addEventListener('keydown',e=>{if(e.code==='Space'&&song&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();playSong()}})})();
+ document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();
+// v2.8: Leertaste spielt nur, was im aktuellen Schritt zu sehen ist (vorher immer den Song-Ausschnitt)
+function toggleVid(v){if(!v)return false;if(v.paused)v.play().catch(()=>{});else v.pause();return true}
+function spaceKey(){
+ if(!$('modal').hidden){toggleVid($('mBody').querySelector('video'));return}
+ if(STEP==='text'){if(srcNode)stopSong();if(song)$('capPlay').click();return}
+ if(STEP==='result'){toggleVid($('stage').querySelector('video'));return}
+ if(STEP==='clips')return;
+ if(song)playSong()}
 
 /* ---------- Abteile: Squash / Reel + Text ---------- */
 const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
@@ -6244,7 +6374,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Ordner „clip transfer“ nicht erreichbar."})
             copy_sources(src, name)
             shutil.move(src, os.path.join(dest, name))
+            rec = load_json(recipe_path(name), {})
             drop_base(src, keep_meta=True)
+            remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})
@@ -6348,6 +6480,8 @@ class H(BaseHTTPRequestHandler):
             j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix"))})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
+            if b.get("look"):
+                remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
