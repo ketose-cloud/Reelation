@@ -257,12 +257,14 @@ def rank(cands):
         sc = rate("src", src_key(c)) * rate("dur", dur_key(c)) * rate("aspect", aspect_key(c))
         if c.get("id") in cs_ and len(seen) >= 4:     # Bild-KI (v2.3): passt zum Begriff, schön, keine Texttafel
             rel, aes, bad = cs_[c["id"]][:3]
-            sc *= max(0.6, min(1.5, 1 + 6 * (rel - m_rel))) * max(0.75, min(1.3, 1 + 0.15 * (aes - m_aes))) * (1 - 0.6 * clip_penalty(bad))
+            sc *= max(0.45, min(1.8, 1 + 8 * (rel - m_rel))) * max(0.7, min(1.35, 1 + 0.18 * (aes - m_aes))) * (1 - 0.7 * clip_penalty(bad))
         if sh and not se:
             sc *= 0.5 if sh < 3 else 0.2
         if c.get("dur", 0) > 300:
             sc *= 0.6          # lange Archiv-Filme: oft Vorspann/Text, schwer zu beurteilen
-        sc *= random.uniform(0.6, 1.4)
+        if "rk" in c:          # v2.4: die Quelle sortiert nach Relevanz/Beliebtheit – das ist Wissen, kein Zufall
+            sc *= (1 + float(c["rk"]) / 20.0) ** -0.5
+        sc *= random.uniform(0.82, 1.18)     # vorher 0,6–1,4: die ersten Clips wirkten zufällig
         out.append((sc, c))
     out.sort(key=lambda x: -x[0])
     return [c for _, c in out]
@@ -1751,6 +1753,8 @@ def search_term(job, t, o, cfg, W, H, page=1):
             continue
         try:
             got, m = fn()
+            for k, x in enumerate(got):                  # Platz in der Trefferliste der Quelle (= deren Relevanz) merken
+                x["rk"] = k + (page - 1) * max(12, len(got))
             c += got
             more = more or m
         except UserError:
@@ -1773,7 +1777,15 @@ def search_all(job, terms, o, cfg, W, H):
         job.say("Suche „%s“ …" % t, 2 + 8.0 * i / len(terms))
         pools[t], job.more[t] = search_term(job, t, o, cfg, W, H, 1)
         job.say("  %d Clips gefunden" % len(pools[t]))
-    active = [t for t in terms if pools.get(t)]
+        if not pools[t]:                                 # Tippfehler/Zusammengeschrieben („Streetrace“): nächstbester Begriff
+            for alt in related_terms(t, [], 3):
+                got, more = search_term(job, alt, o, cfg, W, H, 1)
+                if got:
+                    job.say("  Nichts zu „%s“ – ich zeige stattdessen „%s“ (%d Clips)" % (t, alt, len(got)))
+                    del pools[t], job.more[t]
+                    pools[alt], job.more[alt] = got, more
+                    break
+    active = [t for t in pools if pools[t]]
     if not active:
         raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
                         "z. B. „purple sky“, „crows“, „city lights night“.")
@@ -1858,7 +1870,7 @@ def build(job):
         if not terms:
             raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
         pools = search_all(job, terms, o, cfg, W, H)
-        active = [t for t in terms if pools.get(t)]
+        active = [t for t in pools if pools[t]]
         if not active:
             raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
                             "z. B. „purple sky“, „crows“, „city lights night“.")
@@ -2819,48 +2831,126 @@ def accent_filters(cur, acc, W, H, total, look):
     return fc, out
 
 
-IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
-beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
-the and of a in on with people person man woman men women""".split())
-
-
 def slim_clips(cs):
     keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
     return [{k: c.get(k, "") for k in keep} for c in rank([c for c in cs if c["dur"] >= 3])]
 
 
+# v2.4: Begriffs-Ideen. Datamuse (englische Wortassoziationen) lieferte Unsinn („race“ → households, laps;
+# „purple“ → anthers, centimeter). Jetzt: eigene Liste von Suchbegriffen, die bei Stock-Footage für Musikvideos
+# wirklich gute Treffer bringen – mit Bild-KI nach Bedeutungsnähe sortiert, sonst über Themen (auch deutsche Wörter).
+IDEA_THEMES = {
+    "nacht": ("night nacht city stadt neon dark dunkel club street straße urban tokyo light licht",
+              ["neon signs", "city lights at night", "rain on window", "night highway", "tunnel lights", "car interior at night",
+               "light trails", "rooftop at night", "empty parking garage", "street lamp", "subway train", "taxi at night",
+               "night drive", "skyline at night", "gas station at night", "tokyo street", "wet street reflections"]),
+    "auto": ("car auto race rennen racing drift speed tempo highway autobahn street motor fahren drive lane wagen bmw porsche",
+             ["drifting car", "burnout smoke", "sports car", "speedometer", "race track", "motorcycle", "drag race",
+              "tire smoke", "car headlights", "supercar", "highway timelapse", "car chase", "steering wheel",
+              "street racing", "night race", "exhaust flames", "car wheel spinning", "dashboard at night"]),
+    "luxus": ("money geld cash rich reich gold diamond diamant luxury luxus jewelry schmuck chain kette watch uhr ice safe bling earring ohrring",
+              ["money", "cash counting", "gold chain", "diamonds", "jewelry", "luxury watch", "champagne", "yacht",
+               "private jet", "penthouse", "designer sneakers", "gold bars", "sparkling diamond", "earrings close up"]),
+    "stimmung": ("sad traurig alone allein lonely rain regen smoke rauch fog nebel dream traum mood melancholy emotional heart herz cry",
+                 ["smoke", "cigarette smoke", "fog", "rain", "lonely man", "silhouette", "slow motion water", "rain drops",
+                  "foggy forest", "dark clouds", "candle flame", "empty room", "window light"]),
+    "himmel": ("sky himmel star stern stars sterne space weltall galaxy moon mond sun sonne sunset cloud wolke polar aurora nordlicht",
+               ["stars timelapse", "milky way", "aurora borealis", "moon", "sunset", "golden hour", "clouds timelapse",
+                "galaxy", "nebula", "planet earth from space", "rocket launch", "astronaut", "lightning storm", "pink sky", "blue hour"]),
+    "abstrakt": ("abstract abstrakt dreamy trippy psychedelic color farbe purple lila pink vapor vaporwave glitch magic magie liquid flüssig",
+                 ["ink in water", "light leaks", "bokeh", "lens flare", "glitch", "kaleidoscope", "liquid metal", "holographic",
+                  "prism light", "particles", "lava lamp", "colored smoke", "purple smoke", "neon purple", "chrome liquid", "oil and water"]),
+    "party": ("party club dance tanzen concert konzert crowd menge stage bühne festival laser rave bass",
+              ["laser lights", "stage lights", "disco ball", "crowd at concert", "club dancing", "strobe lights", "dj mixing",
+               "confetti", "fireworks", "pool party", "smoke machine"]),
+    "natur": ("nature natur mountain berg berge water wasser ocean meer sea see waterfall wasserfall desert wüste volcano vulkan lava ice eis snow schnee forest wald earth erde deep tief",
+              ["mountains", "waterfall", "desert", "volcano", "lava", "glacier", "ice cave", "jungle", "ocean waves",
+               "underwater", "jellyfish", "storm waves", "canyon", "drone shot mountains", "crystal cave", "deep sea"]),
+    "tiere": ("animal tier wolf lion löwe tiger snake schlange eagle adler shark hai horse pferd dog hund bird vogel",
+              ["wolf", "lion", "tiger", "snake", "eagle", "shark", "black panther", "horse running", "birds flying", "butterfly"]),
+    "strasse": ("street straße hood ghetto graffiti skate basketball sport ball court training gym sweat schweiß fitness bridge brücke concrete beton",
+                ["graffiti", "skateboard", "basketball court", "street basketball", "street dance", "breakdance", "train station",
+                 "bridge at night", "concrete", "brutalist architecture", "stairs", "alley", "boxing", "gym workout", "sweat close up"]),
+    "retro": ("retro vintage old alt vhs 80s 90s film analog tv fernseher arcade cassette kassette y2k",
+              ["vhs footage", "old film", "retro arcade", "tv static", "film burn", "vintage car", "cassette tape", "old tv",
+               "polaroid", "1990s home video"]),
+    "feuer": ("fire feuer flame flamme hot heiß burn brennen explosion spark funken energy energie hell hölle",
+              ["fire", "flames", "sparks", "explosion", "smoke bomb", "burning paper", "fire in slow motion", "embers"]),
+    "reise": ("travel reise country land asia asien cambodia kambodscha thailand vietnam japan beach strand palm palme island insel temple tempel miami",
+              ["temple", "jungle temple", "rice fields", "tuk tuk", "street food market", "palm trees", "beach", "tropical island",
+               "drone shot city", "airplane window", "boat on river", "floating market", "monks walking"]),
+}
+IDEA_VOCAB = sorted({t for _, (_, ts) in IDEA_THEMES.items() for t in ts})
+_IDEA_HUB = {}
+IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
+beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
+the and of a in on with people person man woman men women slow""".split())
+
+
 def related_terms(term, hits, n=3):
-    """2–3 thematisch passende Suchbegriffe: Wortassoziationen (Datamuse, kostenlos) + Schlagwörter der Treffer."""
-    words = set(term.lower().split())
-    out = []
+    """2–6 Suchbegriffe, die zum Begriff passen UND gutes Material liefern: kuratierte Liste + Schlagwörter der Treffer
+    (nur, was mehrfach vorkommt). Mit Bild-KI nach Bedeutungsnähe (CLIP-Text) und abwechslungsreich ausgewählt."""
+    term = (term or "").strip()
+    words = set(re.findall(r"\w+", term.lower()))
+    if not words:
+        return []
 
     def ok(w):
         w = w.strip().lower()
-        return (len(w) >= 3 and w not in IDEA_STOP and w not in out and not set(w.split()) <= words
-                and not any(x in w for x in words) and len(w.split()) <= 2)
-    q = urllib.parse.quote(term)
-    for url in ("https://api.datamuse.com/words?rel_trg=%s&md=p&max=25" % q,
-                "https://api.datamuse.com/words?ml=%s&md=p&max=25" % q):
-        try:
-            for d in http_json(url):
-                if len(out) >= 2:
-                    break
-                if "n" in (d.get("tags") or []) and ok(d.get("word", "")):
-                    out.append(d["word"].lower())
-        except Exception as e:
-            logline("Begriffs-Ideen (%s) nicht erreichbar: %r" % (term, e))
-        if len(out) >= 2:
-            break
+        ws = set(w.split())
+        return len(w) >= 3 and w not in IDEA_STOP and not ws <= words and w != term.lower() and len(ws) <= 3
     cnt = {}
-    for c in hits:
+    for c in hits or []:
         for tag in str(c.get("tags") or "").lower().split(","):
+            tag = tag.strip()
             if ok(tag):
-                cnt[tag.strip()] = cnt.get(tag.strip(), 0) + 1
-    for t, k in sorted(cnt.items(), key=lambda x: -x[1]):
-        if len(out) >= n:
-            break
-        if k >= 2 and t not in out:
-            out.append(t)
+                cnt[tag] = cnt.get(tag, 0) + 1
+    tags = [t for t, k in sorted(cnt.items(), key=lambda x: -x[1]) if k >= 2][:15]
+    cands = list(dict.fromkeys([t for t in IDEA_VOCAB if ok(t)] + tags))
+    def match(w, trig):                                  # „autorennen“ → auto, „streetrace“ → race; nicht „diamond“ → mond
+        return w in trig or any(len(t) >= 4 and (w.startswith(t) or w.endswith(t)) for t in trig)
+    score = {th: sum(1 for w in words if match(w, trig.split())) for th, (trig, _) in IDEA_THEMES.items()}
+    hit = sorted((th for th in score if score[th]), key=lambda th: -score[th])
+    themed = {t for th in hit for t in IDEA_THEMES[th][1]}
+    m = clip_ready()
+    if m and cands:
+        try:
+            with _CLIP_LOCK:
+                q = m.texts([term])[0]
+                E = m.texts(cands)
+                if _IDEA_HUB.get("_k") != tuple(cands):
+                    S = E @ E.T                                  # „Allerwelts“-Wörter (money, fire …) sind jedem nah:
+                    S.fill_diagonal_(-1.0)                       # um ihre mittlere Nähe zu den Nachbarn bereinigen (CSLS)
+                    _IDEA_HUB.clear()
+                    _IDEA_HUB.update({t: float(v) for t, v in zip(cands, S.topk(min(10, len(cands) - 1), dim=1).values.mean(1))})
+                    _IDEA_HUB["_k"] = tuple(cands)
+            sim = [2 * float(x) - _IDEA_HUB.get(t, 0.0) for t, x in zip(cands, E @ q)]
+            out = []
+            while len(out) < n:                              # nah am Begriff, aber nicht fünfmal dasselbe
+                best, bv = None, -9.0
+                for k, t in enumerate(cands):
+                    if t in out:
+                        continue
+                    red = max((float(E[k] @ E[cands.index(o)]) for o in out), default=0.0)
+                    v = sim[k] + (0.12 if t in themed else 0.0) + (0.04 if t in tags else 0.0) - 0.5 * max(0.0, red - 0.75)
+                    if v > bv:
+                        best, bv = t, v
+                if best is None:
+                    break
+                out.append(best)
+            return out
+        except Exception as e:
+            logline("Begriffs-Ideen (Bild-KI): %r" % e)
+    rnd = random.Random(term.lower())
+    pool = []
+    for th in hit:                                       # bestes Thema zuerst, darin gemischt
+        ms = [t for t in IDEA_THEMES[th][1] if ok(t) and t not in pool]
+        rnd.shuffle(ms)
+        pool += ms
+    out = list(dict.fromkeys(tags[:1] + pool + tags[1:]))
+    if not out:
+        out = [t for t in IDEA_VOCAB if ok(t)]
+        rnd.shuffle(out)
     return out[:n]
 
 
@@ -4435,6 +4525,7 @@ def clip_start(say=lambda m: None):
             _CLIP.append(Clip(CLIP_DIR))
             CLIP_STATE.update(state="ready", msg="")
             logline("Bild-KI (CLIP) bereit")
+            related_terms("night city", [], 1)          # Begriffs-Ideen vorwärmen (Liste einmal durchrechnen, ~4 s)
         except Exception as e:
             CLIP_STATE.update(state="error", msg=str(e)[:200])
             logline("Bild-KI (CLIP) FEHLER: %r" % e)
@@ -4557,21 +4648,23 @@ def clip_score_thumbs(cands, limit=80):
             return np.asarray(im, dtype=np.uint8)
         except Exception:
             return None
-    for i in range(0, len(todo), 16):
-        with ThreadPoolExecutor(8) as ex:
-            got = list(ex.map(fetch, todo[i:i + 16]))
-        batch = [c for c, a in zip(todo[i:i + 16], got) if a is not None]
-        arrs = [a for a in got if a is not None]
-        if not batch:
-            continue
-        try:
-            with _CLIP_LOCK:
-                res = [m.judge([a], c.get("term") or "")[0] for a, c in zip(arrs, batch)]
-        except Exception as e:
-            logline("CLIP Vorschau: %r" % e)
-            return
-        for c, r in zip(batch, res):
-            sc[c["id"]] = [r["rel"], r["aes"], r["bad"]]
+    with ThreadPoolExecutor(12) as ex:
+        got = list(ex.map(fetch, todo))
+    by = {}
+    for c, a in zip(todo, got):
+        if a is not None:
+            by.setdefault(c.get("term") or "", []).append((c, a))
+    for term, items in by.items():                       # pro Begriff gebündelt (ein Text, viele Bilder)
+        for i in range(0, len(items), 16):
+            part = items[i:i + 16]
+            try:
+                with _CLIP_LOCK:
+                    res = m.judge([a for _, a in part], term)
+            except Exception as e:
+                logline("CLIP Vorschau: %r" % e)
+                return
+            for (c, _), r in zip(part, res):
+                sc[c["id"]] = [r["rel"], r["aes"], r["bad"]]
     if len(sc) > 20000:
         sc = dict(list(sc.items())[-15000:])
     save_json(CLIP_SCORES, sc)
@@ -5458,7 +5551,7 @@ class H(BaseHTTPRequestHandler):
             self.send_json(r)
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
-            self.send_json(related_terms(q, []) if len(q) >= 3 else [])
+            self.send_json(related_terms(q, [], 6) if len(q) >= 3 else [])
         elif u.path == "/api/songs":
             out = []
             for f in os.listdir(SONGS):
@@ -5687,6 +5780,11 @@ class H(BaseHTTPRequestHandler):
                 if not terms:
                     raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
                 pools = search_all(j, terms, b, cfg, W, H)
+                if clip_ready():                         # v2.4: die ersten Treffer VOR dem Anzeigen prüfen (~2–4 s)
+                    try:
+                        clip_score_thumbs([c for cs in pools.values() for c in sorted(cs, key=lambda x: x.get("rk", 99))[:32]], limit=32 * len(pools))
+                    except Exception as e:
+                        logline("CLIP Vorschau: %r" % e)
                 out = {t: slim_clips(cs) for t, cs in pools.items()}
                 ideas = {t: related_terms(t, cs) for t, cs in pools.items()}
                 logline("SUCHE: %s → %s" % (", ".join(terms), ", ".join("%s: %d%s" % (t, len(v), "+" if j.more.get(t) else "")
@@ -5708,6 +5806,11 @@ class H(BaseHTTPRequestHandler):
                 t = str(b.get("term") or "").strip()[:100]
                 page = max(2, min(20, int(b.get("page") or 2)))
                 cs, more = search_term(j, t, b, cfg, W, H, page)
+                if clip_ready():
+                    try:
+                        clip_score_thumbs(sorted(cs, key=lambda x: x.get("rk", 99))[:24], limit=24)
+                    except Exception as e:
+                        logline("CLIP Vorschau: %r" % e)
                 out = slim_clips(cs)
                 logline("SUCHE weiter: „%s“ Seite %d → %d Clips%s" % (t, page, len(out), " (es gibt noch mehr)" if more else ""))
                 self.send_json({"clips": out, "more": more})
