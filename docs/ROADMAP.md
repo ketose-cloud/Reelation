@@ -67,6 +67,12 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.12 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 23:51
+- [x] „Erste Runde brutal nice“: erste Fassung alter Videos (vor v2.10) aus log.txt bildgleich nachbauen („↶ Frühere Fassungen“ → „Erste“)
+- [x] Gestauchte Videos (`_squash408`) bekamen im Fingerabdruck keine Schnitte/Hook/Look → `rec_name()`
+- [x] Log: Look-Vorschau-Kacheln (▶/⏸ lp_*) nicht mehr protokollieren; TAKT ERKANNT zeigt Raster-BPM statt Rohwert
+- [ ] Beobachten: „Himmel wieder zu Rot“ – Roh 230,8 BPM, Raster 62,5, Browser 125 → evtl. halbes Tempo (Schnitte trotzdem auf Schlägen)
+
 ## v2.11 – erledigt (2026-12-06): Statistik aus Screenshots
 - [x] Fingerabdruck je gesendetem Video (`statistik/fp/`), auch nachträglich für Videos, die noch in iCloud „clip transfer“ liegen
 - [x] Screenshots (Instagram Insights + Dashboard-Liste, TikTok Analyse) reinziehen / ⌘V / iCloud „clip transfer/Zahlen“
