@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -78,7 +78,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `IDEA_THEMES` + `related_terms()` (Suchvorschläge, mit CLIP sortiert), `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `film_lut()`/`_lut_apply()` (3D-LUTs), `halation()`, `color_stats()`/`match_grades()` (Farbabgleich), `motion_profile()`/`match_order()` (Match-Cuts), `ramp_need()`/`ramp_filters()` (Tempo-Rampe), `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` + `pack_all()` (keine Stelle doppelt), `plan_best()` + `plan_score()` (bester von 6 Plänen), `keep_sequence()`/`relabel()`/`relay_clip()`/`same_clip_jump()` (Abwechseln, vorwärts), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` + `pack_all()` (keine Stelle doppelt), `plan_best()` + `plan_score()` (bester von 6 Plänen), `keep_sequence()`/`relabel()`/`relay_clip()`/`same_clip_jump()` (Abwechseln, vorwärts), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `hist_push()`/`hist_list()` (Fassungen), `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `steady_beats()` (festes Raster), `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
@@ -91,7 +91,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
 `models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `stats.json` (echte Zahlen + gelernte Gewichte),
-`clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+`tmp/hist_*.json` (frühere Fassungen je Video), `clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
 Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
@@ -348,3 +348,10 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   aus `base_*.json`) über `#lookBox` (2 · Look). `look_previews()` liefert zusätzlich `vid` (2,5-s-MP4, `/lp/lp_*.mp4` über `serve_file`
   mit Range – WebKit braucht das), `caps`, `capstyle`. Kachel antippen → `lookPrev()` legt `#lkPrev` über die Bühne; gleiche Kachel
   nochmal oder „Nehmen“ → `relook`. Leertaste steuert die Vorschau, wenn sie offen ist.
+
+**v2.10 (2026-12-06)** – „erste Runde brutal nice, Modus gewechselt, zurück – Cutting und Effekte ganz anders“
+- *Verlauf:* `relook()` legt das alte Rezept nach erfolgreichem Rendern per `hist_push()` in `tmp/hist_<video>.json` (max. `HIST_MAX` = 8,
+  gleiche Signatur Seed/Look/Schnitt wird ersetzt, zieht bei Umbenennung mit). `/api/relook {restore: id}` rendert eine Fassung 1:1;
+  Schnitt-Stil-Wechsel sucht zuerst eine gemerkte Fassung mit diesem Stil (Look bleibt der aktuelle). `/api/lookprev` liefert `hist`.
+- *Gleicher Seed = gleiches Video:* `match_order` bekommt eigenen Zufall (`seed ^ 0x5EED`), `avoid` der Übergänge steht im Rezept
+  (`o._avoid`) – vorher wich der erste Look-Wechsel ab. Text-Seed per `zlib.crc32` statt `hash()` (pro Prozess zufällig).

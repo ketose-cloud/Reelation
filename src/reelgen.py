@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.9"
+VERSION = "2.10"
 CHANGELOG = [
+    ("2.10", ["Frühere Fassungen: Jede Fassung eines Videos wird gemerkt – unter „↶ Frühere Fassungen“ holst du sie genau so zurück",
+              "Schnitt-Stil gewechselt und wieder zurück? Dann kommen die gleichen Schnitte wie vorher (neu würfeln nur mit 🎲 Neu mischen)",
+              "Look wechseln behält jetzt wirklich alle Effekte und Übergänge – vorher waren sie beim ersten Wechsel anders",
+              "„Bericht für Claude“ nimmt mehr vom Protokoll mit (geht auch nach einem Neustart)"]),
     ("2.9", ["Look-Bereich zum Ausprobieren: oben zuerst der Text-Stil (Weiß, Neon flackernd, Flash …) – sitzt in ein paar Sekunden",
              "Darunter alle Looks als bewegte Vorschau deines Materials; antippen = groß im Player, nochmal tippen oder „Nehmen“ = rendern",
              "„Organisch“ heißt jetzt „Super 8“ und sieht auch so aus: warm, milchiges Schwarz, sichtbares Korn, kräftige Vignette, leichtes Flackern"]),
@@ -825,7 +829,7 @@ def write_claude_report():
         f.write(ins["md"] + "\n## Letzte Einstellungen\n```json\n%s\n```\n" % json.dumps(cfg.get("last") or {}, ensure_ascii=False, indent=1))
         f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
             {k: v for k, v in load_json(PREFS, {}).items() if k != "id"}, ensure_ascii=False, indent=1))
-        f.write("\n## Letzte 400 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(400)))
+        f.write("\n## Letzte 1500 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(1500)))
     logline("BERICHT FÜR CLAUDE: %s" % path)
     return path
 
@@ -3528,7 +3532,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             if "mot" not in p:
                 p["mot"] = motion_profile(p["path"], p["start"], p["need"], p["c"].get("crop"))
         h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
-        nsw = 0 if seed_given else match_order(picks, rnd, lock=set(range(h + 1)))
+        # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
+        # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
+        nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)))
         vx = lambda i, side: ((picks[i].get("mot") or {}).get(side) or (0.0, 0.0))[0]
         for i in range(1, len(picks)):
             a, b = vx(i - 1, "e"), vx(i, "a")
@@ -3540,8 +3546,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         if cont:
             job.say("  Match-Cuts: an %d %s läuft die Bewegung weiter%s%s"
                     % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
-    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop,
-                             avoid=(mem[-1].get("trans") if mem and seed_given is False else None))
+    if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
+        o["_avoid"] = mem[-1].get("trans") if mem else None
+    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"))
     if match:
         for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
             if t and t[0] == "whip" and i > 0:
@@ -3657,7 +3664,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     lofi = o.get("lofi") or "leicht"
     if o.get("captions") or LOFI.get(lofi):
         job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
-    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=hash(stamp) % 100000 + vi)
+    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=zlib.crc32(stamp.encode()) % 100000 + vi)
     if r["lines"]:
         job.say("  %d Textzeilen eingeblendet" % r["lines"] + (" · %d davon mit Schatten/Abdunklung, weil der Hintergrund hell oder unruhig ist"
                                                                % r["boosted"] if r.get("boosted") else ""))
@@ -3687,12 +3694,71 @@ def save_recipe(name, rec):
         logline("Rezept nicht gespeichert: %r" % e)
 
 
+# v2.10: „erste Runde brutal nice, Modus gewechselt, zurück – und Schnitt + Effekte waren ganz anders“. Jede Fassung
+# eines Videos (Rezept = Schnitte + Seed + Look) kommt vor dem Neu-Rendern in einen Verlauf. Zurück auf einen Schnitt-Stil,
+# den das Video schon hatte → genau diese Schnitte wieder; „Frühere Fassungen“ holt jede alte Fassung 1:1 zurück.
+HIST_MAX = 8
+
+
+def hist_path(name):
+    return os.path.join(TMP, "hist_" + os.path.basename(name)[:-4] + ".json")
+
+
+def hist_sig(rec):
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"]
+
+
+def hist_id(rec):
+    return "%08x" % zlib.crc32(json.dumps(hist_sig(rec)).encode())
+
+
+def hist_list(name):
+    """Frühere Fassungen fürs Menü (neueste zuerst), ohne die, die gerade zu sehen ist."""
+    cur = load_json(recipe_path(name), None)
+    out = []
+    for e in reversed(load_json(hist_path(name), [])):
+        r = e.get("rec") or {}
+        if cur and hist_sig(r) == hist_sig(cur):
+            continue
+        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")),
+                    "cut": CUT_NAMES.get(r.get("cut") or "normal", r.get("cut")), "t": time.strftime("%H:%M", time.localtime(e.get("t") or 0)),
+                    "n": len(r.get("picks") or [])})
+    return out
+
+
+def hist_push(name, rec, drop_id=None):
+    h = [e for e in load_json(hist_path(name), []) if e.get("sig") != hist_sig(rec) and e.get("id") != drop_id]
+    h.append({"id": hist_id(rec), "t": time.time(), "sig": hist_sig(rec), "rec": rec})
+    try:
+        save_json(hist_path(name), h[-HIST_MAX:])
+    except Exception as e:
+        logline("Verlauf nicht gespeichert: %r" % e)
+
+
 def relook(job):
     """Gleiche Clips, gleicher Song – nur neuer Look (gleiche Schnitte) oder neuer Schnitt."""
     name = os.path.basename(job.opts["_relook"])
     rec = load_json(recipe_path(name), None)
     if not rec:
         raise UserError("Zu diesem Video fehlen die Bau-Infos – bitte einmal neu bauen.")
+    old = json.loads(json.dumps(rec))
+    hist = load_json(hist_path(name), [])
+    want, ent = job.opts.get("restore"), None
+    if want:
+        ent = next((e for e in hist if e.get("id") == want), None)
+        if not ent:
+            raise UserError("Diese Fassung ist nicht mehr gespeichert.")
+    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix")
+          and rec["o"].get("mode") != "eins"):
+        ent = next((e for e in reversed(hist) if ((e.get("rec") or {}).get("cut") or "normal") == job.opts["cut"]), None)
+    if ent:                                              # alte Fassung: ihre Schnitte, ihr Seed (= ihre Übergänge/Kamera)
+        er = ent["rec"]
+        if not all(os.path.isfile(s_["path"]) for s_ in er["sources"]):
+            raise UserError("Die Clips dieser Fassung sind nicht mehr da.")
+        o_keep = rec["o"]
+        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal", _avoid=(er.get("o") or {}).get("_avoid")))
+        if not want:
+            rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     sources = rec["sources"]
     if not all(os.path.isfile(s_["path"]) for s_ in sources):
         raise UserError("Die Clips dazu sind nicht mehr da – bitte neu bauen.")
@@ -3704,8 +3770,8 @@ def relook(job):
     look = job.opts.get("look") if job.opts.get("look") in LOOK_NAMES else rec["look"]
     style, chaos, cut = rec["style"], rec["chaos"], rec.get("cut") or "normal"
     picks = [dict(p, c=sources[p["c"]]) for p in rec["picks"]]
-    newcut = job.opts.get("cut")
-    remix = bool(job.opts.get("remix"))
+    newcut = None if ent else job.opts.get("cut")
+    remix = bool(job.opts.get("remix")) and not ent
     if remix and newcut not in CUTS:
         newcut = cut if cut in CUTS else "normal"
     fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
@@ -3725,6 +3791,11 @@ def relook(job):
                           grid, cap_starts(o), job)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+    elif want:
+        job.say("Frühere Fassung zurück: %s · %s (gleiche Schnitte und Effekte wie damals)" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
+    elif ent:
+        job.say("Schnitt „%s“ wie vorhin (gemerkt) · Look: %s – für einen neuen Schnitt: 🎲 Neu mischen"
+                % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
     job.rec_sources = sources
@@ -3734,12 +3805,15 @@ def relook(job):
     o["cut"] = cut
     render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "",
                    seed=None if fresh else rec.get("seed"))
+    if job.file and job.file != name and os.path.isfile(hist_path(name)):
+        os.replace(hist_path(name), hist_path(job.file))    # Name hat sich geändert → Verlauf zieht mit
+    hist_push(job.file or name, old, drop_id=ent.get("id") if ent else None)
     if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
         try:
             os.remove(final)
         except OSError:
             pass
-    logline("NEU GERENDERT: %s → Look %s, Schnitt %s" % (name, look, cut))
+    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
 
 
 # v2.4: „bei den Looks gerne reduzieren, dafür paar krasse unterschiedliche“ – 8 statt 12. Deine Favoriten (Dusk,
@@ -3791,7 +3865,7 @@ def look_previews(name):
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
-            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {},
+            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
                        "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
 
@@ -5534,6 +5608,7 @@ button.pri{margin-top:14px}
 <div id="txtBox" hidden><h3>1 · Text</h3><div class="presets" id="txtChips"></div><p class="hint" id="txtMsg">Antippen = Schrift wird neu draufgesetzt (ein paar Sekunden).</p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><p class="hint">Antippen = große Vorschau im Player. Passt es: nochmal tippen oder „Nehmen“ (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
+<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><p class="hint">Jede Fassung ist gemerkt – antippen holt sie genau so zurück (Schnitte, Effekte, Look).</p><div class="presets" id="histChips"></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
@@ -5726,7 +5801,7 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video istdocument.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n+'. Antippen = anderer Stil.';if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
-async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
+async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last||!r.looks||!r.looks.length)return;curInfo=r;const g=$('looks');g.innerHTML='';
  const tc=$('txtChips');tc.innerHTML='';TXT_CHIPS.forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
@@ -5734,10 +5809,13 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
   const im=b.querySelector('video,img');if(l.vid){im.src=l.vid;im.poster=l.img}else im.src=l.img;im.style.aspectRatio=r.ratio;
   b.querySelector('span').textContent=l.name+(l.key===r.look?' ✓':'');b.onclick=()=>{if(l.key===r.look){lookPrevClose();return}lookPrev(l,b)};g.appendChild(b)});
+ const hc=$('histChips');hc.innerHTML='';(r.hist||[]).forEach(h=>{const b=document.createElement('button');b.type='button';
+  b.textContent=h.t+' · '+h.look+(r.mode==='eins'?'':' · '+h.cut);b.title=h.n+' Schnitte';b.onclick=()=>{lookPrevClose();relook({restore:h.id})};hc.appendChild(b)});
+ $('histBox').hidden=!(r.hist||[]).length;
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');cur=r.id;poll();ev('relook_ui',x)}
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');cur=r.id;poll();ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;
 function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
@@ -6528,12 +6606,14 @@ class H(BaseHTTPRequestHandler):
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
             name = os.path.basename(str(b.get("file") or ""))
-            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix"))})
+            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
+                     "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
+                          "restore": b.get("restore") or None,
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})

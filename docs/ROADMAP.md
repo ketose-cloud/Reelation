@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.10 – erledigt (2026-12-06): Frühere Fassungen
+- [x] „Erste Runde brutal nice, Modus gewechselt, zurück – Cutting und Effekte ganz anders“ → jede Fassung (Rezept: Schnitte,
+      Seed, Look) kommt vor dem Neu-Rendern in `tmp/hist_<video>.json` (max. 8). „↶ Frühere Fassungen“ holt sie 1:1 zurück;
+      Schnitt-Stil wechseln und zurück = gemerkte Schnitte (neu würfeln nur mit 🎲 Neu mischen)
+- [x] Bug: erster Look-Wechsel änderte Übergänge/Akzente, obwohl der Seed gleich blieb (`match_order` verbrauchte `rnd` nur beim
+      ersten Rendern, `avoid` nur beim ersten Rendern) → eigener Zufall fürs Tauschen, `avoid` im Rezept (`o._avoid`)
+- [x] Text-Seed `hash(stamp)` war pro Programmstart anders → `zlib.crc32`
+- [x] Bericht für Claude: 1500 statt 400 Log-Zeilen
+- Hinweis: Videos von vor v2.10 haben beim ersten Look-Wechsel noch die alte Abweichung (Rezept kennt `_avoid` nicht)
+
 ## v2.9 – erledigt (2026-12-06): Look-Bereich zum Ausprobieren
 - [x] „Organisch – ich check nicht, was da anders ist, zu unbearbeitet, wenigstens Vignette“ → neu als **Super 8** (warm, angehobenes
       Schwarz, Korn 22, Vignette PI/3,4, Helligkeits-Pumpen, warmer Lichthof). Schlüssel bleibt `organic` (alte Rezepte)
