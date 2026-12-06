@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.8"
+VERSION = "2.9"
 CHANGELOG = [
+    ("2.9", ["Look-Bereich zum Ausprobieren: oben zuerst der Text-Stil (Weiß, Neon flackernd, Flash …) – sitzt in ein paar Sekunden",
+             "Darunter alle Looks als bewegte Vorschau deines Materials; antippen = groß im Player, nochmal tippen oder „Nehmen“ = rendern",
+             "„Organisch“ heißt jetzt „Super 8“ und sieht auch so aus: warm, milchiges Schwarz, sichtbares Korn, kräftige Vignette, leichtes Flackern"]),
     ("2.8", ["Schnitt weniger Glücksspiel: Ich plane jetzt 6 Schnittfolgen, bewerte sie wie ein Cutter und nehme die beste – auch bei „Neu mischen“",
              "Keine Schein-Schnitte mehr (gleiches Bild läuft weiter, nur die Kamera ruckt) – dann wird es eine durchgehende Einstellung",
              "Wenig Material: alles gleichmäßig leicht in Zeitlupe statt einzelne Einstellungen zufällig stark gebremst",
@@ -1228,9 +1231,14 @@ def ff_quote(path):
     return "'" + path.replace("\\", "/").replace("'", "'\\''") + "'"
 
 
-def halation(W, H, opacity, tint=None):
-    """Lichthof um helle Stellen (Licht streut im Film zurück) – optional rot gefärbt wie bei Kunstlicht-Film."""
+def halation(W, H, opacity, tint=None, rgb=False):
+    """Lichthof um helle Stellen (Licht streut im Film zurück) – optional rot gefärbt wie bei Kunstlicht-Film.
+    Achtung: ohne rgb=True landet ein gefärbter Schein in YUV-Ebenen (verschiebt Farben Richtung Magenta) – Neon Noir,
+    Infrarot und Kunstlicht sind genau SO abgestimmt und bleiben so. Neue Looks nehmen rgb=True (echtes Mischen in RGB)."""
     mix = ",colorchannelmixer=rr=1:gg=%.2f:bb=%.2f" % tint if tint else ""
+    if rgb:
+        return ("format=gbrp,split[ha][hb];[hb]scale=%d:%d,curves=all='0/0 0.68/0 1/1',gblur=sigma=3%s,format=gbrp,scale=%d:%d[hg];"
+                "[ha][hg]blend=all_mode=screen:all_opacity=%.2f,format=yuv420p" % (even(W / 4), even(H / 4), mix, W, H, opacity))
     return ("split[ha][hb];[hb]scale=%d:%d,curves=all='0/0 0.68/0 1/1',gblur=sigma=3%s,scale=%d:%d[hg];"
             "[ha][hg]blend=all_mode=screen:all_opacity=%.2f" % (even(W / 4), even(H / 4), mix, W, H, opacity))
 
@@ -1443,12 +1451,13 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
                  "curves=all='0/0.07 0.5/0.47 1/0.93'",
                  "colorbalance=rs=0.05:gs=-0.02:bs=0.16:rm=0.03:bm=0.09:rh=-0.02:bh=0.05",
                  "eq=saturation=0.85:contrast=1.04:brightness=-0.03", "noise=alls=9:allf=t+u", "vignette=PI/4"],
-        # Organisch (v1.8): was Studien zu Filtern zeigen – etwas wärmer, heller, mehr Kontrast hilft (Bakhshi et al. 2015),
-        # aber dezent; feines Filmkorn + leichtes Leuchten der Lichter (Halation) statt digitaler Glätte.
-        "organic": ["eq=contrast=1.06:saturation=1.04:brightness=0.015:gamma=0.98",
-                    "colorbalance=rs=0.03:bs=-0.03:rm=0.03:bm=-0.02:rh=0.02:bh=-0.03",
-                    "split[oa][ob];[ob]scale=%d:%d,curves=all='0/0 0.7/0 1/1',gblur=sigma=3,scale=%d:%d[og];[oa][og]blend=all_mode=screen:all_opacity=0.22" % (even(W / 4), even(H / 4), W, H),
-                    "noise=alls=7:allf=t", "vignette=PI/5.5"],
+        # Organisch (v2.9, Nutzer: „zu unbearbeitet, ich check nicht, was da anders ist“): jetzt Super-8-Heimfilm –
+        # warm, Schwarz milchig angehoben, Lichter weich, sichtbares Korn, kräftige Vignette, leichtes Helligkeits-Pumpen.
+        "organic": [lowres(2.2), "gblur=sigma=0.6",
+                    "curves=all='0/0.07 0.25/0.24 0.5/0.53 0.8/0.84 1/0.93'",
+                    "colorbalance=rs=0.08:gs=0.02:bs=-0.09:rm=0.05:bm=-0.05:rh=0.05:gh=0.02:bh=-0.08",
+                    "eq=saturation=0.92:contrast=1.04:brightness='0.012*sin(2*PI*t*5.3)+0.008*sin(2*PI*t*11.7)':eval=frame",
+                    halation(W, H, 0.3, (0.8, 0.55), rgb=True), "noise=alls=22:allf=t+u", "vignette=PI/3.4"],
         "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
                   "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
         # v2.4 „wenige, aber krass verschiedene“: vier Looks, die man auf den ersten Blick auseinanderhält
@@ -3134,7 +3143,7 @@ FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus
 CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
 CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
 MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
-LOOK_NAMES = {"roh": "VHS dezent", "organic": "Organisch", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
+LOOK_NAMES = {"roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
               "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
               "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
 
@@ -3739,7 +3748,8 @@ PICK_LOOKS = ["organic", "dusk", "kino", "vhs", "neonnoir", "sw", "infrarot", "y
 
 
 def look_previews(name):
-    """Kleine Standbilder: dein Material in jedem Look – zum Vergleichen, bevor neu gerendert wird."""
+    """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
+    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
     rec = load_json(recipe_path(name), None)
     if not rec:
         return None
@@ -3753,6 +3763,9 @@ def look_previews(name):
     key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
     out = {}
 
+    vids = {}
+    clip_len = max(1.2, min(2.5, p["L"] * p["speed"]))
+
     def one(lk):
         f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
         if not os.path.isfile(f):
@@ -3763,12 +3776,24 @@ def look_previews(name):
                 logline("Look-Vorschau %s: %s" % (lk, str(e)[-200:]))
                 return
         out[lk] = os.path.basename(f)
+        v = os.path.join(TMP, "lp_%d_%s.mp4" % (key, lk))
+        if not os.path.isfile(v):
+            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"))
+            try:
+                run_ff(["-ss", "%.2f" % p["start"], "-i", src["path"], "-t", "%.2f" % clip_len, "-vf", vf, "-an", "-r", "24",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", v])
+            except Exception as e:
+                logline("Look-Vorschau (bewegt) %s: %s" % (lk, str(e)[-200:]))
+                return
+        vids[lk] = os.path.basename(v)
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
-            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k]} for k in PICK_LOOKS if k in out]}
+            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {},
+            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
 
 
 def _finish_build(job, picks):
@@ -5281,7 +5306,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100
 .hint{font-size:13px;color:var(--mut);margin:6px 0 0}a{color:var(--acc2)}
 .bar{height:6px;background:#0d0f19;border-radius:3px;overflow:hidden;margin:6px 0 10px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
 #log{font:13px/1.5 ui-monospace,Menlo,monospace;color:var(--mut);max-height:160px;overflow:auto;white-space:pre-wrap}
-.stage{background:#000;border-radius:12px;display:flex;align-items:center;justify-content:center;min-height:260px;overflow:hidden}
+.stage{background:#000;border-radius:12px;display:flex;align-items:center;justify-content:center;min-height:260px;overflow:hidden;position:relative}
 .stage video{max-width:100%;max-height:70vh;display:block}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}.chip{min-height:30px;padding:4px 10px;font-size:13px;font-weight:500;border-radius:999px}
 .chips.rel{margin:0 auto 0 12px}.rowhead{flex-wrap:wrap;gap:6px}
@@ -5340,7 +5365,9 @@ details.help{margin-top:12px}details.help summary{color:var(--mut);font-weight:5
 button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:14px;min-height:36px;padding:0;margin-top:10px;text-decoration:underline;width:100%}
 #pickEmpty{padding:18px 0}
 .looks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lk{padding:4px;min-height:0;display:flex;flex-direction:column;gap:4px;align-items:stretch;border-width:2px}
-.lk img{width:100%;flex:none;display:block;border-radius:6px;background:#000;object-fit:cover}.lk span{font-size:12px;font-weight:500;line-height:1.25;min-height:2.5em;overflow-wrap:anywhere;hyphens:auto}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
+.lk img,.lk video{width:100%;flex:none;display:block;border-radius:6px;background:#000;object-fit:cover}.lk.prev{border-color:#fff}
+#lkPrev{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;z-index:3}#lkPrev video{flex:1;min-height:0;width:100%;max-height:none;object-fit:contain;image-rendering:auto}
+#lkPrev .pbar{display:flex;gap:8px;align-items:center;padding:8px;background:#111}#lkPrev .pbar b{flex:1;font-size:14px}#lkPrev .pbar button{width:auto;margin:0;min-height:36px;padding:0 14px}.lk span{font-size:12px;font-weight:500;line-height:1.25;min-height:2.5em;overflow-wrap:anywhere;hyphens:auto}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
 .wrap{max-width:1280px;padding-top:18px}
 .top{display:flex;align-items:center;gap:16px;margin:0 0 18px;flex-wrap:wrap}.brand{font:700 20px/1 -apple-system,sans-serif;letter-spacing:-.3px}
 .stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
@@ -5504,7 +5531,8 @@ button.pri{margin-top:14px}
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
-<div id="lookBox" hidden><h3>Look</h3><p class="hint">Dein Material in jedem Look – antippen = neu rendern (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
+<div id="txtBox" hidden><h3>1 · Text</h3><div class="presets" id="txtChips"></div><p class="hint" id="txtMsg">Antippen = Schrift wird neu draufgesetzt (ein paar Sekunden).</p></div>
+<div id="lookBox" hidden><h3 id="lookH">Look</h3><p class="hint">Antippen = große Vorschau im Player. Passt es: nochmal tippen oder „Nehmen“ (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
@@ -5681,10 +5709,31 @@ async function buildSel(nv){if(TAB==='text'&&song&&regKey()!==capsFor)await memL
 $('find').onclick=find;$('build').onclick=()=>buildSel(1);
 function buildLabel(){const n=sel.size;$('build').textContent=n===0?'🎬 Video bauen':n===1?'🎬 Video bauen · eine Einstellung':'🎬 Video bauen · '+n+' Clips im Takt'}
 let curInfo=null;
-async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
+// v2.9 „Look-Bereich zu viel – man will rumprobieren, was zur Footage passt, vorher Text (weiß, flackern …) festlegen“:
+// 1 · Text (Schnell-Stile, Sekunden), 2 · Look als bewegte Vorschau – antippen = groß im Player, nochmal/„Nehmen“ = rendern.
+let lkPrevKey=null;
+function lookPrevClose(){lkPrevKey=null;const o=$('lkPrev');if(o)o.remove();document.querySelectorAll('#looks .lk').forEach(b=>b.classList.remove('prev'))}
+function lookPrev(l,btn){if(!curInfo)return;if(lkPrevKey===l.key){lookPrevClose();relook({look:l.key});return}
+ lookPrevClose();lkPrevKey=l.key;btn.classList.add('prev');const sv=$('stage').querySelector('video');if(sv)sv.pause();
+ const o=document.createElement('div');o.id='lkPrev';o.innerHTML='<video autoplay loop muted playsinline></video><div class="pbar"><b></b><button type="button" class="pri">✓ Nehmen</button><button type="button">✕</button></div>';
+ const v=o.querySelector('video');v.src=l.vid||l.img;if(!l.vid)v.poster=l.img;o.querySelector('b').textContent='Vorschau: '+l.name+' (ohne Text, kleiner gerechnet)';
+ const bs=o.querySelectorAll('.pbar button');bs[0].onclick=()=>{lookPrevClose();relook({look:l.key})};bs[1].onclick=lookPrevClose;$('stage').appendChild(o);ev('look_preview',{look:l.key})}
+const TXT_CHIPS=['Clean Weiß','⚡ Neon flackernd','Neon-Röhre','⚡ Flash','Neon Flash','VHS bunt','Kontur'];
+function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{const p=(PRESETS.find(x=>x[0]===b.dataset.n)||[])[1];
+ b.classList.toggle('on',!!p&&!!st&&p.font===st.font&&p.color===st.color&&p.look===st.look&&(p.anim||'aus')===(st.anim||'aus'))})}
+async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
+ document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=true);$('txtMsg').textContent='Setzt Text „'+n+'“ …';
+ const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video istdocument.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
+ if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n+'. Antippen = anderer Stil.';if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
+ ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
+async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last||!r.looks||!r.looks.length)return;curInfo=r;const g=$('looks');g.innerHTML='';
- r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');b.innerHTML='<img alt=""><span></span>';
-  const im=b.querySelector('img');im.src=l.img;im.style.aspectRatio=r.ratio;b.querySelector('span').textContent=l.name;b.onclick=()=>{if(l.key!==r.look)relook({look:l.key})};g.appendChild(b)});
+ const tc=$('txtChips');tc.innerHTML='';TXT_CHIPS.forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
+ r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
+  b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
+  const im=b.querySelector('video,img');if(l.vid){im.src=l.vid;im.poster=l.img}else im.src=l.img;im.style.aspectRatio=r.ratio;
+  b.querySelector('span').textContent=l.name+(l.key===r.look?' ✓':'');b.onclick=()=>{if(l.key===r.look){lookPrevClose();return}lookPrev(l,b)};g.appendChild(b)});
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
@@ -5808,7 +5857,7 @@ function toggleVid(v){if(!v)return false;if(v.paused)v.play().catch(()=>{});else
 function spaceKey(){
  if(!$('modal').hidden){toggleVid($('mBody').querySelector('video'));return}
  if(STEP==='text'){if(srcNode)stopSong();if(song)$('capPlay').click();return}
- if(STEP==='result'){toggleVid($('stage').querySelector('video'));return}
+ if(STEP==='result'){const lp=$('lkPrev');toggleVid((lp&&lp.querySelector('video'))||$('stage').querySelector('video'));return}
  if(STEP==='clips')return;
  if(song)playSong()}
 
@@ -6227,7 +6276,9 @@ class H(BaseHTTPRequestHandler):
             self.send_json(r or {"looks": []})
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
-            if f.endswith(".jpg") and os.path.isfile(f):
+            if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
+                self.serve_file(f)
+            elif f.endswith(".jpg") and os.path.isfile(f):
                 b = open(f, "rb").read()
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")

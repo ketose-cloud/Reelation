@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.9 – erledigt (2026-12-06): Look-Bereich zum Ausprobieren
+- [x] „Organisch – ich check nicht, was da anders ist, zu unbearbeitet, wenigstens Vignette“ → neu als **Super 8** (warm, angehobenes
+      Schwarz, Korn 22, Vignette PI/3,4, Helligkeits-Pumpen, warmer Lichthof). Schlüssel bleibt `organic` (alte Rezepte)
+- [x] Bug gefunden: `halation()` mit Färbung mischt RGB-Schein in YUV-Ebenen (→ Magenta). Neon Noir/Infrarot/Kunstlicht sind so
+      abgestimmt und bleiben; neue Looks nehmen `rgb=True`
+- [x] „Look-Bereich bissl viel – rumprobieren, was zur Footy passt; vorher Text weiß/flackern festlegen“ → Seitenleiste: 1 · Text
+      (Schnell-Stile, nur Stil, `/api/refinish`), 2 · Look als bewegte Vorschau (2,5 s, Viertel-Auflösung, < 4 s für alle 8),
+      antippen = große Vorschau, nochmal/„Nehmen“ = neu rendern
+- [ ] Vorschau mit Text drauf (jetzt ohne Text)?
+
 ## v2.8 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 20:16
 - [x] „Erster Versuch dümmer geschnitten als vorher, zweiter deutlich besser – Glücksspiel“ → `plan_best()`: 6 Schnittpläne,
       schnell durchgerechnet, bewertet (`plan_score`), der beste geht weiter. Auch bei „Neu mischen“
@@ -77,7 +87,7 @@
 - [x] Leertaste: spielt, was im Schritt zu sehen ist (Song-Ausschnitt / Text-Vorschau / Video), in „Clips“ nichts
 - [ ] Weiter: „wie der wählt was wann wie kommt“ – Bewertung ist noch eine Faustregel. Nächster Schritt: aus deinen 👍/👎/Gesendet
       lernen, welche Pläne gut ankommen (Schnittlängen, Anfang, Übergänge), und `plan_score` danach gewichten
-- [ ] Organisch-Look selbst überarbeiten oder aus der Auswahl nehmen? (6× weg-gerendert, 1× gesendet)
+- [x] Organisch-Look überarbeitet → v2.9 „Super 8“
 
 ## v2.7 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 18:13
 - [x] „Zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“ + „Neu mischen hat's

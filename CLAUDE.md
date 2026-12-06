@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -338,3 +338,13 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   `round(0,65·Material/Länge)` (0,75…1,0). Vorher zufällig einzelne ×0,8 und `pack_all` bis ×0,55.
 - *`remember_look()`:* `/api/relook` mit Look und `/api/export` schreiben den Look nach `config.json` → `last.lookMulti`/`lookEins`.
 - *Leertaste* (`spaceKey()`): Modal → Clip-Video, Text → `capPlay`, Video → `<video>` im `stage`, Clips → nichts, sonst `playSong()`.
+
+**v2.9 (2026-12-06)** – „Organisch zu unbearbeitet“, „Look-Bereich zu viel – rumprobieren, vorher Text festlegen“
+- *Super 8* (Schlüssel `organic`, Name „Super 8“): `lowres(2.2)`, weiche Kurve mit angehobenem Schwarz, warm, `eq` mit
+  `brightness='…sin(…)':eval=frame` (Pumpen), `halation(…, rgb=True)`, Korn 22, Vignette PI/3,4.
+- *`halation(rgb=True)`*: Ohne `rgb` landet ein gefärbter Schein in YUV-Ebenen (Magenta-Stich) – Neon Noir/Infrarot/Kunstlicht sind
+  so abgestimmt und dürfen NICHT umgestellt werden.
+- *Look-Seitenleiste:* `#txtBox` (1 · Text, `TXT_CHIPS` aus `PRESETS`, `txtApply()` → `/api/refinish` nur mit `capstyle`, der Text kommt
+  aus `base_*.json`) über `#lookBox` (2 · Look). `look_previews()` liefert zusätzlich `vid` (2,5-s-MP4, `/lp/lp_*.mp4` über `serve_file`
+  mit Range – WebKit braucht das), `caps`, `capstyle`. Kachel antippen → `lookPrev()` legt `#lkPrev` über die Bühne; gleiche Kachel
+  nochmal oder „Nehmen“ → `relook`. Leertaste steuert die Vorschau, wenn sie offen ist.
