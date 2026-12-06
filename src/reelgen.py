@@ -48,8 +48,16 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.3"
+VERSION = "2.4"
 CHANGELOG = [
+    ("2.4", ["Text in fester Farbe war seit 2.1 unsichtbar (nur Flash ging) – behoben; Lo-Fi läuft jetzt vor dem Text, damit er scharf und knallig bleibt",
+             "Neon-Röhre: echte Leuchtschrift mit fast weißem Kern und farbigem Schein, knallige Neonfarben (Pink, Cyan, Giftgrün, Gelb, Rot, Lila, Orange)",
+             "⚡ Flackern wie Neon: die Zeile zündet flackernd und setzt ab und zu kurz aus (höchstens 3× pro Sekunde – sicher für lichtempfindliche Leute)",
+             "Takt: festes Raster gegen Zwischenschläge – vorher wurde z. B. „250 BPM“ erkannt und Schnitte lagen neben dem Schlag",
+             "Keine Einstellung doppelt: jede Stelle eines Clips kommt im Video nur einmal vor, auch wenn derselbe Clip mehrmals geschnitten wird",
+             "Suchvorschläge neu: passende Bildbegriffe statt Wort-Salat (z. B. race → race track, drag race, night race); findet ein Begriff nichts, nehme ich einen ähnlichen",
+             "Erste Clips passender: die Bild-KI sortiert die ersten Treffer, bevor du sie siehst, und die Reihenfolge der Quelle zählt mit",
+             "Looks: weniger, dafür klar verschieden – Organisch, Dusk, Kino-Print, VHS + neu Neon Noir, Schwarzweiß hart, Infrarot, Digicam 2003"]),
     ("2.3", ["Text gut lesbar: größer, kurze Zeilen füllen das Bild, und Auto-Kontrast misst den Hintergrund unter jeder Zeile – nur wo es hell oder unruhig ist, kommt ein weicher Schatten/Abdunklung drunter (Einstellung „Lesbarkeit“)",
              "Echte Film-Looks per 3D-LUT: Kino-Print, Portrait-Film, Kunstlicht 800, Bleichbad",
              "Farben angleichen: alle Clips wie aus einem Guss (Weißabgleich, Helligkeit, Kontrast) – abschaltbar in den Einstellungen",
@@ -4036,11 +4044,15 @@ def flicker_offs(a, b, rnd):
     """Neon-Flackern: beim Einschalten zweimal kurz aus (wie eine anspringende Röhre), danach ab und zu ein
     Aussetzer von 1–2 Bildern. Höchstens 3 Aussetzer pro Sekunde – Grenze für Lichtempfindliche (WCAG 2.3.1)."""
     offs = []
-    if b - a >= 0.5:
-        t = a + rnd.uniform(0.03, 0.06)
-        offs.append((t, t + rnd.uniform(0.06, 0.1)))
-        t = offs[-1][1] + rnd.uniform(0.05, 0.09)
-        offs.append((t, t + rnd.uniform(0.1, 0.16)))
+    f = 1 / 30.0
+    if b - a >= 1.2:                                   # Zünden: kurzes Doppel-Zucken, nach ≤ 0,25 s ist sie an
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
+        t = offs[-1][1] + 2 * f
+        offs.append((t, t + rnd.choice((2, 3)) * f))
+    elif b - a >= 0.5:                                 # kurze Rap-Zeile: nur ein Zucken, sonst fehlt zu viel
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
     t = a + 1.0 + rnd.uniform(0.0, 0.6)
     while t < b - 0.3:
         if rnd.random() < 0.65:
@@ -4818,8 +4830,8 @@ h3{font-size:14px;margin:18px 0 4px;color:var(--ink);text-transform:uppercase;le
 details.help{margin-top:12px}details.help summary{color:var(--mut);font-weight:500;font-size:14px}
 button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:14px;min-height:36px;padding:0;margin-top:10px;text-decoration:underline;width:100%}
 #pickEmpty{padding:18px 0}
-.looks{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.lk{padding:4px;min-height:0;display:flex;flex-direction:column;gap:4px;align-items:stretch;border-width:2px}
-.lk img{width:100%;display:block;border-radius:6px;background:#000;object-fit:cover}.lk span{font-size:12px;font-weight:500}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
+.looks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lk{padding:4px;min-height:0;display:flex;flex-direction:column;gap:4px;align-items:stretch;border-width:2px}
+.lk img{width:100%;flex:none;display:block;border-radius:6px;background:#000;object-fit:cover}.lk span{font-size:12px;font-weight:500;line-height:1.25;min-height:2.5em;overflow-wrap:anywhere;hyphens:auto}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
 .wrap{max-width:1280px;padding-top:18px}
 .top{display:flex;align-items:center;gap:16px;margin:0 0 18px;flex-wrap:wrap}.brand{font:700 20px/1 -apple-system,sans-serif;letter-spacing:-.3px}
 .stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
@@ -5436,7 +5448,7 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
  if(st.contrast!=='aus'&&st.look!=='glow'&&!neo){const hc=dark?'255,255,255':'0,0,0',a=st.contrast==='stark'?.85:.55;sp.style.textShadow+=(sp.style.textShadow&&sp.style.textShadow!=='none'?',':'')+'0 0 '+(fs*.12).toFixed(1)+'px rgba('+hc+','+a+'),0 0 '+(fs*.3).toFixed(1)+'px rgba('+hc+','+(a*.6).toFixed(2)+')';if(st.look==='outline')sp.style.textShadow=sp.style.textShadow.replace(/^none,/,'')}
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
 // Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
-function flickOn(dt,i){if(dt<0)return true;if(dt<0.45)return !((dt>=0.04&&dt<0.12)||(dt>=0.19&&dt<0.33));if(dt<1)return true;
+function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
