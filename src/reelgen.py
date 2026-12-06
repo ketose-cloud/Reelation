@@ -1994,6 +1994,7 @@ def build(job):
             plans[vstyle] = choose_hook(snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro),
                                                       grid, vtotal, cap_starts(o), drop), sources, rnd)
             plans[vstyle] = polish_picks(plans[vstyle], rnd, job)
+            plans[vstyle] = unique_windows(plans[vstyle], sources, rnd, job)
             say_intro(job, plans[vstyle])
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
@@ -2150,6 +2151,204 @@ def polish_picks(picks, rnd, job=None):
             fixed += 1
     if fixed and job:
         job.say("  %d fast leere Stellen (schwarz/Abspann%s) durch bessere ersetzt" % (fixed, "/Texttafel – Bild-KI" if clip_ready() else ""))
+    return picks
+
+
+def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
+    """Bericht 06.12.: „es darf nicht genau die gleiche Einstellung im gleichen Clip nochmal kommen“. Jede Stelle im
+    Quellmaterial wird höchstens einmal gezeigt (mit Abstand). Überschneidet sich eine Einstellung mit einer schon
+    benutzten, sucht sie sich eine freie Stelle (viel Bewegung, kein harter Schnitt, nah an der alten), sonst einen
+    anderen Clip. Der Hook wird zuerst verteilt – er behält immer seine Stelle."""
+    used, moved, swapped, left, merged, lefts = {}, 0, 0, 0, 0, []
+    gap = [gap]
+    order = sorted(range(len(picks)), key=lambda i: (not picks[i].get("hook"), i))
+
+    def span(p):
+        return p["L"] * p["speed"] + 0.15
+
+    def free(path, a, w):
+        return all(a + w + gap[0] <= u0 or a >= u1 + gap[0] for u0, u1 in used.get(path, ()))
+
+    def place(s_, p, w, near):
+        dur = float(s_.get("dur") or 0)
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.15
+        hi = dur - w - 0.05                              # Reserve hinter dem sichtbaren Teil ist nicht nötig
+        if hi < lead:
+            return None
+        act = s_.get("act")
+        top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
+        edges = [lead] + [u1 + gap[0] for u0, u1 in used.get(s_["path"], ())] + [u0 - gap[0] - w for u0, u1 in used.get(s_["path"], ())]
+        xs = [lead + k * 0.1 for k in range(int((hi - lead) / 0.1) + 1)] + [hi] + [e for e in edges if lead <= e <= hi] + \
+             [c + 0.05 for c in s_.get("cuts") or () if lead <= c + 0.05 <= hi]
+        ok = [x for x in xs if free(s_["path"], x, w) and not crosses_cut(s_, x, w)]
+        if not ok:
+            return None
+
+        def waste(x):                                    # kleine Reste zwischen zwei Einstellungen sind verschenktes Material
+            iv = sorted(list(used.get(s_["path"], ())) + [(x, x + w)])
+            k = iv.index((x, x + w))
+            lo_ = iv[k - 1][1] + gap[0] if k else lead
+            hi_ = iv[k + 1][0] - gap[0] if k + 1 < len(iv) else dur - 0.05
+            return sum(g for g in (x - lo_, hi_ - (x + w)) if 0.05 < g < 1.2)
+        return max(ok, key=lambda x: (min(1.0, window_activity(act, x, max(0.5, w - 0.2)) / top) if act else 0.5)
+                   - 0.015 * abs(x - near) - 0.35 * waste(x) + rnd.uniform(0, 0.03))
+    owner = {}                                           # (pfad, start) → Index der Einstellung
+
+    def repack(s_, extra, keep_hook=True):
+        """Platz reicht, ist aber zerstückelt: alle Einstellungen dieses Clips neu verteilen (Hook bleibt stehen).
+        Größte zuerst in die Abschnitte zwischen harten Schnitten, darin in der alten Reihenfolge."""
+        dur = float(s_.get("dur") or 0)
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.15
+        mine = [j for (pth, _), j in owner.items() if pth == s_["path"]]
+        fixed = [(picks[j]["start"], picks[j]["start"] + span(picks[j])) for j in mine if picks[j].get("hook") and keep_hook]
+        movable = [j for j in mine if not (picks[j].get("hook") and keep_hook)] + [extra]
+        bounds = sorted(set([lead, dur - 0.05] + [c for c in s_.get("cuts") or () if lead < c < dur - 0.05]))
+        segs = []
+        for a_, b_ in zip(bounds, bounds[1:]):
+            pts = [a_, b_]
+            for f0, f1 in fixed:
+                if f0 < b_ and f1 > a_:
+                    pts += [f0 - gap[0], f1 + gap[0]]
+            pts = sorted(min(b_, max(a_, x_)) for x_ in pts)
+            segs += [[pts[k], pts[k + 1], []] for k in range(0, len(pts) - 1, 2) if pts[k + 1] - pts[k] > 0.3]
+        for j in sorted(movable, key=lambda j: -span(picks[j])):
+            w_ = span(picks[j])
+            fit = [g for g in segs if (g[1] - g[0]) - sum(span(picks[k]) + gap[0] for k in g[2]) >= w_ - 0.001]
+            if not fit:
+                return None
+            min(fit, key=lambda g: (g[1] - g[0]) - sum(span(picks[k]) + gap[0] for k in g[2]))[2].append(j)
+        out = {}
+        for a_, b_, js in segs:
+            js.sort(key=lambda j: picks[j]["start"])
+            slack = (b_ - a_) - sum(span(picks[k]) for k in js) - gap[0] * max(0, len(js) - 1)
+            x_ = a_ + slack * rnd.uniform(0.2, 0.8) if js else a_   # nicht alles an den Anfang quetschen
+            for j in js:
+                out[j] = round(x_, 3)
+                x_ += span(picks[j]) + gap[0]
+        return out
+
+    def take(j, x):
+        p_ = picks[j]
+        dur = float(p_["c"].get("dur") or 0)
+        picks[j] = dict(p_, start=x, need=min(max(p_["need"], span(p_)), dur - x))
+    for i in order:
+        p = picks[i]
+        w = span(p)
+        if free(p["path"], p["start"], w):
+            used.setdefault(p["path"], []).append((p["start"], p["start"] + w))
+            owner[(p["path"], p["start"])] = i
+            continue
+        x = place(p["c"], p, w, p["start"])
+        rp = (repack(p["c"], i) or repack(p["c"], i, keep_hook=False)) if x is None else None
+        if rp:
+            for j, x_ in rp.items():
+                if j != i:
+                    owner.pop((picks[j]["path"], picks[j]["start"]), None)
+                take(j, x_)
+                if j != i:
+                    owner[(picks[j]["path"], picks[j]["start"])] = j
+            used[p["path"]] = [(picks[j]["start"], picks[j]["start"] + span(picks[j])) for (pth, _), j in owner.items() if pth == p["path"]]
+            p = picks[i]
+            moved += 1
+        elif x is not None:
+            picks[i] = p = dict(p, start=round(x, 3), need=min(p["need"], float(p["c"].get("dur") or 0) - x))
+            moved += 1
+        else:
+            alt = None
+            for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+                if s_ is p["c"] or float(s_.get("dur") or 0) < w + 0.5:
+                    continue
+                x = place(s_, p, w, 0.0)
+                if x is not None:
+                    alt = (s_, x)
+                    break
+                old = picks[i]                           # zerstückelt? Probehalber dorthin umziehen und neu verteilen
+                picks[i] = dict(p, c=s_, path=s_["path"])
+                rp = repack(s_, i)
+                picks[i] = old
+                if rp:
+                    alt = (s_, rp)
+                    break
+            if alt:
+                s_, x = alt
+                rp = x if isinstance(x, dict) else {i: x}
+                picks[i] = dict({k: v for k, v in p.items() if k not in ("mot", "cstat")}, c=s_, path=s_["path"])
+                for j, x_ in rp.items():
+                    if j != i:
+                        owner.pop((picks[j]["path"], picks[j]["start"]), None)
+                    take(j, round(x_, 3))
+                    if j != i:
+                        owner[(picks[j]["path"], picks[j]["start"])] = j
+                used[s_["path"]] = [(picks[j]["start"], picks[j]["start"] + span(picks[j])) for (pth, _), j in owner.items() if pth == s_["path"]]
+                p = picks[i]
+                swapped += 1
+            else:
+                slow = None                              # letzter Ausweg: etwas langsamer abspielen, braucht weniger Material
+                for f in (0.85, 0.75, 0.65):
+                    q = dict(p, speed=round(max(0.5, p["speed"] * f), 3))
+                    for s_ in [p["c"]] + [z for z in sources if z is not p["c"]]:
+                        x = place(s_, q, span(q), p["start"] if s_ is p["c"] else 0.0)
+                        if x is not None:
+                            slow = (s_, q, x)
+                            break
+                    if slow:
+                        break
+                if slow:
+                    s_, q, x = slow
+                    picks[i] = p = dict({k: v for k, v in q.items() if k not in ("mot", "cstat")}, c=s_, path=s_["path"], start=round(x, 3),
+                                        need=min(max(q["need"], span(q)), float(s_.get("dur") or 0) - x))
+                    w = span(p)
+                    moved += 1
+                else:
+                    lefts.append(i)
+                    continue
+        used.setdefault(p["path"], []).append((p["start"], p["start"] + w))
+        owner[(p["path"], p["start"])] = i
+    gap[0] = 0.0                                        # knapp: direkt anschließend weiterlaufen ist okay (wie nach einem Zwischenschnitt)
+    for i in list(lefts):
+        p = picks[i]
+        for f in (1.0, 0.85, 0.7, 0.55):
+            q = dict(p, speed=round(max(0.5, p["speed"] * f), 3))
+            hit = next(((s_, x) for s_ in [p["c"]] + [z for z in sources if z is not p["c"]]
+                        for x in [place(s_, q, span(q), p["start"])] if x is not None), None)
+            if hit:
+                s_, x = hit
+                picks[i] = p = dict({k: v for k, v in q.items() if k not in ("mot", "cstat")}, c=s_, path=s_["path"], start=round(x, 3),
+                                    need=min(max(q["need"], span(q)), float(s_.get("dur") or 0) - x))
+                used.setdefault(s_["path"], []).append((p["start"], p["start"] + span(p)))
+                lefts.remove(i)
+                moved += 1
+                break
+    for i in sorted(lefts, reverse=True):               # gar kein Platz: Schnitt weglassen, Nachbar läuft einfach länger
+        p, done = picks[i], False
+        for j, back in ((i - 1, False), (i + 1, True)):
+            if not 0 <= j < len(picks) or j in lefts:
+                continue
+            q = picks[j]
+            ext = p["L"] * q["speed"]
+            a0 = q["start"] - ext if back else q["start"]
+            w2 = span(q) + ext
+            dur = float(q["c"].get("dur") or 0)
+            others = [(u0, u1) for u0, u1 in used.get(q["path"], ()) if abs(u0 - q["start"]) > 0.001]
+            if a0 >= 0.1 and a0 + w2 <= dur - 0.05 and not crosses_cut(q["c"], a0, w2) and \
+                    all(a0 + w2 + gap[0] <= u0 or a0 >= u1 + gap[0] for u0, u1 in others):
+                used[q["path"]] = others + [(a0, a0 + w2)]
+                picks[j] = dict(q, L=round(q["L"] + p["L"], 4), start=round(a0, 3), need=min(dur - a0, q["need"] + ext))
+                for k in ("hookat", "intro", "hookcam"):
+                    if p.get(k) and not picks[j].get(k):
+                        picks[j][k] = p[k]
+                del picks[i]
+                merged += 1
+                done = True
+                break
+        if not done:
+            left += 1
+    if job and (moved or swapped or left or merged):
+        bits = (["%d an eine freie Stelle verschoben" % moved] if moved else []) + \
+               (["%d aus einem anderen Clip" % swapped] if swapped else []) + \
+               (["%d Schnitt%s weggelassen (Nachbar läuft länger)" % (merged, "" if merged == 1 else "e")] if merged else []) + \
+               (["%d ließ sich nicht trennen – mehr oder längere Clips helfen" % left] if left else [])
+        job.say("  Keine Stelle doppelt: " + " · ".join(bits))
     return picks
 
 
@@ -2724,7 +2923,12 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             if dur and need + 0.3 > dur:
                 ramps[i] = None
             elif dur and p["start"] + need + 0.3 > dur:
-                picks[i] = dict(p, start=max(0.0, dur - need - 0.3))
+                st = max(0.0, dur - need - 0.3)
+                if any(j != i and q["path"] == p["path"] and st < q["start"] + q["L"] * q["speed"] + 0.5
+                       and q["start"] < st + need + 0.5 for j, q in enumerate(picks)):
+                    ramps[i] = None                      # zurückschieben würde eine schon gezeigte Stelle wiederholen
+                else:
+                    picks[i] = dict(p, start=st)
     if any(ramps):
         tt = [0.0] + cut_times(picks)
         job.say("  Tempo-Rampe: %s%s" % (", ".join("%s @%.1fs (bis %.1f×)" % ("rein in den Schnitt" if r_[0] == "up" else "raus aus dem Schnitt",
@@ -2882,6 +3086,7 @@ def relook(job):
         picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro),
                                           grid, total, cap_starts(o), snap_drop(drop, grid)), sources, rnd)
         picks = polish_picks(picks, rnd, job)
+        picks = unique_windows(picks, sources, rnd, job)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
@@ -3861,9 +4066,47 @@ def beats_path(sid):
     return os.path.join(SONGS, os.path.basename(str(sid)) + ".beats.json")
 
 
+def steady_beats(d):
+    """Beat This! zählt bei Trap-Hi-Hats/Triolen manchmal Zwischenschläge mit (Bericht 06.12.: 130-BPM-Song → im
+    Ausschnitt „250 BPM“, Schnitte auf Off-Beats). Produzierte Songs haben ein festes Tempo: Grundschlag = häufigster
+    Abstand, Phase = wo die meisten Schläge liegen, dann Schlag für Schlag weiter (folgt kleinen Schwankungen, Extra-
+    Schläge fallen raus, Lücken werden gefüllt). Passt das Raster zu weniger als der Hälfte: Original lassen."""
+    b = sorted(float(x) for x in d.get("beats") or [])
+    if len(b) < 8:
+        return d
+    cand = [y - x for x, y in zip(b, b[1:]) if 0.25 <= y - x <= 1.5]
+    if len(cand) < 6:
+        return d
+    best = max(sorted(set(round(x, 3) for x in cand)), key=lambda c: sum(1 for x in cand if abs(x - c) <= 0.04 * c))
+    near = sorted(x for x in cand if abs(x - best) <= 0.06 * best)
+    P = near[len(near) // 2]
+    ph = [(x % P) / P for x in b]                       # Phase: Mittelwert auf dem Kreis über die Schläge im Raster
+    phase = max(ph, key=lambda q: sum(1 for r in ph if min(abs(r - q), 1 - abs(r - q)) <= 0.1))
+    first = next(x for x, r in zip(b, ph) if min(abs(r - phase), 1 - abs(r - phase)) <= 0.1)
+    out, t, hit, i = [first], first, 1, 0
+    while t + 0.5 * P <= b[-1]:
+        exp = t + P
+        while i < len(b) and b[i] < exp - 0.2 * P:
+            i += 1
+        j = min((k for k in range(i, min(len(b), i + 4)) if abs(b[k] - exp) <= 0.2 * P), key=lambda k: abs(b[k] - exp), default=None)
+        if j is not None:
+            t, hit = exp + 0.7 * (b[j] - exp), hit + 1  # dem Song folgen, aber nicht jedem Wackler
+        else:
+            t = exp
+        out.append(t)
+    while out[0] - P >= -0.02:                          # auch vor dem ersten erkannten Schlag
+        out.insert(0, out[0] - P)
+    if hit < 0.5 * len(out):
+        return d
+    dn = sorted(float(x) for x in d.get("downbeats") or [])
+    k = max(range(4), key=lambda k_: sum(1 for x in out[k_::4] if dn and min(abs(x - y) for y in dn) <= 0.12 * P)) if dn else 0
+    out = [round(max(0.0, x), 3) for x in out]
+    return dict(d, beats=out, downbeats=out[k::4], bpm=round(60.0 / P, 2), raw_bpm=d.get("bpm"), steady=round(hit / float(len(out)), 2))
+
+
 def song_beats(sid):
     d = load_json(beats_path(sid), None) if sid else None
-    return d if d and len(d.get("beats") or []) >= 4 else None
+    return steady_beats(d) if d and len(d.get("beats") or []) >= 4 else None
 
 
 def analyze_beats(sid):
@@ -3932,7 +4175,7 @@ def beat_grid(song, total):
     if len(b) < 4:
         return None
     ibi = sorted(b[i + 1] - b[i] for i in range(len(b) - 1))
-    return {"beats": b, "downs": dn, "bpm": 60.0 / ibi[len(ibi) // 2]}
+    return {"beats": b, "downs": dn, "bpm": float(d.get("bpm") or 0) or 60.0 / ibi[len(ibi) // 2]}
 
 
 def snap_drop(drop, grid):
