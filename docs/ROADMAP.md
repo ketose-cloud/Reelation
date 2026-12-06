@@ -67,6 +67,44 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.3 – erledigt (2026-12-06): „man kann den Text kaum lesen“ + Ideen 2–6, 8
+- [x] Lesbarkeit: `CAP_BASE` 0,08 → 0,1, kurze Zeilen wachsen bis ~halbe Bildbreite (max. +30 %), Bebas ×1,1.
+      Auto-Kontrast: `bg_frames()` liest das Video 54 px breit bei 3 fps, `legibility_boost()` misst pro Zeile das
+      WCAG-Kontrastverhältnis Schrift ↔ Bild direkt unter/neben den Buchstaben + Unruhe → Halo (aufgedickt + weich)
+      und ab 0,4 weiche Abdunklung. Flash-Grundfarbe heller (`#ff62b4`, die `hue`-Drehung hält die Helligkeit).
+      UI „Lesbarkeit“: Auto / Immer / Aus
+- [x] Film-LUTs (`film_lut()`, .cube 33³ selbst berechnet): Kino-Print, Portrait-Film, Kunstlicht 800, Bleichbad
+      + Halation (`halation()`), in `PICK_LOOKS` und `EDGE_BY_LOOK`
+- [x] Farbabgleich (`color_stats()`, `match_grades()`): gewichteter Median aller Einstellungen als Ziel, 60 % Annäherung,
+      Kanal-Verstärkung ±10 %, eq Kontrast/Helligkeit; Schwarzweiß wird nicht eingefärbt. Schalter „Farben angleichen“
+- [x] Tempo-Rampen (`plan_ramps()`, `ramp_filters()`): vor dem Drop beschleunigen (×2,6–3,6 auf 1–2 Schlägen),
+      danach evtl. abbremsen; setpts mit umgekehrter quadratischer Kurve + `tmix` im schnellen Teil
+- [x] Match-Cuts (`motion_profile()`, `match_order()`): Hauptbewegung am Anfang/Ende jeder Einstellung (Verschiebung
+      mit Sub-Pixel, 0,3 s Abstand), gleich lange Einstellungen werden getauscht, ruhige Einstellungen bekommen die
+      Kamerarichtung der vorigen, Reißschwenk folgt der Bewegung, Bewegungs-Clips nie rückwärts
+- [x] Bild-KI CLIP ViT-B/32 in reinem PyTorch (`Clip`, `ClipTokenizer`) – gegen transformers geprüft: Abweichung 0,0,
+      Tokenizer identisch. LAION-Ästhetik-Kopf. Ganzer Clip wird gescannt (`clip_scan()`), schlechte Stellen
+      (Text/Abspann/Screenshot/Schwarz) zählen in `act` als tot; Hook-Wahl mit Ästhetik + Begriffsnähe; Vorschaubilder
+      der Treffer werden vor dem Laden geprüft (außer Archiv: dort ist das Vorschaubild oft die Titelkarte) und für
+      die Clip-Reihen vorsortiert (`clipscores.json`). Prompts an echtem Archiv-Material abgestimmt (Anime-Figuren ≠ Logo)
+- [x] Lange Archivfilme: nur im gemessenen Teil (erste 300 s) schneiden – vorher landeten Einstellungen blind im Abspann
+- [x] Clips, die fast nur aus Text/Abspann bestehen (`clean` < 0,35), werden gegen Reserve-Treffer getauscht (max. 3)
+      oder weggelassen; reiner Abspann/Schwarzbild (≤ 0,15) fliegt auch raus, wenn nur ein guter Clip bleibt
+- [x] Scan-Zeitachse korrigiert: `fps` + `-ss` lieferte Bilder eine halbe Lücke zu spät → Text wurde neben die echte
+      Stelle gelegt (nachgemessen, jetzt ohne `-ss`)
+- [x] Prompts an 54 von Hand beschrifteten Bildern abgestimmt (13 → 6 Fehler): Wochenschau/Lehrfilm/50er-Zeichentrick
+      galten als „Bildschirmaufnahme“ → „historical photo“, „crowd of people“, „old educational film“
+- [x] Verworfen: genau den 9:16-Ausschnitt prüfen (gekachelt, gestaucht, aufgefüllt) – viele Fehlalarme (Parade,
+      Maskottchen); das quadratische Mittelstück ist bei ViT-B/32 am zuverlässigsten
+- [x] 📊 Echte Zahlen (`stats.json`, `/api/stats`): Leistung = log2(Aufrufe/Median) + ½·log2(Interaktion/Median),
+      Lernsignal ×1,2 (nur Differenz), Merkmals-Tabelle (`perf_table()`), wirkt auf Anfang/Hook-Kamera (`perf_factor`)
+      und über `learn_video` auf Look/Schnitt
+- [ ] Auf dem Mac: CLIP-Download (600 MB) + Tempo auf Apple Silicon; Zahlen von 3–5 Videos eintragen und 🧠 ansehen
+- [ ] Mit echten Songs: Tempo-Rampe in den Drop – zu viel/zu wenig? Farbabgleich zu stark/schwach?
+- [ ] Bekannte Grenze: kleine Schrift am Rand (Bauchbinden, Karaoke-Zeile „♪ La la la“, eingebrannter Timecode)
+      erkennt CLIP auf 224 px nicht sicher. Nächster Schritt: Texterkennung mit Apple Vision (`VNRecognizeTextRequest`
+      über PyObjC, ist auf dem Mac schon da) nur im sichtbaren 9:16-Streifen, ein paar Bilder pro Einstellung
+
 ## v2.2 – erledigt (2026-12-06): „jedes Video fängt gleich an“
 - [x] Ursache: `plan_phrase` erzwang 2 Takte als erste Einstellung, Hook-Ausgang mit 90 % ein Übergang, Hook-Kamera
       immer Push-in → bei 73 BPM jedes Mal „6,6 s Hook + Swoosh“

@@ -10,12 +10,12 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
 - **Sprache:** Python 3.10+ (Nutzer-Mac: python.org **3.14**, Apple Silicon; getestet im Container mit 3.13)
-- **Architektur:** Eine einzige Datei `src/reelgen.py` (~3800 Zeilen):
+- **Architektur:** Eine einzige Datei `src/reelgen.py` (~6000 Zeilen):
   HTTP-Server aus der Standardbibliothek (`ThreadingHTTPServer`) + eingebettete
   Web-Oberfläche (HTML/CSS/JS im String `PAGE`) + Render-Pipeline über `ffmpeg`-Subprozesse.
 - **Externe Programme:** `ffmpeg` (aus PATH, sonst automatisch über `imageio-ffmpeg`),
@@ -28,7 +28,8 @@
 - **Externe Dienste:** Pixabay-API (Schlüssel nötig), Pexels-API (optional, Schlüssel),
   archive.org (ohne Schlüssel), commons.wikimedia.org (ohne Schlüssel),
   api.datamuse.com (Begriffs-Ideen), Google-Fonts-Repo auf GitHub (Schriften-Download),
-  Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
+  Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal; CLIP ViT-B/32 `pytorch_model.bin`, 600 MB),
+  raw.githubusercontent.com (LAION-Ästhetik-Kopf), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
 - **Zielplattform:** macOS (primär, inkl. selbst gebauter .app). Linux läuft für Suche/Render
   (getestet), Mac-spezifische Teile (App, iCloud-Export, Schrift-Fallbacks) nicht.
 
@@ -73,13 +74,15 @@ scripts/              Hilfsskripte (Repo-Setup)
 |---|---|
 | Setup | Pfade, `VERSION`, `CHANGELOG`, `FORMATS`, `ensure_deps()` |
 | Lernen | `learn()`, `rank()`, `learn_video()` (starke Signale), `record_event()` inkl. Bedienungs-Log (`type: ui`) |
+| Echte Zahlen | `stats_load()`, `perf_scores()`, `video_features()`, `perf_table()`, `perf_factor()`, `stats_apply()`, `stats_view()`, `parse_count()` |
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
-| Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Schnitt | `film_lut()`/`_lut_apply()` (3D-LUTs), `halation()`, `color_stats()`/`match_grades()` (Farbabgleich), `motion_profile()`/`match_order()` (Match-Cuts), `ramp_need()`/`ramp_filters()` (Tempo-Rampe), `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
-| Text | `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
+| Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
+| Bild-KI | `Clip` (ViT-B/32 in reinem PyTorch), `ClipTokenizer`, `clip_start()`, `clip_scan()`/`apply_clip_scan()`, `clip_judge_at()`, `clip_score_thumbs()`, `clip_penalty()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
 | Mac-App | `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
@@ -87,7 +90,8 @@ scripts/              Hilfsskripte (Repo-Setup)
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
-`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `stats.json` (echte Zahlen + gelernte Gewichte),
+`clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
 Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
@@ -258,3 +262,17 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - *Hook-Kamera* (`HOOK_CAMS`): push/pull/drift/still in `seg_filter`.
 - *Gedächtnis* `intros.json`: `fresh_weight()` drückt, was zuletzt dran war; `plan_transitions(avoid=…)` nimmt für den
   Hook-Ausgang nicht dieselbe Übergangsart wie beim letzten Video.
+
+**v2.3 (2026-12-06)** – „man kann den Text kaum lesen“ + Ideen aus dem Chat (ohne eigene Clips, ohne Song-Struktur)
+- *Lesbarkeit:* größere Grundgröße, kurze Zeilen wachsen; Auto-Kontrast misst je Zeile WCAG-Kontrast + Unruhe auf dem
+  Basis-Video (54 px breit) und legt nur dann Halo/Abdunklung drunter. Flash-Grundfarbe hell, weil `hue` die Helligkeit hält.
+- *Film-LUTs* werden in Python berechnet (keine fremden .cube-Dateien, keine Lizenzfragen), `lut3d` mit `ff_quote()`-Pfad.
+- *Farbabgleich* vor Übergang + Look in `seg_filter(grade=…)`; Messwerte (`cstat`) und Bewegung (`mot`) stehen im Rezept.
+- *Tempo-Rampe* nur um den Drop (bei Hart/Chaos selten auch später); `ramp_need()` prüft, ob der Clip lang genug ist.
+- *Match-Cuts* tauschen nur Einstellungen gleicher Länge (Beat-Raster bleibt), nie Hook/Anfang, nur bei neuem Seed.
+- *CLIP* nur, wenn PyTorch da ist (Takt-KI); Modell selbst nachgebaut, gegen transformers 0,0 Abweichung.
+  Scan über den ganzen Clip (ohne `-ss`, sonst verrutscht die Zeitachse); fast-nur-Text-Clips werden getauscht/weggelassen.
+  Kleine Schrift am Rand (Bauchbinden, Timecode) erkennt es nicht sicher → OCR (Apple Vision) steht in der ROADMAP.
+  `REELGEN_NO_CLIP=1` schaltet es ab. Prompts gegen echtes Archiv-Material abgestimmt (`CLIP_BAD`/`CLIP_GOOD`).
+- *Lange Archivfilme:* `dur` wird auf den gemessenen Teil (300 s) gekürzt – vorher wurde blind im Abspann geschnitten.
+- *Echte Zahlen:* nur relativ zum eigenen Median (log), Lernen nur als Differenz, damit Nachtragen nichts doppelt zählt.

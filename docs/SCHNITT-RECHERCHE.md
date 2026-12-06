@@ -168,6 +168,16 @@ Regeln: höchstens an Phrasen-Grenzen (4 Takte), aus dem Hook, auf dem Drop; ≥
 zweimal hintereinander; Dauer ±10–15 % gewürfelt. Gemessen: Renderzeit pro Einstellung unverändert (1080×1920,
 60 Bilder ~5,3 s mit und ohne Übergang), Bildstreifen um den Schnitt geprüft.
 
+## Teil 4 (v2.3): Farbe, Tempo, Bewegung, Bild-KI
+
+| Technik | Warum | Umsetzung |
+|---|---|---|
+| Farbabgleich | Stockclips aus vielen Kameras wirken zusammengewürfelt; Coloristen gleichen erst an („balance“), dann kommt der Look („grade“) | Kanal-Mittel + Helligkeit/Kontrast je Einstellung, 60 % zum gewichteten Median |
+| 3D-LUT | Eine LUT verbiegt Farbe abhängig von Farbton **und** Helligkeit (Schatten türkis, Haut warm, Lichter weich) – das kann eq/colorbalance nicht | selbst berechnete .cube (33³), `lut3d` tetraedrisch |
+| Tempo-Rampe | Standard in Musikvideos/Edits: Energie wird vor dem Drop aufgebaut und entladen | Rampe über ganze Schläge, setpts quadratisch, Bewegungsunschärfe |
+| Match-Cut / Bewegungs-Kontinuität | Läuft Bewegung über den Schnitt in dieselbe Richtung weiter, sieht das Auge den Schnitt kaum (Edit Blindness, Teil 2) | globale Verschiebung 64×36, Tausch gleich langer Einstellungen |
+| CLIP | Texttafeln, Abspann, Screenshots sind für Bewegungs-/Helligkeitsmessung „gutes“ Bild | Zero-Shot gegen Text-Beschreibungen, gegen echtes Archiv-Material abgestimmt |
+
 ## Spracherkennung für Gesang – Kandidaten (Nutzer-Hinweis 05.12., geprüft)
 | Modell | Gesang + Musik? | Wortzeiten | Lokal auf dem Mac | Einschätzung |
 |---|---|---|---|---|
