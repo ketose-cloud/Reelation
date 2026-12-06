@@ -122,6 +122,7 @@ FORMATS = {
 }
 LOOKS = ["vhs", "organic", "dream", "film", "night", "clean"]
 FILM_LUTS = ("kino", "portrait", "kunstlicht", "bleich")
+MIX_LOOKS = ["vhs", "dusk", "neonnoir", "sw", "organic"]
 
 
 # ---------------------------------------------------------------- Setup
@@ -1391,7 +1392,7 @@ def match_grades(picks, strength=0.6):
 
 def look_chain(look, W, H, rnd, chaos, seglen=1.0):
     if look == "mix":
-        look = rnd.choice(["vhs", "dream", "film", "night", "dusk"])
+        look = rnd.choice(MIX_LOOKS)
     lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
     L = {
         "clean": ["eq=saturation=1.08:contrast=1.03"],
@@ -1415,6 +1416,22 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
                     "noise=alls=7:allf=t", "vignette=PI/5.5"],
         "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
                   "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
+        # v2.4 „wenige, aber krass verschiedene“: vier Looks, die man auf den ersten Blick auseinanderhält
+        # Neon Noir: Schwarz abgesoffen, Schatten türkis, Lichter magenta und glühend
+        "neonnoir": ["curves=all='0/0 0.18/0.03 0.5/0.45 0.85/0.93 1/1'",
+                     "colorbalance=rs=-0.18:gs=0.04:bs=0.16:rm=-0.04:bm=0.06:rh=0.14:gh=-0.1:bh=0.1",
+                     "eq=saturation=1.45:contrast=1.08", halation(W, H, 0.45, (0.25, 0.85)), "noise=alls=8:allf=t", "vignette=PI/3.6"],
+        # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
+        "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
+               halation(W, H, 0.2), "noise=alls=22:allf=t+u", "vignette=PI/4"],
+        # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
+        "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
+                     "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
+        # Digicam 2003: kleine Auflösung, überbelichtet, kühl, überschärft, Farbrauschen
+        "y2k": [lowres(3), "eq=brightness=0.1:gamma=1.3:saturation=1.4:contrast=1.05",
+                "colorbalance=rs=-0.1:gs=0.02:bs=0.14:rm=-0.06:gm=0.04:bm=0.1:rh=-0.04:bh=0.06",
+                "curves=all='0/0.05 0.6/0.8 0.85/1 1/1'",
+                "unsharp=5:5:2.2:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
     }.get(look)
     if L is None:                                           # Film-LUT-Looks (v2.3)
         lut = film_lut(look if look in FILM_LUTS else "kino")
@@ -1976,7 +1993,7 @@ def build(job):
             job.say("  Bild-KI: %d Clip(s) mit fast nur Text/Abspann weggelassen" % (len(sources) - len(good)))
             sources = good
     for s in sources:
-        s["mixlook"] = rnd.choice(["vhs", "dream", "film", "night", "dusk"])
+        s["mixlook"] = rnd.choice(MIX_LOOKS)
         s["last"] = None
     job.say("  %d Clips: %s" % (len(sources), ", ".join(s["term"] for s in sources)))
     if mode == "eins" and len(sources) == 1 and total and sources[0]["dur"] < total * 0.8:
@@ -2602,7 +2619,8 @@ CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", 
 CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
 MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
 LOOK_NAMES = {"roh": "VHS dezent", "organic": "Organisch", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
-              "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad"}
+              "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
+              "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
 
 
 def choose_variants(look, tempo, fx, rnd):
@@ -2615,7 +2633,7 @@ def choose_variants(look, tempo, fx, rnd):
         return (se + 1.0) / (sh + 2.0)
 
     chaos = {"on": "on", "light": "light"}.get(fx, 0)
-    looks = [l for l in ("vhs", "organic", "dusk", "dream", "film", "night") if l != look]
+    looks = [l for l in PICK_LOOKS if l != look]
     styles = [t for t in ("mid", "fast", "hook", "burst", "flow", "slow") if t != tempo]
     lk = rnd.choices(looks, [w("v_look", l) for l in looks])[0]
     if rnd.random() < 0.5:
@@ -2659,6 +2677,10 @@ EDGE_BY_LOOK = {   # Gewichte pro Look: ruhige Looks eher Unschärfe/Zoom, VHS e
     "portrait": {"focus": 4, "zoom": 2, "whip": 2, "flash": 1},
     "kunstlicht": {"zoom": 3, "whip": 3, "flash": 2, "focus": 2},
     "bleich": {"whip": 3, "flash": 3, "zoom": 2, "focus": 1},
+    "neonnoir": {"flash": 3, "zoom": 3, "whip": 2, "focus": 1},
+    "sw": {"whip": 3, "flash": 3, "zoom": 2, "focus": 1},
+    "infrarot": {"focus": 3, "zoom": 3, "whip": 2, "flash": 1},
+    "y2k": {"whip": 3, "zoom": 3, "flash": 2, "focus": 1},
 }
 EDGE_DUR = {"whip": (0.17, 0.20), "zoom": (0.23, 0.30), "focus": (0.30, 0.36), "flash": (0.07, 0.22),
             "glitch": (0.10, 0.13), "punch": (0, 0.30)}
@@ -2759,7 +2781,8 @@ def plan_ramps(picks, drop, style, chaos, rnd, grid=None, bpm=120.0):
 
 LEAK_COLORS = {"organic": (255, 170, 110), "dusk": (255, 110, 150), "film": (255, 150, 60), "dream": (255, 225, 190), "vhs": (255, 70, 140),
                "roh": (255, 130, 80), "night": (90, 140, 255), "clean": (255, 200, 140), "kino": (255, 160, 90),
-               "portrait": (255, 190, 150), "kunstlicht": (255, 80, 60), "bleich": (240, 240, 230)}
+               "portrait": (255, 190, 150), "kunstlicht": (255, 80, 60), "bleich": (240, 240, 230),
+               "neonnoir": (255, 40, 200), "sw": (240, 240, 240), "infrarot": (255, 90, 160), "y2k": (180, 220, 255)}
 
 
 def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
@@ -3196,7 +3219,9 @@ def relook(job):
     logline("NEU GERENDERT: %s → Look %s, Schnitt %s" % (name, look, cut))
 
 
-PICK_LOOKS = ["organic", "kino", "portrait", "kunstlicht", "bleich", "roh", "vhs", "film", "dusk", "night", "dream", "clean"]
+# v2.4: „bei den Looks gerne reduzieren, dafür paar krasse unterschiedliche“ – 8 statt 12. Deine Favoriten (Dusk,
+# Organisch, VHS) + ein Film-Look + vier neue, die sich deutlich unterscheiden. Alte Looks rendern weiter (alte Rezepte).
+PICK_LOOKS = ["organic", "dusk", "kino", "vhs", "neonnoir", "sw", "infrarot", "y2k"]
 
 
 def look_previews(name):
