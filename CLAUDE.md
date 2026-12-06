@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -160,7 +160,8 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   Schreibweise vom Nutzer, Timing von der Erkennung. Songtext dient auch als `initial_prompt`.
 - *Untertitel als PNG (Pillow) + `overlay`* statt ffmpeg `drawtext`: erlaubt VHS-Verschmieren,
   Farbgeister, gestreckte Schriften, Farbwechsel mitten in der Zeile, Jitter.
-- *Schriften* Anton / Bebas Neue / Archivo Black (OFL) werden aus dem Google-Fonts-Repo geladen;
+- *Schriften* Anton / Bebas Neue / Archivo Black / Inter / Instrument Serif / Space Mono (OFL) werden aus dem Google-Fonts-Repo geladen
+  (`FONTS`: Name, Pfad, Streckung, Gewicht für variable Schriften, Größenfaktor; Pfad wird URL-kodiert);
   Fallback Impact/Arial Black/DejaVu.
 
 **Workflow**
@@ -242,3 +243,10 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - *Fenster zu:* `window.events.closed` → `os._exit(0)`; Cocoa beendet die App sonst nicht, der unsichtbare Prozess
   blockierte jeden Neustart (der Launcher `exec`t Python, macOS aktiviert dann nur den alten Prozess).
 - *Versionsnummer 2.0* statt 1.10, weil `vtuple("1.41")` > `vtuple("1.10")` (alte Chat-Datei in Downloads).
+
+**v2.1 (2026-12-06)** – Bericht 06.12.: doppelte Knöpfe, Welle nicht klickbar, mehr Text-Farben/Stile
+- *Text-Stile:* `caption_png` kennt `CAP_LOOKS` vhs/clean/spaced (Laufweite, Zeichen einzeln gesetzt)/glow (zwei Unschärfe-
+  Scheine, Kern aufgehellt)/outline (stroke minus Füllung); dunkle Schrift bekommt hellen Schatten. Farben `CAP_SOLID`,
+  `CAP_PALETTES`, „flash“ = PNG in Rot + `hue=h='137.5*floor(t/0.34+k)'` auf `-loop 1`-Eingabe (eine Eingabe pro Zeile).
+  JS spiegelt das in `capColor(i,t)`/`prevShow`; Schnell-Stile `PRESETS`, Stil in `localStorage.capstyle`.
+- *Zeitleiste:* `tlHit(x,y)` – y < 60 px ist die Welle (nie ein Block); Block-Klick ohne Bewegung → `playCaps` ab Klickstelle.

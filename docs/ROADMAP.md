@@ -58,6 +58,15 @@
       fensterlose Prozess hat jeden Neustart „geschluckt“). Rendert noch etwas → Rückfrage. `idle_watch` jetzt auch im Fenster-Modus
 - [x] Version 2.0 statt 1.10: `reelgen-1.41.py` (Chat-Zeit) wäre für das Self-Update sonst „neuer“
 
+## v2.1 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 00:54
+- [x] Doppelte Knöpfe: altes „🔀 Neu mischen“ (baute komplett neu) neben „🎲 Neu mischen“ (Schnitt) → altes raus
+- [x] Zeitleiste: `tlHit()` prüfte nur x → Klick auf die Welle über einem Block griff den Block. Jetzt: obere Hälfte =
+      Welle = abspielen; Klick auf Block ohne Ziehen = ab da abspielen
+- [x] Text-Optionen: Farben flash/neon/pastell/creme/schwarz, Stile spaced/glow/outline, Schriften Inter (variabel,
+      Gewicht 600), Instrument Serif Italic, Space Mono Bold; Schnell-Stile; Stil in localStorage gemerkt
+- [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
+      (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
+
 ## v2.0 – auf dem Mac prüfen
 - [ ] Fenster schließen → App direkt wieder öffnen geht; Schließen während des Renderns fragt nach
 - [ ] Übergänge im echten Song: Reißschwenk-Richtung passt, Zoom-Durchflug auf dem Drop, nicht zu viele

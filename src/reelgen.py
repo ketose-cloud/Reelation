@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.0"
+VERSION = "2.1"
 CHANGELOG = [
+    ("2.1", ["Text: Schnell-Stile mit einem Klick – Clean Weiß, Clean gesperrt, ⚡ Flash, Neon, Editorial, VHS bunt, Schreibmaschine, Kontur",
+             "Neue Farben: ⚡ Flash in allen Farben (wechselt ~3× pro Sekunde), Neon, Pastell, Creme, Schwarz",
+             "Neue Stile: Clean gesperrt (weite Buchstaben), Neon-Glow, Kontur · neue Schriften: Inter (clean), Instrument Serif, Space Mono",
+             "Dein Text-Stil wird gemerkt",
+             "Zeitleiste: Klick auf die Welle – auch über einem Textblock – spielt ab da ab; Klick auf einen Block (ohne Ziehen) ebenso",
+             "Doppelten „Neu mischen“-Knopf entfernt (bleibt beim Schnitt: 🎲 Neu mischen)"]),
     ("2.0", ["Übergänge komplett neu: keine Diashow-Blenden mehr (Schieben, Kreis, Schwarzblende), sondern echte Kamerabewegungen über den Schnitt – Reißschwenk mit Bewegungsunschärfe, Zoom-Durchflug, Unschärfe-Schnitt, Blitz-Schnitt, bei Chaos Glitch",
              "Übergänge nur da, wo sie hingehören: aus dem Hook raus, auf dem Drop, an Phrasen-Grenzen – sonst harter Schnitt im Takt. Nie zweimal dieselbe Art hintereinander",
              "Neuer Schnitt = wirklich neu: neue Clip-Stellen, neue Übergänge, neue Kamerafahrt (vorher kam jedes Mal dasselbe raus) · neuer Look behält die Schnitte zum fairen Vergleich",
@@ -2145,16 +2151,24 @@ def _finish_build(job, picks):
 
 # ---------------------------------------------------------------- Text: Erkennung + Untertitel
 FONTS_DIR = os.path.join(HOME, "fonts")
-FONTS = {
-    "anton":   ("Anton", "ofl/anton/Anton-Regular.ttf", 1.5),
-    "bebas":   ("Bebas Neue", "ofl/bebasneue/BebasNeue-Regular.ttf", 1.55),
-    "archivo": ("Archivo Black", "ofl/archivoblack/ArchivoBlack-Regular.ttf", 1.2),
+FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (variable Schriften), Größenfaktor
+    "anton":   ("Anton", "ofl/anton/Anton-Regular.ttf", 1.5, 0, 1.0),
+    "bebas":   ("Bebas Neue", "ofl/bebasneue/BebasNeue-Regular.ttf", 1.55, 0, 1.0),
+    "archivo": ("Archivo Black", "ofl/archivoblack/ArchivoBlack-Regular.ttf", 1.2, 0, 0.82),
+    "inter":   ("Inter", "ofl/inter/Inter[opsz,wght].ttf", 1.0, 600, 0.8),            # clean, modern
+    "serif":   ("Instrument Serif", "ofl/instrumentserif/InstrumentSerif-Italic.ttf", 1.0, 0, 1.05),  # editorial
+    "mono":    ("Space Mono", "ofl/spacemono/SpaceMono-Bold.ttf", 1.0, 0, 0.7),       # Schreibmaschine
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
                  "/System/Library/Fonts/Supplemental/Arial Black.ttf",
                  "/Library/Fonts/Arial Black.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
 CAP_BASE = 0.08          # Schriftgröße bei 100 % (Anteil der Videobreite)
 CAP_COLORS = ["#c8fff4", "#4b4bff", "#ff3b1f", "#ff3cf0", "#b8ff1a", "#c9a8ff", "#e01b1b", "#3fe0ff"]
+CAP_PALETTES = {"neon": ["#39ff14", "#ff10f0", "#00f0ff", "#fff01f", "#ff3131", "#bc13fe"],
+                "pastell": ["#ffd1dc", "#c1f0dc", "#fdfd96", "#d9c2f0", "#aed8ef", "#ffdac1"]}
+CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
+CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
 
@@ -2180,7 +2194,7 @@ def lazy_import(mod, pkgs, job=None, msg=None):
 
 
 def font_path(key):
-    name, rel, _ = FONTS.get(key, FONTS["anton"])
+    name, rel = FONTS.get(key, FONTS["anton"])[:2]
     os.makedirs(FONTS_DIR, exist_ok=True)
     dst = os.path.join(FONTS_DIR, os.path.basename(rel))
     if os.path.isfile(dst) and os.path.getsize(dst) > 10000:
@@ -2193,7 +2207,7 @@ def font_path(key):
             return dst
     for base in ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/"):
         try:
-            return download(base + rel, dst)
+            return download(base + urllib.parse.quote(rel), dst)
         except Exception as e:
             logline("Schrift %s nicht ladbar über %s: %r" % (name, base, e))
     for f in FONT_FALLBACK:
@@ -2575,9 +2589,10 @@ def split_two(words):
 def caption_png(text, style, W, H, color, rnd, out):
     lazy_import("PIL", ["pillow"])
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
-    key = style.get("font") or "anton"
-    stretch = FONTS.get(key, FONTS["anton"])[2]
+    key = style.get("font") if style.get("font") in FONTS else "anton"
+    _, _, stretch, weight, fscale = FONTS[key]
     fp = font_path(key)
+    look = style.get("look") if style.get("look") in CAP_LOOKS else "vhs"
     if style.get("upper", True):
         text = text.upper()
     text = text.replace("'", "’")
@@ -2592,13 +2607,29 @@ def caption_png(text, style, W, H, color, rnd, out):
     elif (len(words) == 2 and min(len(w) for w in words) >= 3 and max(len(w) for w in words) <= 5
             and max(len(w) for w in words) <= 1.7 * min(len(w) for w in words) and rnd.random() < 0.5):
         lines = words                                   # gestapelt wie „MOVE / OUT“ – nie bei „I / SEE“
-    size = int(W * CAP_BASE * float(style.get("size") or 1.0) * (0.82 if key == "archivo" else 1.0))
-    maxw = W * (0.94 if style.get("look") != "clean" else 0.88)
+    size = int(W * CAP_BASE * float(style.get("size") or 1.0) * fscale * (0.7 if look == "spaced" else 1.0))
+    maxw = W * (0.94 if look in ("vhs", "glow") else 0.86)
+    track = 0.2 if look == "spaced" else 0.0            # gesperrt: Laufweite in Anteilen der Schriftgröße
+
+    def load(sz):
+        f = ImageFont.truetype(fp, sz)
+        if weight:
+            try:                                        # variable Schrift: Gewicht + große optische Größe
+                f.set_variation_by_axes([weight if b"eight" in (a.get("name") or b"") else
+                                         a.get("maximum", a.get("default")) if b"ptical" in (a.get("name") or b"") else
+                                         a.get("default") for a in f.get_variation_axes()])
+            except Exception:
+                pass
+        return f
+
+    def lw_of(f, l):
+        if not track:
+            return f.getbbox(l)[2] - f.getbbox(l)[0]
+        return sum(f.getlength(ch) for ch in l) + track * f.size * (len(l) - 1)
 
     def measure(sz):
-        f = ImageFont.truetype(fp, sz)
-        ws = [f.getbbox(l)[2] - f.getbbox(l)[0] for l in lines]
-        return f, max(ws)
+        f = load(sz)
+        return f, max(lw_of(f, l) for l in lines)
     f, tw = measure(size)
     if tw > maxw * 1.45 and len(words) >= 3 and len(lines) == 1:
         lines = split_two(words)                        # zu lang für eine Zeile → zweizeilig statt winzig
@@ -2607,17 +2638,25 @@ def caption_png(text, style, W, H, color, rnd, out):
         size = int(size * maxw / tw * 0.98)
         f, tw = measure(size)
     hb = f.getbbox("H")
-    lh = int((hb[3] - hb[1]) * 1.22)
-    pad = int(size * 0.4)
+    lh = int((hb[3] - hb[1]) * (1.22 if not track else 1.6))
+    pad = int(size * (0.4 if look != "glow" else 0.9))
     cw, ch = int(tw + 2 * pad), int(lh * len(lines) + 2 * pad)
     mask = Image.new("L", (cw, ch), 0)
     d = ImageDraw.Draw(mask)
+    sw = max(2, size // 22) if look == "outline" else 0
     for i, l in enumerate(lines):
-        lw = f.getbbox(l)[2] - f.getbbox(l)[0]
-        d.text(((cw - lw) / 2 - f.getbbox(l)[0], pad + i * lh - hb[1]), l, font=f, fill=255)
+        lw = lw_of(f, l)
+        x, y = (cw - lw) / 2, pad + i * lh - hb[1]
+        if track:
+            for chr_ in l:
+                d.text((x, y), chr_, font=f, fill=255)
+                x += f.getlength(chr_) + track * f.size
+        else:
+            d.text((x - f.getbbox(l)[0], y), l, font=f, fill=255, stroke_width=sw, stroke_fill=255)
+            if sw:                                      # Kontur: Innenfläche wieder ausstanzen
+                d.text((x - f.getbbox(l)[0], y), l, font=f, fill=0)
     mask = mask.resize((cw, int(ch * stretch)), Image.LANCZOS)
     cw, ch = mask.size
-    look = style.get("look") or "vhs"
     if look == "vhs":
         # VHS: horizontal verschmiert, weich, einzelne Zeilen versetzt
         sm = mask.resize((max(8, cw // 7), max(8, int(ch / 2.2))), Image.BILINEAR).resize((cw, ch), Image.BICUBIC)
@@ -2630,13 +2669,24 @@ def caption_png(text, style, W, H, color, rnd, out):
             mask.paste(band, (rnd.choice([-1, 1]) * rnd.randint(2, max(3, cw // 160)), y0))
     rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    dark = sum(rgb) < 200                              # schwarze Schrift → heller Schatten
     if look == "vhs":
         off = max(2, cw // 260)
         ghost_r = Image.new("RGBA", (cw, ch), (255, 40, 60, 0)); ghost_r.putalpha(mask.point(lambda v: v * 0.45))
         ghost_b = Image.new("RGBA", (cw, ch), (40, 90, 255, 0)); ghost_b.putalpha(mask.point(lambda v: v * 0.45))
         layer.alpha_composite(ghost_r, (-off, 0)); layer.alpha_composite(ghost_b, (off, 0))
+    elif look == "glow":                                # Neon: weiter Schein + enger Schein, Kern heller als die Farbe
+        for rad, k in ((size / 2.2, 0.9), (size / 7, 1.0)):
+            g = Image.new("RGBA", (cw, ch), rgb + (0,)); g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 1.6 * k))))
+            layer.alpha_composite(g)
+        rgb = tuple(int(c + (255 - c) * 0.55) for c in rgb)
+    elif look == "spaced":                              # Clean gesperrt: nur ein Hauch Schatten, damit es lesbar bleibt
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.GaussianBlur(max(1, size / 10))).point(lambda v: v * 0.35))
+        layer.alpha_composite(sh)
     else:
-        sh = Image.new("RGBA", (cw, ch), (0, 0, 0, 0)); sh.putalpha(mask.filter(ImageFilter.GaussianBlur(size / 18)).point(lambda v: v * 0.55))
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.GaussianBlur(size / 18)).point(lambda v: v * (0.4 if dark else 0.55)))
         layer.alpha_composite(sh, (0, max(2, size // 40)))
     body = Image.new("RGBA", (cw, ch), rgb + (0,)); body.putalpha(mask)
     layer.alpha_composite(body)
@@ -2649,10 +2699,16 @@ def caption_png(text, style, W, H, color, rnd, out):
 
 def caption_colors(n, style, rnd):
     mode = style.get("color") or "bunt"
-    if mode == "weiss":
-        return [["#f4f4f0"]] * n
+    if mode in CAP_SOLID:
+        return [[CAP_SOLID[mode]]] * n
     if mode == "eigen" and re.match(r"^#[0-9a-fA-F]{6}$", str(style.get("custom") or "")):
         return [[style["custom"]]] * n
+    if mode == "flash":
+        return [["flash"]] * n                         # wird in burn_captions pro Bild eingefärbt
+    if mode in CAP_PALETTES:
+        pal = CAP_PALETTES[mode]
+        k = rnd.randrange(len(pal))
+        return [[pal[(k + i * 2) % len(pal)]] for i in range(n)]
     out, prev = [], None
     for _ in range(n):
         c = rnd.choice([x for x in CAP_COLORS if x != prev])
@@ -2775,10 +2831,21 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
         r2 = random.Random(seed * 1000 + i)
         for (a, b), col in zip(parts, seq):
             k += 1
-            png = caption_png(t, style, W, H, col, random.Random(r2.random()), os.path.join(work, "c%03d.png" % k))
-            inputs += ["-i", png]
+            flash = col == "flash"
+            png = caption_png(t, style, W, H, "#ff2d55" if flash else col, random.Random(r2.random()),
+                              os.path.join(work, "c%03d.png" % k))
             jit = "(random(0)-0.5)*%d*gt(random(1),0.75)" % (8 if (style.get("look") or "vhs") == "vhs" else 0)
-            fc.append("%s[%d:v]overlay=x='%s':y=0:eval=frame:enable='between(t,%.3f,%.3f)'[o%d]" % (cur, k, jit, a, b, k))
+            if flash:
+                # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
+                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
+                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
+                          % (k, CAP_FLASH_STEP, i * 3, a, k))
+                src = "[h%d]" % k
+            else:
+                inputs += ["-i", png]
+                src = "[%d:v]" % k
+            fc.append("%s%soverlay=x='%s':y=0:eval=frame:eof_action=pass:enable='between(t,%.3f,%.3f)'[o%d]"
+                      % (cur, src, jit, a, b, k))
             cur = "[o%d]" % k
     try:
         run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
@@ -3098,6 +3165,7 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);border-radius:8px}
 .cap button{min-height:36px;padding:0;font-size:14px}.cap input{padding:6px 8px;font-size:15px}.cap input[type=number]{font-size:13px;padding:6px 4px}
 .fonts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fonts button{min-height:70px;font-size:22px;font-weight:400;line-height:1;overflow:hidden;white-space:nowrap;padding:6px 4px}.fonts button.on{border-color:var(--acc);background:#2a2610}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}.presets button{min-height:32px;padding:0 12px;font-size:13px;border-radius:99px}.presets button.on{border-color:var(--acc);color:var(--acc)}
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
 .txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
 .capPrev span{position:absolute;left:4px;right:4px;top:47%;text-align:center;line-height:1;white-space:pre-line;transform-origin:center}
@@ -3231,7 +3299,7 @@ button.pri{margin-top:14px}
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <h3>Zeitleiste</h3>
 <div class="tl" id="tl"><canvas id="tlc"></canvas></div>
-<p class="hint tlhint">Blöcke = Einblendungen. <b>Ziehen</b> verschiebt, <b>Ränder ziehen</b> = früher/später an/aus, <b>Doppelklick</b> = anhören, Klick daneben = ab da abspielen. Grüne Streifen = hier wird gesungen.</p>
+<p class="hint tlhint">Blöcke = Einblendungen. <b>Ziehen</b> verschiebt, <b>Ränder ziehen</b> = früher/später an/aus, <b>Klick</b> (auf Welle oder Block) = ab da abspielen, <b>Doppelklick</b> = ganze Zeile. Grüne Streifen = hier wird gesungen.</p>
 <div class="btns"><button id="capPlay">▶ Mit Text anhören</button><button id="capTap" class="tapbtn">🎙 Live einsprechen</button><button id="capAdd">+ Zeile</button>
 <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="hold" id="hold" hidden><div class="holdTop"><b>🎙 Live einsprechen</b><span class="hint" id="holdStat"></span>
@@ -3244,10 +3312,11 @@ button.pri{margin-top:14px}
 <div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
 <p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
+<h3>Schnell-Stile</h3><div class="presets" id="presets"></div>
 <h3>Schrift</h3><div class="fonts" id="fonts"></div>
-<div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="weiss">Weiß</option><option value="eigen">Eigene Farbe</option></select>
+<div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="flash">⚡ Flash – alle Farben</option><option value="neon">Neon</option><option value="pastell">Pastell</option><option value="weiss">Weiß</option><option value="creme">Creme (warmes Weiß)</option><option value="schwarz">Schwarz</option><option value="eigen">Eigene Farbe</option></select>
 <input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
-<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option></select></div></div>
+<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Neon-Glow</option><option value="outline">Kontur</option></select></div></div>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
@@ -3285,7 +3354,7 @@ button.pri{margin-top:14px}
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
 <button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
 <button id="exportBtn" class="pri">☁️ An Clip Transfer senden</button>
-<div class="btns"><button id="again">🔀 Neu mischen</button><button id="reveal">Im Finder</button></div>
+<div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein? (optional)"><button id="rSend">Senden</button></div>
 </aside></div></section>
@@ -3348,10 +3417,10 @@ function show(f){lastSq='';$('stage').innerHTML='';const v=document.createElemen
  $('recap').hidden=!(TAB==='text');api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(f=>{const b=document.createElement('button');b.textContent=f;b.title=f;b.onclick=()=>show(f);$('recent').appendChild(b)})}
 function busyUI(msg){goStep('result');$('post').hidden=true;$('stage').innerHTML='<div class="empty"></div>';$('stage').firstChild.textContent=msg||'Wird gebaut …';$('vbox').innerHTML=''}
-async function go(){$('go').disabled=true;$('again').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
+async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}cur=r.id;poll()}
 async function poll(){const s=await api('/api/status?id='+cur);$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
- if(s.state==='running'){setTimeout(poll,600);return}$('go').disabled=false;$('again').disabled=false;$('build').disabled=!sel.size;
+ if(s.state==='running'){setTimeout(poll,600);return}$('go').disabled=false;$('build').disabled=!sel.size;
  if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt – Grund steht unten.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
  $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files);recent()}
 function variantBar(files){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
@@ -3462,7 +3531,7 @@ function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRat
  ev('rating',{value:v,file:last,comment:c,mode:lastMode,selected:[...sel.keys()]});
  $('rMsg').textContent=v==='comment'?'✓ Kommentar gespeichert':'✓ Bewertung gespeichert';$('rComment').value=''}
 $('up').onclick=()=>rate('up');$('down').onclick=()=>rate('down');$('rSend').onclick=()=>rate('comment');
-$('go').onclick=()=>{lastMode='auto';go()};$('again').onclick=()=>lastMode==='sel'?buildSel(lastNv):go();let lastNv=1;$('reveal').onclick=()=>api('/api/reveal',{file:last});
+$('go').onclick=()=>{lastMode='auto';go()};let lastNv=1;$('reveal').onclick=()=>api('/api/reveal',{file:last});
 
 
 /* ---------- Finish (Lo-Fi) ---------- */
@@ -3626,7 +3695,7 @@ $('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>open
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dataset.t);ev('tab',{tab:b.dataset.t});goStep('song')});
 (()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
  Object.entries(FONTS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.dataset.f=k;b.style.fontFamily="'rg-"+k+"',Impact,sans-serif";
-  b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+(k==='archivo'?17:24)+'px">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();prevShow()};$('fonts').appendChild(b)});fontsUI()})();
+  b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+Math.round(22*v[4])+'px;font-weight:'+(v[3]||400)+'">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();capSave();prevShow(CAPS[0])};$('fonts').appendChild(b)});fontsUI()})();
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
 function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,size:(+$('capSize').value)/100,pos:$('capPos').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
@@ -3693,14 +3762,27 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
    CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
   const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
   const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)});tlDraw()}
-function capColor(i){const m=$('capColor').value;if(m==='weiss')return'#f4f4f0';if(m==='eigen')return $('capCustom').value;return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
+const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#39ff14','#ff10f0','#00f0ff','#fff01f','#ff3131','#bc13fe'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
+function capColor(i,t){const m=$('capColor').value;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
+ if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3;return'hsl('+Math.round((350+k*137.5)%360)+',100%,58%)'}
+ if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
 function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
- let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.color=capColor(i);
- const fs=($('capPrev').clientWidth||112)*0.08*st.size*(st.font==='archivo'?0.82:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
- sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';
- sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':'0 2px 4px rgba(0,0,0,.6)';
+ let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
+ const fs=($('capPrev').clientWidth||112)*0.08*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
+ sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';sp.style.letterSpacing=st.look==='spaced'?'.2em':'0';
+ sp.style.color=st.look==='outline'?'transparent':col;sp.style.webkitTextStroke=st.look==='outline'?Math.max(1,fs/22)+'px '+col:'0';
+ sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
-['capColor','capLook','capSize','capPos','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
+const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true}],
+ ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true}],['Neon',{font:'bebas',color:'neon',look:'glow',upper:true}],['Editorial',{font:'serif',color:'creme',look:'clean',upper:false}],
+ ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true}]];
+function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
+function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>{const p=PRESETS[i][1];b.classList.toggle('on',p.font===st.font&&p.color===st.color&&p.look===st.look&&p.upper===st.upper)})}
+function capApply(p){if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
+ if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
+PRESETS.forEach(([n,p])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{capApply(p);capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
+try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
+['capColor','capLook','capSize','capPos','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
 function playCaps(a,b,rate){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
@@ -3727,19 +3809,21 @@ function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;cons
   g.fillStyle=capColor(i);g.fillRect(x0,y,2,h);
   if(x1-x0>18){g.save();g.beginPath();g.rect(x0+5,y,x1-x0-8,h);g.clip();g.fillStyle=on?'#14121f':'#f3f4fa';g.font='600 12px -apple-system,sans-serif';g.fillText(c.t.replace(/\s*\/\s*/g,' '),x0+6,y+h/2+4);g.restore()}});
  if(t!=null){g.fillStyle='#ffd60a';g.fillRect(X(t),0,2,H)}}
-function tlHit(x){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;let best=null;
+function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;let best=null;if(y!=null&&y<60)return null;   // obere Hälfte = Welle
  CAPS.forEach((c,i)=>{const x0=(c.s+sh)/D*W,x1=(c.e+sh)/D*W;if(Math.abs(x-x0)<=7)best={i,m:'l'};else if(Math.abs(x-x1)<=7&&(!best||best.m!=='l'))best={i,m:'r'};else if(!best&&x>x0&&x<x1)best={i,m:'m'}});return best}
-(()=>{const cv=$('tlc');if(!cv)return;const tx=e=>e.clientX-cv.getBoundingClientRect().left;
- cv.addEventListener('pointerdown',e=>{if(!song||HOLD)return;const x=tx(e),h=tlHit(x),W=cv.clientWidth,D=song.end-song.start;
+(()=>{const cv=$('tlc');if(!cv)return;const tx=e=>e.clientX-cv.getBoundingClientRect().left,ty=e=>e.clientY-cv.getBoundingClientRect().top;
+ cv.addEventListener('pointerdown',e=>{if(!song||HOLD)return;const x=tx(e),h=tlHit(x,ty(e)),W=cv.clientWidth,D=song.end-song.start;
   if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
- cv.addEventListener('pointermove',e=>{const x=tx(e);if(!tlDrag){const h=song&&tlHit(x);cv.style.cursor=h?(h.m==='m'?'grab':'ew-resize'):'pointer';return}
+ cv.addEventListener('pointermove',e=>{const x=tx(e);if(!tlDrag){const h=song&&tlHit(x,ty(e));cv.style.cursor=h?(h.m==='m'?'grab':'ew-resize'):'pointer';return}
   const W=cv.clientWidth,D=song.end-song.start,dt=(x-tlDrag.x0)/W*D,c=CAPS[tlDrag.i],p=CAPS[tlDrag.i-1],n=CAPS[tlDrag.i+1],lo=p?p.e+0.02:0,hi=n?n.s-0.02:D;
   if(Math.abs(x-tlDrag.x0)>2)tlDrag.moved=true;
   if(tlDrag.m==='l')c.s=+Math.min(Math.max(lo,tlDrag.s+dt),c.e-0.15).toFixed(2);
   else if(tlDrag.m==='r')c.e=+Math.max(Math.min(hi,tlDrag.e+dt),c.s+0.15).toFixed(2);
   else{const len=tlDrag.e-tlDrag.s,ns=Math.min(Math.max(lo,tlDrag.s+dt),hi-len);c.s=+ns.toFixed(2);c.e=+(ns+len).toFixed(2)}
   if(c.w)delete c.w;tlDraw(capSrc?capNow:null)});
- const up=()=>{if(!tlDrag)return;const d=tlDrag,c=CAPS[d.i];tlDrag=null;if(d.moved){uPush({k:'set',el:'Zeitleiste '+({l:'Anfang',r:'Ende',m:'verschoben'})[d.m],v:c.t+' '+d.s+'–'+d.e+' → '+c.s+'–'+c.e,where:'Text erkennen'});capsUI();memSoon(true)}};
+ const up=e=>{if(!tlDrag)return;const d=tlDrag,c=CAPS[d.i];tlDrag=null;
+  if(!d.moved&&e&&e.type==='pointerup'){const D=song.end-song.start;playCaps(Math.max(0,Math.min(D-0.05,tx(e)/cv.clientWidth*D)));return}   // nur geklickt → ab da abspielen
+  if(d.moved){uPush({k:'set',el:'Zeitleiste '+({l:'Anfang',r:'Ende',m:'verschoben'})[d.m],v:c.t+' '+d.s+'–'+d.e+' → '+c.s+'–'+c.e,where:'Text erkennen'});capsUI();memSoon(true)}};
  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
  cv.addEventListener('dblclick',()=>{if(tlSel>=0&&CAPS[tlSel])playCaps(CAPS[tlSel].s,CAPS[tlSel].e)});
  window.addEventListener('resize',()=>tlDraw())})();
@@ -3842,7 +3926,7 @@ class H(BaseHTTPRequestHandler):
             return
         if u.path == "/":
             b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
-                "__FONTS__", json.dumps({k: [v[0], "", v[2]] for k, v in FONTS.items()})).replace(
+                "__FONTS__", json.dumps({k: [v[0], "", v[2], v[3], v[4]] for k, v in FONTS.items()})).replace(
                 "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
