@@ -29,7 +29,7 @@
   archive.org (ohne Schlüssel), commons.wikimedia.org (ohne Schlüssel),
   api.datamuse.com (Begriffs-Ideen), Google-Fonts-Repo auf GitHub (Schriften-Download),
   Hugging Face (Whisper-Modelle, ~1,6 GB beim ersten Mal; CLIP ViT-B/32 `pytorch_model.bin`, 600 MB),
-  raw.githubusercontent.com (LAION-Ästhetik-Kopf; Updates: `src/reelgen.py` auf `main` von `ketose-cloud/reelation`), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
+  raw.githubusercontent.com (LAION-Ästhetik-Kopf; Updates: `src/reelgen.py` auf `main` von `ketose-cloud/Reelation`), cloud.cp.jku.at (Beat-This!-Modell `final0`, 81 MB).
 - **Zielplattform:** macOS (primär, inkl. selbst gebauter .app). Linux läuft für Suche/Render
   (getestet), Mac-spezifische Teile (App, iCloud-Export, Schrift-Fallbacks) nicht.
 

@@ -6228,7 +6228,7 @@ def self_update():
 
 # v2.5: Updates kommen von selbst – die App schaut auf GitHub (Branch main) nach einer neueren VERSION, lädt sie nach
 # ~/ReelGenerator/pys/ und self_update() nimmt sie beim nächsten Start. „Jetzt neu starten“ geht auch sofort.
-UPDATE_URL = os.environ.get("REELGEN_UPDATE_URL") or "https://raw.githubusercontent.com/ketose-cloud/reelation/main/src/reelgen.py"
+UPDATE_URL = os.environ.get("REELGEN_UPDATE_URL") or "https://raw.githubusercontent.com/ketose-cloud/Reelation/main/src/reelgen.py"
 UPDATE = {"state": "idle", "version": "", "news": [], "checked": 0, "error": ""}
 UPDATE_LOCK = threading.Lock()
 
