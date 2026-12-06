@@ -3255,11 +3255,14 @@ CAP_FILL = 0.5           # kurze Zeilen wachsen, bis sie etwa die halbe Bildbrei
 CAP_GROW = 1.3           # … aber höchstens um 30 %
 CAP_FLASH_BASE = "#ff62b4"   # hell genug, dass jede Farbe der Drehung (gleiche Helligkeit) gut lesbar bleibt
 CAP_COLORS = ["#c8fff4", "#4b4bff", "#ff3b1f", "#ff3cf0", "#b8ff1a", "#c9a8ff", "#e01b1b", "#3fe0ff"]
-CAP_PALETTES = {"neon": ["#39ff14", "#ff10f0", "#00f0ff", "#fff01f", "#ff3131", "#bc13fe"],
+# v2.4 „richtig neon“: volle Sättigung (vorher z. T. leicht entsättigt), Reihenfolge so, dass Nachbarn sich beißen
+CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", "#8a2bff", "#ff7a00"],
                 "pastell": ["#ffd1dc", "#c1f0dc", "#fdfd96", "#d9c2f0", "#aed8ef", "#ffdac1"]}
 CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
-CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline")
+CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon")
+CAP_ANIMS = ("aus", "flacker")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
 
@@ -3702,7 +3705,7 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
             and max(len(w) for w in words) <= 1.7 * min(len(w) for w in words) and rnd.random() < 0.5):
         lines = words                                   # gestapelt wie „MOVE / OUT“ – nie bei „I / SEE“
     size = int(W * CAP_BASE * float(style.get("size") or 1.0) * fscale * (0.7 if look == "spaced" else 1.0))
-    maxw = W * (0.94 if look in ("vhs", "glow") else 0.86)
+    maxw = W * (0.94 if look in ("vhs", "glow", "neon") else 0.86)
     track = 0.2 if look == "spaced" else 0.0            # gesperrt: Laufweite in Anteilen der Schriftgröße
 
     def load(sz):
@@ -3739,7 +3742,7 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
             f, tw = measure(size)
     hb = f.getbbox("H")
     lh = int((hb[3] - hb[1]) * (1.22 if not track else 1.6))
-    pad = int(size * (0.4 if look != "glow" else 0.9))
+    pad = int(size * {"glow": 0.9, "neon": 1.3}.get(look, 0.4))
     cw, ch = int(tw + 2 * pad), int(lh * len(lines) + 2 * pad)
     mask = Image.new("L", (cw, ch), 0)
     d = ImageDraw.Draw(mask)
@@ -3775,7 +3778,7 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
         # Halo: Buchstaben etwas aufgedickt + weich – trennt die Schrift vom Bild, ohne wie ein Kasten auszusehen
         k = max(3, int(size / 13)) | 1
         hal = mask.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.GaussianBlur(max(2.0, size / 9.0)))
-        hal = hal.point(lambda v, a=0.5 + 0.9 * boost: min(255, int(v * a)))
+        hal = hal.point(lambda v, a=(0.5 + 0.9 * boost) * (0.65 if look == "neon" else 1.0): min(255, int(v * a)))
         g = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0)); g.putalpha(hal)
         layer.alpha_composite(g)
     if look == "vhs":
@@ -3788,6 +3791,13 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
             g = Image.new("RGBA", (cw, ch), rgb + (0,)); g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 1.6 * k))))
             layer.alpha_composite(g)
         rgb = tuple(int(c + (255 - c) * 0.55) for c in rgb)
+    elif look == "neon":                                # Leuchtröhre: weiter + mittlerer + enger Schein in voller Farbe
+        for rad, k in ((size / 1.5, 0.75), (size / 4.0, 1.0), (size / 11.0, 1.0)):
+            g = Image.new("RGBA", (cw, ch), rgb + (0,))
+            g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 2.4 * k))))
+            layer.alpha_composite(g)
+        tube = Image.new("RGBA", (cw, ch), rgb + (0,)); tube.putalpha(mask.filter(ImageFilter.MaxFilter(3)))
+        layer.alpha_composite(tube)
     elif look == "spaced":                              # Clean gesperrt: nur ein Hauch Schatten, damit es lesbar bleibt
         sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
         sh.putalpha(mask.filter(ImageFilter.GaussianBlur(max(1, size / 10))).point(lambda v: v * 0.35))
@@ -3798,6 +3808,11 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
         layer.alpha_composite(sh, (0, max(2, size // 40)))
     body = Image.new("RGBA", (cw, ch), rgb + (0,)); body.putalpha(mask)
     layer.alpha_composite(body)
+    if look == "neon":                                  # glühender Kern: fast weiß, nur innen (Rand bleibt satt farbig)
+        k = max(3, int(size / 16)) | 1
+        core = Image.new("RGBA", (cw, ch), tuple(int(c + (255 - c) * 0.78) for c in rgb) + (0,))
+        core.putalpha(mask.filter(ImageFilter.MinFilter(k)).filter(ImageFilter.GaussianBlur(max(1.0, size / 40.0))))
+        layer.alpha_composite(core)
     frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cy = {"mitte": 0.47, "unten": 0.72, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
     x0, y0 = int((W - cw) / 2), int(H * cy - ch / 2)
@@ -3902,14 +3917,14 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     W, H = video_size(base)
     cur, tmps = base, []
     caps = clean_caps(m.get("captions"))
+    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
+        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
+        lofi_pass(cur, t2, m["lofi"], W, H)
+        cur = t2
     if caps:
         t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
         info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
         cur = t1
-    if LOFI.get(m.get("lofi") or "aus"):
-        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)
-        lofi_pass(cur, t2, m["lofi"], W, H)
-        cur = t2
     try:
         if cur == base:
             shutil.copyfile(base, video)
@@ -3980,6 +3995,8 @@ def legibility_boost(bg, png, box, a, b, color, look, W, H):
     if ring.sum() < 0.5:
         return 0.0
     wgt = ring / ring.sum()
+    if look == "neon":                                  # sichtbar ist vor allem der fast weiße Kern
+        color = "#%02x%02x%02x" % tuple(int(int(color[i:i + 2], 16) * 0.22 + 255 * 0.78) for i in (1, 3, 5))
     tl = rel_lum(color)
     hi, lo = np.maximum(fr, tl), np.minimum(fr, tl)
     cr = (hi + 0.05) / (lo + 0.05)
@@ -3988,6 +4005,30 @@ def legibility_boost(bg, png, box, a, b, color, look, W, H):
     busy = float(np.sqrt((((fr - m[:, None, None]) ** 2) * wgt).sum(axis=(1, 2))).mean())   # Unruhe (Std. der Helligkeit)
     thin = 1.35 if look in ("outline", "spaced") else 1.0                                  # dünne Striche brauchen mehr
     return float(max(0.0, min(1.0, (1.25 * bad + 1.6 * max(0.0, busy - 0.1)) * thin - 0.12)))
+
+
+def flicker_offs(a, b, rnd):
+    """Neon-Flackern: beim Einschalten zweimal kurz aus (wie eine anspringende Röhre), danach ab und zu ein
+    Aussetzer von 1–2 Bildern. Höchstens 3 Aussetzer pro Sekunde – Grenze für Lichtempfindliche (WCAG 2.3.1)."""
+    offs = []
+    if b - a >= 0.5:
+        t = a + rnd.uniform(0.03, 0.06)
+        offs.append((t, t + rnd.uniform(0.06, 0.1)))
+        t = offs[-1][1] + rnd.uniform(0.05, 0.09)
+        offs.append((t, t + rnd.uniform(0.1, 0.16)))
+    t = a + 1.0 + rnd.uniform(0.0, 0.6)
+    while t < b - 0.3:
+        if rnd.random() < 0.65:
+            offs.append((t, t + rnd.choice((1, 2)) / 30.0))
+            if rnd.random() < 0.3:                     # Doppel-Zucker
+                t2 = offs[-1][1] + 2 / 30.0
+                offs.append((t2, t2 + 1 / 30.0))
+        t += rnd.uniform(0.9, 2.0)
+    out = []
+    for o in offs:
+        if sum(1 for x in out if o[0] - x[0] < 1.0) < 3:
+            out.append(o)
+    return out
 
 
 def burn_captions(src, dst, caps, style, W, H, seed=0):
@@ -4012,7 +4053,7 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
         for (a, b), col in zip(parts, seq):
             k += 1
             flash = col == "flash"
-            c_ = CAP_FLASH_BASE if flash else col
+            c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
             rs = r2.random()
             png, box = caption_png(t, style, W, H, c_, random.Random(rs), os.path.join(work, "c%03d.png" % k))
             bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
@@ -4022,17 +4063,23 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
                 caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
                 boosted.append(bst)
             jit = "(random(0)-0.5)*%d*gt(random(1),0.75)" % (8 if look == "vhs" else 0)
+            # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
+            # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
+            inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
             if flash:
                 # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
-                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
                 fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
                           % (k, CAP_FLASH_STEP, i * 3, a, k))
-                src = "[h%d]" % k
             else:
-                inputs += ["-i", png]
-                src = "[%d:v]" % k
-            fc.append("%s%soverlay=x='%s':y=0:eval=frame:eof_action=pass:enable='between(t,%.3f,%.3f)'[o%d]"
-                      % (cur, src, jit, a, b, k))
+                fc.append("[%d:v]format=yuva420p,setpts=PTS+%.3f/TB[h%d]" % (k, a, k))
+            src = "[h%d]" % k
+            en = "between(t,%.3f,%.3f)" % (a, b)
+            if style.get("anim") == "flacker":
+                offs = flicker_offs(a, b, random.Random(rs))
+                if offs:
+                    en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in offs)
+            fc.append("%s%soverlay=x='%s':y=0:eval=frame:eof_action=pass:enable='%s'[o%d]"
+                      % (cur, src, jit, en, k))
             cur = "[o%d]" % k
     try:
         run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
@@ -4881,7 +4928,8 @@ button.pri{margin-top:14px}
 <h3>Schrift</h3><div class="fonts" id="fonts"></div>
 <div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="flash">⚡ Flash – alle Farben</option><option value="neon">Neon</option><option value="pastell">Pastell</option><option value="weiss">Weiß</option><option value="creme">Creme (warmes Weiß)</option><option value="schwarz">Schwarz</option><option value="eigen">Eigene Farbe</option></select>
 <input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
-<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Neon-Glow</option><option value="outline">Kontur</option></select></div></div>
+<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Glow (weich)</option><option value="neon">Neon-Röhre</option><option value="outline">Kontur</option></select></div></div>
+<label for="capAnim">Animation</label><select id="capAnim"><option value="aus">Keine</option><option value="flacker">⚡ Flackern wie Neon</option></select>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
 <label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort Schatten/Abdunklung drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer kräftiger Schatten</option><option value="aus">Aus – Text pur</option></select>
@@ -5282,7 +5330,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dat
  Object.entries(FONTS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.dataset.f=k;b.style.fontFamily="'rg-"+k+"',Impact,sans-serif";
   b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+Math.round(22*v[4])+'px;font-weight:'+(v[3]||400)+'">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();capSave();prevShow(CAPS[0])};$('fonts').appendChild(b)});fontsUI()})();
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
-function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
+function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
 /* ---- Zeilen bilden: wie ein Mensch – an Pausen und Satzzeichen, nie nach „der/von/und …“, und so, wie DU sonst trennst */
 const FW=new Set(__FUNCWORDS__);let LEARN={bond:{},avg:0,n:0};
@@ -5347,29 +5395,36 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
    CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
   const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
   const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)});tlDraw()}
-const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#39ff14','#ff10f0','#00f0ff','#fff01f','#ff3131','#bc13fe'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
+const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#ff00d4','#00f0ff','#39ff14','#ffe600','#ff2a2a','#8a2bff','#ff7a00'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
 function capColor(i,t){const m=$('capColor').value;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
- if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3;return'hsl('+Math.round((330+k*137.5)%360)+',100%,68%)'}
+ if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3,neo=['neon','glow'].includes($('capLook').value);return'hsl('+Math.round((330+k*137.5)%360)+',100%,'+(neo?56:68)+'%)'}
  if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
 function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
  if(st.look!=='spaced'){sp.style.letterSpacing='0';const w=sp.getBoundingClientRect().width,want=pw*0.5*Math.min(1,st.size),mx=pw*(st.look==='vhs'||st.look==='glow'?0.94:0.86);if(w>0&&w<want*0.98){fs*=Math.min(1.3,want/w,mx/w*0.98);sp.style.fontSize=fs+'px'}}sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
  sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';sp.style.letterSpacing=st.look==='spaced'?'.2em':'0';
- sp.style.color=st.look==='outline'?'transparent':col;sp.style.webkitTextStroke=st.look==='outline'?Math.max(1,fs/22)+'px '+col:'0';
- sp.style.textShadow=st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
- if(st.contrast!=='aus'&&st.look!=='glow'){const hc=dark?'255,255,255':'0,0,0',a=st.contrast==='stark'?.85:.55;sp.style.textShadow+=(sp.style.textShadow&&sp.style.textShadow!=='none'?',':'')+'0 0 '+(fs*.12).toFixed(1)+'px rgba('+hc+','+a+'),0 0 '+(fs*.3).toFixed(1)+'px rgba('+hc+','+(a*.6).toFixed(2)+')';if(st.look==='outline')sp.style.textShadow=sp.style.textShadow.replace(/^none,/,'')}
+ const neo=st.look==='neon',core=neo?'color-mix(in srgb,'+col+' 22%,white)':col;
+ sp.style.opacity=(st.anim==='flacker'&&capSrc&&c)?(flickOn(capNow-c.s,i)?1:0.06):1;
+ sp.style.color=st.look==='outline'?'transparent':core;sp.style.webkitTextStroke=st.look==='outline'?Math.max(1,fs/22)+'px '+col:'0';
+ sp.style.textShadow=neo?[.03,.1,.25,.6].map(r=>'0 0 '+(fs*r).toFixed(1)+'px '+col).join(','):st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
+ if(st.contrast!=='aus'&&st.look!=='glow'&&!neo){const hc=dark?'255,255,255':'0,0,0',a=st.contrast==='stark'?.85:.55;sp.style.textShadow+=(sp.style.textShadow&&sp.style.textShadow!=='none'?',':'')+'0 0 '+(fs*.12).toFixed(1)+'px rgba('+hc+','+a+'),0 0 '+(fs*.3).toFixed(1)+'px rgba('+hc+','+(a*.6).toFixed(2)+')';if(st.look==='outline')sp.style.textShadow=sp.style.textShadow.replace(/^none,/,'')}
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
-const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true}],
- ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true}],['Neon',{font:'bebas',color:'neon',look:'glow',upper:true}],['Editorial',{font:'serif',color:'creme',look:'clean',upper:false}],
- ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true}]];
+// Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
+function flickOn(dt,i){if(dt<0)return true;if(dt<0.45)return !((dt>=0.04&&dt<0.12)||(dt>=0.19&&dt<0.33));if(dt<1)return true;
+ const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
+const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
+ ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
+ ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
+ ['Editorial',{font:'serif',color:'creme',look:'clean',upper:false,anim:'aus'}],
+ ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}]];
 function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
-function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>{const p=PRESETS[i][1];b.classList.toggle('on',p.font===st.font&&p.color===st.color&&p.look===st.look&&p.upper===st.upper)})}
-function capApply(p){if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
+function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>{const p=PRESETS[i][1];b.classList.toggle('on',p.font===st.font&&p.color===st.color&&p.look===st.look&&p.upper===st.upper&&(p.anim||'aus')===st.anim)})}
+function capApply(p){if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
  if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{capApply(p);capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
-['capColor','capLook','capSize','capPos','capContrast','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
+['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
 function playCaps(a,b,rate){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
