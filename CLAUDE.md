@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -76,7 +76,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
@@ -87,7 +87,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 `config.json` (API-Schlüssel + letzte Einstellungen), `prefs.json`, `events.jsonl`, `used.json`,
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
-`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+`models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
 Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
@@ -250,3 +250,11 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   `CAP_PALETTES`, „flash“ = PNG in Rot + `hue=h='137.5*floor(t/0.34+k)'` auf `-loop 1`-Eingabe (eine Eingabe pro Zeile).
   JS spiegelt das in `capColor(i,t)`/`prevShow`; Schnell-Stile `PRESETS`, Stil in `localStorage.capstyle`.
 - *Zeitleiste:* `tlHit(x,y)` – y < 60 px ist die Welle (nie ein Block); Block-Klick ohne Bewegung → `playCaps` ab Klickstelle.
+
+**v2.2 (2026-12-06)** – „der Anfang ist geil, aber jedes Mal gleich – man merkt, dass es generiert ist“
+- *Anfänge* (`INTROS`): hold_move (Hook + Kamera-Übergang), hold_cut (Hook + harter Schnitt), short, cold (2–4 Bilder auf
+  den Schlägen, dann Hook), build (kein Hook). `shape_intro()` setzt nur das Präfix neu, spätere Schnitte bleiben.
+  Hook-Index steht am Clip (`hookat`, `intro`, `hookcam`) → auch im Rezept, „neuer Look“ behält den Anfang.
+- *Hook-Kamera* (`HOOK_CAMS`): push/pull/drift/still in `seg_filter`.
+- *Gedächtnis* `intros.json`: `fresh_weight()` drückt, was zuletzt dran war; `plan_transitions(avoid=…)` nimmt für den
+  Hook-Ausgang nicht dieselbe Übergangsart wie beim letzten Video.

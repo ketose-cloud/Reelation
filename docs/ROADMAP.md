@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.2 – erledigt (2026-12-06): „jedes Video fängt gleich an“
+- [x] Ursache: `plan_phrase` erzwang 2 Takte als erste Einstellung, Hook-Ausgang mit 90 % ein Übergang, Hook-Kamera
+      immer Push-in → bei 73 BPM jedes Mal „6,6 s Hook + Swoosh“
+- [x] `pick_intro()` (5 Anfänge × 4 Hook-Kameras), `shape_intro()` baut die ersten Längen um, Schnitte danach bleiben auf
+      dem Takt; `intros.json` (letzte 20) – zuletzt benutzt ×0,12, in den letzten 3 ×0,5; erster Übergang ≠ letzter
+- [ ] Auf dem Mac: 5–6 Videos hintereinander bauen – wirken die Anfänge verschieden genug? Welcher gefällt am meisten?
+
 ## v2.0 – auf dem Mac prüfen
 - [ ] Fenster schließen → App direkt wieder öffnen geht; Schließen während des Renderns fragt nach
 - [ ] Übergänge im echten Song: Reißschwenk-Richtung passt, Zoom-Durchflug auf dem Drop, nicht zu viele

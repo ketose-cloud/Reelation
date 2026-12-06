@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.1"
+VERSION = "2.2"
 CHANGELOG = [
+    ("2.2", ["Jedes Video fängt anders an: langer Hook + Swoosh, langer Hook + harter Schnitt, kurzer Hook, Kaltstart (schnelle Schnitte, dann der Hook) oder direkt im Takt",
+             "Hook-Kamera wechselt: fährt rein, zieht raus, gleitet seitlich oder steht ruhig – und die Hook-Länge variiert (1–3 Takte)",
+             "Gedächtnis: Was in den letzten Videos dran war (Anfang, Kamera, erster Übergang), kommt erst mal seltener",
+             "Im Protokoll steht, welcher Anfang gewählt wurde"]),
     ("2.1", ["Text: Schnell-Stile mit einem Klick – Clean Weiß, Clean gesperrt, ⚡ Flash, Neon, Editorial, VHS bunt, Schreibmaschine, Kontur",
              "Neue Farben: ⚡ Flash in allen Farben (wechselt ~3× pro Sekunde), Neon, Pastell, Creme, Schwarz",
              "Neue Stile: Clean gesperrt (weite Buchstaben), Neon-Glow, Kontur · neue Schriften: Inter (clean), Instrument Serif, Space Mono",
@@ -973,11 +977,20 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
     aw, ah = W * 0.0022, H * 0.0022
     f1, f2, ph1, ph2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
     wob = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1, ph, f2, ph * 1.7)
-    if hook:
+    cam = (hook if isinstance(hook, str) else "push") if hook else None
+    if cam in ("push", "pull"):
         k = rnd.uniform(0.06, 0.09)
-        p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, E))
+        Z = E if cam == "push" else "(1-%s)" % E                     # rein- bzw. rausziehen
+        p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, Z))
         p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
                  % (W, H, wob(aw, ph1), wob(ah, ph2)))
+    elif cam == "still":                                               # ruhig aus der Hand, nur Atmen
+        p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
+                 % (W, H, wob(aw * 1.3, ph1), wob(ah * 1.3, ph2)))
+    elif cam == "drift":                                               # langsam seitlich gleiten, über die ganze Breite
+        sd = rnd.choice([-1, 1])
+        p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)*(%.3f+(%.3f)*%s)+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
+                 % (W, H, 0.5 - 0.42 * sd, 0.84 * sd, E, wob(aw, ph1), wob(ah, ph2)))
     else:
         d = min(0.4, 0.03 * max(L, 0.3) / (z - 1))                       # Schwenk-Weg relativ zum Spielraum
         x0, y0 = rnd.uniform(0.2, 0.8), rnd.uniform(0.25, 0.75)
@@ -1413,13 +1426,11 @@ def build(job):
             vtotal = total or organic_length(sources, vstyle, bpm, rnd)
             if not total:
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
-            plans[vstyle] = choose_hook(snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop),
+            intro = pick_intro(rnd, vtotal, vstyle, len(sources))
+            plans[vstyle] = choose_hook(snap_to_beats(plan_picks(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro),
                                                       grid, vtotal, cap_starts(o), drop), sources, rnd)
             plans[vstyle] = polish_picks(plans[vstyle], rnd, job)
-            h0 = plans[vstyle][0]
-            if h0.get("hook") and len(plans[vstyle]) > 1:
-                job.say("  Hook: erste Einstellung %.1f s (%s)%s" % (h0["L"], h0["c"]["term"],
-                        " · Bild-Ästhetik %.2f" % h0["aesth"] if h0.get("aesth") is not None else ""))
+            say_intro(job, plans[vstyle])
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
@@ -1491,9 +1502,11 @@ def frame_aesthetics(path, t, crop=None):
 def choose_hook(picks, sources, rnd):
     """Die erste Einstellung ist der Hook: sie steht länger und soll das schönste/spannendste Bild sein.
     Probiert pro Clip ein paar Stellen und nimmt die mit der besten Bild-Ästhetik (ruhige Bewegung erlaubt)."""
-    if len(picks) < 2 or picks[0]["L"] < 1.8:
+    h = next((i for i, p in enumerate(picks[:6]) if p.get("hookat")), 0)
+    if len(picks) < 2 or picks[h]["L"] < 1.8:
         return picks
-    p0 = picks[0]
+    p0 = picks[h]
+    is_hook = p0.get("intro") != "build"                # „ohne Hook“: schönste Stelle ja, aber keine Hook-Kamera
     L, sp = p0["L"], p0["speed"]
     need = L * sp + 1.0
     best = None
@@ -1519,12 +1532,13 @@ def choose_hook(picks, sources, rnd):
                 best = (sc, s_, st, a)
     if best:
         _, s_, st, a = best
-        q = dict(p0, c=s_, path=s_["path"], start=st, need=need, hook=True, aesth=a)
-        picks = [q] + picks[1:]
-        if picks[1]["c"] is s_ and abs(picks[1]["start"] - st) < need:
-            picks[1] = dict(picks[1], start=min(max(0.0, float(s_.get("dur") or 0) - picks[1]["need"] - 0.3), st + need + 0.5))
+        q = dict(p0, c=s_, path=s_["path"], start=st, need=need, hook=is_hook, aesth=a)
+        picks = picks[:h] + [q] + picks[h + 1:]
+        for j in (h - 1, h + 1):                         # Nachbarn nicht aus derselben Stelle schneiden
+            if 0 <= j < len(picks) and picks[j]["c"] is s_ and abs(picks[j]["start"] - st) < need:
+                picks[j] = dict(picks[j], start=min(max(0.0, float(s_.get("dur") or 0) - picks[j]["need"] - 0.3), st + need + 0.5))
     else:
-        picks[0] = dict(p0, hook=True)
+        picks[h] = dict(p0, hook=is_hook)
     return picks
 
 
@@ -1565,6 +1579,99 @@ def polish_picks(picks, rnd, job=None):
     return picks
 
 
+# v2.2: Der Anfang darf nicht bei jedem Video gleich sein (sonst merkt man sofort das Programm). Mehrere Arten
+# zu starten + Hook-Kamera, gewichtet zufällig; was in den letzten Videos dran war, wird seltener (intros.json).
+INTROS = {"hold_move": ("Langer Hook + Kamera-Übergang", 2.5), "hold_cut": ("Langer Hook + harter Schnitt", 2.0),
+          "short": ("Kurzer Hook", 2.0), "cold": ("Kaltstart: schnelle Schnitte, dann Hook", 2.0),
+          "build": ("Ohne Hook, direkt im Takt", 1.2)}
+HOOK_CAMS = {"push": ("fährt langsam rein", 3.0), "pull": ("zieht langsam raus", 2.0),
+             "drift": ("gleitet seitlich", 2.0), "still": ("steht ruhig", 1.2)}
+INTRO_MEM = os.path.join(HOME, "intros.json")
+
+
+def intro_memory():
+    m = load_json(INTRO_MEM, [])
+    return m if isinstance(m, list) else []
+
+
+def remember_intro(entry):
+    m = intro_memory()[-19:] + [entry]
+    try:
+        save_json(INTRO_MEM, m)
+    except Exception:
+        pass
+
+
+def fresh_weight(key, base, field, mem):
+    """Basisgewicht, aber seltener, wenn es eben erst dran war."""
+    last = [x.get(field) for x in mem[-3:]]
+    if last and last[-1] == key:
+        return base * 0.12
+    return base * (0.5 if key in last else 1.0)
+
+
+def pick_intro(rnd, total, style, nsrc=3):
+    mem = intro_memory()
+    kinds = [k for k in INTROS
+             if not (k == "cold" and (total < 12 or style in ("calm", "flow", "slow") or nsrc < 2))
+             and not (k in ("hold_move", "hold_cut") and total < 9)]
+    base = {k: INTROS[k][1] * (1.6 if k == "cold" and style in ("fast", "burst", "hook") else 1.0) for k in kinds}
+    kind = rnd.choices(kinds, [fresh_weight(k, base[k], "intro", mem) for k in kinds])[0]
+    cams = list(HOOK_CAMS)
+    cam = rnd.choices(cams, [fresh_weight(k, HOOK_CAMS[k][1], "cam", mem) for k in cams])[0]
+    return {"kind": kind, "cam": cam}
+
+
+def shape_intro(lens, bar, intro, rnd, drop=0):
+    """Längen am Anfang je nach Intro umbauen. Rückgabe: (neue Längen, Index der Hook-Einstellung oder None).
+    Die Schnitte danach bleiben, wo sie waren (sie liegen ja schon auf dem Takt)."""
+    kind = (intro or {}).get("kind") or "hold_move"
+    total = sum(lens)
+    if len(lens) < 3 or total < 8 or kind == "build":
+        return list(lens), (0 if kind == "build" else None)
+    beat = bar / 4.0
+    pick = lambda opts, lo, hi, dflt: rnd.choice([k * bar for k in opts if lo <= k * bar <= hi] or [dflt])
+    if kind in ("hold_move", "hold_cut"):
+        prefix, at = [pick((1, 1.5, 2, 3), 2.4, 7.2, min(4.6, 2 * bar))], 0
+    elif kind == "short":
+        prefix, at = [pick((0.5, 1), 1.3, 3.4, bar)], 0
+    else:                                                # Kaltstart: 2–4 schnelle Bilder auf den Schlägen, dann der Hook
+        unit = beat * (2 if beat < 0.42 else 1)
+        quick = [u * unit for u in rnd.choice([[1, 1, 2], [2, 1, 1], [1, 1, 1, 1], [2, 2], [1, 2, 1]])]
+        prefix = quick + [pick((1, 1.5, 2), 2.2, 6.5, 2 * bar)]
+        at = len(quick)
+    T0 = sum(prefix)
+    if T0 > total - 2.0 or (drop and drop < T0 + 0.5):
+        return list(lens), 0                             # passt nicht (zu kurz / Drop zu früh) → wie gehabt
+    cuts, acc = [], 0.0
+    for x in lens[:-1]:
+        acc += x
+        cuts.append(acc)
+    rest = [c for c in cuts if c > T0 + 0.45]
+    pts = [T0] + rest + [total]
+    return prefix + [pts[i + 1] - pts[i] for i in range(len(pts) - 1)], at
+
+
+def say_intro(job, picks):
+    h = next((i for i, p in enumerate(picks[:6]) if p.get("hookat")), None)
+    if h is None or len(picks) < 2:
+        return
+    p = picks[h]
+    txt = "  Anfang: %s" % INTROS.get(p.get("intro"), ("?",))[0]
+    if p.get("hook"):
+        txt += " · Hook %.1f s, Kamera %s (%s)%s" % (p["L"], HOOK_CAMS.get(p.get("hookcam"), ("?",))[0], p["c"]["term"],
+                                                       " · Bild-Ästhetik %.2f" % p["aesth"] if p.get("aesth") is not None else "")
+    job.say(txt)
+
+
+def mark_intro(picks, at, intro):
+    """Merkt sich am Clip, wo der Hook sitzt und wie der Anfang gebaut ist (steht so auch im Rezept)."""
+    if at is not None and 0 <= at < len(picks):
+        picks[at] = dict(picks[at], hookat=True, intro=(intro or {}).get("kind") or "hold_move",
+                         hookcam=(intro or {}).get("cam") or "push")
+    return picks
+
+
 def hook_lengths(lengths, bar, drop=0):
     """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
     if len(lengths) < 3 or sum(lengths) < 8:
@@ -1579,7 +1686,7 @@ def hook_lengths(lengths, bar, drop=0):
     return L
 
 
-def plan_phrase(sources, total, bpm, slowmo, rnd):
+def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0):
     """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
@@ -1590,9 +1697,6 @@ def plan_phrase(sources, total, bpm, slowmo, rnd):
     while sum(pattern) < nbars:
         r = rnd.random()
         pattern.append(1 if r < 0.2 else (4 if r > 0.85 and 4 * bar <= 6.5 and nbars - sum(pattern) >= 4 else 2))
-    if len(pattern) > 2 and pattern[0] == 1:
-        pattern[0], pattern[1] = 2, max(0, pattern[1] - 1)   # Hook: erste Einstellung mindestens 2 Takte
-        pattern = [x for x in pattern if x > 0]
     over = sum(pattern) - nbars
     if over > 0:
         pattern[-1] -= over
@@ -1600,6 +1704,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd):
             pattern.pop()
     lens = [n * bar for n in pattern]
     lens[-1] += total - sum(lens)                 # Rest auf den letzten Schnitt
+    lens, at = shape_intro(lens, bar, intro, rnd, drop)
     order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
     for s in order:
         s["pos"], s["usedw"] = None, []
@@ -1621,12 +1726,12 @@ def plan_phrase(sources, total, bpm, slowmo, rnd):
         s["usedw"].append(st)
         s["pos"] = st + L * speed                       # nächstes Mal geht's dort weiter
         picks.append({"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True})
-    return picks
+    return mark_intro(picks, at, intro)
 
 
-def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
+def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
     if style == "mid" and 2 <= len(sources) <= 4:
-        return plan_phrase(sources, total, bpm, slowmo, rnd)
+        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""
     for s in sources:
@@ -1644,9 +1749,9 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
                 r2.append(cap); x -= cap
             r2.append(x)
         raw = r2
-    raw = hook_lengths(raw, 4 * b, drop)
+    raw, at = shape_intro(raw, 4 * b, intro, rnd, drop) if intro else (hook_lengths(raw, 4 * b, drop), 0)
     if len(sources) == 1 and style in ("calm", "slow", "flow"):
-        raw = [total]          # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
+        raw, at = [total], 0   # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
     cuts, acc = [0], 0.0
     for x in raw:
         acc += x
@@ -1699,7 +1804,7 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0):
         s["last"] = start
         picks.append({"c": s, "L": L, "speed": speed, "need": need, "path": s["path"], "start": start})
         prev = s
-    return picks
+    return mark_intro(picks, at, intro)
 
 
 FX_NAMES = {"light": " · Effekte leicht", "on": " · Chaos", True: " · Chaos"}
@@ -1765,7 +1870,7 @@ EDGE_DUR = {"whip": (0.17, 0.20), "zoom": (0.23, 0.30), "focus": (0.30, 0.36), "
             "glitch": (0.10, 0.13), "punch": (0, 0.30)}
 
 
-def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0):
+def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0, avoid=None):
     """Pro Schnitt: harter Schnitt (meistens) oder ein Kamera-Übergang (EDGE_KINDS) über den Schnitt hinweg.
     Weniger ist mehr: nur an Phrasen-Grenzen (4 Takte), aus dem Hook heraus und auf dem Drop – nie in Salven,
     nie zweimal dieselbe Art hintereinander, mindestens ~2,5 s Abstand. Rückgabe pro Schnitt i (zwischen i-1 und i):
@@ -1781,6 +1886,8 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
     marks = phrase_marks(grid, times)
     last_t, prev = -9.0, None
     dirs = rnd.sample(["l", "r", "l", "r", "u"], 5)
+    h = next((k for k, p in enumerate(picks[:6]) if p.get("hookat")), 0)
+    intro = picks[h].get("intro") or ("hold_move" if picks[h].get("hook") else None)
     for i in range(1, n):
         a, b = picks[i - 1]["L"], picks[i]["L"]
         t = times[i - 1]
@@ -1792,8 +1899,12 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
             continue
         if at_drop:
             chance, choices = 0.85, {"zoom": 3, "flash": 3, "whip": 1}
-        elif i == 1 and picks[0].get("hook"):
-            chance, choices = 0.9, {k: v for k, v in pal.items() if k in ("zoom", "whip", "focus")}
+        elif i == h + 1 and intro == "hold_move":       # der „Swoosh“ aus dem Hook – aber nie zweimal gleich
+            chance, choices = 1.0, {k: v for k, v in pal.items() if k in ("zoom", "whip", "focus", "flash") and k != avoid}
+        elif i == h + 1 and intro in ("hold_cut", "build"):
+            continue                                     # bewusst harter Schnitt aus dem Hook
+        elif i <= h and intro == "cold":
+            continue                                     # Kaltstart: schnelle harte Schnitte
         elif on_phrase:
             chance, choices = (0.65 if level == "viel" else 0.45 if style in ("flow", "calm") else 0.38), pal
         elif on_bar and level == "viel":
@@ -1932,7 +2043,8 @@ def related_terms(term, hits, n=3):
 
 def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None):
     # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
-    seed = seed if seed is not None else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
+    seed_given = seed is not None
+    seed = seed if seed_given else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
     rnd = random.Random(seed)
     work = os.path.join(TMP, "%s_%d" % (job.id, vi))
     os.makedirs(work, exist_ok=True)
@@ -1947,7 +2059,13 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     except (TypeError, ValueError):
         drop = 0.0
     drop = snap_drop(drop, grid) if drop else 0.0
-    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop)
+    mem = intro_memory()
+    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop,
+                             avoid=(mem[-1].get("trans") if mem and seed_given is False else None))
+    if not seed_given and vi == 0:
+        h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+        remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
+                        "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"]})
     acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd)
     ntr = sum(1 for t in trans if t)
     if ntr:
@@ -1977,7 +2095,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         if i + 1 < len(picks) and trans[i + 1]:
             edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
         vf = seg_filter(W, H, segL, p["speed"], seglook, chaos if not p.get("hook") else 0, rnd, rev, p["c"].get("crop"),
-                        p.get("hook"), edge)
+                        (p.get("hookcam") or True) if p.get("hook") else False, edge)
         # letzter Schnitt: kein Ausblenden am Ende (Video soll sauber loopen)
         out = os.path.join(work, "s%03d.mp4" % i)
         args = ["-ss", "%.2f" % start, "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"],
@@ -2087,9 +2205,11 @@ def relook(job):
         grid = beat_grid(o.get("song"), total)
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
-        picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid)),
+        intro = pick_intro(rnd, total, style, len(sources))
+        picks = choose_hook(snap_to_beats(plan_picks(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro),
                                           grid, total, cap_starts(o), snap_drop(drop, grid)), sources, rnd)
         picks = polish_picks(picks, rnd, job)
+        say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     else:
         job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
