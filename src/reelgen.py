@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.5"
+VERSION = "2.6"
 CHANGELOG = [
+    ("2.6", ["Neu rendern nach dem Senden: der Text ist jetzt wieder drin (vorher musstest du ihn per Text-Knopf neu draufmachen)",
+             "Weniger Wiederholung bei wenig Material: reicht der Platz Schritt für Schritt nicht, verteile ich alle Einstellungen neu – notfalls minimal langsamer statt dieselbe Stelle zweimal",
+             "Im Test mit 2 Clips (10–16 s) für 20 s Song: vorher in jedem 5. Video eine doppelte Stelle, jetzt in keinem"]),
     ("2.5", ["Updates kommen jetzt von selbst: Die App schaut beim Start auf GitHub nach einer neuen Version und lädt sie im Hintergrund",
              "Ist ein Update da, steht oben „⬆ Update“ – ein Klick auf „Jetzt neu starten“, oder es ist beim nächsten Öffnen einfach aktiv",
              "Unter ⚙️ → Updates kannst du jederzeit selbst nachschauen lassen"]),
@@ -2194,6 +2197,51 @@ def polish_picks(picks, rnd, job=None):
     return picks
 
 
+def pack_all(picks, sources, rnd):
+    """Letzter sauberer Ausweg (v2.6, „am Ende wiederholt sich bisschen“): Wenn Schritt für Schritt kein Platz mehr frei
+    ist, obwohl insgesamt genug Material da ist, ALLE Einstellungen neu verteilen – größte zuerst in die Abschnitte
+    zwischen harten Schnitten (aller Clips), darin in Video-Reihenfolge. Reicht es nicht, laufen alle gleichmäßig
+    etwas langsamer (nie unter halbe Geschwindigkeit). Gibt die Anzahl gebremster Einstellungen zurück, sonst None."""
+    segs0 = []
+    for s_ in sources:
+        dur = float(s_.get("dur") or 0)
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.15
+        b = sorted(set([lead, dur - 0.05] + [c for c in s_.get("cuts") or () if lead < c < dur - 0.05]))
+        segs0 += [(s_, a_, b_) for a_, b_ in zip(b, b[1:]) if b_ - a_ > 0.4]
+    for f in (1.0, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55):
+        sp = [max(0.5, p["speed"] * f) for p in picks]
+        w = [p["L"] * sp[i] + 0.12 for i, p in enumerate(picks)]
+        segs = [[s_, a_, b_, []] for s_, a_, b_ in segs0]
+        ok = True
+        for i in sorted(range(len(picks)), key=lambda i: -w[i]):
+            home = picks[i]["path"]
+            fit = [g for g in segs if (g[2] - g[1]) - sum(w[k] for k in g[3]) >= w[i] - 0.001]
+            if not fit:
+                ok = False
+                break
+            # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
+            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
+            g[3].append(i)
+        if not ok:
+            continue
+        slowed = 0
+        for s_, a_, b_, js in segs:
+            js.sort()
+            slack = (b_ - a_) - sum(w[k] for k in js)
+            x = a_ + slack * rnd.uniform(0.1, 0.9) / max(1, len(js)) if js else a_
+            for k in js:
+                p = picks[k]
+                slowed += sp[k] < p["speed"] - 1e-6
+                dur = float(s_.get("dur") or 0)
+                q = {kk: v for kk, v in p.items() if not (kk in ("mot", "cstat") and (s_ is not p["c"] or sp[k] != p["speed"]))}
+                picks[k] = dict(q, c=s_, path=s_["path"], speed=round(sp[k], 3), start=round(x, 3),
+                                need=min(max(p["need"], w[k]), dur - x))
+                x += w[k] + slack * rnd.uniform(0.1, 0.9) / max(1, len(js))
+                x = min(x, b_ - sum(w[j] for j in js[js.index(k) + 1:]))
+        return slowed
+    return None
+
+
 def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
     """Bericht 06.12.: „es darf nicht genau die gleiche Einstellung im gleichen Clip nochmal kommen“. Jede Stelle im
     Quellmaterial wird höchstens einmal gezeigt (mit Abstand). Überschneidet sich eine Einstellung mit einer schon
@@ -2359,6 +2407,17 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
                 lefts.remove(i)
                 moved += 1
                 break
+    packed = None
+    if lefts:                                            # zerstückelt statt zu wenig Material: alles neu verteilen
+        snap = [dict(p) for p in picks]
+        packed = pack_all(picks, sources, rnd)
+        if packed is None:
+            picks[:] = snap
+        else:
+            lefts = []
+            used = {}
+            for p in picks:
+                used.setdefault(p["path"], []).append((p["start"], p["start"] + span(p)))
     for i in sorted(lefts, reverse=True):               # gar kein Platz: Schnitt weglassen, Nachbar läuft einfach länger
         p, done = picks[i], False
         for j, back in ((i - 1, False), (i + 1, True)):
@@ -2383,8 +2442,9 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
                 break
         if not done:
             left += 1
-    if job and (moved or swapped or left or merged):
-        bits = (["%d an eine freie Stelle verschoben" % moved] if moved else []) + \
+    if job and (moved or swapped or left or merged or packed is not None):
+        bits = (["%d an eine freie Stelle verschoben" % moved] if moved and packed is None else []) + \
+               (["alle Einstellungen neu verteilt" + (", %d etwas langsamer" % packed if packed else "")] if packed is not None else []) + \
                (["%d aus einem anderen Clip" % swapped] if swapped else []) + \
                (["%d Schnitt%s weggelassen (Nachbar läuft länger)" % (merged, "" if merged == 1 else "e")] if merged else []) + \
                (["%d ließ sich nicht trennen – mehr oder längere Clips helfen" % left] if left else [])
@@ -3974,8 +4034,10 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
 
 
-def drop_base(video):
-    for f in base_paths(video):
+def drop_base(video, keep_meta=False):
+    """Basis-Video (+ Text/Stil-Datei) löschen. keep_meta: die kleine Datei mit Text, Stil und Lo-Fi bleibt –
+    v2.6: nach dem Senden kam beim Neu-Rendern sonst kein Text mehr (die Datei war mit weg)."""
+    for f in base_paths(video)[:1 if keep_meta else 2]:
         try:
             os.remove(f)
         except OSError:
@@ -5861,7 +5923,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Ordner „clip transfer“ nicht erreichbar."})
             copy_sources(src, name)
             shutil.move(src, os.path.join(dest, name))
-            drop_base(src)
+            drop_base(src, keep_meta=True)
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})

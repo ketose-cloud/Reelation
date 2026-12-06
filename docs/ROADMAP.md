@@ -67,10 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.6 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 17:53
+- [x] Neu rendern nach dem Senden ohne Text → Export behält die Text-/Stil-Datei (`keep_meta`)
+- [x] „Am Ende wiederholt sich bisschen“ (2 Clips 16 s + 10 s für 20,6 s: „1 ließ sich nicht trennen“) → `pack_all()`
+- [x] Repo ist öffentlich, `raw.githubusercontent.com/…/main/src/reelgen.py` liefert 200 (2.5 kam noch per App-Install)
+- [ ] Auf dem Mac: 2.6 ist das erste Update, das die App selbst von GitHub holt – kommt der „⬆ Update“-Knopf?
+- [ ] Weiter beobachten: Wiederholung über mehrere Videos hinweg (gleiche Clips in Folge-Videos)?
+
 ## v2.5 – erledigt (2026-12-06): Updates automatisch von GitHub
 - [x] App lädt neue Versionen von `main` (geprüft: Version, vollständig, kompiliert), Knopf „⬆ Update“ + „Jetzt neu starten“,
       ⚙️ → Updates → „Jetzt nach Updates schauen“. Downloads-Ordner bleibt als Notweg
-- [ ] Repo auf „Public“ stellen (macht der Nutzer auf GitHub) – vorher kommt die App nicht an die Datei
+- [x] Repo auf „Public“ gestellt
 - [ ] Auf dem Mac: 2.5 einmal von Hand installieren, danach die nächste Version über den Knopf holen
 
 ## v2.4 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 16:21
