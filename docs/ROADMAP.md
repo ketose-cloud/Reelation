@@ -67,6 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.7 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 18:13
+- [x] „Zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“ + „Neu mischen hat's
+      noch mehr verkackt“ → Schlussschritt `keep_sequence()` am Ende von `unique_windows()`: nie derselbe Clip direkt
+      hintereinander (außer nahtlos weiterlaufend oder mit hartem Schnitt im Material dazwischen), Clips vorwärts durch die Zeit
+- [x] Planer: absichtliche „Sprünge“/Stotterer im selben Clip nur noch bei genau einem Clip
+- [x] `match_order()` (läuft bei „Neu mischen“) tauscht nicht mehr innerhalb eines Clips und macht keine Rücksprünge
+- [x] Test (300 Läufe, ganze Kette inkl. Hook/Feinschliff/Match-Cuts): 2 Clips 10–16 s → 113 → ~6 Videos mit Clip doppelt;
+      2 Clips 15–30 s und 3 Clips 12–40 s → 0. Rücksprünge in der Zeit nur noch um den Hook herum (er ist die beste Stelle)
+- [x] `relook` stürzte bei unbekanntem Schnitt-Namen im Rezept ab → fällt auf „Normal“ zurück
+- [ ] Auf dem Mac prüfen: fühlt sich das Abwechseln jetzt „von Hand geschnitten“ an? Nahtloses Weiterlaufen bei knappem Material ok?
+
 ## v2.6 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 17:53
 - [x] Neu rendern nach dem Senden ohne Text → Export behält die Text-/Stil-Datei (`keep_meta`)
 - [x] „Am Ende wiederholt sich bisschen“ (2 Clips 16 s + 10 s für 20,6 s: „1 ließ sich nicht trennen“) → `pack_all()`

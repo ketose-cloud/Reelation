@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -78,7 +78,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `IDEA_THEMES` + `related_terms()` (Suchvorschläge, mit CLIP sortiert), `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `film_lut()`/`_lut_apply()` (3D-LUTs), `halation()`, `color_stats()`/`match_grades()` (Farbabgleich), `motion_profile()`/`match_order()` (Match-Cuts), `ramp_need()`/`ramp_filters()` (Tempo-Rampe), `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` + `pack_all()` (keine Stelle doppelt), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` + `pack_all()` (keine Stelle doppelt), `keep_sequence()`/`relabel()`/`relay_clip()`/`same_clip_jump()` (Abwechseln, vorwärts), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `steady_beats()` (festes Raster), `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
 | Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
@@ -312,3 +312,17 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   (größte zuerst, Abschnitte zwischen harten Schnitten aller Clips, eigener Clip bevorzugt), Tempo stufenweise ×1,0 … ×0,55.
   Erst danach Zusammenlegen mit dem Nachbarn. Test (2 Clips 10–16 s, 20,6 s, 130 BPM, 300 Läufe): 58 → 0 Videos mit
   doppelter Stelle, Tempo im Mittel ×0,98. Rest nur bei physikalisch zu wenig Material (z. B. 70 Mini-Schnitte auf 16 s).
+
+**v2.7 (2026-12-06)** – Bericht 06.12. 18:13: „zeigt beim ersten Schnitt das gleiche Video einige Sekunden später“, „Neu mischen noch schlimmer“
+- *Ursache:* `plan_phrase` wechselt sauber ab, aber `choose_hook`, `polish_picks`, `unique_windows`/`pack_all` (Umziehen in andere
+  Clips) und `match_order` (nur bei neuem Seed = Neu mischen) machten das wieder kaputt. Dazu 30 % absichtliche „Sprünge“ im selben Clip.
+- *`keep_sequence()`* am Ende von `unique_windows`: (1) `same_clip_jump(a, b)` = gleicher Clip, nicht nahtlos (−0,05…0,25 s) und kein
+  harter Schnitt dazwischen. Reparatur: gleich lange Einstellungen tauschen (|ΔL| ≤ 0,035 s, Beat-Raster bleibt) → in einen Clip umziehen,
+  der weder davor noch danach dran ist → `relabel()`. (2) Vorwärts: Fenster je Clip per `relay_clip()` in Video-Reihenfolge neu legen,
+  nur wenn die Bewegung ≥ 85 % bleibt und kein nahtloser Anschluss reißt. Hook (`hook`/`hookat`) bleibt immer stehen.
+- *`relabel()`:* Kandidaten-Verteilungen (abwechselnd, vorwärts UND rückwärts aufgebaut, weil der Hook mitten drin fest steht), sortiert nach
+  (doppelt, Änderungen); der erste, der passt, gewinnt (max. 14 Versuche – lange Archivfilme). Passt nichts: nahtlos weiterlaufen lassen.
+- *`relay_clip()`:* DP auf 0,1-s-Raster (Reihenfolge fest, Hook = Hindernis, nahtlose Ketten = ein Block, max. Bewegung, ±10 % Zufall für
+  Neu mischen); knapp → Abstand 0,15 s statt 0,45 s, dann 0,02-s-Raster (nur Clips < 60 s). 2 × 300-s-Archivfilm mit 60 Schnitten: ≤ 1,6 s.
+- Gemessen (`seq`-Test, 300 Läufe): 2 Clips 10–16 s/20,6 s 113 → 6–8 Videos mit Clip doppelt (Rest: fast ganzes Material gebraucht),
+  2 Clips 15–30 s 157 → 0, 3 Clips 12–40 s 164 → 0; Rücksprünge 1944 → ~200, alle mit dem Hook. Überschneidungen weiter 0.
