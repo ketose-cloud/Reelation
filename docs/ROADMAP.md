@@ -67,6 +67,30 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.4 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 16:21
+- [x] **Bug seit v2.1:** Textzeilen in fester Farbe waren unsichtbar (nur Flash ging) – eine einzelne PNG-Eingabe
+      mit `eof_action=pass` war nach dem ersten Bild zu Ende. Jetzt jede Zeile `-loop 1 -framerate 30 -t` + `setpts`
+- [x] Lo-Fi lief über den Text (Schrift wurde matschig) → Lo-Fi jetzt vor dem Text
+- [x] **Takt „250 BPM“** bei einem 130-BPM-Song: Beat This! lieferte Zwischenschläge. `steady_beats()` legt ein festes
+      Raster (häufigster Schlagabstand, folgt Tempo-Schwankungen zu 70 %), Downbeats = jeder 4. mit bester Phase
+- [x] **Gleiche Einstellung doppelt** im selben Video: `unique_windows()` verteilt die Stellen pro Quelle ohne Überschneidung
+      (Platz-Suche mit Strafe für Zerstückeln, Umpacken, andere Quelle, etwas langsamer, zur Not mit Nachbar verschmelzen).
+      Tests: 2 Clips eng → 2 % Rest-Überschneidung (vorher 24 %), normal 0
+- [x] **Suchvorschläge** (Datamuse lieferte Wort-Salat): `IDEA_THEMES` (13 Themen, deutsch+englisch → kuratierte
+      Bildbegriffe) + Tags der Treffer, mit CLIP nach Nähe sortiert (CSLS gegen „Hub“-Wörter, Vielfalt per MMR).
+      0 Treffer (z. B. „Streetrace“) → ähnlicher Begriff wird automatisch gesucht
+- [x] **Erste Clips zufällig:** Rang aus der Quelle (`rk`) zählt mit, CLIP sortiert die ersten 32 Treffer vor der Anzeige
+      (synchron), stärkere Gewichte für Begriffsnähe, weniger Zufall (0,82–1,18)
+- [x] **Neon-Röhre** (`CAP_LOOKS` „neon“): fast weißer Kern, farbiger Schein in 3 Radien; Neon-Palette richtig knallig.
+      **Flackern** (`flicker_offs()`, `capAnim`): zündet mit kurzem Zucken (≤ 0,25 s, kurze Zeilen nur 2 Bilder),
+      dann ab und zu Aussetzer; max. 3/s (WCAG 2.3.1)
+- [x] **Looks** 12 → 8: Organisch, Dusk, Kino-Print, VHS + Neon Noir, Schwarzweiß hart, Infrarot, Digicam 2003.
+      Alte Looks rendern weiter (alte Rezepte); Mix wählt aus `MIX_LOOKS`. Look-Kacheln gleich breit
+- [ ] Auf dem Mac: Neon flackernd mit echtem Song – zu viel/zu wenig? Infrarot/Digicam auf Nacht-Material ansehen
+- [ ] Auf dem Mac: Vorschläge für deine echten Begriffe (Streetrace, Kambodscha …) – passt die Auswahl?
+- [ ] Pixabay-Rang konnte im Container nicht getestet werden (kein Schlüssel) – auf dem Mac prüfen, ob die ersten
+      Clips jetzt passen
+
 ## v2.3 – erledigt (2026-12-06): „man kann den Text kaum lesen“ + Ideen 2–6, 8
 - [x] Lesbarkeit: `CAP_BASE` 0,08 → 0,1, kurze Zeilen wachsen bis ~halbe Bildbreite (max. +30 %), Bebas ×1,1.
       Auto-Kontrast: `bg_frames()` liest das Video 54 px breit bei 3 fps, `legibility_boost()` misst pro Zeile das

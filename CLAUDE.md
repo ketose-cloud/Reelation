@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -76,12 +76,12 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Lernen | `learn()`, `rank()`, `learn_video()` (starke Signale), `record_event()` inkl. Bedienungs-Log (`type: ui`) |
 | Echte Zahlen | `stats_load()`, `perf_scores()`, `video_features()`, `perf_table()`, `perf_factor()`, `stats_apply()`, `stats_view()`, `parse_count()` |
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
-| Quellen | `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
+| Quellen | `IDEA_THEMES` + `related_terms()` (Suchvorschläge, mit CLIP sortiert), `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `film_lut()`/`_lut_apply()` (3D-LUTs), `halation()`, `color_stats()`/`match_grades()` (Farbabgleich), `motion_profile()`/`match_order()` (Match-Cuts), `ramp_need()`/`ramp_filters()` (Tempo-Rampe), `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
-| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
-| Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
+| Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` (keine Stelle doppelt), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `render_variant()`, `relook()`, `look_previews()` |
+| Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `steady_beats()` (festes Raster), `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
-| Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `burn_captions()`, `lofi_pass()`, `finish_video()` |
+| Text | `caption_png(..., boost)`, `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Bild-KI | `Clip` (ViT-B/32 in reinem PyTorch), `ClipTokenizer`, `clip_start()`, `clip_scan()`/`apply_clip_scan()`, `clip_judge_at()`, `clip_score_thumbs()`, `clip_penalty()` |
 | Web-Oberfläche | `PAGE` (HTML/JS), Handler `H` mit allen `/api/*`-Routen |
 | Mac-App | `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
@@ -276,3 +276,19 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   `REELGEN_NO_CLIP=1` schaltet es ab. Prompts gegen echtes Archiv-Material abgestimmt (`CLIP_BAD`/`CLIP_GOOD`).
 - *Lange Archivfilme:* `dur` wird auf den gemessenen Teil (300 s) gekürzt – vorher wurde blind im Abspann geschnitten.
 - *Echte Zahlen:* nur relativ zum eigenen Median (log), Lernen nur als Differenz, damit Nachtragen nichts doppelt zählt.
+
+**v2.4 (2026-12-06)** – Bericht 06.12. 16:21: „Vorschläge Totalschaden“, „erste Videos random“, „gleiche Einstellung doppelt“, „Neon + Flackern“, „Looks reduzieren, dafür krass verschieden“
+- *Text war unsichtbar* (seit v2.1, nur Flash ging): jede PNG-Zeile braucht `-loop 1 -framerate 30 -t` + `setpts=PTS+a/TB`,
+  sonst endet die Eingabe nach einem Bild. Lo-Fi läuft vor dem Text.
+- *`steady_beats()`*: Beat This! kann Zwischenschläge liefern (Log zeigte „250 BPM“ bei 130). Raster aus dem häufigsten
+  Abstand, Phase mit den meisten Nachbarn, Nachführen mit 0,7; unter 50 % Treffern bleiben die Originaldaten.
+- *`unique_windows()`* nach `polish_picks` (in `build` und `relook`): Quell-Intervalle je Datei ohne Überschneidung.
+  Tempo-Rampe wird verworfen, wenn sie in eine andere Einstellung desselben Clips reichen würde.
+- *Suchvorschläge* ohne Datamuse: `IDEA_THEMES` (Trigger deutsch/englisch → Bildbegriffe); Trigger ab 4 Zeichen nur
+  per Anfang/Ende („diamond“ ≠ „mond“). Mit CLIP: Text-Einbettung, CSLS (`2·sim − Mittel der 10 nächsten`) gegen
+  Wörter, die zu allem passen (money, fire, wolf), +0,12 Themen-Bonus. Nackter Begriff einbetten, nicht „a photo of …“.
+- *Ranking:* `rk` = Position in der Quelle, Faktor `(1+rk/20)^-0,5`; `/api/search` bewertet die ersten 32 je Begriff synchron.
+- *Neon/Flackern:* Kern 78 % Richtung Weiß über `MinFilter`, Schein in Radien size/1,5, /4, /11; Flackern per
+  `enable='…*not(between(t,…))'`, max. 3 Aussetzer pro Sekunde (Lichtempfindlichkeit).
+- *Looks:* `PICK_LOOKS` = organic, dusk, kino, vhs, neonnoir, sw, infrarot, y2k. Infrarot = `colorchannelmixer`
+  (Grün → Rot, Rot → Gelb, Blau bleibt). Alte Looks bleiben in `look_chain`, damit alte Rezepte rendern.
