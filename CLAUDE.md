@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -74,7 +74,8 @@ scripts/              Hilfsskripte (Repo-Setup)
 |---|---|
 | Setup | Pfade, `VERSION`, `CHANGELOG`, `FORMATS`, `ensure_deps()` |
 | Lernen | `learn()`, `rank()`, `learn_video()` (starke Signale), `record_event()` inkl. Bedienungs-Log (`type: ui`) |
-| Echte Zahlen | `stats_load()`, `perf_scores()`, `video_features()`, `perf_table()`, `perf_factor()`, `stats_apply()`, `stats_view()`, `parse_count()` |
+| Statistik (v2.11) | `fp_make()`/`fp_backfill()` (Fingerabdruck), `ocr_image()` (Apple Vision, sonst tesseract), `text_lines()`, `shot_kind()`, `read_labels()` (`SHOT_LABELS`), `blob_box()`, `read_curve()`, `parse_shot()`, `vis_score()`/`text_score()`/`match_item()`, `group_details()`, `shot_review()`, `shot_ingest()`, `inbox_scan()`, `snap_save()`, `shots_md()`, `plat_latest()`, `ret_at()`, `hold3()`, `perf_rows()`, `ret_story()`, `stats_feats()`, `hold_table()` |
+| Echte Zahlen | `stats_load()`, `perf_scores()` (pro Plattform), `video_features()`, `perf_table()`, `perf_factor()`, `stats_apply()`, `stats_view()`, `stats_md()`, `parse_count()` |
 | Auswertung | `build_insights()` (Schlüsse → `insights.md`), `write_claude_report()` (→ `berichte/`) |
 | Quellen | `IDEA_THEMES` + `related_terms()` (Suchvorschläge, mit CLIP sortiert), `search_pixabay/pexels/archive/wikimedia` (seitenweise → `(clips, mehr)`), `search_term()`, `slim_clips()`, `http_json()` mit 24-h-Cache, `download()` |
 | Schnitt | `film_lut()`/`_lut_apply()` (3D-LUTs), `halation()`, `color_stats()`/`match_grades()` (Farbabgleich), `motion_profile()`/`match_order()` (Match-Cuts), `ramp_need()`/`ramp_filters()` (Tempo-Rampe), `plan_rhythm()`, `look_chain()` (ffmpeg-Filter pro Look), `seg_filter()` (organische Kamera, Hook-Push-in), `measure_activity()` + `find_shot_cuts()`, `detect_crop()` |
@@ -91,7 +92,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
 `models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `stats.json` (echte Zahlen + gelernte Gewichte),
-`tmp/hist_*.json` (frühere Fassungen je Video), `clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+`tmp/hist_*.json` (frühere Fassungen je Video), `statistik/` (`fp/<video>.json` Fingerabdruck, `thumbs/` Posterbilder, `shots/` eingelesene Screenshots + Auswertung), `clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
 Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
@@ -355,3 +356,19 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
   Schnitt-Stil-Wechsel sucht zuerst eine gemerkte Fassung mit diesem Stil (Look bleibt der aktuelle). `/api/lookprev` liefert `hist`.
 - *Gleicher Seed = gleiches Video:* `match_order` bekommt eigenen Zufall (`seed ^ 0x5EED`), `avoid` der Übergänge steht im Rezept
   (`o._avoid`) – vorher wich der erste Look-Wechsel ab. Text-Seed per `zlib.crc32` statt `hash()` (pro Prozess zufällig).
+
+**v2.11 (2026-12-06)** – „pro Video so ein Token speichern, damit man die Insights-Screenshots zuordnen kann“
+- *Kein sichtbares Token:* Plattformen geben keine Datei-IDs zurück, Screenshots zeigen nur Vorschaubild, Zahlen, Datum,
+  (TikTok) Länge. Deshalb Fingerabdruck beim Senden (`fp_make`, `statistik/fp/<stem>.json`): Graustufen 27 px breit
+  (8 fps in den ersten 2 s, dann 4/2/1 fps), Ø-Farbe je Bild, Dauer, Schnitte, Textzeilen, Hook, Anfang, Look, Schnitt-Stil.
+  Ältere Videos: `fp_backfill()` beim ersten Öffnen der Statistik, wenn die Datei noch in videos/ oder „clip transfer“ liegt.
+- *Screenshots lesen:* OCR Apple Vision (pyobjc, lazy) → tesseract (`REELGEN_OCR_TESS=1` erzwingt). `shot_kind()` erkennt
+  Instagram/TikTok × Detail/Liste; Werte über Beschriftungen (`SHOT_LABELS`: darunter = Karte, rechts = Zeile). Kurve per
+  Farbmaske (Instagram Magenta, TikTok Blau), Skala aus den 100/50-%-Beschriftungen, Abspielkopf-Linie wird übersprungen.
+- *Zuordnen:* ZNCC des Vorschaubilds (BOX-skaliert, Mitte/oben/unten-Ausschnitt) gegen alle Fingerabdruck-Bilder, dazu
+  TikTok-Länge, Text-Überlappung, Postdatum vs. Sendedatum. „Sicher“ = Punkte ≥ 2,2 und Abstand ≥ 0,9 (oder Bild z ≥ 0,94
+  mit z-Abstand ≥ 0,08); sonst zeigt die Prüfansicht Kandidaten. Detail-Screenshots einer Plattform innerhalb 240 s = ein Beitrag.
+- *Speichern:* `stats.json videos[name].snaps` (Plattform, Zeit, Zahlen, Kurve); gleicher Stand ±15 min wird zusammengelegt.
+  `perf_scores` pro Plattform gegen den eigenen Median, Halten = 1 − Übersprungen-Rate oder Kurve bei 3 s (logit).
+- *Getestet* nur unter Linux mit tesseract und nachgebauten Screenshots (alle Zuordnungen richtig) – Apple Vision und echte
+  Screenshots stehen in der ROADMAP. `shots_md()` hängt die gelesenen Zahlen + Text an den Bericht für Claude.

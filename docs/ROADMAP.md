@@ -67,6 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.11 – erledigt (2026-12-06): Statistik aus Screenshots
+- [x] Fingerabdruck je gesendetem Video (`statistik/fp/`), auch nachträglich für Videos, die noch in iCloud „clip transfer“ liegen
+- [x] Screenshots (Instagram Insights + Dashboard-Liste, TikTok Analyse) reinziehen / ⌘V / iCloud „clip transfer/Zahlen“
+- [x] Zahlen, Übersprungen-Rate, Quellen, Zuschauer-Kurve auslesen; Zuordnung per Vorschaubild + Länge + Text + Datum, Prüfansicht
+- [x] Statistik-Seite: Karten je Video mit Kurve über Hook/Schnitten/Text, größter Absprung, Tabellen „was die ersten 3 s hält“
+- [x] Lernen pro Plattform gegen eigenes Mittel (fließt wie bisher über `perf_factor` in Anfang/Hook-Kamera/Look)
+- [ ] Auf dem Mac prüfen: Apple-Vision-OCR (pyobjc-Installation), echte Screenshots (Dunkelmodus, andere iPhone-Größen,
+      englische Oberfläche) – nach dem ersten Import Bericht schicken, `shots_md()` zeigt die gelesenen Rohdaten
+- [ ] Parser an echten Screenshots nachschärfen (Beschriftungen, Kurvenfarbe, Listen-Layout TikTok)
+- [ ] Vielleicht: YouTube Shorts, CSV-Export von Meta Business Suite / TikTok-Daten-Download als zweiter Weg
+
 ## v2.10 – erledigt (2026-12-06): Frühere Fassungen
 - [x] „Erste Runde brutal nice, Modus gewechselt, zurück – Cutting und Effekte ganz anders“ → jede Fassung (Rezept: Schnitte,
       Seed, Look) kommt vor dem Neu-Rendern in `tmp/hist_<video>.json` (max. 8). „↶ Frühere Fassungen“ holt sie 1:1 zurück;

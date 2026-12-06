@@ -11,7 +11,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast
+import math, os, sys, json, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -48,8 +48,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.10"
+VERSION = "2.11"
 CHANGELOG = [
+    ("2.11", ["📊 Statistik: Screenshots von Instagram und TikTok einfach reinziehen (oder ⌘V) – Zahlen, Übersprungen-Rate und die "
+              "Zuschauer-Kurve werden ausgelesen und dem richtigen Video zugeordnet",
+              "Jedes gesendete Video bekommt einen kleinen Fingerabdruck (Bilder, Schnitte, Text) – so findet das Programm es auf "
+              "den Screenshots wieder, auch Wochen später",
+              "Zuschauer-Kurve über deinen Schnitten: du siehst, wo die Leute abspringen und was da gerade läuft (Hook, Schnitt, Text)",
+              "Vom iPhone: Screenshots in iCloud Drive › clip transfer › Zahlen legen, dann „☁️ Aus iCloud holen“",
+              "Lernt getrennt pro Plattform gegen dein eigenes Mittel, was die ersten 3 Sekunden hält"]),
     ("2.10", ["Frühere Fassungen: Jede Fassung eines Videos wird gemerkt – unter „↶ Frühere Fassungen“ holst du sie genau so zurück",
               "Schnitt-Stil gewechselt und wieder zurück? Dann kommen die gleichen Schnitte wie vorher (neu würfeln nur mit 🎲 Neu mischen)",
               "Look wechseln behält jetzt wirklich alle Effekte und Übergänge – vorher waren sie beim ersten Wechsel anders",
@@ -396,24 +403,6 @@ def stats_sent(name):
         save_json(STATS, st)
 
 
-def perf_scores(st):
-    """Leistung je Video: log2(Aufrufe / dein Median) + halb so stark die Interaktionsrate (Likes, Kommentare ×2,
-    Geteilt/Gespeichert ×3 – die zählen bei Reels/TikTok am meisten) gegen deinen Median. Begrenzt auf ±2,5."""
-    rows = {n: v for n, v in st.get("videos", {}).items() if float(v.get("views") or 0) > 0}
-    if len(rows) < 2:
-        return {}
-    eng = lambda v: (float(v.get("likes") or 0) + 2 * float(v.get("comments") or 0) +
-                     3 * float(v.get("shares") or 0) + 3 * float(v.get("saves") or 0)) / max(1.0, float(v["views"]))
-    med = lambda xs: (xs[(len(xs) - 1) // 2] + xs[len(xs) // 2]) / 2.0
-    mv = med(sorted(float(v["views"]) for v in rows.values()))
-    me = max(1e-4, med(sorted(eng(v) for v in rows.values())))
-    out = {}
-    for n, v in rows.items():
-        sc = math.log2(max(1.0, float(v["views"])) / max(1.0, mv)) + 0.5 * math.log2(max(1e-4, eng(v)) / me)
-        out[n] = max(-2.5, min(2.5, sc))
-    return out
-
-
 def video_features(rec):
     """Merkmale eines Videos aus seinem Rezept – daran wird gemessen, was bei deinem Publikum zieht."""
     o = rec.get("o") or {}
@@ -436,22 +425,6 @@ def video_features(rec):
         f["Tempo-Rampe"] = "ja" if fx.get("ramps") else "nein"
         f["Übergänge"] = "keine" if not fx.get("trans") else "1–2" if fx["trans"] <= 2 else "3+"
     return {k: str(v) for k, v in f.items() if v not in (None, "")}
-
-
-def perf_table(st=None):
-    """Pro Merkmal: mittlere Leistung (geschrumpft Richtung 0, damit 1 Glückstreffer nicht alles kippt) + Anzahl."""
-    st = st or stats_load()
-    sc = perf_scores(st)
-    agg = {}
-    for n, v in sc.items():
-        rec = load_json(recipe_path(n), None)
-        if not rec:
-            continue
-        for k, val in video_features(rec).items():
-            a = agg.setdefault(k, {}).setdefault(val, [0.0, 0])
-            a[0] += v
-            a[1] += 1
-    return {k: {val: (s_ / (n_ + 2.0), n_) for val, (s_, n_) in d.items()} for k, d in agg.items()}
 
 
 def perf_factor(feature, value, table=None):
@@ -498,39 +471,1217 @@ def parse_count(x):
 
 
 def stats_view():
-    """Für die Oberfläche: gesendete Videos (neueste zuerst) mit Zahlen + Leistung, dazu die Auswertung."""
+    """Für die Statistik-Seite: Videos (neueste zuerst) mit Zahlen je Plattform, Kurve, Schnitten, Verlauf + Auswertung."""
     st = stats_load()
     sc = perf_scores(st)
     rows = []
     for n, v in st["videos"].items():
         rec = load_json(recipe_path(n), None) or {}
+        fp = load_json(fp_path(n), None) or {}
+        plats = {}
+        for plat, p in plat_latest(v).items():
+            plats[plat] = {"m": p["m"], "t": p.get("t"), "ret": p.get("ret"), "hold": hold3(p, fp.get("dur") or 0),
+                           "story": ret_story(fp, p.get("ret")) if fp and p.get("ret") else None}
+        stem = n[:-4]
         rows.append(dict({k: v.get(k) for k in STAT_KEYS + ("platform", "sent")}, file=n,
-                         score=round(sc[n], 2) if n in sc else None,
+                         score=round(sc[n], 2) if n in sc else None, plats=plats,
+                         hist=[{"t": s_["t"], "plat": s_["plat"], "views": s_["m"].get("views")} for s_ in v.get("snaps") or []
+                               if s_["m"].get("views") is not None],
+                         thumb=("/stat/thumb/%s.jpg" % urllib.parse.quote(stem)) if os.path.isfile(os.path.join(stat_dir("thumbs"), stem + ".jpg")) else "",
+                         dur=fp.get("dur"), cuts=fp.get("cuts") or [], caps=fp.get("caps") or [], hook=fp.get("hook"), fp=bool(fp),
                          label="%s · %s" % (LOOK_NAMES.get(rec.get("look"), rec.get("look") or "?"), CUT_NAMES.get(rec.get("cut"), rec.get("cut") or "?"))))
     rows.sort(key=lambda r: str(r.get("sent") or ""), reverse=True)
-    return {"videos": rows[:60], "md": "\n".join(stats_md()[1:])}
+    return {"videos": rows[:80], "md": "\n".join(stats_md()[1:]), "inbox": inbox_dir_name()}
 
 
 def stats_md():
-    """Abschnitt „Was bei deinem Publikum zieht“ für 🧠 und den Bericht."""
+    """Abschnitt „Was bei deinem Publikum zieht“ für 🧠, die Statistik-Seite und den Bericht."""
     st = stats_load()
     sc = perf_scores(st)
-    have = [n for n, v in st["videos"].items() if float(v.get("views") or 0) > 0]
+    rows = perf_rows(st)
+    have = sorted(set(r["file"] for r in rows))
     if not have:
         return []
-    md = ["", "## Echte Zahlen (%d Videos eingetragen)" % len(have)]
+    md = ["", "## Echte Zahlen (%d Videos, %s)" % (len(have), ", ".join("%s %d×" % (SHOT_PLATS.get(p, p), sum(1 for r in rows if r["plat"] == p))
+                                                                    for p in sorted(set(r["plat"] for r in rows))))]
+    holds = [r["hold"] for r in rows if r["hold"] is not None]
+    if holds:
+        md.append("- Erste 3 Sekunden: im Mittel bleiben **%.0f %%** dran (bestes Video %.0f %%, schwächstes %.0f %%)"
+                  % (100 * sum(holds) / len(holds), 100 * max(holds), 100 * min(holds)))
+    drops = []
+    for n in have:
+        fp = load_json(fp_path(n), None)
+        for plat, p in plat_latest(st["videos"][n]).items():
+            stry = ret_story(fp, p.get("ret")) if fp and p.get("ret") else None
+            if stry:
+                drops.append((stry["drop"]["at"], stry["drop"]["pct"], n, plat, stry["drop"]["what"]))
+    if drops:
+        early = sum(1 for d in drops if d[0] < 2.0)
+        md.append("- Größter Absprung: bei %d von %d Kurven in den ersten 2 Sekunden – der Anfang entscheidet" % (early, len(drops))
+                  if early * 2 >= len(drops) else "- Größter Absprung liegt meist später (Ø bei %s s)" % dez(sum(d[0] for d in drops) / len(drops)))
+        for at, pct, n, plat, what in sorted(drops, key=lambda d: -d[1])[:3]:
+            md.append("  - %s (%s): −%.0f %% ab %s s%s" % (n, SHOT_PLATS.get(plat, plat), pct, dez(at), (" – " + ", ".join(what)) if what else ""))
     if len(have) < 2:
-        return md + ["- Ab 2 Videos mit Zahlen vergleiche ich – trag noch eins ein."]
+        return md + ["- Ab 2 Videos mit Zahlen vergleiche ich – lad noch Screenshots von einem zweiten rein."]
     best = sorted(sc.items(), key=lambda kv: -kv[1])
-    v_ = st["videos"]
-    md.append("- Bestes Video: %s (%s Aufrufe)" % (best[0][0], v_[best[0][0]].get("views")))
-    if len(best) > 2:
-        md.append("- Schwächstes: %s (%s Aufrufe)" % (best[-1][0], v_[best[-1][0]].get("views")))
+    if best:
+        md.append("- Bestes Video: %s (Leistung %+.1f)" % best[0])
+        if len(best) > 2:
+            md.append("- Schwächstes: %s (Leistung %+.1f)" % best[-1])
     for feat, d in perf_table(st).items():
-        rows = sorted(((m, n, val) for val, (m, n) in d.items()), reverse=True)
-        if len(rows) >= 2:
-            md.append("- %s: " % feat + ", ".join("%s %+.1f (%d×)" % (val, m, n) for m, n, val in rows))
+        rws = sorted(((m, n, val) for val, (m, n) in d.items()), reverse=True)
+        if len(rws) >= 2:
+            md.append("- %s: " % feat + ", ".join("%s %+.1f (%d×)" % (val, m, n) for m, n, val in rws))
+    ht = hold_table(st)
+    lines = []
+    for feat in ("Anfang", "Text ab Start", "Erstes Bild", "Erster Schnitt", "Hook-Kamera", "Look", "Schnitt"):
+        d = ht.get(feat) or {}
+        rws = sorted(((h, n, val) for val, (h, n) in d.items()), reverse=True)
+        if len(rws) >= 2:
+            lines.append("  - %s: " % feat + ", ".join("%s %.0f %% (%d×)" % (val, 100 * h, n) for h, n, val in rws))
+    if lines:
+        md += ["- Was die ersten 3 Sekunden hält (Anteil, der dranbleibt):"] + lines
     return md
+
+
+# ---------------------------------------------------------------- Statistik aus Screenshots (v2.11)
+# „Pro Video so ein Token speichern, damit man nachher die Daten zuweisen kann und du noch weißt, wie es geschnitten wurde“:
+# Beim Senden bekommt jedes Video einen Fingerabdruck (winzige Graustufen-Bilder alle 0,5 s, exakte Länge, Textzeilen,
+# Schnitte). Im Video selbst ist nichts – Instagram/TikTok werfen Metadaten eh weg. Screenshots aus Insights/Dashboard
+# werden per Texterkennung (Apple Vision, lokal) gelesen; Vorschaubild, Länge, Datum und Text im Bild sagen, welches
+# Video gemeint ist. Die Zuschauer-Kurve wird aus dem Bild ausgelesen und über die Schnitte gelegt.
+STATDIR = os.path.join(HOME, "statistik")
+FP_W = 27                       # Fingerabdruck: 27 px breit, erste 2 s 8 Bilder/s, danach 4/s (lange Videos weniger)
+SHOT_IMG = (".png", ".jpg", ".jpeg", ".heic", ".webp")
+_SHOT_LOCK = threading.Lock()
+SHOT_PLATS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
+
+
+def inbox_dir():
+    """iCloud-Ordner „clip transfer/Zahlen“: Screenshots vom iPhone dort ablegen (Teilen → In Dateien sichern)."""
+    d = export_dir()
+    if d == OUT:
+        return None
+    d = os.path.join(d, "Zahlen")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return d
+    except OSError:
+        return None
+
+
+def inbox_dir_name():
+    d = inbox_dir()
+    return ("%s/Zahlen" % os.path.basename(os.path.dirname(d))) if d else ""
+
+
+def inbox_scan():
+    """Neue Screenshots aus dem iCloud-Ordner einlesen; danach liegen sie in „Zahlen/eingelesen“."""
+    d = inbox_dir()
+    if not d:
+        raise UserError("iCloud-Ordner „clip transfer“ nicht erreichbar.")
+    done = os.path.join(d, "eingelesen")
+    os.makedirs(done, exist_ok=True)
+    ids = []
+    for f in sorted(os.listdir(d)):
+        src = os.path.join(d, f)
+        if not os.path.isfile(src) or not f.lower().endswith(SHOT_IMG) or f.startswith("."):
+            continue
+        res = shot_ingest(src, os.path.getmtime(src), f)
+        ids.append(res["id"])
+        try:
+            shutil.move(src, os.path.join(done, f))
+        except OSError:
+            pass
+    return ids
+
+
+def stat_dir(sub):
+    d = os.path.join(STATDIR, sub)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def fp_path(name):
+    return os.path.join(stat_dir("fp"), os.path.basename(name)[:-4] + ".json")
+
+
+def media_dur(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    m = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", r.stderr.decode("utf-8", "ignore"))
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+
+
+def find_video_file(name):
+    """Das Video liegt im Videos-Ordner oder (gesendet) im iCloud-Ordner. iCloud-Platzhalter (.icloud) zählen nicht."""
+    for d in (OUT, export_dir()):
+        p = os.path.join(d, name)
+        if os.path.isfile(p) and os.path.getsize(p) > 10000:
+            return p
+    return None
+
+
+def fp_make(name, path=None, force=False):
+    """Fingerabdruck eines Videos – ein paar KB, reicht, um es auf einem Screenshot wiederzuerkennen."""
+    f = fp_path(name)
+    if os.path.isfile(f) and not force:
+        old = load_json(f, None)
+        if old and old.get("v") == 5:
+            return old
+    path = path or find_video_file(name)
+    if not path:
+        return None
+    dur = media_dur(path)
+    W, H = video_size(path)
+    fw, fh = FP_W, max(8, int(round(FP_W * H / float(W))))
+    fps = 4 if dur <= 45 else 2 if dur <= 120 else 1     # „Hart“ hat Einstellungen unter 0,5 s
+    n = fw * fh * 3
+    raw, ft = b"", []
+    # Vorschaubilder sind fast immer aus der ersten Sekunde → dort dicht (8/s), danach 2/s
+    for ss, tt, f_ in ((0.0, min(2.0, dur), 8), (2.0, max(0.0, dur - 2.0), fps)):
+        if tt <= 0.05:
+            continue
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % ss, "-i", path, "-t", "%.2f" % tt, "-vf",
+                            "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (f_, fw, fh), "-an", "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        c = len(r.stdout) // n
+        raw += r.stdout[:c * n]
+        ft += [round(ss + i / float(f_), 3) for i in range(c)]
+    k = len(raw) // n
+    if k < 1:
+        return None
+    g, rgb = bytearray(), []
+    for i in range(k):
+        fr = raw[i * n:(i + 1) * n]
+        R, G, B = fr[0::3], fr[1::3], fr[2::3]
+        g += bytes((299 * a + 587 * b + 114 * c) // 1000 for a, b, c in zip(R, G, B))
+        rgb.append([round(sum(R) / len(R)), round(sum(G) / len(G)), round(sum(B) / len(B))])
+    try:
+        run_ff(["-ss", "0.4", "-i", path, "-frames:v", "1", "-vf", "scale=240:-2", "-q:v", "4",
+                os.path.join(stat_dir("thumbs"), os.path.basename(name)[:-4] + ".jpg")])
+    except Exception:
+        pass
+    rec = load_json(recipe_path(name), {}) or {}
+    picks = rec.get("picks") or []
+    cuts, t = [], 0.0
+    for p in picks[:-1]:
+        t += float(p.get("L") or 0)
+        cuts.append(round(t, 3))
+    h = next((i for i, p in enumerate(picks) if p.get("hookat")), None)
+    if h is not None and picks[h].get("intro") == "build":    # „Ohne Hook, direkt im Takt“
+        h = None
+    meta = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    caps = [{"t": t_, "s": round(s_, 2), "e": round(e_, 2)} for t_, s_, e_ in clean_caps(meta.get("captions"))]
+    fp = {"v": 5, "dur": round(dur, 3), "W": W, "H": H, "fw": fw, "fh": fh, "fps": fps, "n": k, "ft": ft,
+          "g": base64.b64encode(bytes(g)).decode(), "rgb": rgb, "cuts": cuts, "caps": caps,
+          "hook": [round(sum(float(q.get("L") or 0) for q in picks[:h]), 3), round(sum(float(q.get("L") or 0) for q in picks[:h + 1]), 3)] if h is not None else None,
+          "intro": picks[h].get("intro") if h is not None else None, "look": rec.get("look"), "cut": rec.get("cut"),
+          "made": time.strftime("%Y-%m-%d %H:%M:%S")}
+    try:
+        save_json(f, fp)
+    except Exception as e:
+        logline("Fingerabdruck nicht gespeichert: %r" % e)
+    return fp
+
+
+def fp_backfill():
+    """Gesendete Videos ohne Fingerabdruck (vor v2.11) nachholen, solange die Datei noch im iCloud-Ordner liegt."""
+    n = 0
+    for name in list(stats_load()["videos"].keys()):
+        if name.endswith(".mp4") and not os.path.isfile(fp_path(name)):
+            try:
+                if fp_make(name):
+                    n += 1
+            except Exception as e:
+                logline("Fingerabdruck %s: %r" % (name, e))
+    if n:
+        logline("STATISTIK: %d Fingerabdrücke nachgeholt" % n)
+
+
+def fp_frames(fp):
+    """Graustufen-Bilder des Fingerabdrucks als PIL-Bilder."""
+    Image = lazy_import("PIL.Image", ["pillow"])
+    raw, fw, fh = base64.b64decode(fp["g"]), fp["fw"], fp["fh"]
+    return [Image.frombytes("L", (fw, fh), raw[i * fw * fh:(i + 1) * fw * fh]) for i in range(len(raw) // (fw * fh))]
+
+
+# ---- Texterkennung
+def _ocr_vision(path):
+    objc = lazy_import("objc", ["pyobjc-core"])
+    Vision = lazy_import("Vision", ["pyobjc-framework-Vision"])
+    Quartz = lazy_import("Quartz", ["pyobjc-framework-Quartz"])
+    NSURL = lazy_import("Foundation", ["pyobjc-framework-Cocoa"]).NSURL
+    out = []
+    with objc.autorelease_pool():
+        src = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(path), None)
+        img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None) if src else None
+        if img is None:
+            raise RuntimeError("Bild nicht lesbar")
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+        try:
+            req.setRecognitionLanguages_(["de-DE", "en-US"])
+        except Exception:
+            pass
+        req.setUsesLanguageCorrection_(False)            # Zahlen nicht „korrigieren“
+        handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(img, None)
+        ok = handler.performRequests_error_([req], None)
+        if isinstance(ok, tuple):
+            ok = ok[0]
+        if not ok:
+            raise RuntimeError("Vision hat nichts geliefert")
+        for obs in req.results() or []:
+            c = obs.topCandidates_(1)
+            if not c:
+                continue
+            bb = obs.boundingBox()
+            out.append({"t": str(c[0].string()), "x": float(bb.origin.x), "y": float(1 - bb.origin.y - bb.size.height),
+                        "w": float(bb.size.width), "h": float(bb.size.height), "c": float(c[0].confidence())})
+    return out
+
+
+def _ocr_tesseract(path):
+    """Ersatz ohne Mac (Linux/Tests). Dunkle Screenshots werden vorher invertiert – Tesseract mag dunkle Schrift."""
+    Image = lazy_import("PIL.Image", ["pillow"])
+    ImageOps = lazy_import("PIL.ImageOps", ["pillow"])
+    im = Image.open(path).convert("L")
+    W, H = im.size
+    if sum(im.resize((32, 64)).getdata()) / 2048.0 < 110:
+        im = ImageOps.invert(im)
+    k = 2 if W < 1000 else 1
+    if k > 1:
+        im = im.resize((W * k, H * k))
+    tmp = os.path.join(stat_dir("tmp"), "ocr_%d.png" % threading.get_ident())
+    im.save(tmp)
+    r = subprocess.run(["tesseract", tmp, "-", "-l", "deu+eng", "--psm", "11", "tsv"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    words = []
+    for ln in r.stdout.decode("utf-8", "ignore").splitlines()[1:]:
+        p = ln.split("\t")
+        if len(p) < 12 or not p[11].strip() or float(p[10]) < 20:
+            continue
+        x, y, w, h = (int(v) / float(k) for v in p[6:10])
+        words.append({"t": p[11].strip(), "x": x / W, "y": y / H, "w": w / W, "h": h / H, "c": float(p[10]) / 100})
+    words.sort(key=lambda d: (round((d["y"] + d["h"] / 2) * 200), d["x"]))
+    out = []
+    for d in words:                                       # Wörter auf einer Zeile mit kleiner Lücke → eine Phrase
+        o = out[-1] if out else None
+        if o and abs((o["y"] + o["h"] / 2) - (d["y"] + d["h"] / 2)) < 0.5 * max(o["h"], d["h"]) and \
+                0 <= d["x"] - (o["x"] + o["w"]) < 1.6 * max(o["h"], d["h"]) * H / W:
+            x2, y2 = max(o["x"] + o["w"], d["x"] + d["w"]), max(o["y"] + o["h"], d["y"] + d["h"])
+            o["t"] += " " + d["t"]
+            o["y"] = min(o["y"], d["y"])
+            o["w"], o["h"] = x2 - o["x"], y2 - o["y"]
+            o["c"] = min(o["c"], d["c"])
+        else:
+            out.append(dict(d))
+    return out
+
+
+def ocr_image(path):
+    if sys.platform == "darwin" and not os.environ.get("REELGEN_OCR_TESS"):
+        try:
+            return _ocr_vision(path)
+        except UserError:
+            raise
+        except Exception as e:
+            logline("OCR (Apple Vision) ging nicht: %r" % e)
+    if shutil.which("tesseract"):
+        return _ocr_tesseract(path)
+    raise UserError("Texterkennung geht hier nicht (Apple Vision fehlt).")
+
+
+# ---- Zahlen und Bildschirme lesen
+def ntext(s):
+    s = str(s or "").lower().replace("\u00a0", " ")
+    s = re.sub(r"[„“”\"'‚‘’«»…]", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_val(s, kind):
+    """„86,0%“ → 86.0 · „1.9 Sek.“ → 1.9 · „0 Std.:22 Min.:05 Sek.“ → 1325 · „1.234“ → 1234 · „12,3k“ → 12300."""
+    t = ntext(s).replace(" ", "")
+    if kind == "pct":
+        m = re.search(r"(\d+(?:[.,]\d+)?)%", t)
+        return float(m.group(1).replace(",", ".")) if m else None
+    if kind == "sec":
+        hms = re.findall(r"(\d+(?:[.,]\d+)?)(std|h|min|m|sek|s)", t)
+        if not hms:
+            m = re.match(r"^(\d+(?:[.,]\d+)?)$", t)
+            return float(m.group(1).replace(",", ".")) if m else None
+        mul = {"std": 3600, "h": 3600, "min": 60, "m": 60, "sek": 1, "s": 1}
+        return sum(float(v.replace(",", ".")) * mul[u] for v, u in hms)
+    t = re.sub(r"^[^\d]+", "", t)                         # Symbol davor (♡, Q …) weg
+    m = re.match(r"^(\d+(?:[.,]\d+)*(?:k|tsd\.?|t|m|mio\.?)?)", t)
+    return parse_count(m.group(1)) if m else None
+
+
+def is_num(tok, kind):
+    t = ntext(tok["t"])
+    if kind == "pct":
+        return bool(re.fullmatch(r"\d+(?:[.,]\d+)?\s?%", t))
+    if kind == "sec":
+        return bool(re.fullmatch(r"[\d.,:\s]*(std\.?|min\.?|sek\.?|s)[\d.,:\s\w]*", t)) and bool(re.search(r"\d", t))
+    return bool(re.fullmatch(r"[^\w\s]?\s?\d+(?:[.,]\d+)*\s?(k|tsd\.?|mio\.?)?", t))
+
+
+# (Plattform, Schlüssel, Beschriftungen, Art, wo der Wert steht)  – „below“: Kachel (Wert darunter), „right“: Zeile/Balken
+SHOT_LABELS = [
+    ("instagram", "views", ["aufrufe"], "count", "below"),
+    ("instagram", "reach", ["betrachter", "erreichte konten"], "count", "below"),
+    ("tiktok", "views", ["videoaufrufe"], "count", "below"),
+    ("tiktok", "total_watch", ["gesamtabspielzeit"], "sec", "below"),
+    (None, "avg_watch", ["durchschnittliche wiedergabezeit", "durchschnittliche wi"], "sec", "below"),
+    ("tiktok", "completion", ["ganzes video angesc"], "pct", "below"),
+    (None, "follows", ["neue follower"], "count", "below"),
+    ("instagram", "skip_rate", ["übersprungen-rate", "ubersprungen-rate", "übersprungen"], "pct", "right"),
+    ("instagram", "share_rate", ["geteilt-rate"], "pct", "right"),
+    ("instagram", "like_rate", ["gefällt mir-rate", "gefallt mir-rate"], "pct", "right"),
+    ("instagram", "save_rate", ["gespeichert-rate"], "pct", "right"),
+    ("instagram", "repost_rate", ["repost-rate"], "pct", "right"),
+    ("instagram", "comment_rate", ["kommentarrate", "kommentar-rate"], "pct", "right"),
+    ("instagram", "src_reels", ["reels-tab"], "pct", "right"),
+    ("instagram", "src_explore", ["explore", "entdecken"], "pct", "right"),
+    ("instagram", "src_profile", ["profil"], "pct", "right"),
+    ("instagram", "src_feed", ["feed"], "pct", "right"),
+    ("instagram", "src_stories", ["stories"], "pct", "right"),
+    ("tiktok", "src_fyp", ["für dich", "fur dich"], "pct", "right"),
+    ("tiktok", "src_other", ["andere"], "pct", "right"),
+    ("tiktok", "src_profile", ["persönliches profil", "personliches profil"], "pct", "right"),
+    ("tiktok", "src_search", ["suchen"], "pct", "right"),
+    ("tiktok", "src_follow", ["gefolgt"], "pct", "right"),
+    ("tiktok", "src_dm", ["direktnachrichten"], "pct", "right"),
+    ("tiktok", "src_sound", ["sound"], "pct", "right"),
+]
+STAT_NAMES = {"views": "Aufrufe", "reach": "Betrachter", "likes": "Likes", "comments": "Kommentare", "shares": "Geteilt",
+              "saves": "Gespeichert", "reposts": "Reposts", "follows": "Neue Follower", "avg_watch": "Ø Wiedergabe (s)",
+              "total_watch": "Abspielzeit gesamt (s)", "completion": "Ganz angesehen %", "avg_pct": "Ø angesehen %",
+              "skip_rate": "Übersprungen %", "share_rate": "Geteilt %", "like_rate": "Gefällt mir %", "save_rate": "Gespeichert %",
+              "repost_rate": "Repost %", "comment_rate": "Kommentare %", "views7d": "Aufrufe (7 Tage)", "drop_at": "Meiste weg bei (s)",
+              "src_reels": "Quelle Reels-Tab %", "src_explore": "Quelle Explore %", "src_profile": "Quelle Profil %", "src_feed": "Quelle Feed %",
+              "src_stories": "Quelle Stories %", "src_fyp": "Quelle Für dich %", "src_other": "Quelle Andere %", "src_search": "Quelle Suche %",
+              "src_follow": "Quelle Gefolgt %", "src_dm": "Quelle Nachrichten %", "src_sound": "Quelle Sound %"}
+MONATE = {"jan": 1, "feb": 2, "mär": 3, "mar": 3, "märz": 3, "apr": 4, "mai": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "okt": 10,
+          "oct": 10, "nov": 11, "dez": 12, "dec": 12}
+
+
+def yc(t):
+    return t["y"] + t["h"] / 2
+
+
+def text_lines(toks):
+    """Textstücke einer Bildschirmzeile zusammenfassen (Tesseract zerlegt Überschriften in Wörter, Vision nicht)."""
+    out = []
+    for t in sorted(toks, key=lambda t: (yc(t), t["x"])):
+        o = next((o for o in out if abs(yc(o) - yc(t)) < 0.5 * max(o["h"], t["h"]) and t["x"] - (o["x"] + o["w"]) < 0.08), None)
+        if o:
+            x2, y2 = max(o["x"] + o["w"], t["x"] + t["w"]), max(o["y"] + o["h"], t["y"] + t["h"])
+            o["parts"].append(t)
+            o["parts"].sort(key=lambda q: q["x"])
+            o["t"] = " ".join(q["t"] for q in o["parts"])
+            o["x"], o["y"] = min(o["x"], t["x"]), min(o["y"], t["y"])
+            o["w"], o["h"] = x2 - o["x"], y2 - o["y"]
+        else:
+            out.append(dict(t, parts=[t]))
+    return out
+
+
+def shot_kind(toks):
+    txt = " | ".join(ntext(t["t"]) for t in toks)
+    ig = any(k in txt for k in ("übersprungen", "betrachter", "dein dashboard", "reels-tab", "so lange haben personen", "insights"))
+    tt = any(k in txt for k in ("videoanalysen", "tiktok studio", "schlüsselmetriken", "beibehaltungsrate", "für dich", "ansichten in den letzten"))
+    plat = "tiktok" if tt and not ig else "instagram" if ig else ("tiktok" if "zuschauer*innen" in txt else None)
+    if plat == "instagram" and "dein dashboard" in txt or (plat == "instagram" and sum(1 for t in toks if ntext(t["t"]) == "aufrufe") >= 3):
+        kind = "list"
+    elif plat == "tiktok" and "ansichten in den letzten" in txt:
+        kind = "list"
+    else:
+        kind = "detail"
+    return plat, kind
+
+
+def _label_hit(t, labels):
+    s = ntext(t["t"])
+    for lab in labels:
+        if s == lab or (s.startswith(lab) and len(s) <= len(lab) + 14):
+            return True
+    return False
+
+
+def read_labels(toks, plat, ar):
+    """Beschriftung finden, Wert daneben (gleiche Zeile/Balken) oder darunter (Kachel) holen."""
+    m, used = {}, set()
+    for p_, key, labels, kind, where in SHOT_LABELS:
+        if p_ not in (None, plat) or key in m:
+            continue
+        for lt in toks:
+            if not _label_hit(lt, labels) or id(lt) in used:
+                continue
+            if where == "right":                          # Wert steht mit im selben Textstück („Für dich 99.4%“)
+                mm = re.search(r"(\d+(?:[.,]\d+)?\s?%)$", ntext(lt["t"]))
+                if mm and kind == "pct":
+                    m[key] = parse_val(mm.group(1), "pct")
+                    used.add(id(lt))
+                    break
+            best, bd = None, 9.0
+            for vt in toks:
+                if vt is lt or id(vt) in used or not is_num(vt, kind):
+                    continue
+                dy = yc(vt) - yc(lt)
+                hh = max(lt["h"], 0.008)
+                if where == "right":
+                    if vt["x"] > lt["x"] + lt["w"] * 0.8 and -0.8 * hh <= dy <= 3.2 * hh and vt["x"] > 0.45:
+                        d = abs(dy) + 0.02
+                    else:
+                        continue
+                else:
+                    ox = min(lt["x"] + lt["w"], vt["x"] + vt["w"]) - max(lt["x"], vt["x"])
+                    if 0 < dy <= 4.5 * hh and (ox > 0 or abs(vt["x"] - lt["x"]) < 0.06):
+                        d = dy
+                    else:
+                        continue
+                if d < bd:
+                    best, bd = vt, d
+            if best is not None:
+                v = parse_val(best["t"], kind)
+                if v is not None:
+                    m[key] = v
+                    used.add(id(best))
+                    used.add(id(lt))
+                    break
+    return m
+
+
+def parse_when(toks, shot_t):
+    """Veröffentlichungszeit: „Veröffentlicht am 5. Dez. 2026, 21:19“ oder Alter wie „2 Std.“, „1 Tag(e)“, „vor 6 Tagen“."""
+    for t in toks:
+        s = ntext(t["t"])
+        mm = re.search(r"(\d{1,2})\.\s*([a-zä]{3,5})\.?\s*(\d{4})?,?\s*(\d{1,2}):(\d{2})", s)
+        if mm and mm.group(2)[:3] in MONATE or (mm and mm.group(2) in MONATE):
+            mon = MONATE.get(mm.group(2), MONATE.get(mm.group(2)[:3]))
+            yr = int(mm.group(3) or time.strftime("%Y", time.localtime(shot_t)))
+            try:
+                return time.mktime((yr, mon, int(mm.group(1)), int(mm.group(4)), int(mm.group(5)), 0, 0, 0, -1)), 60
+            except (OverflowError, ValueError):
+                pass
+    return None, None
+
+
+def age_of(s):
+    """„2 Std.“ → (7200, 3600) – Alter in Sekunden + Unschärfe."""
+    s = ntext(s)
+    m = re.search(r"(\d+)\s*(min|std|h|tag|tage|woche|wochen|w)\b", s.replace("(e)", "").replace("(n)", ""))
+    if not m:
+        return None
+    n, u = int(m.group(1)), m.group(2)
+    sec = {"min": 60, "std": 3600, "h": 3600, "tag": 86400, "tage": 86400, "woche": 604800, "wochen": 604800, "w": 604800}[u]
+    return n * sec, sec
+
+
+def status_time(toks, mtime):
+    """Uhrzeit oben in der Statusleiste („22:31“) + Datum der Datei = wann der Screenshot gemacht wurde."""
+    for t in toks:
+        if t["y"] < 0.045 and t["x"] < 0.3:
+            m = re.fullmatch(r"(\d{1,2})[:.](\d{2})", ntext(t["t"]).replace(" ", ""))
+            if m:
+                lt = list(time.localtime(mtime))
+                cand = time.mktime((lt[0], lt[1], lt[2], int(m.group(1)), int(m.group(2)), 0, 0, 0, -1))
+                return cand - 86400 if cand > mtime + 600 else cand
+    return mtime
+
+
+def img_bg(arr):
+    np = lazy_import("numpy", ["numpy"])
+    edge = np.concatenate([arr[:, :max(2, arr.shape[1] // 40)].reshape(-1, 3), arr[:, -max(2, arr.shape[1] // 40):].reshape(-1, 3)])
+    return np.median(edge, axis=0)
+
+
+def blob_box(arr, x0, y0, x1, y1, thr=18):
+    """Größter zusammenhängender Bildbereich (Vorschaubild) zwischen y0 und y1 – Ränder per Abweichung vom Hintergrund."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = arr.shape[:2]
+    X0, X1, Y0, Y1 = int(x0 * W), int(x1 * W), int(y0 * H), int(y1 * H)
+    if X1 - X0 < 10 or Y1 - Y0 < 10:
+        return None
+    sub = arr[Y0:Y1, X0:X1].astype(np.int16)
+    bg = np.median(np.concatenate([sub[:, :4].reshape(-1, 3), sub[:, -4:].reshape(-1, 3)]), axis=0)
+    mask = np.abs(sub - bg).max(axis=2) > thr
+    cs = np.where(mask.mean(axis=0) > 0.25)[0]
+    if len(cs) < 8:
+        return None
+    # längste zusammenhängende Strecke nehmen (Text daneben fällt raus)
+    def run(ix):
+        best, cur = (ix[0], ix[0]), [ix[0], ix[0]]
+        for i in ix[1:]:
+            if i <= cur[1] + 3:
+                cur[1] = i
+            else:
+                cur = [i, i]
+            if cur[1] - cur[0] > best[1] - best[0]:
+                best = tuple(cur)
+        return best
+    cx0, cx1 = run(cs)
+    rs = np.where(mask[:, cx0:cx1 + 1].mean(axis=1) > 0.15)[0]     # Zeilen nur innerhalb der gefundenen Spalten zählen
+    if len(rs) < 8:
+        return None
+    ry0, ry1 = run(rs)
+    return ((X0 + cx0) / float(W), (Y0 + ry0) / float(H), (cx1 - cx0 + 1) / float(W), (ry1 - ry0 + 1) / float(H))
+
+
+def read_curve(arr, toks, plat):
+    """Zuschauer-Kurve („So lange haben Personen …“ / „Beibehaltungsrate“) Pixel für Pixel auslesen → [(Anteil der Länge, %)]."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = arr.shape[:2]
+    lab = lambda pat: [t for t in toks if re.fullmatch(pat, ntext(t["t"]).replace(" ", ""))]
+    l100, l50 = lab(r"100%"), lab(r"50%")
+    if not l100 or not l50:
+        return None, None
+    a, b = l100[0], min(l50, key=lambda t: abs(t["x"] - l100[0]["x"]))
+    y100, y50 = yc(a) * H, yc(b) * H
+    if y50 <= y100:
+        return None, None
+    y0 = y100 + 2 * (y50 - y100)
+    R, G, B = arr[..., 0].astype(int), arr[..., 1].astype(int), arr[..., 2].astype(int)
+    if plat == "instagram":
+        mask = (R > 160) & (B > 130) & (G < 120) & (R - G > 80)
+    else:
+        mask = (B > 180) & (R < 90) & (G > 70) & (G < 175) & (B - R > 120)
+    top, bot = int(max(0, y100 - 0.012 * H)), int(min(H, y0 + 0.012 * H))
+    band = mask[top:bot]
+    cnt = band.sum(axis=0)
+    xs = np.where(cnt > 0)[0]
+    if len(xs) < W * 0.2:
+        return None, None
+    med = np.median(cnt[xs])
+    pts = []
+    for x in range(xs[0], xs[-1] + 1):
+        if cnt[x] == 0 or cnt[x] > 3.5 * med + 2:          # Lücke oder senkrechte Linie (Abspielmarke)
+            continue
+        ys = np.where(band[:, x])[0]
+        yy = top + ys.min() + (min(ys.max() - ys.min(), med) / 2.0)
+        pts.append((x, max(0.0, min(100.0, (y0 - yy) / (y0 - y100) * 100))))
+    if len(pts) < 10:
+        return None, None
+    x_a, x_b = pts[0][0], pts[-1][0]
+    out, j = [], 0
+    for i in range(51):                                   # gleichmäßig 51 Punkte
+        xq = x_a + (x_b - x_a) * i / 50.0
+        while j + 1 < len(pts) and pts[j + 1][0] <= xq:
+            j += 1
+        out.append([round(i / 50.0, 3), round(pts[j][1], 1)])
+    # Endzeit von der Achse („0:16“, „00:17“)
+    ends = [t for t in toks if re.fullmatch(r"0?\d:\d{2}", ntext(t["t"])) and yc(t) * H > y0 - 0.01 * H and yc(t) * H < y0 + 0.08 * H]
+    end = max(ends, key=lambda t: t["x"]) if ends else None
+    endsec = None
+    if end and end["x"] > 0.5:
+        mm, ss = ntext(end["t"]).split(":")
+        endsec = int(mm) * 60 + int(ss)
+    return out, endsec
+
+
+def parse_shot(path, mtime=None):
+    """Ein Screenshot → Plattform, Art, Zahlen, Kurve, Vorschaubilder (mit Text darin) – noch ohne Zuordnung."""
+    Image = lazy_import("PIL.Image", ["pillow"])
+    np = lazy_import("numpy", ["numpy"])
+    toks = ocr_image(path)
+    im = Image.open(path).convert("RGB")
+    arr = np.asarray(im)
+    Wp, Hp = im.size
+    ar = Hp / float(Wp)
+    mtime = mtime or os.path.getmtime(path)
+    t_shot = status_time(toks, mtime)
+    plat, kind = shot_kind(toks)
+    res = {"plat": plat, "kind": kind, "t": t_shot, "items": [], "ntok": len(toks)}
+    if not plat:
+        res["error"] = "Nicht erkannt – ist das ein Insights-/Analyse-Screenshot von Instagram oder TikTok?"
+        return res, toks
+
+    def thumb_of(box):
+        if not box or box[2] < 0.04 or box[3] < 0.04:
+            return None
+        x, y, w, h = box
+        crop = im.crop((int(x * Wp), int(y * Hp), int((x + w) * Wp), int((y + h) * Hp)))
+        inner = [t for t in toks if x <= t["x"] + t["w"] / 2 <= x + w and y <= yc(t) <= y + h]
+        keep = 1.0
+        for t in inner:                                   # Plattform-Einblendung (Länge, Aufrufe) unten im Bild → abschneiden
+            if re.fullmatch(r"[\d.,]+\s*(sek\.?|k|tsd\.?)?|▷?\s*[\d.,]+", ntext(t["t"])) and (t["y"] - y) / h > 0.6:
+                keep = min(keep, max(0.5, (t["y"] - y) / h - 0.02))
+        return {"box": [round(v, 4) for v in box], "img": crop, "text": [t["t"] for t in inner], "keep": round(keep, 3)}
+
+    if kind == "detail":
+        m = read_labels(toks, plat, ar)
+        it = {"m": m, "thumbs": [], "dur": None, "dur_exact": False, "posted": None, "post_tol": None, "title": ""}
+        posted, tol = parse_when(toks, t_shot)
+        it["posted"], it["post_tol"] = posted, tol
+        secs = [(t, float(mm.group(1).replace(",", "."))) for t in toks
+                for mm in [re.fullmatch(r"(\d+[.,]\d+)\s*sek\.?", ntext(t["t"]))] if mm]
+        full = " ".join(ntext(t["t"]) for t in sorted(toks, key=lambda t: (round(yc(t), 2), t["x"])))
+        mm = re.search(r"durchschnitt\s+(\d+(?:[.,]\d+)?)\s*%", full)
+        if mm:
+            m["avg_pct"] = float(mm.group(1).replace(",", "."))
+        mm = re.search(r"bei (\d+):(\d{2}) aufgeh", full)
+        if mm:
+            m["drop_at"] = int(mm.group(1)) * 60 + int(mm.group(2))
+        if plat == "tiktok":                              # Zahlenreihe unter „Veröffentlicht am“: ▶ ♡ 💬 ↗ 🔖
+            pub = [t for t in text_lines(toks) if re.match(r"ver(ö|o)ffentlicht", ntext(t["t"]))]
+            if pub:
+                row = sorted([t for t in toks if is_num(t, "count") and 0 < yc(t) - yc(pub[0]) < 0.08], key=lambda t: t["x"])
+                if len(row) >= 4:
+                    r0 = [t for t in row if abs(yc(t) - yc(row[0])) < 0.012]
+                    for k_, t in zip(("views", "likes", "comments", "shares", "saves"), r0):
+                        v = parse_val(t["t"], "count")
+                        if v is not None:
+                            m.setdefault(k_, v)
+        ret, endsec = read_curve(arr, toks, plat)
+        if ret:
+            it["ret"] = ret
+            if endsec and not it["dur"]:
+                it["dur"] = endsec
+        # Vorschaubilder: zwischen Überschrift und Kurve bzw. oben im Kopf
+        lines = text_lines(toks)
+        heads = [t for t in lines if re.search(r"(so lange haben|beibehaltungsrate|deinem video an|interesse verloren|zuschauer\*innen das)", ntext(t["t"]))]
+        l100 = [t for t in toks if ntext(t["t"]).replace(" ", "") == "100%"]
+        if heads and l100:
+            hb = max((t for t in heads if yc(t) < yc(l100[0])), key=lambda t: t["y"] + t["h"], default=None)
+            if hb:
+                th = thumb_of(blob_box(arr, 0.12, hb["y"] + hb["h"] + 0.004, 0.88, l100[0]["y"] - 0.006))
+                if th:
+                    it["thumbs"].append(th)
+        if plat == "tiktok":
+            ttl = [t for t in lines if ntext(t["t"]) == "videoanalysen"]
+            pub = [t for t in lines if re.match(r"ver(ö|o)ffentlicht", ntext(t["t"]))]
+            if ttl and pub and pub[0]["y"] > ttl[0]["y"]:
+                th = thumb_of(blob_box(arr, 0.2, ttl[0]["y"] + ttl[0]["h"] + 0.01, 0.8, pub[0]["y"] - 0.004))
+                if th:
+                    it["thumbs"].append(th)
+        if plat == "tiktok" and secs:                     # Länge steht auf dem Vorschaubild („16.94 Sek.“), nicht Ø-Wiedergabe
+            inb = [v for t, v in secs for th in it["thumbs"] if th["box"][0] <= t["x"] + t["w"] / 2 <= th["box"][0] + th["box"][2]
+                   and th["box"][1] <= yc(t) <= th["box"][1] + th["box"][3] + 0.01]
+            cand = inb or [v for t, v in secs if v != m.get("avg_watch")]
+            if cand:
+                it["dur"], it["dur_exact"] = max(cand), True
+        for th in it["thumbs"]:
+            th["text"] = [x for x in th["text"] if not re.fullmatch(r"\d+[.,]\d+\s*sek\.?", ntext(x))]
+        if m or it.get("ret") or it["thumbs"]:
+            res["items"].append(it)
+        return res, toks
+
+    # Listen: eine Zeile pro Video
+    if plat == "instagram":
+        anchors = [t for t in toks if ntext(t["t"]) in ("aufrufe", "aufruf") and t["x"] > 0.6]
+    else:
+        anchors = [t for t in toks if "ansichten in den letzten" in ntext(t["t"])]
+    anchors.sort(key=yc)
+    for i, a in enumerate(anchors):
+        it = {"m": {}, "thumbs": [], "dur": None, "dur_exact": False, "posted": None, "post_tol": None, "title": ""}
+        if plat == "instagram":
+            num = [t for t in toks if is_num(t, "count") and t["x"] > 0.6 and 0 < yc(a) - yc(t) < 0.05]
+            if not num:
+                continue
+            nv = max(num, key=yc)
+            v = parse_val(nv["t"], "count")
+            if v is not None:
+                it["m"]["views"] = v
+            lo = (yc(anchors[i - 1]) + 0.01) if i else nv["y"] - 0.06
+            ttl = [t for t in toks if 0.12 < t["x"] < 0.6 and lo < yc(t) < yc(nv) + 0.012 and not is_num(t, "count")]
+            if ttl:
+                tl = min(ttl, key=lambda t: abs(yc(t) - yc(nv)))
+                title = re.sub(r"\s*\d+\s*(std|min|tag|woche)\S*\.?$", "", tl["t"], flags=re.I).strip()
+                it["title"] = title.rstrip(".… ")
+                ag = age_of(tl["t"]) or age_of(" ".join(t["t"] for t in toks if abs(yc(t) - yc(tl)) < 0.01 and t["x"] > tl["x"]))
+                if ag:
+                    it["posted"], it["post_tol"] = res["t"] - ag[0], ag[1]
+                cnt = sorted([t for t in toks if 0.12 < t["x"] < 0.6 and 0.005 < yc(t) - yc(tl) < 0.045], key=lambda t: t["x"])
+                nums = []
+                for t in cnt:
+                    nums += [int(x) for x in re.findall(r"\d+", ntext(t["t"]).replace(".", ""))]
+                if len(nums) == 4:
+                    it["m"].update(likes=nums[0], comments=nums[1], reposts=nums[2], shares=nums[3])
+                y_top, y_bot = tl["y"] - 0.035, yc(a) + 0.035
+                th = thumb_of(blob_box(arr, 0.02, max(0, y_top), max(0.1, tl["x"] - 0.01), min(1, y_bot), thr=14))
+                if th:
+                    it["thumbs"].append(th)
+        else:
+            v = parse_val(ntext(a["t"]).split(" ")[0], "count")
+            if v is not None:
+                it["m"]["views7d"] = v
+            ttl = [t for t in toks if 0.25 < t["x"] < 0.9 and -0.07 < yc(a) - yc(t) < 0.075 and t is not a]
+            above = sorted([t for t in ttl if yc(t) < yc(a)], key=yc)
+            it["title"] = " ".join(t["t"] for t in above)[:120]
+            below = [t for t in ttl if yc(t) > yc(a)]
+            for t in below:
+                ag = age_of(t["t"])
+                if ag:
+                    it["posted"], it["post_tol"] = res["t"] - ag[0], ag[1]
+            y_top = (above[0]["y"] if above else a["y"]) - 0.01
+            y_bot = max([yc(t) for t in below] + [yc(a)]) + 0.02
+            th = thumb_of(blob_box(arr, 0.06, y_top, 0.3, y_bot, thr=14))
+            if th:
+                it["thumbs"].append(th)
+        if it["m"]:
+            res["items"].append(it)
+    return res, toks
+
+
+# ---- Zuordnung: welcher Screenshot gehört zu welchem Video?
+def _zncc(a, b):
+    n = len(a)
+    ma, mb = sum(a) / float(n), sum(b) / float(n)
+    da = [x - ma for x in a]
+    db = [x - mb for x in b]
+    va, vb = math.sqrt(sum(x * x for x in da)), math.sqrt(sum(x * x for x in db))
+    if va < 1e-6 or vb < 1e-6:
+        return 0.0
+    return sum(x * y for x, y in zip(da, db)) / (va * vb)
+
+
+def thumb_vec(img, aspect, w=12):
+    """Flächen-Mittelung (BOX) wie beim Fingerabdruck (ffmpeg area) – sonst bleiben im Vorschaubild Textkanten übrig,
+    die im Fingerabdruck längst verwischt sind."""
+    Image = lazy_import("PIL.Image", ["pillow"])
+    h = max(6, int(round(w / aspect)))
+    im = img.convert("L")
+    if im.size[0] > 4 * FP_W:
+        im = im.resize((FP_W * 2, max(4, int(round(FP_W * 2 * im.size[1] / float(im.size[0]))))), Image.BOX)
+    return list(im.resize((w, h), Image.BOX).getdata()), (w, h)
+
+
+def vis_score(th_img, fp, frames=None, keep=1.0):
+    """Wie gut passt das Vorschaubild zu irgendeinem Bild des Videos? (Ausschnitt auf das Format des Vorschaubilds;
+    `keep` < 1: nur der obere Teil zählt, unten steht eine Einblendung der Plattform)"""
+    frames = frames if frames is not None else fp_frames(fp)
+    tw, tH = th_img.size
+    a_t = tw / float(tH)
+    th_img = th_img.crop((0, 0, tw, max(4, int(tH * keep)))) if keep < 0.99 else th_img
+    tv, (w, h) = thumb_vec(th_img, th_img.size[0] / float(th_img.size[1]))
+    st = math.sqrt(sum((x - sum(tv) / len(tv)) ** 2 for x in tv) / len(tv))
+    best, at = -1.0, 0
+    fw, fh = fp["fw"], fp["fh"]
+    a_f = fw / float(fh)
+    if a_t > a_f:
+        cw, ch = fw, fw / a_t
+    else:
+        cw, ch = fh * a_t, fh
+    # mittig ausgeschnitten (Plattform-Vorschau) – oder oben/unten bündig, wenn ein dunkler Rand nicht mitgefunden wurde
+    oys = [(fh - ch) / 2] + ([0.0, fh - ch] if fh - ch > 1 else [])
+    boxes = [((fw - cw) / 2, oy, (fw + cw) / 2, oy + ch * keep) for oy in oys]
+    Image = lazy_import("PIL.Image", ["pillow"])
+    for i, fr in enumerate(frames):
+        for box in boxes:
+            fv = list(fr.crop(box).resize((w, h), Image.BOX).getdata())
+            z = _zncc(tv, fv)
+            if z > best:
+                best, at = z, i
+    ft = fp.get("ft") or []
+    return best, (ft[at] if at < len(ft) else at / float(fp.get("fps") or 2)), st
+
+
+def text_score(words, fp):
+    caps = " ".join(c["t"] for c in fp.get("caps") or [])
+    A = set(w for w in re.findall(r"[a-zäöüß]{3,}", ntext(" ".join(words))))
+    B = set(re.findall(r"[a-zäöüß]{3,}", ntext(caps)))
+    if not A or not B:
+        return 0.0
+    return len(A & B) / float(len(A))
+
+
+def cand_videos():
+    st = stats_load()
+    out = []
+    for name, v in st["videos"].items():
+        fp = load_json(fp_path(name), None)
+        if fp:
+            out.append((name, v, fp))
+    for f in sorted(os.listdir(stat_dir("fp"))):           # auch Videos mit Fingerabdruck, die (noch) nicht gesendet sind
+        n = f[:-5] + ".mp4"
+        if f.endswith(".json") and n not in st["videos"]:
+            fp = load_json(os.path.join(stat_dir("fp"), f), None)
+            if fp:
+                out.append((n, {}, fp))
+    return out
+
+
+def match_item(it, cands, frames_cache):
+    """Punkte je Video: Vorschaubild (Bild-Vergleich), Länge, Datum, Text im Bild / Titel. Höchste Punktzahl gewinnt."""
+    scores = []
+    for name, v, fp in cands:
+        s, why, zv = 0.0, [], None
+        if it.get("thumbs"):
+            fr = frames_cache.get(name)
+            if fr is None:
+                fr = frames_cache[name] = fp_frames(fp)
+            best = None
+            for th in it["thumbs"]:
+                z, at, sd = vis_score(th["img"], fp, fr, th.get("keep") or 1.0)
+                if best is None or z > best[0]:
+                    best = (z, at, sd)
+            z, at, sd = best
+            zv = z
+            wv = 3.0 if sd > 10 else 1.5 if sd > 5 else 0.6     # fast einfarbige Vorschau sagt wenig
+            s += wv * max(-0.5, (z - 0.6) / 0.4)                 # gleiches Bild ≈ 0,97+, ähnliches Material ≈ 0,8
+            why.append("Bild %.0f%%" % (max(0, z) * 100))
+        d = it.get("dur")
+        if d:
+            dd = abs(float(fp["dur"]) - d)
+            if it.get("dur_exact"):
+                s += 2.5 if dd < 0.08 else 1.0 if dd < 0.3 else -0.5 if dd < 1.0 else -2.5
+            else:
+                s += 0.8 if dd < 1.2 else 0 if dd < 2.5 else -1.0
+            why.append("Länge %.1f s" % fp["dur"])
+        words = sum((th["text"] for th in it.get("thumbs") or []), []) + [it.get("title") or ""]
+        ts = text_score(words, fp)
+        if ts:
+            s += 2.0 * ts
+            why.append("Text %.0f%%" % (ts * 100))
+        sent = v.get("sent")
+        if it.get("posted") and sent:
+            try:
+                ts_ = time.mktime(time.strptime(sent[:19], "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                ts_ = None
+            if ts_:
+                dt = (it["posted"] - ts_) / 3600.0
+                tol = (it.get("post_tol") or 3600) / 3600.0
+                s += -2.0 if dt < -1 - tol else 0.8 if dt < 48 + tol else 0.3 if dt < 24 * 21 else -0.5
+        scores.append((round(s, 2), name, why, zv))
+    scores.sort(key=lambda c: -c[0])
+    return scores
+
+
+def group_details(shots):
+    """Mehrere Screenshots desselben Videos (durchgescrollt) zusammenfassen: gleiche Plattform, kurz nacheinander,
+    keine widersprüchlichen Zahlen."""
+    groups = []
+    for sh in sorted([s for s in shots if s.get("kind") == "detail" and s.get("items")], key=lambda s: s["t"]):
+        it = sh["items"][0]
+        g = groups[-1] if groups else None
+        if g and g["plat"] == sh["plat"] and sh["t"] - g["t1"] < 240:
+            clash = any(k in g["m"] and abs(float(g["m"][k]) - float(v_)) > 0.01 * max(1, abs(float(v_)))
+                        for k, v_ in it["m"].items() if k in ("views", "reach", "avg_watch", "skip_rate", "completion"))
+            if not clash:
+                g["m"].update(it["m"])
+                g["thumbs"] += it["thumbs"]
+                g["shots"].append(sh["id"])
+                g["t1"] = sh["t"]
+                for k in ("ret", "dur", "dur_exact", "posted", "post_tol"):
+                    if it.get(k) and not g.get(k) or (k == "dur" and it.get("dur_exact") and not g.get("dur_exact")):
+                        g[k] = it[k]
+                continue
+        groups.append(dict(it, m=dict(it["m"]), thumbs=list(it["thumbs"]), plat=sh["plat"], kind="detail", shots=[sh["id"]], t=sh["t"], t1=sh["t"]))
+    return groups
+
+
+def shot_review(ids):
+    """Für die Oberfläche: Screenshots (schon gelesen) → Einträge mit Vorschlag, welches Video es ist."""
+    shots = []
+    for sid in ids:
+        sh = load_json(os.path.join(stat_dir("shots"), sid + ".json"), None)
+        if sh:
+            shots.append(sh)
+    Image = lazy_import("PIL.Image", ["pillow"])
+    for sh in shots:                                       # Vorschaubilder wieder ausschneiden
+        img = None
+        for it in sh.get("items") or []:
+            for th in it.get("thumbs") or []:
+                th["sid"] = sh["id"]
+                if img is None:
+                    img = Image.open(sh["path"]).convert("RGB")
+                W, H = img.size
+                x, y, w, h = th["box"]
+                th["img"] = img.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)))
+    items = group_details(shots)
+    for sh in shots:
+        if sh.get("kind") == "list":
+            for it in sh.get("items") or []:
+                items.append(dict(it, plat=sh["plat"], kind="list", shots=[sh["id"]], t=sh["t"]))
+    cands, cache, out = cand_videos(), {}, []
+    scored = [match_item(it, cands, cache) if cands else [] for it in items]
+    def sure_of(sc):
+        """Sicher: klar vorn – oder das Bild ist eindeutig (gleiches Bild ≥ 94 %, alle anderen deutlich drunter)."""
+        if not sc or sc[0][0] < 2.2:
+            return False
+        if len(sc) < 2 or sc[0][0] - sc[1][0] >= 0.9:
+            return True
+        z1, zs = sc[0][3], [c[3] for c in sc[1:] if c[3] is not None]
+        return z1 is not None and z1 >= 0.94 and (not zs or z1 - max(zs) >= 0.08)
+    for k, it in enumerate(items):
+        # Detail ohne klares Bild, aber gleiche Aufrufe wie ein sicher erkannter Listen-Eintrag (kurz davor/danach) → dasselbe Video
+        if it["kind"] == "detail" and not sure_of(scored[k]) and it["m"].get("views") is not None:
+            twin = [j for j, o in enumerate(items) if o["kind"] == "list" and o["plat"] == it["plat"] and sure_of(scored[j])
+                    and o["m"].get("views") == it["m"]["views"] and abs(o["t"] - it["t"]) < 3600]
+            names = set(scored[j][0][1] for j in twin)
+            if len(names) == 1:
+                nm = names.pop()
+                scored[k] = sorted([(s_ + (3.0 if n_ == nm else 0), n_, w_ + (["gleiche Aufrufe wie in der Liste"] if n_ == nm else []), z_)
+                                    for s_, n_, w_, z_ in scored[k]], key=lambda c: -c[0])
+    for k, it in enumerate(items):
+        sc = scored[k]
+        top = sc[0] if sc else None
+        sure = sure_of(sc)
+        out.append({"iid": "%s_%d" % (it["shots"][0], k), "plat": it["plat"], "kind": it["kind"], "shots": it["shots"], "t": it["t"],
+                    "m": it["m"], "ret": it.get("ret"), "dur": it.get("dur"), "title": it.get("title") or "",
+                    "thumb": ("/shot/%s.jpg?b=%s" % (it["thumbs"][0].get("sid") or it["shots"][0], ",".join("%.4f" % v for v in it["thumbs"][0]["box"])))
+                    if it.get("thumbs") else "",
+                    "pick": top[1] if sure else (top[1] if top and top[0] >= 1.2 else ""), "sure": sure,
+                    "cands": [{"file": n, "score": s, "why": " · ".join(w)} for s, n, w, _ in sc[:6]]})
+    return out
+
+
+def shot_ingest(path, mtime=None, orig=""):
+    """Screenshot ablegen (nach Inhalt benannt – doppelt reinziehen schadet nicht), lesen, Ergebnis merken."""
+    sid = file_sha1(path)[:16]
+    d = stat_dir("shots")
+    ext = os.path.splitext(path)[1].lower() or ".png"
+    dst = os.path.join(d, sid + ext)
+    if ext == ".heic":                                     # iPhone-Format → PNG (macOS sips)
+        png = os.path.join(d, sid + ".png")
+        if not os.path.isfile(png):
+            subprocess.run(["sips", "-s", "format", "png", path, "--out", png], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        dst = png
+    elif not os.path.isfile(dst):
+        shutil.copyfile(path, dst)
+    meta = os.path.join(d, sid + ".json")
+    old = load_json(meta, None)
+    if old and old.get("parser") == SHOT_PARSER:
+        return old
+    res, toks = parse_shot(dst, mtime)
+    for it in res["items"]:
+        for th in it["thumbs"]:
+            th.pop("img", None)
+    res.update(id=sid, path=dst, orig=os.path.basename(orig or path)[:80], parser=SHOT_PARSER, toks=[
+        {k: (round(v, 4) if isinstance(v, float) else v) for k, v in t.items()} for t in toks])
+    save_json(meta, res)
+    logline("SCREENSHOT gelesen: %s → %s/%s, %d Einträge, %d Textstücke%s" % (
+        res["orig"], res.get("plat"), res.get("kind"), len(res["items"]), len(toks), (" – " + res["error"]) if res.get("error") else ""))
+    return res
+
+
+SHOT_PARSER = 1
+FP_BACKFILL = {"started": False}
+
+
+def shot_crop(path, b):
+    """Screenshot (oder ein Ausschnitt daraus) als kleines JPEG für die Prüfliste."""
+    Image = lazy_import("PIL.Image", ["pillow"])
+    import io
+    im = Image.open(path).convert("RGB")
+    W, H = im.size
+    if b:
+        x, y, w, h = (float(v) for v in b.split(",")[:4])
+        im = im.crop((int(x * W), int(y * H), int((x + w) * W), int((y + h) * H)))
+    im.thumbnail((360, 720))
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=82)
+    return out.getvalue()
+
+
+def shots_md(n=12):
+    """Für den Bericht: was ich aus deinen letzten Screenshots gelesen habe (Zahlen + erkannter Text) – damit Claude
+    Lesefehler bei echten Screenshots findet."""
+    d = os.path.join(STATDIR, "shots")
+    if not os.path.isdir(d):
+        return ""
+    fs = sorted((f for f in os.listdir(d) if f.endswith(".json")), key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)[:n]
+    if not fs:
+        return ""
+    out = ["\n## Letzte Screenshots (Statistik)"]
+    for f in fs:
+        sh = load_json(os.path.join(d, f), {})
+        out.append("- %s → %s/%s, %d Einträge%s" % (sh.get("orig"), sh.get("plat"), sh.get("kind"), len(sh.get("items") or []),
+                                                  (" – " + sh["error"]) if sh.get("error") else ""))
+        for it in sh.get("items") or []:
+            out.append("  - Zahlen %s · Länge %s · Kurve %s · Vorschaubilder %d%s" % (
+                json.dumps(it.get("m"), ensure_ascii=False), it.get("dur"), "ja" if it.get("ret") else "nein", len(it.get("thumbs") or []),
+                (" · „%s“" % it["title"]) if it.get("title") else ""))
+        out.append("  - Text: " + " | ".join("%s@%.2f,%.2f" % (t.get("t"), t.get("x", 0), t.get("y", 0)) for t in (sh.get("toks") or [])[:70]))
+    return "\n".join(out) + "\n"
+
+
+def snap_save(name, it):
+    """Zahlen eines Screenshots an ein Video hängen (Verlauf über die Zeit). Gleiche Plattform + gleiche Viertelstunde =
+    ein Stand (durchgescrollte Screenshots ergänzen sich)."""
+    with _SLOCK:
+        st = stats_load()
+        v = st["videos"].setdefault(name, {})
+        snaps = v.setdefault("snaps", [])
+        t = float(it.get("t") or time.time())
+        tag = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+        cur = next((s for s in snaps if s.get("plat") == it["plat"] and abs(s.get("ts", 0) - t) < 900), None)
+        if not cur:
+            cur = {"plat": it["plat"], "ts": t, "t": tag, "m": {}, "shots": []}
+            snaps.append(cur)
+        cur["m"].update({k: v_ for k, v_ in (it.get("m") or {}).items() if isinstance(v_, (int, float))})
+        if it.get("ret"):
+            cur["ret"] = it["ret"]
+        cur["shots"] = sorted(set(cur["shots"]) | set(it.get("shots") or []))
+        snaps.sort(key=lambda s: s.get("ts", 0))
+        v["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        save_json(STATS, st)
+    logline("ZAHLEN (Screenshot) %s → %s: %s" % (it["plat"], name, json.dumps(it.get("m"), ensure_ascii=False)[:300]))
+
+
+def plat_latest(v):
+    """Neuester Stand je Plattform (Feld für Feld – Liste und Detailansicht ergänzen sich). Von Hand Eingetragenes zählt
+    für seine Plattform, wenn es dort noch nichts aus Screenshots gibt."""
+    out = {}
+    for s in sorted(v.get("snaps") or [], key=lambda s: s.get("ts", 0)):
+        p = out.setdefault(s["plat"], {"m": {}})
+        p["m"].update(s.get("m") or {})
+        if s.get("ret"):
+            p["ret"] = s["ret"]
+        p["t"] = s.get("t")
+    if float(v.get("views") or 0) > 0:
+        p = out.setdefault(v.get("platform") or "instagram", {"m": {}, "t": v.get("updated")})
+        for k in STAT_KEYS:
+            if v.get(k) is not None:
+                p["m"].setdefault(k, v[k])
+    return out
+
+
+def ret_at(ret, dur, sec):
+    """Zuschauer-Anteil (0…1) nach `sec` Sekunden aus der ausgelesenen Kurve."""
+    if not ret or not dur:
+        return None
+    f = sec / float(dur)
+    for (f0, p0), (f1, p1) in zip(ret, ret[1:]):
+        if f0 <= f <= f1:
+            return (p0 + (p1 - p0) * ((f - f0) / (f1 - f0) if f1 > f0 else 0)) / 100.0
+    return ret[-1][1] / 100.0 if f > ret[-1][0] else None
+
+
+def hold3(p, dur):
+    """Wie viele bleiben die ersten 3 Sekunden? Instagram: 1 − „Übersprungen“-Rate; sonst aus der Kurve."""
+    m = p.get("m") or {}
+    if m.get("skip_rate") is not None:
+        return max(0.005, min(0.995, 1 - float(m["skip_rate"]) / 100.0))
+    h = ret_at(p.get("ret"), dur, 3.0)
+    return max(0.005, min(0.995, h)) if h is not None else None
+
+
+def perf_rows(st):
+    """(Video, Plattform) → Aufrufe, Interaktion, Halten – Grundlage für den Vergleich mit deinem eigenen Mittel."""
+    rows = []
+    for n, v in st.get("videos", {}).items():
+        fp = load_json(fp_path(n), None) or {}
+        for plat, p in plat_latest(v).items():
+            m = p["m"]
+            views = float(m.get("views") or 0)
+            if views <= 0:
+                continue
+            if any(m.get(k) is not None for k in ("likes", "comments", "shares", "saves")):
+                eng = (float(m.get("likes") or 0) + 2 * float(m.get("comments") or 0) + 3 * float(m.get("shares") or 0) +
+                       3 * float(m.get("saves") or 0)) / max(1.0, views)
+            elif any(m.get(k) is not None for k in ("like_rate", "comment_rate", "share_rate", "save_rate")):
+                eng = (float(m.get("like_rate") or 0) + 2 * float(m.get("comment_rate") or 0) + 3 * float(m.get("share_rate") or 0) +
+                       3 * float(m.get("save_rate") or 0)) / 100.0
+            else:
+                eng = None
+            rows.append({"file": n, "plat": plat, "views": views, "eng": eng, "hold": hold3(p, fp.get("dur") or 0),
+                         "avgw": (float(m["avg_watch"]) / fp["dur"]) if m.get("avg_watch") and fp.get("dur") else None})
+    return rows
+
+
+def perf_scores(st):
+    """Leistung je Video, getrennt pro Plattform gegen DEIN Mittel (TikTok-Aufrufe sind anders als Instagram-Aufrufe):
+    log2(Aufrufe/Median) + ½·log2(Interaktion/Median) + 0,8·(logit Halten − Median). Mehrere Plattformen → Mittelwert.
+    Begrenzt auf ±2,5."""
+    rows = perf_rows(st)
+    med = lambda xs: (xs[(len(xs) - 1) // 2] + xs[len(xs) // 2]) / 2.0 if xs else None
+    logit = lambda p: math.log(p / (1 - p))
+    acc = {}
+    for plat in set(r["plat"] for r in rows):
+        R = [r for r in rows if r["plat"] == plat]
+        if len(R) < 2:
+            continue
+        mv = med(sorted(r["views"] for r in R))
+        me = med(sorted(r["eng"] for r in R if r["eng"] is not None))
+        mh = med(sorted(logit(r["hold"]) for r in R if r["hold"] is not None))
+        for r in R:
+            sc = math.log2(max(1.0, r["views"]) / max(1.0, mv))
+            if r["eng"] is not None and me is not None:
+                sc += 0.5 * math.log2(max(1e-4, r["eng"]) / max(1e-4, me))
+            if r["hold"] is not None and mh is not None:
+                sc += 0.8 * (logit(r["hold"]) - mh)
+            acc.setdefault(r["file"], []).append(sc)
+    return {n: max(-2.5, min(2.5, sum(v) / len(v))) for n, v in acc.items()}
+
+
+def dez(x, n=1):
+    return ("%.*f" % (n, x)).replace(".", ",")
+
+
+def ret_story(fp, ret, dur=None):
+    """Kurve × Schnitt: wo springen die Leute ab, und was läuft da gerade (Hook, Schnitt, Textzeile)?"""
+    dur = dur or fp.get("dur")
+    if not ret or not dur:
+        return None
+    pts = [(f * dur, p) for f, p in ret]
+    keys = {s: ret_at(ret, dur, s) for s in (1, 2, 3, 5)}
+    worst, wt = 0.0, 0.0
+    step = max(0.25, dur / 60.0)
+    t = 0.0
+    while t + 1.0 <= dur:
+        a, b = ret_at(ret, dur, t), ret_at(ret, dur, t + 1.0)
+        if a is not None and b is not None and a - b > worst:
+            worst, wt = a - b, t
+        t += step
+    what = []
+    hk = fp.get("hook")
+    if hk and hk[0] <= wt + 0.5 < hk[1] + 0.01:
+        what.append("Hook (%s, %s s)" % (INTROS.get(fp.get("intro"), (fp.get("intro") or "?",))[0], dez(hk[1] - hk[0])))
+    near = [c for c in fp.get("cuts") or [] if wt - 0.3 <= c <= wt + 1.3]
+    if near:
+        what.append("Schnitt bei %s" % ", ".join("%s s" % dez(c) for c in near[:3]))
+    caps = [c["t"] for c in fp.get("caps") or [] if c["s"] <= wt + 1.0 and c["e"] >= wt]
+    if caps:
+        what.append("Text „%s“" % caps[0][:40])
+    flat = next((round(s, 1) for s, p in pts if p <= pts[-1][1] + 2.0), None)
+    return {"hold": {str(k): (round(v * 100, 1) if v is not None else None) for k, v in keys.items()},
+            "drop": {"at": round(wt, 1), "pct": round(worst * 100, 1), "what": what}, "flat_from": flat}
+
+
+def stats_feats(name, rec):
+    """Merkmale aus Rezept + Fingerabdruck (Anfang, Text ab Sekunde 0, erstes Bild hell/dunkel …)."""
+    f = video_features(rec) if rec else {}
+    fp = load_json(fp_path(name), None)
+    if fp:
+        caps = fp.get("caps") or []
+        f["Text ab Start"] = "ja (in der 1. Sekunde)" if caps and caps[0]["s"] < 1.0 else "später/kein Text"
+        if fp.get("rgb"):
+            lum = sum(fp["rgb"][0]) / 3.0
+            f["Erstes Bild"] = "dunkel" if lum < 60 else "mittel" if lum < 130 else "hell"
+        if fp.get("cuts"):
+            f["Erster Schnitt"] = "vor 1 s" if fp["cuts"][0] < 1 else "1–2,5 s" if fp["cuts"][0] < 2.5 else "nach 2,5 s"
+    return f
+
+
+def perf_table(st=None):
+    """Pro Merkmal: mittlere Leistung (geschrumpft Richtung 0, damit 1 Glückstreffer nicht alles kippt) + Anzahl."""
+    st = st or stats_load()
+    sc = perf_scores(st)
+    agg = {}
+    for n, v in sc.items():
+        rec = load_json(recipe_path(n), None)
+        if not rec:
+            continue
+        for k, val in stats_feats(n, rec).items():
+            a = agg.setdefault(k, {}).setdefault(val, [0.0, 0])
+            a[0] += v
+            a[1] += 1
+    return {k: {val: (s_ / (n_ + 2.0), n_) for val, (s_, n_) in d.items()} for k, d in agg.items()}
+
+
+def hold_table(st=None):
+    """Was die ersten 3 Sekunden hält: mittleres Halten je Merkmal (nur Videos mit Übersprungen-Rate oder Kurve)."""
+    st = st or stats_load()
+    agg = {}
+    for r in perf_rows(st):
+        if r["hold"] is None:
+            continue
+        rec = load_json(recipe_path(r["file"]), None)
+        for k, val in stats_feats(r["file"], rec).items():
+            a = agg.setdefault(k, {}).setdefault(val, [])
+            a.append(r["hold"])
+    return {k: {val: (sum(xs) / len(xs), len(xs)) for val, xs in d.items()} for k, d in agg.items()}
 
 
 def record_event(e):
@@ -829,6 +1980,7 @@ def write_claude_report():
         f.write(ins["md"] + "\n## Letzte Einstellungen\n```json\n%s\n```\n" % json.dumps(cfg.get("last") or {}, ensure_ascii=False, indent=1))
         f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
             {k: v for k, v in load_json(PREFS, {}).items() if k != "id"}, ensure_ascii=False, indent=1))
+        f.write(shots_md())
         f.write("\n## Letzte 1500 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(1500)))
     logline("BERICHT FÜR CLAUDE: %s" % path)
     return path
@@ -5392,6 +6544,21 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100
 .stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 10px}.stat .nm{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stat .sub{font-size:12px;opacity:.7;margin:2px 0 8px}.stat .g{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.stat .g label{font-size:11px;margin:0;opacity:.75}
 .stat input,.stat select{width:100%;min-height:32px;font-size:13px}.stat .ft{display:flex;gap:8px;align-items:center;margin-top:8px}.stat .sc{font-size:12px;font-weight:600}
+.sbox.wide{width:min(980px,100%)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px 16px;margin:4px 0 16px;transition:.15s}.drop.over{border-color:var(--acc);background:#2a261033}
+.drop .btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#shotReview{border:1px solid var(--acc);border-radius:12px;padding:12px 14px;margin:0 0 18px;background:#2a261018}
+#shotReview h3{margin:0 0 8px;font-size:15px}.rv{display:grid;grid-template-columns:54px 1fr 250px;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.rv img{width:54px;height:72px;object-fit:cover;border-radius:6px;background:#000}.rv .k{font-size:12px;color:var(--mut)}.rv .ch{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.chip{font-size:11.5px;border:1px solid var(--line);border-radius:99px;padding:2px 8px;white-space:nowrap}.chip.ig{border-color:#e23ad855;color:#ff9cf3}.chip.tt{border-color:#1677e855;color:#8fc4ff}
+.rv select{width:100%;min-height:34px;font-size:12.5px}.rv .ok{font-size:11.5px;margin-top:3px}.rv .ok.q{color:#ffb35a}.rv .ok.y{color:#7be08f}
+.rvft{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.vcard{border:1px solid var(--line);border-radius:12px;padding:12px;margin:0 0 12px;display:grid;grid-template-columns:72px 1fr;gap:12px}
+.vcard>img,.vcard>.noimg{width:72px;height:128px;object-fit:cover;border-radius:8px;background:#000}.vcard .nm{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vcard .sub{font-size:12px;color:var(--mut);margin:2px 0 6px}.vcard .pl{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.rc{width:100%;height:150px;display:block;margin-top:6px}.rc text{font:11px -apple-system,sans-serif;fill:var(--mut)}.vcard .story{font-size:12.5px;margin-top:4px;line-height:1.45}
+.vcard details{margin-top:8px}.vcard details summary{font-size:12.5px;color:var(--mut)}.vcard .stat{border:0;padding:6px 0 0;margin:0}
+.badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:#0006}
 .recent button{min-height:38px;font-size:13px;font-weight:500;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .err{color:#ff8080}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}.modes button{min-height:58px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 12px}
@@ -5530,7 +6697,7 @@ button.pri{margin-top:14px}
 @media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
-<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Echte Zahlen deiner gesendeten Videos">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
+<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2><p class="hint">Danach geht's Schritt für Schritt weiter: Song → (Text) → Clips → Video.</p>
@@ -5632,7 +6799,12 @@ button.pri{margin-top:14px}
 <p class="hint">☁️ Senden verschiebt ein Video in deinen iCloud-Ordner „clip transfer“ und löscht es vom Mac.</p></div>
 <div id="sheetLearn"><div class="btns"><button id="lReport" class="pri">📄 Bericht für Claude speichern</button><button id="lRefresh">↻ Neu auswerten</button></div>
 <p class="hint" id="lMsg">Alles bleibt auf deinem Mac (~/ReelGenerator/events.jsonl). Den Bericht kannst du Claude in den Chat ziehen.</p><div id="learnBody" class="learn"></div></div>
-<div id="sheetStats"><p class="hint">Trag nach ein paar Tagen ein, wie deine gesendeten Videos laufen (Insights in Instagram/TikTok). Ich vergleiche mit <b>deinem</b> Schnitt und plane mehr von dem ein, was bei deinem Publikum zieht – Look, Anfang, Kamera, Schnitt. Nachtragen geht jederzeit. „12.345“, „12,3k“ oder „1,2 Mio“ gehen alle.</p>
+<div id="sheetStats"><div id="shotDrop" class="drop"><b>📸 Screenshots reinziehen</b>
+<p class="hint">Instagram-Insights, Dashboard-Liste, TikTok-Videoanalyse – mehrere auf einmal, auch durchgescrollt. Ich lese die Zahlen und die Zuschauer-Kurve und erkenne am Vorschaubild, welches Video es ist.</p>
+<div class="btns"><button type="button" id="shotPick" class="pri">Bilder wählen …</button><button type="button" id="shotInbox">☁️ Aus iCloud holen</button></div>
+<p class="hint" id="shotHint">Vom iPhone: Screenshots markieren → Teilen → „In Dateien sichern“ → iCloud Drive › <b id="shotInboxName">clip transfer/Zahlen</b>. Einfügen (⌘V) geht auch.</p>
+<input type="file" id="shotFile" accept="image/*,.heic" multiple hidden></div>
+<div id="shotReview" hidden></div>
 <div id="statsMd" class="learn"></div><div id="statsList"></div></div>
 <div id="sheetSettings"><div id="keys">
 <h3>Schlüssel</h3>
@@ -5958,23 +7130,99 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 $('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
 function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';$('sheetStats').hidden=w!=='stats';
- $('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':w==='learn'?'🧠 Was ich über dich gelernt habe':w==='stats'?'📊 Echte Zahlen':'⚙️ Einstellungen';if(w==='recent')recent();else if(w==='learn')learn();else if(w==='stats')statsLoad();else appInfo()}
+ $('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':w==='learn'?'🧠 Was ich über dich gelernt habe':w==='stats'?'📊 Statistik':'⚙️ Einstellungen';$('sheet').querySelector('.sbox').classList.toggle('wide',w==='stats');if(w==='recent')recent();else if(w==='learn')learn();else if(w==='stats')statsLoad();else appInfo()}
+/* ---------- Statistik (v2.11): Screenshots → Zahlen → Video, Kurve über den Schnitten ---------- */
 const STAT_F=[['views','Aufrufe'],['likes','Likes'],['comments','Kommentare'],['shares','Geteilt'],['saves','Gespeichert']];
-function statsDraw(r){$('statsMd').innerHTML=r.md?mdHtml(r.md):'';const L=$('statsList');L.innerHTML='';
- if(!r.videos.length){L.innerHTML='<p class="hint">Noch kein Video gesendet. Sobald du eins mit ☁️ sendest, taucht es hier auf.</p>';return}
- r.videos.forEach(v=>{const d=document.createElement('div');d.className='stat';const nm=document.createElement('div');nm.className='nm';nm.textContent=v.file;nm.title=v.file;
-  const sub=document.createElement('div');sub.className='sub';sub.textContent=(v.label||'')+(v.sent?' · gesendet '+String(v.sent).slice(0,10):'');
-  const g=document.createElement('div');g.className='g';const ins={};
-  STAT_F.forEach(([k,lab])=>{const w=document.createElement('div');const l=document.createElement('label');l.textContent=lab;const i=document.createElement('input');i.type='text';i.inputMode='numeric';i.placeholder='–';
-   i.value=v[k]!=null?Number(v[k]).toLocaleString('de-DE'):'';ins[k]=i;w.append(l,i);g.appendChild(w)});
-  const pw=document.createElement('div');const pl=document.createElement('label');pl.textContent='Plattform';const ps=document.createElement('select');
-  [['instagram','Instagram'],['tiktok','TikTok'],['youtube','YouTube']].forEach(([k,n])=>{const o=document.createElement('option');o.value=k;o.textContent=n;ps.appendChild(o)});ps.value=v.platform||localStorage.getItem('statplat')||'instagram';pw.append(pl,ps);g.appendChild(pw);
-  const ft=document.createElement('div');ft.className='ft';const b=document.createElement('button');b.type='button';b.textContent='Speichern';const sc=document.createElement('span');sc.className='sc';
-  sc.textContent=v.score==null?(v.views?'(ab 2 Videos mit Zahlen vergleiche ich)':''):(v.score>=0.3?'🔥 ':v.score<=-0.3?'🧊 ':'')+'Leistung '+(v.score>0?'+':'')+v.score.toFixed(1)+' gegen deinen Schnitt';
-  b.onclick=async()=>{const body={file:v.file,platform:ps.value};STAT_F.forEach(([k])=>body[k]=ins[k].value);localStorage.setItem('statplat',ps.value);b.disabled=true;b.textContent='…';
-   const r2=await api('/api/stats',body);b.disabled=false;b.textContent='Speichern';if(r2.error){sc.textContent=r2.error;return}uPush({k:'set',el:'Zahlen',v:v.file,where:'Zahlen'});statsDraw(r2)};
-  ft.append(b,sc);d.append(nm,sub,g,ft);L.appendChild(d)})}
+const PLAT_N={instagram:'Instagram',tiktok:'TikTok',youtube:'YouTube'},PLAT_C={instagram:'#e23ad8',tiktok:'#1677e8',youtube:'#ff3b30'};
+const KEY_N={views:'Aufrufe',reach:'Betrachter',likes:'Likes',comments:'Kommentare',shares:'Geteilt',saves:'Gespeichert',reposts:'Reposts',follows:'Follower',
+ avg_watch:'Ø Wiedergabe',total_watch:'Abspielzeit',completion:'ganz angesehen',avg_pct:'Ø angesehen',skip_rate:'übersprungen',share_rate:'Geteilt-Rate',
+ like_rate:'Like-Rate',save_rate:'Gespeichert-Rate',repost_rate:'Repost-Rate',comment_rate:'Kommentar-Rate',views7d:'Aufrufe 7 Tage',drop_at:'meiste weg bei',
+ src_reels:'Reels-Tab',src_explore:'Explore',src_profile:'Profil',src_feed:'Feed',src_stories:'Stories',src_fyp:'Für dich',src_other:'Andere',src_search:'Suche',src_follow:'Gefolgt',src_dm:'Nachrichten',src_sound:'Sound'};
+const KEY_ORDER=['views','reach','skip_rate','avg_watch','avg_pct','completion','likes','like_rate','comments','comment_rate','shares','share_rate','saves','save_rate','reposts','repost_rate','follows','drop_at','views7d','total_watch'];
+const de=(v,d)=>Number(v).toLocaleString('de-DE',{maximumFractionDigits:d==null?1:d});
+function fmtKey(k,v){if(v==null)return'';if(/_rate$|^completion$|^avg_pct$|^src_/.test(k))return de(v)+' %';if(k==='avg_watch'||k==='drop_at')return de(v)+' s';
+ if(k==='total_watch')return v>=3600?de(v/3600)+' h':v>=60?Math.round(v/60)+' min':de(v)+' s';return de(v,0)}
+function chips(m,plat,max){const el=document.createElement('div');el.className='ch';KEY_ORDER.filter(k=>m[k]!=null).slice(0,max||9).forEach(k=>{const c=document.createElement('span');
+ c.className='chip '+(plat==='instagram'?'ig':plat==='tiktok'?'tt':'');c.textContent=(k==='views'||k==='reach'||k==='follows'?fmtKey(k,m[k])+' '+KEY_N[k]:KEY_N[k]+' '+fmtKey(k,m[k]));el.appendChild(c)});return el}
+let STATS=null,REVIEW=null;
+function statsDraw(r){STATS=r;$('statsMd').innerHTML=r.md?mdHtml(r.md):'';if(r.inbox)$('shotInboxName').textContent=r.inbox.replace('/',' › ');$('shotInbox').hidden=!r.inbox;
+ const L=$('statsList');L.innerHTML='';
+ if(!r.videos.length){L.innerHTML='<p class="hint">Noch kein Video gesendet. Sobald du eins mit ☁️ sendest, taucht es hier auf – dann Screenshots der Insights reinziehen.</p>';return}
+ r.videos.forEach(v=>L.appendChild(vCard(v)))}
+function vCard(v){const d=document.createElement('div');d.className='vcard';
+ const im=document.createElement(v.thumb?'img':'div');if(v.thumb){im.src=v.thumb;im.loading='lazy'}else im.className='noimg';d.appendChild(im);
+ const b=document.createElement('div');const nm=document.createElement('div');nm.className='nm';nm.textContent=v.file;nm.title=v.file;
+ const sub=document.createElement('div');sub.className='sub';sub.textContent=(v.label||'')+(v.sent?' · gesendet '+String(v.sent).slice(8,10)+'.'+String(v.sent).slice(5,7)+'.':'')+(v.dur?' · '+de(v.dur)+' s':'')+(v.fp?'':' · ohne Fingerabdruck');
+ b.append(nm,sub);
+ if(v.score!=null){const s=document.createElement('span');s.className='badge';s.textContent=(v.score>=0.3?'🔥 ':v.score<=-0.3?'🧊 ':'')+'Leistung '+(v.score>0?'+':'')+de(v.score)+' gegen deinen Schnitt';b.appendChild(s)}
+ const plats=Object.entries(v.plats||{});
+ plats.forEach(([p,x])=>{const row=document.createElement('div');row.className='pl';const t=document.createElement('span');t.className='chip '+(p==='instagram'?'ig':'tt');
+  t.textContent=PLAT_N[p]+(x.t?' · '+String(x.t).slice(8,10)+'.'+String(x.t).slice(5,7)+'. '+String(x.t).slice(11,16):'');row.appendChild(t);
+  const c=chips(x.m,p,7);c.style.margin='0';row.appendChild(c);b.appendChild(row)});
+ const curves=plats.filter(([p,x])=>x.ret&&x.ret.length);
+ if(curves.length&&v.dur)b.appendChild(retChart(v,curves));
+ curves.forEach(([p,x])=>{const st=x.story;if(!st)return;const e=document.createElement('div');e.className='story';const h=st.hold||{};
+  const pc=x=>x==null?'–':de(x,0);
+  e.innerHTML='<b style="color:'+PLAT_C[p]+'">'+PLAT_N[p]+'</b>: nach 1 s noch <b>'+pc(h['1'])+' %</b>, nach 3 s <b>'+pc(h['3'])+' %</b>. Größter Absprung: −'+de(st.drop.pct,0)+' % ab '+de(st.drop.at)+' s'+(st.drop.what&&st.drop.what.length?' – '+st.drop.what.map(w=>w.replace(/</g,'&lt;')).join(', '):'');b.appendChild(e)});
+ Object.keys(PLAT_N).forEach(p=>{const hs=(v.hist||[]).filter(h=>h.plat===p);if(hs.length<2)return;const e=document.createElement('div');e.className='story';
+  e.textContent='Aufrufe '+PLAT_N[p]+': '+hs.map(h=>de(h.views,0)+' ('+String(h.t).slice(8,10)+'.'+String(h.t).slice(5,7)+'.)').join(' → ');b.appendChild(e)});
+ const det=document.createElement('details');const sm=document.createElement('summary');sm.textContent='✏️ Zahlen von Hand';det.appendChild(sm);det.appendChild(manualBox(v));b.appendChild(det);
+ d.appendChild(b);return d}
+function retChart(v,curves){const W=600,H=150,L=34,R=8,T=10,B=24,ns='http://www.w3.org/2000/svg';const sv=document.createElementNS(ns,'svg');sv.setAttribute('viewBox','0 0 '+W+' '+H);sv.setAttribute('class','rc');
+ const X=t=>L+(W-L-R)*t/v.dur,Y=p=>T+(H-T-B)*(1-p/100);const el=(n,a)=>{const e=document.createElementNS(ns,n);for(const k in a)e.setAttribute(k,a[k]);sv.appendChild(e);return e};
+ if(v.hook&&v.hook[1]>v.hook[0]){el('rect',{x:X(v.hook[0]),y:T,width:X(v.hook[1])-X(v.hook[0]),height:H-T-B,fill:'#ffd60a14'});el('text',{x:X(v.hook[0])+3,y:T+11}).textContent='Hook'}
+ (v.caps||[]).forEach(c=>{const r=el('rect',{x:X(c.s),y:H-B+4,width:Math.max(2,X(c.e)-X(c.s)),height:5,rx:2,fill:'#8b7bff88'});const ti=document.createElementNS(ns,'title');ti.textContent=c.t;r.appendChild(ti)});
+ [0,50,100].forEach(p=>{el('line',{x1:L,x2:W-R,y1:Y(p),y2:Y(p),stroke:'#ffffff14'});el('text',{x:L-4,y:Y(p)+4,'text-anchor':'end'}).textContent=p+'%'});
+ (v.cuts||[]).forEach(c=>el('line',{x1:X(c),x2:X(c),y1:T,y2:H-B,stroke:'#ffffff30','stroke-dasharray':'2 3'}));
+ for(let s=0;s<=v.dur;s+=v.dur>30?10:5)el('text',{x:X(s),y:H-4,'text-anchor':'middle'}).textContent=s+' s';
+ curves.forEach(([p,x])=>{el('polyline',{points:x.ret.map(([f,q])=>X(f*v.dur)+','+Y(q)).join(' '),fill:'none',stroke:PLAT_C[p],'stroke-width':2.2,'stroke-linejoin':'round'});
+  const st=x.story;if(st&&st.drop&&st.drop.pct>=5){const a=st.drop.at,w=Math.min(1,v.dur-a);el('rect',{x:X(a),y:T,width:X(a+w)-X(a),height:H-T-B,fill:'#ff3b3022'});
+   el('text',{x:X(a+w)+4,y:T+24,style:'fill:#ff8a80'}).textContent='−'+de(st.drop.pct,0)+' %'}});
+ return sv}
+function manualBox(v){const box=document.createElement('div');box.className='stat';const g=document.createElement('div');g.className='g';const ins={};
+ STAT_F.forEach(([k,lab])=>{const w=document.createElement('div');const l=document.createElement('label');l.textContent=lab;const i=document.createElement('input');i.type='text';i.inputMode='numeric';i.placeholder='–';
+  i.value=v[k]!=null?Number(v[k]).toLocaleString('de-DE'):'';ins[k]=i;w.append(l,i);g.appendChild(w)});
+ const pw=document.createElement('div');const pl=document.createElement('label');pl.textContent='Plattform';const ps=document.createElement('select');
+ [['instagram','Instagram'],['tiktok','TikTok'],['youtube','YouTube']].forEach(([k,n])=>{const o=document.createElement('option');o.value=k;o.textContent=n;ps.appendChild(o)});ps.value=v.platform||localStorage.getItem('statplat')||'instagram';pw.append(pl,ps);g.appendChild(pw);
+ const ft=document.createElement('div');ft.className='ft';const b=document.createElement('button');b.type='button';b.textContent='Speichern';const sc=document.createElement('span');sc.className='sc';
+ b.onclick=async()=>{const body={file:v.file,platform:ps.value};STAT_F.forEach(([k])=>body[k]=ins[k].value);localStorage.setItem('statplat',ps.value);b.disabled=true;b.textContent='…';
+  const r2=await api('/api/stats',body);b.disabled=false;b.textContent='Speichern';if(r2.error){sc.textContent=r2.error;return}uPush({k:'set',el:'Zahlen',v:v.file,where:'Zahlen'});statsDraw(r2)};
+ ft.append(b,sc);box.append(g,ft);return box}
 async function statsLoad(){$('statsList').innerHTML='<p class="hint">Lade …</p>';try{statsDraw(await api('/api/stats'))}catch(e){$('statsList').textContent='Ging nicht.'}}
+async function shotUpload(files){files=[...files].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|heic|webp)$/i.test(f.name));if(!files.length)return;
+ const R=$('shotReview');R.hidden=false;R.innerHTML='<h3>Lese '+files.length+' Screenshot'+(files.length>1?'s':'')+' …</h3><p class="hint" id="shotProg"></p>';const ids=[],errs=[];
+ for(let i=0;i<files.length;i++){const f=files[i];$('shotProg').textContent=(i+1)+' / '+files.length+': '+f.name;
+  try{const r=await fetch('/api/shot',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name||'eingefuegt.png'),'X-Mtime':String(f.lastModified||Date.now())},body:f});const j=await r.json();
+   if(j.id)ids.push(j.id);if(j.error)errs.push((f.name||'Bild')+': '+j.error)}catch(e){errs.push((f.name||'Bild')+': '+e)}}
+ ev('shots_upload',{n:files.length,ok:ids.length,errs:errs.length});await shotReview(ids,errs)}
+async function shotReview(ids,errs){const R=$('shotReview');if(!ids.length){R.innerHTML='<h3>Nichts erkannt</h3>'+(errs||[]).map(e=>'<p class="hint warn">'+e.replace(/</g,'&lt;')+'</p>').join('');return}
+ R.innerHTML='<h3>Ordne zu …</h3>';const r=await api('/api/shots/review',{ids});if(r.error){R.innerHTML='<h3>'+r.error+'</h3>';return}REVIEW=r.items;drawReview(errs)}
+function drawReview(errs){const R=$('shotReview');R.innerHTML='';const h=document.createElement('h3');const nq=REVIEW.filter(x=>!x.sure).length;
+ h.textContent='Erkannt: '+REVIEW.length+' Eintr'+(REVIEW.length===1?'ag':'äge')+(nq?' – '+nq+' bitte kurz prüfen':' – alles klar zugeordnet');R.appendChild(h);
+ (errs||[]).forEach(e=>{const p=document.createElement('p');p.className='hint warn';p.textContent=e;R.appendChild(p)});
+ const vids=(STATS&&STATS.videos)||[];
+ REVIEW.forEach(it=>{const row=document.createElement('div');row.className='rv';const im=document.createElement('img');im.src=it.thumb||('/shot/'+it.shots[0]+'.jpg');row.appendChild(im);
+  const mid=document.createElement('div');const k=document.createElement('div');k.className='k';k.textContent=(PLAT_N[it.plat]||'?')+' · '+(it.kind==='list'?'Liste'+(it.title?' „'+it.title+'“':''):'Detailansicht'+(it.shots.length>1?' ('+it.shots.length+' Bilder)':''))+(it.ret?' · mit Kurve':'');
+  mid.append(k,chips(it.m,it.plat,8));row.appendChild(mid);
+  const right=document.createElement('div');const sel=document.createElement('select');const add=(v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)};
+  add('','— nicht speichern —');const seen=new Set();(it.cands||[]).forEach(c=>{seen.add(c.file);add(c.file,c.file.replace(/\.mp4$/,'')+'  ('+c.why+')')});
+  vids.filter(x=>!seen.has(x.file)).forEach(x=>add(x.file,x.file.replace(/\.mp4$/,'')));sel.value=it.pick||'';
+  const ok=document.createElement('div');const upd=()=>{it.file=sel.value;ok.className='ok '+(sel.value?(it.sure&&sel.value===it.pick?'y':'q'):'');ok.textContent=!sel.value?'wird nicht gespeichert':it.sure&&sel.value===it.pick?'✓ sicher erkannt':sel.value===it.pick?'? wahrscheinlich – kurz prüfen':'von dir gewählt'};
+  sel.onchange=()=>{upd();uPush({k:'set',el:'Zuordnung',v:sel.value,where:'Statistik'})};upd();right.append(sel,ok);row.appendChild(right);R.appendChild(row)});
+ const ft=document.createElement('div');ft.className='rvft';const sv=document.createElement('button');sv.type='button';sv.className='pri';const no=document.createElement('button');no.type='button';no.textContent='Verwerfen';
+ const n=()=>REVIEW.filter(x=>x.file).length;sv.textContent='✓ Speichern';sv.onclick=async()=>{const items=REVIEW.filter(x=>x.file).map(x=>({file:x.file,plat:x.plat,m:x.m,ret:x.ret,t:x.t,shots:x.shots}));
+  if(!items.length){R.hidden=true;return}sv.disabled=true;sv.textContent='Speichere …';const r=await api('/api/shots/save',{items});
+  ev('shots_save',{n:items.length,auto:REVIEW.filter(x=>x.file&&x.sure&&x.file===x.pick).length,changed:REVIEW.filter(x=>x.file&&x.file!==x.pick).length});
+  R.innerHTML='<h3>✓ '+(r.saved||0)+' gespeichert</h3><p class="hint">Die Auswertung unten ist aktualisiert. Je mehr Videos Zahlen haben, desto genauer lerne ich, was bei deinem Publikum zieht.</p>';REVIEW=null;if(!r.error)statsDraw(r)};
+ no.onclick=()=>{R.hidden=true;REVIEW=null};ft.append(sv,no);R.appendChild(ft)}
+$('shotPick').onclick=()=>$('shotFile').click();$('shotFile').onchange=e=>{shotUpload(e.target.files);e.target.value=''};
+$('shotInbox').onclick=async()=>{const R=$('shotReview');R.hidden=false;R.innerHTML='<h3>Schaue im iCloud-Ordner nach …</h3>';const r=await api('/api/shots/inbox',{});
+ if(r.error){R.innerHTML='<h3>'+r.error+'</h3>';return}if(!r.ids.length){R.innerHTML='<h3>Keine neuen Screenshots im Ordner</h3><p class="hint">Leg sie vom iPhone in iCloud Drive › '+($('shotInboxName').textContent||'clip transfer › Zahlen')+'.</p>';return}
+ ev('shots_inbox',{n:r.ids.length});await shotReview(r.ids,[])};
+{const dz=$('sheetStats');['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();$('shotDrop').classList.add('over')}));
+ ['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{if(t==='dragleave'&&dz.contains(e.relatedTarget))return;$('shotDrop').classList.remove('over')}));
+ dz.addEventListener('drop',e=>{e.preventDefault();shotUpload(e.dataTransfer.files)});
+ document.addEventListener('paste',e=>{if($('sheet').hidden||$('sheetStats').hidden)return;const fs=[...(e.clipboardData||{}).items||[]].filter(i=>i.kind==='file').map(i=>i.getAsFile()).filter(Boolean);if(fs.length){e.preventDefault();shotUpload(fs)}})}
 function mdHtml(t){const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');return t.split('\n').map(l=>{l=esc(l).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>').replace(/^_(.+)_$/,'<i>$1</i>');
  return l.startsWith('# ')?'':l.startsWith('## ')?'<h3>'+l.slice(3)+'</h3>':l.startsWith('- ')?'<div class="li">'+l.slice(2)+'</div>':l?'<p class="hint">'+l+'</p>':''}).join('')}
 async function learn(){$('learnBody').innerHTML='<p class="hint">Werte aus …</p>';try{const r=await api('/api/insights');$('learnBody').innerHTML=mdHtml(r.md||'')}catch(e){$('learnBody').textContent='Auswertung ging nicht.'}}
@@ -6234,6 +7482,14 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def send_jpeg(self, b):
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "max-age=3600")
+        self.end_headers()
+        self.wfile.write(b)
+
     def send_json(self, obj, code=200):
         b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -6286,7 +7542,23 @@ class H(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(u.query)
             self.send_json(beat_status((q.get("id") or [""])[0], bool(q.get("retry"))))
         elif u.path == "/api/stats":
+            if not FP_BACKFILL["started"]:
+                FP_BACKFILL["started"] = True
+                threading.Thread(target=fp_backfill, daemon=True).start()
             self.send_json(stats_view())
+        elif u.path.startswith("/stat/thumb/"):
+            f = os.path.join(stat_dir("thumbs"), os.path.basename(urllib.parse.unquote(u.path[12:])))
+            self.send_jpeg(open(f, "rb").read()) if f.endswith(".jpg") and os.path.isfile(f) else self.send_error(404)
+        elif u.path.startswith("/shot/"):
+            sid = re.sub(r"[^0-9a-f]", "", os.path.basename(u.path[6:]).split(".")[0])[:16]
+            sh = load_json(os.path.join(stat_dir("shots"), sid + ".json"), None) if sid else None
+            if not sh or not os.path.isfile(sh.get("path") or ""):
+                return self.send_error(404)
+            try:
+                b = shot_crop(sh["path"], urllib.parse.parse_qs(u.query).get("b", [""])[0])
+            except Exception:
+                return self.send_error(404)
+            self.send_jpeg(b)
         elif u.path == "/api/insights":
             try:
                 self.send_json(build_insights())
@@ -6422,6 +7694,72 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if not self.guard(True):
             return
+        if u.path == "/api/shot":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 40 * 1024 * 1024:
+                return self.send_json({"error": "Bild zu groß oder leer."})
+            raw = os.path.basename(urllib.parse.unquote(self.headers.get("X-Filename") or "screenshot.png"))
+            ext = os.path.splitext(raw)[1].lower()
+            if ext not in SHOT_IMG:
+                return self.send_json({"error": "%s ist kein Bild (PNG/JPG/HEIC)." % raw})
+            tmp = os.path.join(stat_dir("tmp"), "up_%s%s" % (uuid.uuid4().hex[:8], ext))
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            try:
+                mt = float(self.headers.get("X-Mtime") or 0) / 1000.0 or None
+                with _SHOT_LOCK:
+                    res = shot_ingest(tmp, mt, raw)
+            except UserError as e:
+                return self.send_json({"error": str(e)})
+            except Exception as e:
+                logline("SCREENSHOT FEHLER %s: %r" % (raw, e))
+                return self.send_json({"error": "Konnte %s nicht lesen: %s" % (raw, e)})
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            return self.send_json({"id": res["id"], "plat": res.get("plat"), "kind": res.get("kind"), "n": len(res.get("items") or []),
+                                   "error": res.get("error")})
+        if u.path == "/api/shots/inbox":
+            try:
+                with _SHOT_LOCK:
+                    ids = inbox_scan()
+            except UserError as e:
+                return self.send_json({"error": str(e)})
+            return self.send_json({"ids": ids})
+        if u.path == "/api/shots/review":
+            b = self.body()
+            ids = [re.sub(r"[^0-9a-f]", "", str(x))[:16] for x in (b.get("ids") or [])][:200]
+            try:
+                return self.send_json({"items": shot_review(ids)})
+            except Exception as e:
+                logline("SCREENSHOT-ZUORDNUNG FEHLER: %r" % e)
+                return self.send_json({"error": "Zuordnen ging nicht: %s" % e})
+        if u.path == "/api/shots/save":
+            b = self.body()
+            n_ = 0
+            for it in b.get("items") or []:
+                name = os.path.basename(str(it.get("file") or ""))
+                if not name.endswith(".mp4") or it.get("plat") not in SHOT_PLATS:
+                    continue
+                m = {}
+                for k, v_ in (it.get("m") or {}).items():
+                    if k in STAT_NAMES and isinstance(v_, (int, float)) and math.isfinite(v_):
+                        m[k] = v_
+                ret = it.get("ret") if isinstance(it.get("ret"), list) else None
+                snap_save(name, {"plat": it["plat"], "t": float(it.get("t") or time.time()), "m": m, "ret": ret,
+                                 "shots": [str(x)[:16] for x in it.get("shots") or []]})
+                n_ += 1
+            sc = stats_apply()
+            logline("STATISTIK: %d Einträge aus Screenshots gespeichert%s" % (n_, (" · Leistung " + ", ".join("%s %+.1f" % kv for kv in sc.items())) if sc else ""))
+            return self.send_json(dict(stats_view(), saved=n_))
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 300 * 1024 * 1024:
@@ -6503,6 +7841,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Ordner „clip transfer“ nicht erreichbar."})
             copy_sources(src, name)
             shutil.move(src, os.path.join(dest, name))
+
+            def _fp(n=name, p_=os.path.join(dest, name)):   # v2.11: Fingerabdruck für die Statistik (im Hintergrund)
+                try:
+                    fp_make(n, p_, force=True)
+                except Exception as e:
+                    logline("Fingerabdruck %s: %r" % (n, e))
+            threading.Thread(target=_fp, daemon=True).start()
             rec = load_json(recipe_path(name), {})
             drop_base(src, keep_meta=True)
             remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
