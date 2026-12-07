@@ -67,6 +67,12 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.13 – erledigt (2026-12-07), aus dem Bericht vom 07.12. 01:43
+- [x] „Ein Video nach dem anderen ein paar Sekunden – nicht mal cutten“: Rhythmus in Pulsen/Phrasen statt Takten (Normal ≈ 1,7 s)
+- [x] Hart mit 2–3 Clips sauber (vorher viele Mini-Fenster, schlechte Bewertung), Hook max. 4,8 s
+- [ ] Nächster Schritt: Song-Energie je Phrase messen (lauter/dichter → mehr Schnitte, ruhige Stellen → halten)
+- [ ] Beobachten: wirkt Normal jetzt zu hektisch? → `ASL_TARGET`/`PHRASES` anpassen
+
 ## v2.12 – erledigt (2026-12-06), aus dem Bericht vom 06.12. 23:51
 - [x] „Erste Runde brutal nice“: erste Fassung alter Videos (vor v2.10) aus log.txt bildgleich nachbauen („↶ Frühere Fassungen“ → „Erste“)
 - [x] Gestauchte Videos (`_squash408`) bekamen im Fingerabdruck keine Schnitte/Hook/Look → `rec_name()`

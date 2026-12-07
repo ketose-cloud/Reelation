@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.12"
+VERSION = "2.13"
 CHANGELOG = [
+    ("2.13", ["Schnitt neu: Normal schneidet jetzt etwa alle 1,5–2 s statt alle 4–6 s – kein „ein Clip nach dem anderen“ mehr",
+              "Der Rhythmus richtet sich nach Sekunden statt nach Takten: auch langsame Songs (60–80 BPM) werden lebendig geschnitten, "
+              "die Schnitte bleiben trotzdem auf den Schlägen",
+              "Schnitt-Muster wie von Hand: halten, aufbauen, schneller werden in den Drop, auf dem Drop stehen lassen – jedes Video anders",
+              "Weich ≈ 3 s, Normal ≈ 1,7 s, Hart ≈ 1 s pro Einstellung; Hart klappt jetzt auch mit 2–3 Clips sauber",
+              "Hook höchstens ~4,8 s (bei langsamen Songs waren es bis zu 6,3 s)", "Ab 3 Clips nicht mehr stur A-B-C-A-B-C"]),
     ("2.12", ["Erste Fassung zurück: Bei Videos von vor 2.10 baut das Programm die allererste Fassung aus dem Protokoll genau nach – "
               "unter „↶ Frühere Fassungen“ → „Erste“ (z. B. dein Race-Video in Super 8 mit dem Blitz-Schnitt)",
               "Look wechseln und zurück bringt bei diesen alten Videos jetzt auch die Effekte der ersten Fassung zurück",
@@ -3470,6 +3476,11 @@ def plan_score(picks, style="mid"):
     if style in ("mid", "flow", "slow", "calm"):
         sc -= 0.4 * sum(1 for i, p in enumerate(picks) if p["L"] < 0.5 and i > h)   # Mini-Schnitte nach dem Anfang
         sc -= 0.3 * sum(1 for i, p in enumerate(picks) if p["L"] > 6.5 and i != h)  # sehr lange Standbilder
+    tgt = ASL_TARGET.get(style)
+    body = [p["L"] for i, p in enumerate(picks) if i != h]
+    if tgt and body:                                     # v2.13: Tempo des Schnitts passt zum Stil (Umpacken kann zusammenlegen)
+        sc -= 1.2 * abs(math.log((sum(body) / len(body)) / tgt))
+        sc -= 0.4 * sum(1 for x in body if x > 2.4 * tgt)
     by = {}
     for i, p in enumerate(picks):
         by.setdefault(p["path"], []).append(i)
@@ -4122,13 +4133,13 @@ def shape_intro(lens, bar, intro, rnd, drop=0):
     beat = bar / 4.0
     pick = lambda opts, lo, hi, dflt: rnd.choice([k * bar for k in opts if lo <= k * bar <= hi] or [dflt])
     if kind in ("hold_move", "hold_cut"):
-        prefix, at = [pick((1, 1.5, 2, 3), 2.4, 7.2, min(4.6, 2 * bar))], 0
+        prefix, at = [pick((1, 1.5, 2, 3), 2.4, 4.8, min(4.6, 2 * bar))], 0   # v2.13: max 4,8 s (vorher 7,2 – bei 81 BPM 6,3 s Hook)
     elif kind == "short":
         prefix, at = [pick((0.5, 1), 1.3, 3.4, bar)], 0
     else:                                                # Kaltstart: 2–4 schnelle Bilder auf den Schlägen, dann der Hook
         unit = beat * (2 if beat < 0.42 else 1)
         quick = [u * unit for u in rnd.choice([[1, 1, 2], [2, 1, 1], [1, 1, 1, 1], [2, 2], [1, 2, 1]])]
-        prefix = quick + [pick((1, 1.5, 2), 2.2, 6.5, 2 * bar)]
+        prefix = quick + [pick((1, 1.5, 2), 2.2, 4.8, min(4.6, 2 * bar))]
         at = len(quick)
     T0 = sum(prefix)
     if T0 > total - 2.0 or (drop and drop < T0 + 0.5):
@@ -4162,6 +4173,91 @@ def mark_intro(picks, at, intro):
     return picks
 
 
+# v2.13 – Bericht 07.12. 01:43: „der lässt eiskalt ein Video nach dem anderen ein paar Sekunden laufen – das ist nicht mal
+# cutten“. Gemessen: „Normal“ hatte im Schnitt 3–5 s pro Einstellung (bei 62 BPM 5 s), weil in TAKTEN gerechnet wurde (2 Takte
+# bei 81 BPM = 5,9 s); „Hart“ 0,5–0,8 s, dazwischen nichts. Jetzt: Puls = Schlag (oder 2 Schläge bei schnellen Songs), so dass
+# er 0,55–1,15 s lang ist → Normal ≈ 1,5–2 s, Weich ≈ 3 s, Hart ≈ 1 s, egal wie schnell der Song ist. Geschnitten wird in
+# Phrasen von 8 Pulsen mit Mustern, wie Cutter sie benutzen (Halten → Aufbauen, schneller werden in die nächste Phrase,
+# Salven). Muster wiederholen sich nicht direkt; vor dem Drop wird beschleunigt, auf dem Drop gehalten.
+PHRASES = {
+    "mid": [([2, 2, 2, 2], 3.0), ([4, 2, 2], 2.0), ([2, 2, 4], 2.0), ([1, 1, 2, 2, 2], 2.0), ([2, 2, 2, 1, 1], 2.5),
+            ([3, 3, 2], 1.5), ([2, 1, 1, 4], 1.5), ([4, 4], 0.6), ([2, 2, 1, 1, 1, 1], 1.0), ([3, 1, 2, 2], 1.0)],
+    "flow": [([4, 4], 3.0), ([8], 1.0), ([4, 2, 2], 1.5), ([2, 2, 4], 1.5), ([6, 2], 1.0), ([3, 5], 0.8), ([4, 3, 1], 0.6)],
+    "burst": [([1, 1, 1, 1, 2, 2], 2.0), ([2, 1, 1, 2, 1, 1], 2.5), ([2, 2, 1, 1, 1, 1], 2.0), ([1, 1, 2, 1, 1, 2], 1.5),
+              ([4, 1, 1, 1, 1], 1.0), ([0.5, 0.5, 0.5, 0.5, 1, 1, 2, 2], 0.8), ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], 0.8),
+              ([1, 1, 1, 1, 1, 1, 1, 1], 0.7)],
+}
+PHRASE_ACCEL = {"mid": ([2, 2, 2, 1, 1], [2, 2, 1, 1, 1, 1], [4, 2, 1, 1]), "flow": ([4, 2, 2], [6, 1, 1]),
+                "burst": ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], [1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 1])}
+PHRASE_HOLD = {"mid": ([4, 2, 2], [4, 4], [3, 1, 2, 2]), "flow": ([8], [6, 2]), "burst": ([4, 1, 1, 1, 1], [2, 2, 1, 1, 1, 1])}
+ASL_TARGET = {"mid": 1.8, "flow": 3.2, "burst": 1.1}
+
+
+def pulse_len(bpm):
+    """Schnitt-Puls in Sekunden: ein Schlag, bei schnellen Songs zwei (immer auf dem Takt, aber 0,55–1,15 s lang)."""
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    k = 1.0
+    while b * k < 0.55:
+        k *= 2
+    while b * k > 1.15 and k > 0.5:
+        k /= 2
+    return b * k
+
+
+def phrase_lengths(total, bpm, style, rnd, drop=0):
+    """Einstellungslängen in Phrasen à 8 Pulsen (siehe PHRASES). Gesamtlänge stimmt genau, Drop liegt auf einem Schnitt."""
+    st = style if style in PHRASES else "mid"
+    P = pulse_len(bpm)
+    pats, w = [x[0] for x in PHRASES[st]], [x[1] for x in PHRASES[st]]
+    secs = [total]
+    if drop and 2 * P < drop < total - 2 * P:
+        d = round(drop / P) * P
+        secs = [d, total - d]
+    out, last = [], None
+    for si, sec in enumerate(secs):
+        n = sec / P                                       # Pulse in diesem Abschnitt (der Rest landet im letzten Schnitt)
+        got, k = 0.0, 0
+        while got < n - 0.25:
+            left = n - got
+            if si == 1 and k == 0:
+                pat = list(rnd.choice(PHRASE_HOLD[st]))   # auf dem Drop: erst mal stehen lassen
+            elif left <= 8.01 and len(secs) == 2 and si == 0 and n >= 6:
+                pat = list(rnd.choice(PHRASE_ACCEL[st]))  # in den Drop hinein schneller werden
+            else:
+                cand = [(p_, w_) for p_, w_ in zip(pats, w) if p_ != last] or list(zip(pats, w))
+                pat = list(rnd.choices([c[0] for c in cand], [c[1] for c in cand])[0])
+            last = pat
+            if sum(pat) > left:                           # letzte, angeschnittene Phrase: hinten abschneiden
+                if left < 8 and len(secs) == 2 and si == 0:
+                    acc, keep = 0.0, []                   # vor dem Drop das ENDE behalten (die Beschleunigung)
+                    for x in reversed(pat):
+                        if acc + x > left + 0.01:
+                            break
+                        keep.insert(0, x)
+                        acc += x
+                    if left - acc > 0.25:
+                        keep.insert(0, left - acc)
+                    pat = keep or [left]
+                else:
+                    keep, acc = [], 0.0
+                    for x in pat:
+                        if acc + x > left + 0.01:
+                            break
+                        keep.append(x)
+                        acc += x
+                    if left - acc > 0.25:
+                        keep.append(left - acc)
+                    pat = keep or [left]
+            out += [x * P for x in pat]
+            got += sum(pat)
+            k += 1
+        if out:
+            out[-1] += sum(secs[:si + 1]) - sum(out)      # Rundung: Abschnitt endet genau auf dem Drop / am Ende
+    while len(out) > 1 and out[-1] < 0.3:
+        out[-2] += out.pop()
+    return [round(x, 4) for x in out if x > 0.01]
+
+
 def hook_lengths(lengths, bar, drop=0):
     """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
     if len(lengths) < 3 or sum(lengths) < 8:
@@ -4176,24 +4272,11 @@ def hook_lengths(lengths, bar, drop=0):
     return L
 
 
-def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0):
+def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid"):
     """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
-    while bar < 1.4:
-        bar *= 2
-    nbars = max(1, int(round(total / bar)))
-    pattern = []
-    while sum(pattern) < nbars:
-        r = rnd.random()
-        pattern.append(1 if r < 0.2 else (4 if r > 0.85 and 4 * bar <= 6.5 and nbars - sum(pattern) >= 4 else 2))
-    over = sum(pattern) - nbars
-    if over > 0:
-        pattern[-1] -= over
-        if pattern[-1] <= 0:
-            pattern.pop()
-    lens = [n * bar for n in pattern]
-    lens[-1] += total - sum(lens)                 # Rest auf den letzten Schnitt
+    lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
     lens, at = shape_intro(lens, bar, intro, rnd, drop)
     order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
     for s in order:
@@ -4204,13 +4287,16 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0):
     uni = 1.0
     if slowmo and total / mat > 0.55:
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
-    picks, idx = [], rnd.randrange(len(order))
+    picks, prev = [], None
     for L in lens:
         if L <= 0.05:
             continue
-        s = order[idx % len(order)]
-        idx += 1
-        speed = uni if uni < 1.0 else (0.8 if slowmo and L >= 2 * bar - 0.01 and rnd.random() < 0.25 else 1.0)
+        # v2.13: ab 3 Clips nicht stur A-B-C-A-B-C, sondern nie zweimal derselbe hintereinander, gewichtet nach Restmaterial
+        pool = [x for x in order if x is not prev] or order
+        left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
+        s = pool[0] if len(pool) == 1 else rnd.choices(pool, [lf * rnd.uniform(0.7, 1.3) for lf in left])[0]
+        prev = s
+        speed = uni if uni < 1.0 else (0.8 if slowmo and style != "burst" and L >= 2.5 and rnd.random() < 0.25 else 1.0)
         need = L * speed + 0.6
         if need > s["dur"] - 0.2:
             speed = max(0.6, (s["dur"] - 0.8) / L)
@@ -4226,8 +4312,8 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0):
 
 
 def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
-    if style == "mid" and 2 <= len(sources) <= 4:
-        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop)
+    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
+        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""
     for s in sources:
@@ -4235,7 +4321,8 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=
     rstyle = style
     if len(sources) <= 2 and style in ("mid", "fast"):
         rstyle = {"mid": "slow", "fast": "mid"}[style]   # wenig Material → weniger, längere Schnitte
-    raw = plan_rhythm(total, rstyle, bpm, rnd, drop)
+    raw = (phrase_lengths(total, bpm, style, rnd, drop) if style in PHRASES      # v2.13: auch bei 1 oder 5+ Clips
+           else plan_rhythm(total, rstyle, bpm, rnd, drop))
     b = 60.0 / (bpm if bpm and bpm > 0 else 120)
     cap = max(2 * 4 * b, 3.0)                     # höchstens ~2 Takte am Stück
     if style != "flow":
