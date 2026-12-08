@@ -48,8 +48,9 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.15"
+VERSION = "2.16"
 CHANGELOG = [
+    ("2.16", ["Fehler behoben: Mit nur einem ausgewählten Clip brach das Bauen ab („not enough values to unpack“)"]),
     ("2.15", ["Kamera folgt jetzt dem Motiv (Person, Bewegung, Gesicht) statt irgendwo hinzuzoomen",
               "Ranschnitte: Die Einstellung läuft weiter und es wird enger aufs Motiv geschnitten – kein stures A-B-A-B mehr",
               "Nur noch 3 Text-Stile, nach deinen Vorlagen: Blocksatz (weich, klein geschrieben), Marker (Handschrift), Kopierer",
@@ -3875,7 +3876,7 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
     weiterlaufen lassen), (2) innerhalb eines Clips geht es vorwärts durch die Zeit. Gibt (Reparaturen, Umsortiert) zurück."""
     n = len(picks)
     if n < 2 or len({p["path"] for p in picks}) < 2:
-        return 0, 0
+        return 0, 0, 0                                   # v2.15 fix: drei Werte (1 Clip stürzte ab)
     locked = lambda i: bool(picks[i].get("hook") or picks[i].get("hookat"))
 
     def bad_at(i):
