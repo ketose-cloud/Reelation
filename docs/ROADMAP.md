@@ -67,6 +67,12 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.18 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 21:31
+- [x] Nach dem Senden neu gerendert → wieder sendbar; „nochmal senden“ mit Bestätigung
+- [x] Aufräumen: alte nicht gesendete Videos → Papierkorb, unbenutzte Clips/Zwischendateien weg, Speicher-Anzeige
+- [x] Text kleiner, nach echter Schrift mittig, Kopierer lesbarer
+- [ ] `to_trash()` auf dem Mac prüfen (NSFileManager braucht PyObjC – kommt mit pywebview; sonst ~/.Trash, sonst löschen)
+
 ## v2.17 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 20:38
 - [x] Look automatisch nach Material (Licht, Farbe, Haut, Ausfressen/Absaufen, CLIP-Inhalt, Ästhetik, Vorliebe, Abwechslung)
 - [x] S/W-Look hatte Lila-Stich

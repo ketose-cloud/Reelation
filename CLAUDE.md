@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten) → v2.14 (VHS-Schrift echt, Raster-Schrift, Hook/Einstellung gedeckelt) → v2.15 (Kamera folgt Motiv, Ranschnitte, 3 Text-Stile, 4 Looks, Clips ziehen, Suche bleibt) → v2.16 (Absturz mit 1 Clip behoben) → v2.17 (Auto-Look, Suche abbrechen, Neues Video, Vorschauen, sichere Text-Zone).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten) → v2.14 (VHS-Schrift echt, Raster-Schrift, Hook/Einstellung gedeckelt) → v2.15 (Kamera folgt Motiv, Ranschnitte, 3 Text-Stile, 4 Looks, Clips ziehen, Suche bleibt) → v2.16 (Absturz mit 1 Clip behoben) → v2.17 (Auto-Look, Suche abbrechen, Neues Video, Vorschauen, sichere Text-Zone) → v2.18 (Aufräumen, nochmal senden, Text kleiner/mittig).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -82,9 +82,10 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Jobs | `Job`, `build()`, `frame_aesthetics()`, `pick_intro()`/`shape_intro()`/`mark_intro()` (Anfänge), `choose_hook()`, `polish_picks()`, `unique_windows()` + `pack_all()` (keine Stelle doppelt), `plan_best()` + `plan_score()` (bester von 6 Plänen), `keep_sequence()`/`relabel()`/`relay_clip()`/`same_clip_jump()` (Abwechseln, vorwärts), `pulse_len()`/`phrase_lengths()` (`PHRASES`, `ASL_TARGET`), `hook_lengths()`, `plan_picks()`, `plan_phrase()`, `edge_filters()` (Kamera-Übergänge), `plan_transitions()` (`EDGE_BY_LOOK`), `plan_ramps()`, `plan_accents()` + `accent_filters()`, `punch_split()` (Ranschnitte, `PUNCH_P`), `render_variant()`, `hist_push()`/`hist_list()` (Fassungen), `first_render_log()`/`legacy_fix()` (erste Fassung vor v2.10), `rec_name()` (gestaucht → Original-Rezept), `relook()`, `look_previews()` |
 | Takt (KI) | `beat_model()` (Install + torchaudio-Ersatz), `analyze_beats()`, `steady_beats()` (festes Raster), `grid_to_zero()` (Raster bis 0:00), `beat_status()`, `beat_grid()`, `snap_to_beats()`, `snap_drop()` |
 | Song-Gedächtnis | `song_key()`, `lyrics_load/region/store()`, `lyrics_bonds()` (gelernte Wortpaare), `split_two()` |
-| Text | `caption_png(..., boost)`, `caption_png2()` (3 Stile `CAP_NEW`, v2.15), `safe_y()` (`SAFE_TOP`/`SAFE_BOTTOM`/`SAFE_CX`, v2.17), `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
+| Text | `caption_png(..., boost)`, `caption_png2()` (3 Stile `CAP_NEW`, v2.15), `safe_y()` (`SAFE_TOP`/`SAFE_BOTTOM`, v2.17), `bg_frames()` + `legibility_boost()` (Auto-Kontrast), `transcribe()` (faster-whisper), `vocal_regions()` + `gate_words()` (Silero-VAD), `tidy_words()`, `align_lyrics()`, `caption_png()` (Pillow), `flicker_offs()` (Neon-Flackern), `burn_captions()`, `lofi_pass()`, `finish_video()` |
 | Bild-KI | `Clip` (ViT-B/32 in reinem PyTorch), `ClipTokenizer`, `clip_start()`, `clip_scan()`/`apply_clip_scan()`, `clip_judge_at()`, `clip_score_thumbs()`, `clip_penalty()` |
 | Web-Oberfläche | `PAGE` (HTML/JS; v2.15: `trayDrag()`, `drawRows()`, `songLyr()`, `prevShow3()`), Handler `H` mit allen `/api/*`-Routen |
+| Aufräumen (v2.18, vor `drop_base`) | `KEEP_DAYS`/`CLIP_KEEP_DAYS`, `to_trash()` (NSFileManager → ~/.Trash → löschen), `cleanup_files()` (beim Start nach 8 s + `/api/cleanup`), `storage_info()` (`/api/storage`) |
 | Mac-App | `fetch_update()`/`update_loop()`/`restart_now()` (Updates von GitHub), `changelog_of()`, `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
 ### Laufzeitdaten (NICHT im Repo) – alles unter `~/ReelGenerator/`
@@ -92,7 +93,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 `log.txt`, `app.log`, `search_cache.json`, `clips/`, `videos/`, `songs/`, `tmp/` (Rezepte,
 Basis-Videos, Look-Vorschauen), `fonts/`, `app/reelgen.py` (Kopie, die die Mac-App startet),
 `models/` (Beat-This!-Modell), `songs/*.beats.json` (KI-Takt je Song), `intros.json` (letzte Anfänge, gegen Wiederholung), `stats.json` (echte Zahlen + gelernte Gewichte),
-`tmp/hist_*.json` (frühere Fassungen je Video), `statistik/` (`fp/<video>.json` Fingerabdruck, `thumbs/` Posterbilder, `shots/` eingelesene Screenshots + Auswertung), `clipscores.json` (CLIP-Urteile der Vorschaubilder), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
+`tmp/hist_*.json` (frühere Fassungen je Video), `statistik/` (`fp/<video>.json` Fingerabdruck, `thumbs/` Posterbilder, `shots/` eingelesene Screenshots + Auswertung), `clipscores.json` (CLIP-Urteile der Vorschaubilder), `config.last.autoLooks` (letzte Auto-Looks), `luts/` (berechnete .cube), `models/clip-vit-b32/`, `lyrics/<song>.json` (Song-Gedächtnis: Zeilen mit
 Zeit im ganzen Song, `covered`-Bereiche, `u`=von dir bearbeitet), `.token` (API-Token, 0600),
 `insights.md` (letzte Auswertung), `berichte/claude-bericht-*.md` (Bericht für Claude – **zum Verstehen
 des Nutzers zuerst lesen**, wenn er einen schickt).
@@ -449,6 +450,18 @@ Text zu nah am Rand, Senden „nicht beim ersten Mal“, „immer Digicam“ →
   `load()`, vor jedem `innerHTML=''` freigeben, Ablage nur neu bauen, wenn sich die Auswahl ändert (`traySig`), Hover lädt vorrangig.
 - *Suche:* `findSeq` – Knopf wird „✕ Abbrechen“, alte Antwort wird ignoriert; Enter im Suchfeld startet sofort neu (`findNow`).
 - *Format:* Stepper zeigt statt „Format“ den aktuellen Tab (`fmtName()`), der Bauen-Knopf auch.
-- *Text:* `caption_png2` schmaler (0,74/0,74/0,76 W), Mitte bei x = 0,4725 W (rechts 11 % für Knöpfe), `safe_y()` hält oben 11 %/unten 22 % frei.
+- *Text:* `caption_png2` schmaler, `safe_y()` hält oben 11 %/unten 22 % frei. (Die Verschiebung nach links zur Mitte der sicheren Zone wurde in v2.18 zurückgenommen – sah versetzt aus.)
 - „3you“ aus den Texten raus (Nutzer: Name soll nicht drinstehen), Hinweistexte gekürzt.
+
+**v2.18 (2026-12-08)** – Bericht 21:31: „wo speichert der die nicht benutzten Videos – nach jeder Session die älteren wegmachen“,
+Text „nicht ganz in der Mitte“, Kopierer „nicht so geil leserlich“, alles „einen Ticken zu groß“, „gesendet, dann andere Fassung geiler – kann nicht mehr senden“
+- *Senden:* v2.17 sperrte per `sentF` den Dateinamen; Neu-Rendern behält den Namen → gesperrt. Jetzt löscht `api()` den Eintrag bei
+  jedem erfolgreichen `/api/relook`/`/api/refinish`, Stauch-Regler ebenso; „✓ Gesendet · nochmal senden?“ geht mit zweitem Tipp (4 s).
+  Achtung: gestauchte Videos schickt Senden als Kopie (`_squash408`), das Original bleibt → Neu-Rendern danach ist normal.
+- *Aufräumen* (`cleanup_files`): Videos in `videos/` älter als 3 Tage → Papierkorb (gesendete sind ohnehin weg), `base_*` dazu weg.
+  `tmp/` Medien älter als 1 Tag, außer `base_` lebender Videos und Pfaden, die ein Rezept eines lebenden Videos braucht (`boom_*`!).
+  `clips/` 14 Tage unbenutzt (`download()` setzt `utime` bei Wiederverwendung) und von keinem lebenden Rezept gebraucht. Rezepte,
+  `hist_*`, Song-Gedächtnis, Statistik, Quellenlisten bleiben. Einstellungen → Speicher zeigt Größen + „Jetzt aufräumen“.
+- *Text:* maxw 0,66/0,66/0,68, Deckel 0,13/0,15/0,16 W, Kopierer 3 Wörter/13 Zeichen je Zeile (vorher 2/10 → 4 riesige Zeilen),
+  weniger Verschmieren (k 0,1·size, 0,55) + weicher Schatten. Waagrecht nach der echten Tinte (`mask.getbbox()`) auf die Bildmitte zentriert.
 

@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.17"
+VERSION = "2.18"
 CHANGELOG = [
+    ("2.18", ["Nach dem Senden Look/Text geändert? Die neue Fassung lässt sich wieder senden – und „nochmal senden“ geht auch",
+              "Aufräumen: nicht gesendete Videos kommen nach 3 Tagen in den Papierkorb, unbenutzte Clips nach 14 Tagen weg "
+              "(Einstellungen → Speicher, dort auch „Jetzt aufräumen“)",
+              "Text etwas kleiner und wieder genau in der Mitte",
+              "Kopierer-Schrift besser lesbar (weniger verschmiert, leichter Schatten)"]),
     ("2.17", ["Look wählt sich selbst nach deinem Material: Licht, Farbe, Hauttöne, ob es noch natürlich aussieht, was im Bild ist – "
               "und wechselt ab statt immer Digicam",
               "Schwarzweiß ist jetzt wirklich schwarzweiß (hatte einen Lila-Stich)",
@@ -2241,6 +2246,10 @@ def pick_variant(c, W, H):
 
 def download(url, path):
     if os.path.exists(path) and os.path.getsize(path) > 10000:
+        try:
+            os.utime(path)                      # v2.18: „zuletzt gebraucht“ für das Aufräumen
+        except OSError:
+            pass
         return path
     req = urllib.request.Request(url, headers={"User-Agent": user_agent()})
     with urllib.request.urlopen(req, timeout=120, context=SSLCTX) as r, open(path + ".part", "wb") as f:
@@ -6096,9 +6105,6 @@ def split_two(words):
 SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # Hochformat: oben Kopfzeile, unten Beschreibung + Leiste von TikTok/Reels
 
 
-SAFE_CX = 0.4725                      # Mitte der sicheren Zone (links 5,5 %, rechts 11 % für die Knöpfe)
-
-
 def safe_y(y0, bh, W, H, pad=0):
     """v2.17: Text im Hochformat in der sicheren Zone halten (oben 11 %, unten 22 % frei). pad = leerer Rand des
     PNG-Kastens für Schein/Schatten, der darf drüber."""
@@ -6128,8 +6134,8 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     if not words:
         words = [" "]
     # v2.17 – Bericht 20:38: „sehr, sehr nah am Rand“ → schmaler, damit nichts unter TikTok-/Reels-Knöpfen landet
-    maxw = {"soft": 0.74, "marker": 0.74, "copy": 0.76}[look] * W
-    per = {"soft": (3, 16), "marker": (3, 16), "copy": (2, 10)}[look]     # höchstens Wörter / Zeichen pro Zeile
+    maxw = {"soft": 0.66, "marker": 0.66, "copy": 0.68}[look] * W     # v2.18: „immer noch einen Ticken zu groß“
+    per = {"soft": (3, 16), "marker": (3, 16), "copy": (3, 13)}[look]     # höchstens Wörter / Zeichen pro Zeile
     if len(forced) > 1:
         lines = [l.split() for l in forced[:4]]
     else:
@@ -6156,7 +6162,7 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     f = load(base)
     nat = max(f.getlength(" ".join(l)) for l in lines)
     size = base * maxw / max(1.0, nat)                  # Block füllt die Breite: längste Zeile passt genau
-    size = min(size, W * {"soft": 0.155, "marker": 0.18, "copy": 0.23}[look] * sz_f)
+    size = min(size, W * {"soft": 0.13, "marker": 0.15, "copy": 0.16}[look] * sz_f)
     f = load(size)
     asc, desc = f.getmetrics()
     lh = int((asc + desc) * (0.92 if look == "soft" else 0.98 if look == "marker" else 0.86))
@@ -6207,10 +6213,10 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     else:                                                # Kopierer: Toner verschmiert waagrecht, Scan-Schlieren
         r_ = np.random.default_rng(rnd.randrange(1 << 30))
         core = blur(m, max(1.0, size * 0.012))
-        k = max(3, int(size * 0.18))
+        k = max(3, int(size * 0.1))                   # v2.18: weniger verschmiert („nicht so geil leserlich“)
         cs = np.cumsum(np.pad(core, ((0, 0), (k, k)), mode="constant"), axis=1)
         smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :bw] / (2 * k)
-        a = np.maximum(core * 0.92, smear * 0.75)
+        a = np.maximum(core * 0.96, smear * 0.55)
         for _ in range(rnd.randint(3, 7)):              # einzelne Zeilen reißen weit aus (Scanner-Zug)
             y0 = rnd.randint(bb[1], max(bb[1] + 1, bb[3] - 2))
             hh = rnd.randint(1, max(2, int(size * 0.05)))
@@ -6220,6 +6226,8 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
         a = blur(a, max(0.8, size * 0.006))
         a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
         a = np.clip((a - 0.08) * 1.25, 0, 1)
+        if not dark:                                    # weicher Schatten wie beim Marker – hebt die Schrift vom Bild ab
+            put(blur(m, size * 0.08) * (0.4 + 0.35 * boost), (0, 0, 0))
         put(a, rgb if not dark else (24, 22, 20))
     rgba = np.zeros_like(layer)
     al = layer[..., 3:]
@@ -6228,7 +6236,9 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
     frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cy = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
-    x0 = int(W * SAFE_CX - bw / 2) if H > W else int((W - bw) / 2)
+    # v2.18: „nicht ganz in der Mitte“ – nach der echten Schrift zentrieren (Marker hat schiefe Seitenränder),
+    # und wieder auf die Bildmitte statt 2,75 % nach links (sah versetzt aus)
+    x0 = int((W - bw) / 2 + bw / 2 - (bb[0] + bb[2]) / 2)
     y0 = safe_y(int(H * cy - bh / 2), bh, W, H, pad)
     frame.paste(img, (x0, y0))                          # Rahmen ist leer → einfach einsetzen (schneidet am Rand ab)
     frame.save(out, optimize=False, compress_level=1)
@@ -6529,6 +6539,120 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
                 os.remove(t)
     json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
     return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
+
+
+# v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
+# die etwas älteren wegmachen“. Beim Start (und per Knopf in den Einstellungen): nicht gesendete Videos, die älter als
+# KEEP_DAYS sind, gehen in den Papierkorb (wiederherstellbar). Heruntergeladene Clips, die KEIN noch vorhandenes Video
+# braucht und die CLIP_KEEP_DAYS nicht benutzt wurden, und alte Vorschau-/Zwischendateien werden gelöscht (lädt bei Bedarf neu).
+# Rezepte, Text/Stil-Dateien, Song-Gedächtnis, Statistik und Quellenlisten bleiben (klein, für Lernen/Statistik).
+KEEP_DAYS = 3
+CLIP_KEEP_DAYS = 14
+
+
+def to_trash(path):
+    """In den Papierkorb (Mac, mit „Zurücklegen“), sonst löschen. Gibt die frei gewordenen Bytes zurück."""
+    try:
+        n = os.path.getsize(path)
+    except OSError:
+        return 0
+    if sys.platform == "darwin":
+        try:
+            from Foundation import NSFileManager, NSURL
+            ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(NSURL.fileURLWithPath_(path), None, None)
+            if (ok[0] if isinstance(ok, tuple) else ok) and not os.path.exists(path):
+                return n
+        except Exception:
+            pass
+        try:
+            trash = os.path.expanduser("~/.Trash")
+            dst = os.path.join(trash, os.path.basename(path))
+            if os.path.exists(dst):
+                dst = "%s %s%s" % (dst[:-4], time.strftime("%H-%M-%S"), dst[-4:])
+            shutil.move(path, dst)
+            return n
+        except Exception:
+            pass
+    try:
+        os.remove(path)
+        return n
+    except OSError:
+        return 0
+
+
+def _old(p, days, now):
+    try:
+        st = os.stat(p)
+        return now - max(st.st_mtime, st.st_atime if days > 5 else 0) > days * 86400
+    except OSError:
+        return False
+
+
+def cleanup_files(say=None):
+    """Räumt auf (siehe KEEP_DAYS). Gibt {videos, clips, tmp, freed} zurück."""
+    now, res = time.time(), {"videos": 0, "clips": 0, "tmp": 0, "freed": 0}
+    if any(j.state == "running" for j in JOBS.values()):
+        return res
+    vids = [f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")]
+    for f in vids:
+        p = os.path.join(OUT, f)
+        if _old(p, KEEP_DAYS, now):
+            b = to_trash(p)
+            if b:
+                res["videos"] += 1
+                res["freed"] += b
+                drop_base(p, keep_meta=True)
+    alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
+    need = set()
+    for f in alive:
+        rec = load_json(recipe_path(rec_name(f)), None) or {}
+        for s_ in rec.get("sources") or []:
+            if s_.get("path"):
+                need.add(os.path.abspath(s_["path"]))
+    for f in (os.listdir(TMP) if os.path.isdir(TMP) else []):
+        p = os.path.join(TMP, f)
+        if not f.endswith((".mp4", ".jpg", ".png", ".wav")) or os.path.abspath(p) in need:
+            continue
+        if (f.startswith("base_") and f[5:] in alive) or not _old(p, 1, now):
+            continue
+        try:
+            b = os.path.getsize(p)
+            os.remove(p)
+            res["tmp"] += 1
+            res["freed"] += b
+        except OSError:
+            pass
+    for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
+        p = os.path.join(CLIPS, f)
+        if os.path.abspath(p) in need or not os.path.isfile(p) or not _old(p, CLIP_KEEP_DAYS, now):
+            continue
+        try:
+            b = os.path.getsize(p)
+            os.remove(p)
+            res["clips"] += 1
+            res["freed"] += b
+        except OSError:
+            pass
+    if res["videos"] or res["clips"] or res["tmp"]:
+        logline("AUFGERÄUMT: %d alte Videos in den Papierkorb, %d Clips, %d Zwischendateien – %.1f GB frei"
+                % (res["videos"], res["clips"], res["tmp"], res["freed"] / 1e9))
+    return res
+
+
+def storage_info():
+    def size(d, ext=None):
+        n = c = 0
+        for f in (os.listdir(d) if os.path.isdir(d) else []):
+            p = os.path.join(d, f)
+            if os.path.isfile(p) and (not ext or f.endswith(ext)):
+                n += os.path.getsize(p)
+                c += 1
+        return n, c
+    v, vc = size(OUT, ".mp4")
+    cl, cc = size(CLIPS)
+    t, _ = size(TMP)
+    return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "keep_days": KEEP_DAYS,
+            "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
 
 
 def drop_base(video, keep_meta=False):
@@ -7370,7 +7494,7 @@ textarea{min-height:90px;resize:vertical}.row{display:grid;grid-template-columns
 .chk{display:flex;gap:8px;align-items:center;color:var(--ink);margin:8px 0}.chk input{width:18px;height:18px;accent-color:var(--acc)}
 button{font:600 16px inherit;font-family:inherit;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:#20243a;color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100%;margin-top:16px}button:disabled{opacity:.5}
-#find.stop{background:#3a1f24;border-color:#c0505a;color:#fff}#exportBtn:disabled{background:#183526;border-color:#2f8a55;color:#b6f0c9;opacity:1}
+#find.stop{background:#3a1f24;border-color:#c0505a;color:#fff}#exportBtn.done{background:#183526;border-color:#2f8a55;color:#b6f0c9}
 .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}summary{cursor:pointer;font-weight:600}
 .hint{font-size:13px;color:var(--mut);margin:6px 0 0}a{color:var(--acc2)}
 .bar{height:6px;background:#0d0f19;border-radius:3px;overflow:hidden;margin:6px 0 10px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
@@ -7671,6 +7795,8 @@ button.pri{margin-top:14px}
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
 <h3>Updates</h3><p class="hint" id="updInfo">Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
+<h3>Speicher</h3><p class="hint" id="storeInfo"></p>
+<div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>
 <h3>Mac-App</h3><p class="hint" id="appInfo"></p>
 <div class="btns"><button id="appInstall">🖥 Als Mac-App installieren</button><button id="appQuit">⏻ Beenden</button></div>
 <h3>Version __VERSION__ – Neu</h3><div id="changelog" class="hint"></div></div></div></div></div>
@@ -7684,7 +7810,9 @@ let cur=null,last=null;
 const fields=['terms','length','bpm','drop','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','match','pixabay','pexels','archive','wikimedia'];
 function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};o.bpm_auto=!!$('bpm').dataset.auto;
  o.mode='auto';o.look=sel.size===1?o.lookEins:o.lookMulti;o.tab=TAB;o.format=TAB==='text'?'reel':'squash';o.pad916=false;if(TAB==='text'){const c=capsClean();if(c.length){o.captions=c;o.capstyle=capStyle()}}return o}
-async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});return r.json()}
+async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json();
+ // v2.18 – Bericht 21:31: nach Senden Look gewechselt → „kann es nicht mehr senden“. Neu gerendert = neue Fassung = darf wieder raus.
+ if(b&&b.file&&(p==='/api/relook'||p==='/api/refinish')&&j&&!j.error&&sentF)sentF.delete(b.file);return j}
 async function init(){const c=await api('/api/config');$('kPix').value=c.pixabay||'';$('kPex').value=c.pexels||'';if(!c.pixabay)openSheet('settings');
  const l=c.last||{};fields.forEach(f=>{if(l[f]!==undefined)$(f).value=l[f]});checks.forEach(k=>{if(l[k]!==undefined)$(k).checked=l[k]});recent();setLofi($('lofi').value||'leicht');setTab(TAB)}
 $('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value.trim(),pexels:$('kPex').value.trim()});$('keyMsg').textContent='Gespeichert.';if($('kPix').value.trim())closeSheet()};
@@ -7700,15 +7828,17 @@ function sqSetup(f,v){v.addEventListener('loadedmetadata',()=>{const r=v.videoWi
 // v2.17 – Bericht 20:38: „nicht immer beim ersten Mal Senden abgeschickt“. Laut Log WAR es beim ersten Klick gesendet
 // (20:36:42), der Knopf sprang aber nach 3,5 s zurück – also nochmal geklickt, zweite Kopie. Jetzt: gesperrt während es läuft,
 // danach bleibt „✓ Gesendet“ stehen, und „Neues Video“ wird zum Hauptknopf.
-const EXPORT_TXT='☁️ An Clip Transfer senden',sentF=new Set();
-function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=done;b.textContent=done?'✓ Gesendet · iCloud › clip transfer':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
-let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;btn.disabled=true;let f=last;const src=last;
+var sentF=new Set();const EXPORT_TXT='☁️ An Clip Transfer senden';let askT=0;
+function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=false;delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
+let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;
+ if(sentF.has(last)&&!btn.dataset.ask){btn.dataset.ask='1';btn.textContent='Wirklich nochmal senden? Nochmal tippen';clearTimeout(askT);askT=setTimeout(exportUI,4000);return}
+ clearTimeout(askT);btn.disabled=true;let f=last;const src=last;
  try{if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
   if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
   ev('sent',{file:f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
-$('sqH').oninput=e=>sqApply(+e.target.value,sqW);$('sqW').oninput=e=>sqApply(sqH||1080,+e.target.value);$('sqOff').onclick=()=>sqApply(0,1920);
+$('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f){lastSq='';freeIn($('stage'));$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
  $('recap').hidden=!(TAB==='text');exportUI();api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(f=>{const b=document.createElement('button');b.textContent=f;b.title=f;b.onclick=()=>show(f);$('recent').appendChild(b)})}
@@ -8169,7 +8299,13 @@ const vName=v=>decodeURIComponent((v.currentSrc||v.src||'').split('?')[0].split(
 window.addEventListener('error',e=>uPush({k:'jserr',msg:String(e.message||e).slice(0,200)}));
 window.addEventListener('unhandledrejection',e=>uPush({k:'jserr',msg:'Promise: '+String(e.reason&&e.reason.message||e.reason).slice(0,200)}));
 function closeSheet(){$('sheet').hidden=true}
-async function appInfo(){let r={};try{r=await api('/api/appinfo')}catch(e){return}
+const GB=n=>(n/1e9).toFixed(n<1e9?2:1).replace('.',',')+' GB';
+async function storeInfo(msg){let r={};try{r=await api('/api/storage')}catch(e){return}
+ $('storeInfo').textContent=(msg?msg+' ':'')+'Videos '+GB(r.videos)+' ('+r.videos_n+') · Clips '+GB(r.clips)+' · Zwischendateien '+GB(r.tmp)+'. Nicht gesendete Videos kommen nach '+r.keep_days+' Tagen automatisch in den Papierkorb, unbenutzte Clips nach '+r.clip_days+' Tagen weg.'}
+$('cleanNow').onclick=async()=>{$('cleanNow').disabled=true;const r=await api('/api/cleanup',{});$('cleanNow').disabled=false;
+ if(r.error){$('storeInfo').textContent=r.error;return}storeInfo(r.freed?'✓ '+GB(r.freed)+' frei ('+r.videos+' Videos im Papierkorb).':'✓ Nichts Altes gefunden.');recent()};
+$('openHome').onclick=()=>api('/api/reveal',{file:''}).catch(()=>{});
+async function appInfo(){storeInfo();let r={};try{r=await api('/api/appinfo')}catch(e){return}
  $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert. Danach startest du alles mit einem Klick aus „Programme“ – ohne Terminal.';
  $('appInstall').textContent=r.installed?'🖥 App neu installieren / aktualisieren':'🖥 Als Mac-App installieren';
  $('changelog').innerHTML='';(r.changelog||[]).forEach(([v,items])=>{const b=document.createElement('b');b.textContent='v'+v;const ul=document.createElement('ul');items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});$('changelog').append(b,ul)})}
@@ -8285,7 +8421,7 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
 function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.15: nur noch drei Text-Stile (wie caption_png2). Die alten bleiben unten stehen, damit alte Einstellungen lesbar bleiben.
-const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.74,cap:0.155,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.74,cap:0.18,base:0.095,lh:0.98},copy:{font:'anton',per:[2,10],maxw:0.76,cap:0.23,base:0.15,lh:0.86}};
+const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.66,cap:0.13,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.66,cap:0.15,base:0.095,lh:0.98},copy:{font:'anton',per:[3,13],maxw:0.68,cap:0.16,base:0.15,lh:0.86}};
 function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace(/\s+/g,' ').trim();
  t=look==='soft'?(upper?t.toUpperCase():t.toLowerCase()):look==='marker'?[...t].map(ch=>/[iI]/.test(ch)?'i':ch.toUpperCase()).join(''):t.toUpperCase();
  const f=t.split('/').map(x=>x.trim()).filter(Boolean);if(f.length>1)return f.slice(0,4).map(l=>l.split(' '));
@@ -8294,7 +8430,7 @@ function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace
 function prevShow3(sp,c,i,st){const P=NEW3[st.look],pw=$('capPrev').clientWidth||112,mw=pw*P.maxw,L=lines3(c.t,st.look,st.upper);
  const m=$('capColor').value,dark=m==='schwarz',col=dark?'#111111':'#f4f4f0';$('capPrev').style.background=dark?'#c9ccd3':'';
  sp.style.cssText='';sp.style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";sp.style.fontWeight=(FONTS[P.font]||[])[3]||400;sp.style.whiteSpace='nowrap';
- sp.style.left=(pw*0.4725-mw/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'70%',oben:'25%'}[st.pos];
+ sp.style.left=((pw-mw)/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'70%',oben:'25%'}[st.pos];
  sp.style.transform='translateY(-50%)';sp.style.lineHeight=P.lh;sp.style.color=col;
  sp.innerHTML='';L.forEach((l,k)=>{const d=document.createElement('div');d.textContent=l.join(' ');if(st.look==='soft'&&l.length>=3&&(k<L.length-1||L.length===1)){d.style.textAlign='justify';d.style.textAlignLast='justify';d.style.whiteSpace='normal'}sp.appendChild(d)});
  let fs=pw*P.base*st.size;sp.style.fontSize=fs+'px';const w=Math.max(...[...sp.children].map(d=>{d.style.display='inline-block';const x=d.getBoundingClientRect().width;d.style.display='';return x}));
@@ -8563,6 +8699,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "version": VERSION, "update": UPDATE["version"] if UPDATE["state"] == "ready" else ""})
         elif u.path == "/api/update":
             self.send_json(dict(UPDATE, current=VERSION, auto=RUN_AS_APP))
+        elif u.path == "/api/storage":
+            self.send_json(storage_info())
         elif u.path == "/api/appinfo":
             app = installed_app()
             self.send_json({"version": VERSION, "installed": bool(app), "path": app or "", "running_as_app": RUN_AS_APP,
@@ -8894,6 +9032,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Es läuft gerade noch etwas – danach neu starten."})
             self.send_json({"ok": True})
             threading.Timer(0.5, restart_now).start()
+        elif u.path == "/api/cleanup":
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade etwas – danach nochmal."})
+            r = cleanup_files()
+            self.send_json(dict(r, **storage_info()))
         elif u.path == "/api/quit":
             logline("BEENDET über den Knopf")
             self.send_json({"ok": True})
@@ -8986,7 +9129,9 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"path": path})
         elif u.path == "/api/reveal":
             path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
-            if os.path.isfile(path) and sys.platform == "darwin":
+            if not b.get("file") and sys.platform == "darwin":       # v2.18: „Ordner zeigen“ in den Einstellungen
+                subprocess.run(["open", HOME])
+            elif os.path.isfile(path) and sys.platform == "darwin":
                 subprocess.run(["open", "-R", path])
             elif os.path.isfile(path):
                 subprocess.run(["explorer", "/select,", path] if os.name == "nt" else ["xdg-open", OUT])
@@ -9474,6 +9619,7 @@ def main():
         threading.Thread(target=update_loop, daemon=True).start()   # Updates von GitHub (im Terminal nur zum Testen)
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
+    threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         show_ui(url)                                      # blockiert, bis das Fenster zu ist
