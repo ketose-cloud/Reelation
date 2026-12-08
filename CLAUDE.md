@@ -10,7 +10,7 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten) → v2.14 (VHS-Schrift echt, Raster-Schrift, Hook/Einstellung gedeckelt).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
@@ -395,3 +395,14 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 - Ergebnis: Weich ≈ 2,6–3,1 s, Normal ≈ 1,55–1,8 s, Hart ≈ 1,0–1,1 s bei 62–150 BPM; Hart-Bewertung von −1,4…−5,3 auf +0,3…0,9.
 - `plan_score` bewertet jetzt auch das Schnitt-Tempo gegen `ASL_TARGET` (Umpacken kann Einstellungen zusammenlegen).
 - Hook max. 4,8 s (`shape_intro`); ab 3 Clips Reihenfolge zufällig ohne direkte Wiederholung, gewichtet nach Restmaterial.
+
+**v2.14 (2026-12-07)** – Bericht 08.12. 00:22: 👎 „Schrift nicht VHS“ (weiß, Sonnenuntergang, 22/27 Zeilen mit Auto-Kontrast), „Hook 7.7 s“
+- *VHS-Schrift:* Farbränder waren `max(2, cw//260)` ≈ 3 px und gingen unter dem großen schwarzen Halo unter. Jetzt Versatz
+  `W·0,0065` (≈ 7 px bei 1080), Rot/Blau mit 75 %, drei Luma-Schlieren nach rechts, jede dritte Zeile dunkler. Auto-Kontrast bei
+  VHS: enger Halo (×0,6) und Abdunklung ×0,3 statt ×0,6. JS-Vorschau: gleiche Ränder/Schlieren als `text-shadow` (`color-mix`).
+- *Raster* (`CAP_LOOKS` + „raster“): Maske auf Blöcke `size/19` (BOX, Schwelle 150, sonst laufen Anton-Punzen zu), Zelle mit
+  dunkler Fuge, leichter Schein + Schatten. Schnell-Stil „Raster“ mit Archivo (Anton ist für Pixel zu schmal). Vorschau per SVG-Filter
+  `#rgPix` (feFlood/feTile/feMorphology, Blockgröße wird in `prevShow` gesetzt).
+- *Hook-Deckel:* `HOOK_MAX` = 5,0 s auch nach Zusammenlegen (`keep_sequence` Schein-Schnitt in den Hook, `unique_windows`
+  „Nachbar läuft länger“ → dann der andere Nachbar). `SHOT_MAX` = 5,5 s in `phrase_lengths` (Weich-Muster [8] = bis 9 s am Stück
+  wurde bei „ohne Hook“ zur ersten Einstellung). Gemessen (`rhyhook.py`, 20 Läufe × 15 Fälle): Hook max. 7,4 → 4,6 s.

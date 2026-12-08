@@ -67,6 +67,12 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.14 – erledigt (2026-12-07), aus dem Bericht vom 08.12. 00:22
+- [x] „Schrift nicht VHS“: kräftige Farbränder, Schlieren, Zeilen; Auto-Kontrast bei VHS dezenter; Vorschau gleich
+- [x] Neuer Text-Stil „Raster“ (Pixel/LED-Wand) – Nutzerwunsch „aufgerastert“
+- [x] Hook 7,7 s nach „Nachbar läuft länger“ → Hook max. 5 s, Einstellungen max. 5,5 s
+- [ ] Beobachten: Raster mit Anton/Bebas noch lesbar? Sonst Schrift beim Raster automatisch breiter wählen
+
 ## v2.13 – erledigt (2026-12-07), aus dem Bericht vom 07.12. 01:43
 - [x] „Ein Video nach dem anderen ein paar Sekunden – nicht mal cutten“: Rhythmus in Pulsen/Phrasen statt Takten (Normal ≈ 1,7 s)
 - [x] Hart mit 2–3 Clips sauber (vorher viele Mini-Fenster, schlechte Bewertung), Hook max. 4,8 s

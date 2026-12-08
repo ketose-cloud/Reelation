@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.13"
+VERSION = "2.14"
 CHANGELOG = [
+    ("2.14", ["VHS-Schrift sieht jetzt wirklich nach Band aus: kräftige Rot/Blau-Ränder, Schlieren nach rechts, feine Zeilen",
+              "Bei VHS ist der Auto-Kontrast viel dezenter – vorher machte der dunkle Schatten daraus normale Untertitel",
+              "Die Text-Vorschau im Programm zeigt den VHS-Stil genauso wie das fertige Video",
+              "Neuer Text-Stil „Raster“: Schrift aus kleinen Pixeln wie eine LED-Wand (Schnell-Stil „Raster“ oder Stil → Raster)",
+              "Hook bleibt kurz (höchstens ~5 s), auch wenn ein Schnitt weggelassen werden muss (vorher bis 7,7 s)",
+              "Weich: keine Einstellung mehr länger als ~5,5 s (vorher bis zu 7–9 s am Stück)"]),
     ("2.13", ["Schnitt neu: Normal schneidet jetzt etwa alle 1,5–2 s statt alle 4–6 s – kein „ein Clip nach dem anderen“ mehr",
               "Der Rhythmus richtet sich nach Sekunden statt nach Takten: auch langsame Songs (60–80 BPM) werden lebendig geschnitten, "
               "die Schnitte bleiben trotzdem auf den Schlägen",
@@ -3845,7 +3851,8 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
         a, b = picks[k - 1], picks[k]
         if a["path"] == b["path"] and not same_clip_jump(a, b) and abs(a["speed"] - b["speed"]) < 0.01 and \
                 not locked(k) and -0.05 <= b["start"] - (a["start"] + a["L"] * a["speed"]) <= 0.25 and \
-                not any(a["start"] + 0.05 < cu < b["start"] + b["L"] * b["speed"] - 0.05 for cu in a["c"].get("cuts") or ()):
+                not any(a["start"] + 0.05 < cu < b["start"] + b["L"] * b["speed"] - 0.05 for cu in a["c"].get("cuts") or ()) and \
+                not (locked(k - 1) and a["L"] + b["L"] > HOOK_MAX):     # v2.14: Hook nicht über 5 s wachsen lassen
             dur = float(a["c"].get("dur") or 0)
             L = round(a["L"] + b["L"], 4)
             m = dict({kk: v for kk, v in a.items() if kk not in ("mot", "cstat")}, L=L,
@@ -4045,6 +4052,8 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
             if not 0 <= j < len(picks) or j in lefts:
                 continue
             q = picks[j]
+            if (q.get("hook") or q.get("hookat") or p.get("hook") or p.get("hookat")) and q["L"] + p["L"] > HOOK_MAX:
+                continue                                 # v2.14: Bericht 08.12. „Hook 7.7 s“ – lieber der andere Nachbar
             ext = p["L"] * q["speed"]
             a0 = q["start"] - ext if back else q["start"]
             w2 = span(q) + ext
@@ -4123,6 +4132,9 @@ def pick_intro(rnd, total, style, nsrc=3):
     return {"kind": kind, "cam": cam}
 
 
+HOOK_MAX = 5.0       # v2.14: so lang darf der Hook nach dem Zusammenlegen höchstens werden (geplant: ≤ 4,8 s)
+
+
 def shape_intro(lens, bar, intro, rnd, drop=0):
     """Längen am Anfang je nach Intro umbauen. Rückgabe: (neue Längen, Index der Hook-Einstellung oder None).
     Die Schnitte danach bleiben, wo sie waren (sie liegen ja schon auf dem Takt)."""
@@ -4182,14 +4194,15 @@ def mark_intro(picks, at, intro):
 PHRASES = {
     "mid": [([2, 2, 2, 2], 3.0), ([4, 2, 2], 2.0), ([2, 2, 4], 2.0), ([1, 1, 2, 2, 2], 2.0), ([2, 2, 2, 1, 1], 2.5),
             ([3, 3, 2], 1.5), ([2, 1, 1, 4], 1.5), ([4, 4], 0.6), ([2, 2, 1, 1, 1, 1], 1.0), ([3, 1, 2, 2], 1.0)],
-    "flow": [([4, 4], 3.0), ([8], 1.0), ([4, 2, 2], 1.5), ([2, 2, 4], 1.5), ([6, 2], 1.0), ([3, 5], 0.8), ([4, 3, 1], 0.6)],
+    "flow": [([4, 4], 3.0), ([5, 3], 1.0), ([4, 2, 2], 1.5), ([2, 2, 4], 1.5), ([6, 2], 1.0), ([3, 5], 0.8), ([4, 3, 1], 0.6)],
     "burst": [([1, 1, 1, 1, 2, 2], 2.0), ([2, 1, 1, 2, 1, 1], 2.5), ([2, 2, 1, 1, 1, 1], 2.0), ([1, 1, 2, 1, 1, 2], 1.5),
               ([4, 1, 1, 1, 1], 1.0), ([0.5, 0.5, 0.5, 0.5, 1, 1, 2, 2], 0.8), ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], 0.8),
               ([1, 1, 1, 1, 1, 1, 1, 1], 0.7)],
 }
 PHRASE_ACCEL = {"mid": ([2, 2, 2, 1, 1], [2, 2, 1, 1, 1, 1], [4, 2, 1, 1]), "flow": ([4, 2, 2], [6, 1, 1]),
                 "burst": ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], [1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 1])}
-PHRASE_HOLD = {"mid": ([4, 2, 2], [4, 4], [3, 1, 2, 2]), "flow": ([8], [6, 2]), "burst": ([4, 1, 1, 1, 1], [2, 2, 1, 1, 1, 1])}
+PHRASE_HOLD = {"mid": ([4, 2, 2], [4, 4], [3, 1, 2, 2]), "flow": ([6, 2], [5, 3]), "burst": ([4, 1, 1, 1, 1], [2, 2, 1, 1, 1, 1])}
+SHOT_MAX = 5.5      # v2.14: längste geplante Einstellung (Sekunden)
 ASL_TARGET = {"mid": 1.8, "flow": 3.2, "burst": 1.1}
 
 
@@ -4248,7 +4261,12 @@ def phrase_lengths(total, bpm, style, rnd, drop=0):
                     if left - acc > 0.25:
                         keep.append(left - acc)
                     pat = keep or [left]
-            out += [x * P for x in pat]
+            for x in pat:                                 # v2.14: keine Einstellung über ~5,5 s (8 Pulse = bis 9 s)
+                while x * P > SHOT_MAX and x >= 2:
+                    h_ = math.ceil(x / 2.0)
+                    out.append(h_ * P)
+                    x -= h_
+                out.append(x * P)
             got += sum(pat)
             k += 1
         if out:
@@ -5245,7 +5263,7 @@ CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", 
 CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
-CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon")
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster")
 CAP_ANIMS = ("aus", "flacker")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
@@ -5754,6 +5772,20 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
             band = mask.crop((0, y0, cw, y0 + hh))
             mask.paste(0, (0, y0, cw, y0 + hh))
             mask.paste(band, (rnd.choice([-1, 1]) * rnd.randint(2, max(3, cw // 160)), y0))
+    elif look == "raster":
+        # v2.14 „aufgerastert“: Schrift aus groben Pixeln mit dunkler Fuge – wie LED-Wand/alter Bildschirm
+        b = max(4, int(round(size / 19.0)))
+        gx, gy = cw // b + 1, ch // b + 1
+        small = mask.resize((gx * b, gy * b)).resize((gx, gy), Image.BOX).point(lambda v: 255 if v > 150 else 0)
+        up = small.resize((gx * b, gy * b), Image.NEAREST)
+        cell = Image.new("L", (b, b), 0)
+        g_ = max(1, b // 5)
+        ImageDraw.Draw(cell).rectangle((0, 0, b - 1 - g_, b - 1 - g_), fill=255)
+        grid = Image.new("L", (gx * b, gy * b), 0)
+        for yy in range(gy):
+            for xx in range(gx):
+                grid.paste(cell, (xx * b, yy * b))
+        mask = Image.composite(up, Image.new("L", up.size, 0), grid).crop((0, 0, cw, ch))
     rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
     layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     dark = sum(rgb) < 200                              # schwarze Schrift → heller Schatten
@@ -5762,14 +5794,27 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
         # Halo: Buchstaben etwas aufgedickt + weich – trennt die Schrift vom Bild, ohne wie ein Kasten auszusehen
         k = max(3, int(size / 13)) | 1
         hal = mask.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.GaussianBlur(max(2.0, size / 9.0)))
-        hal = hal.point(lambda v, a=(0.5 + 0.9 * boost) * (0.65 if look == "neon" else 1.0): min(255, int(v * a)))
+        # v2.14: bei VHS nur ein enger, schwächerer Halo – der große weiche Schatten machte aus VHS „normale Untertitel“
+        if look == "vhs":
+            hal = mask.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.GaussianBlur(max(1.5, size / 16.0)))
+        hal = hal.point(lambda v, a=(0.5 + 0.9 * boost) * (0.65 if look == "neon" else 0.6 if look == "vhs" else 1.0): min(255, int(v * a)))
         g = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0)); g.putalpha(hal)
         layer.alpha_composite(g)
     if look == "vhs":
-        off = max(2, cw // 260)
-        ghost_r = Image.new("RGBA", (cw, ch), (255, 40, 60, 0)); ghost_r.putalpha(mask.point(lambda v: v * 0.45))
-        ghost_b = Image.new("RGBA", (cw, ch), (40, 90, 255, 0)); ghost_b.putalpha(mask.point(lambda v: v * 0.45))
+        # v2.14 – Bericht 08.12.: „Schrift ist irgendwie nicht VHS“. Die Farbränder waren im Video ~3 px (Vorschau im
+        # Programm umgerechnet ~7 px) und gingen auf hellem Bild unter. Jetzt wie die Vorschau + typisches Band-Bild:
+        # kräftiger Rot/Blau-Versatz, Nachzieh-Schlieren nach rechts, Zeilenstruktur.
+        off = max(3, int(round(W * 0.0065)))
+        for k_, a_ in ((1.6, 0.22), (3.2, 0.13), (5.5, 0.07)):    # Luma-Schliere (Band zieht nach)
+            tr = Image.new("RGBA", (cw, ch), rgb + (0,)); tr.putalpha(mask.point(lambda v, a_=a_: int(v * a_)))
+            layer.alpha_composite(tr, (int(off * k_), 0))
+        ghost_r = Image.new("RGBA", (cw, ch), (255, 30, 50, 0)); ghost_r.putalpha(mask.point(lambda v: int(v * 0.75)))
+        ghost_b = Image.new("RGBA", (cw, ch), (30, 110, 255, 0)); ghost_b.putalpha(mask.point(lambda v: int(v * 0.75)))
         layer.alpha_composite(ghost_r, (-off, 0)); layer.alpha_composite(ghost_b, (off, 0))
+        lines_ = Image.new("L", (1, ch), 255)                    # Zeilen: jede dritte etwas dunkler
+        for yy in range(0, ch, 3):
+            lines_.putpixel((0, yy), 175)
+        mask = Image.composite(mask, Image.new("L", (cw, ch), 0), lines_.resize((cw, ch)))
     elif look == "glow":                                # Neon: weiter Schein + enger Schein, Kern heller als die Farbe
         for rad, k in ((size / 2.2, 0.9), (size / 7, 1.0)):
             g = Image.new("RGBA", (cw, ch), rgb + (0,)); g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 1.6 * k))))
@@ -5782,6 +5827,13 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
             layer.alpha_composite(g)
         tube = Image.new("RGBA", (cw, ch), rgb + (0,)); tube.putalpha(mask.filter(ImageFilter.MaxFilter(3)))
         layer.alpha_composite(tube)
+    elif look == "raster":                              # Pixel leuchten leicht (wie Bildschirm), dunkle Kante für Lesbarkeit
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(1, size / 22))).point(lambda v: int(v * 0.6)))
+        layer.alpha_composite(sh, (0, max(2, size // 30)))
+        g = Image.new("RGBA", (cw, ch), rgb + (0,))
+        g.putalpha(mask.filter(ImageFilter.GaussianBlur(max(2.0, size / 7.0))).point(lambda v: min(255, int(v * 0.9))))
+        layer.alpha_composite(g)
     elif look == "spaced":                              # Clean gesperrt: nur ein Hauch Schatten, damit es lesbar bleibt
         sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
         sh.putalpha(mask.filter(ImageFilter.GaussianBlur(max(1, size / 10))).point(lambda v: v * 0.35))
@@ -5805,7 +5857,7 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
         sc = Image.new("L", (W, H), 0)
         ImageDraw.Draw(sc).rounded_rectangle((x0 + pad * 0.6, y0 + pad * 0.5, x0 + cw - pad * 0.6, y0 + ch - pad * 0.5),
                                              radius=int(size * 0.5), fill=255)
-        sc = sc.filter(ImageFilter.GaussianBlur(size * 0.55)).point(lambda v, a=(boost - 0.4) * 0.6: int(v * a))
+        sc = sc.filter(ImageFilter.GaussianBlur(size * 0.55)).point(lambda v, a=(boost - 0.4) * (0.3 if look == "vhs" else 0.6): int(v * a))
         s_ = Image.new("RGBA", (W, H), (255, 255, 255, 0) if dark else (0, 0, 0, 0)); s_.putalpha(sc)
         frame.alpha_composite(s_)
     frame.alpha_composite(layer, (x0, y0))
@@ -6934,12 +6986,12 @@ button.pri{margin-top:14px}
 <h3>Zeilen</h3><div class="caps" id="caps"></div>
 <div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
 <p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.</p></div>
-<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
+<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
 <h3>Schnell-Stile</h3><div class="presets" id="presets"></div>
 <h3>Schrift</h3><div class="fonts" id="fonts"></div>
 <div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="flash">⚡ Flash – alle Farben</option><option value="neon">Neon</option><option value="pastell">Pastell</option><option value="weiss">Weiß</option><option value="creme">Creme (warmes Weiß)</option><option value="schwarz">Schwarz</option><option value="eigen">Eigene Farbe</option></select>
 <input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
-<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Glow (weich)</option><option value="neon">Neon-Röhre</option><option value="outline">Kontur</option></select></div></div>
+<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Glow (weich)</option><option value="neon">Neon-Röhre</option><option value="outline">Kontur</option><option value="raster">Raster (Pixel)</option></select></div></div>
 <label for="capAnim">Animation</label><select id="capAnim"><option value="aus">Keine</option><option value="flacker">⚡ Flackern wie Neon</option></select>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
@@ -7162,7 +7214,7 @@ function lookPrev(l,btn){if(!curInfo)return;if(lkPrevKey===l.key){lookPrevClose(
  const o=document.createElement('div');o.id='lkPrev';o.innerHTML='<video autoplay loop muted playsinline></video><div class="pbar"><b></b><button type="button" class="pri">✓ Nehmen</button><button type="button">✕</button></div>';
  const v=o.querySelector('video');v.src=l.vid||l.img;if(!l.vid)v.poster=l.img;o.querySelector('b').textContent='Vorschau: '+l.name+' (ohne Text, kleiner gerechnet)';
  const bs=o.querySelectorAll('.pbar button');bs[0].onclick=()=>{lookPrevClose();relook({look:l.key})};bs[1].onclick=lookPrevClose;$('stage').appendChild(o);ev('look_preview',{look:l.key})}
-const TXT_CHIPS=['Clean Weiß','⚡ Neon flackernd','Neon-Röhre','⚡ Flash','Neon Flash','VHS bunt','Kontur'];
+const TXT_CHIPS=['Clean Weiß','⚡ Neon flackernd','Neon-Röhre','⚡ Flash','Neon Flash','VHS bunt','Raster','Kontur'];
 function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{const p=(PRESETS.find(x=>x[0]===b.dataset.n)||[])[1];
  b.classList.toggle('on',!!p&&!!st&&p.font===st.font&&p.color===st.color&&p.look===st.look&&(p.anim||'aus')===(st.anim||'aus'))})}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
@@ -7547,11 +7599,12 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
  if(st.look!=='spaced'){sp.style.letterSpacing='0';const w=sp.getBoundingClientRect().width,want=pw*0.5*Math.min(1,st.size),mx=pw*(st.look==='vhs'||st.look==='glow'?0.94:0.86);if(w>0&&w<want*0.98){fs*=Math.min(1.3,want/w,mx/w*0.98);sp.style.fontSize=fs+'px'}}sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
- sp.style.transform='translateY(-50%) scaleY('+v[2]+')';sp.style.filter=st.look==='vhs'?'blur(.5px)':'none';sp.style.letterSpacing=st.look==='spaced'?'.2em':'0';
+ sp.style.transform='translateY(-50%) scaleY('+v[2]+')';if(st.look==='raster'){const B=2*Math.max(2,Math.round(fs/38));$('rgPixC').setAttribute('width',B);$('rgPixC').setAttribute('height',B);$('rgPixM').setAttribute('radius',B/2-1)}
+ sp.style.filter=st.look==='vhs'?'blur(.5px)':st.look==='raster'?'url(#rgPix)':'none';sp.style.letterSpacing=st.look==='spaced'?'.2em':'0';
  const neo=st.look==='neon',core=neo?'color-mix(in srgb,'+col+' 22%,white)':col;
  sp.style.opacity=(st.anim==='flacker'&&capSrc&&c)?(flickOn(capNow-c.s,i)?1:0.06):1;
  sp.style.color=st.look==='outline'?'transparent':core;sp.style.webkitTextStroke=st.look==='outline'?Math.max(1,fs/22)+'px '+col:'0';
- sp.style.textShadow=neo?[.03,.1,.25,.6].map(r=>'0 0 '+(fs*r).toFixed(1)+'px '+col).join(','):st.look==='vhs'?'-2px 0 rgba(255,40,60,.45),2px 0 rgba(40,90,255,.45)':st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
+ sp.style.textShadow=neo?[.03,.1,.25,.6].map(r=>'0 0 '+(fs*r).toFixed(1)+'px '+col).join(','):st.look==='vhs'?(o=>'-'+o+'px 0 rgba(255,30,50,.75),'+o+'px 0 rgba(30,110,255,.75),'+[[1.6,.22],[3.2,.13],[5.5,.07]].map(q=>(o*q[0]).toFixed(1)+'px 0 color-mix(in srgb,'+col+' '+Math.round(q[1]*100)+'%,transparent)').join(','))(Math.max(1,pw*0.0065).toFixed(1)):st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':st.look==='raster'?'0 0 '+(fs*0.12).toFixed(1)+'px '+col:dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
  if(st.contrast!=='aus'&&st.look!=='glow'&&!neo){const hc=dark?'255,255,255':'0,0,0',a=st.contrast==='stark'?.85:.55;sp.style.textShadow+=(sp.style.textShadow&&sp.style.textShadow!=='none'?',':'')+'0 0 '+(fs*.12).toFixed(1)+'px rgba('+hc+','+a+'),0 0 '+(fs*.3).toFixed(1)+'px rgba('+hc+','+(a*.6).toFixed(2)+')';if(st.look==='outline')sp.style.textShadow=sp.style.textShadow.replace(/^none,/,'')}
  document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
 // Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
@@ -7561,7 +7614,8 @@ const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:fal
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
  ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
  ['Editorial',{font:'serif',color:'creme',look:'clean',upper:false,anim:'aus'}],
- ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}]];
+ ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}],
+ ['Raster',{font:'archivo',color:'weiss',look:'raster',upper:true,anim:'aus'}]];
 function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>{const p=PRESETS[i][1];b.classList.toggle('on',p.font===st.font&&p.color===st.color&&p.look===st.look&&p.upper===st.upper&&(p.anim||'aus')===st.anim)})}
 function capApply(p){if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
