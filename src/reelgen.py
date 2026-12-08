@@ -48,8 +48,17 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.14"
+VERSION = "2.15"
 CHANGELOG = [
+    ("2.15", ["Kamera folgt jetzt dem Motiv (Person, Bewegung, Gesicht) statt irgendwo hinzuzoomen",
+              "Ranschnitte: Die Einstellung läuft weiter und es wird enger aufs Motiv geschnitten – kein stures A-B-A-B mehr",
+              "Nur noch 3 Text-Stile, nach deinen Vorlagen: Blocksatz (weich, klein geschrieben), Marker (Handschrift), Kopierer",
+              "Text-Farbe „Auto“: pro Zeile Weiß oder Schwarz, je nachdem, was auf dem Bild besser lesbar ist",
+              "Nur noch 4 Looks – die du am meisten nimmst: Digicam 2003, Kino-Print, Dusk, Schwarzweiß hart",
+              "Ausgewählte Clips per Ziehen umsortieren (1 = kommt zuerst)",
+              "Neue Suche löscht die alten Ergebnisse nicht mehr (✕ entfernt eine Reihe)",
+              "Song-Welle zeigt grün, welche Teile schon Text haben",
+              "Ausschnitt kann jetzt bei 0:00 anfangen (Shift = frei, ohne Einrasten)"]),
     ("2.14", ["VHS-Schrift sieht jetzt wirklich nach Band aus: kräftige Rot/Blau-Ränder, Schlieren nach rechts, feine Zeilen",
               "Bei VHS ist der Auto-Kontrast viel dezenter – vorher machte der dunkle Schatten daraus normale Untertitel",
               "Die Text-Vorschau im Programm zeigt den VHS-Stil genauso wie das fertige Video",
@@ -2445,6 +2454,101 @@ def color_stats(path, start, dur, crop=None):
             "sat": round(chroma, 4)}
 
 
+def _blur(np, a, r):
+    """Schnelle Box-Unschärfe (2 Durchgänge ≈ Gauß) über die letzten zwei Achsen."""
+    k = 2 * r + 1
+    for _ in range(2):
+        for ax in (a.ndim - 1, a.ndim - 2):
+            pw = [(0, 0)] * a.ndim
+            pw[ax] = (r + 1, r)
+            c = np.cumsum(np.pad(a, pw, mode="edge"), axis=ax)
+            n = a.shape[ax]
+            a = (np.take(c, range(k, k + n), axis=ax) - np.take(c, range(0, n), axis=ax)) / k
+    return a
+
+
+def subject_track(path, start, dur, crop=None, fps=4):
+    """v2.15 – Bericht 08.12. 19:15: „der Fußballer ist im Mittelpunkt, er zoomt einfach nach rechts irgendwohin – anhand
+    von was?“ Bisher: gar nichts, Ausschnitt und Schwenk waren Zufall. Jetzt wird pro Einstellung das Motiv gesucht:
+    auffällige Stellen (Spectral-Residual-Saliency nach Hou & Zhang 2007, auf Helligkeit und zwei Farbachsen) plus
+    Bewegung, die sich vom Rest des Bildes abhebt (Kameraschwenk zählt nicht). Ergebnis: Liste (Zeit, x, y, Sicherheit),
+    x/y als Anteil der Bildbreite/-höhe im (zugeschnittenen) Quellbild, zeitlich geglättet."""
+    try:
+        np = lazy_import("numpy", ["numpy"])
+    except Exception:
+        return None
+    dur = max(0.4, float(dur))
+    Wa, Ha = 96, 54
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + \
+        "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, Wa, Ha)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0.0, start), "-t", "%.2f" % dur, "-i", path,
+                            "-vf", vf, "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+    except Exception:
+        return None
+    n = Wa * Ha * 3
+    k = len(r.stdout) // n
+    if k < 1:
+        return None
+    fr = np.frombuffer(r.stdout[:k * n], dtype=np.uint8).reshape(k, Ha, Wa, 3).astype(np.float32) / 255.0
+    R, G, B = fr[..., 0], fr[..., 1], fr[..., 2]
+    chans = [0.299 * R + 0.587 * G + 0.114 * B, R - G, (R + G) / 2 - B]
+    sal = np.zeros((k, Ha, Wa), np.float32)
+    for c in chans:
+        F = np.fft.fft2(c)
+        A = np.log(np.abs(F) + 1e-6)
+        res = A - _blur(np, A, 1)
+        sm = np.abs(np.fft.ifft2(np.exp(res + 1j * np.angle(F)))) ** 2
+        sal += sm / (sm.reshape(k, -1).max(axis=1)[:, None, None] + 1e-9)
+    sal = _blur(np, sal, 3)
+    sal[:, :2, :] = 0; sal[:, -2:, :] = 0; sal[:, :, :2] = 0; sal[:, :, -2:] = 0     # Ränder (Bildfehler, Balken)
+    Y = chans[0]
+    mot = np.zeros_like(sal)
+    if k > 1:
+        d = np.abs(np.diff(Y, axis=0))
+        d = _blur(np, d, 2)
+        d = np.maximum(0, d - np.median(d.reshape(k - 1, -1), axis=1)[:, None, None] * 1.5)   # Schwenk/Rauschen raus
+        mot[1:] = d; mot[0] = d[0]
+    # Haut (YCbCr-Bereich nach Chai & Ngan 1999): Menschen sind fast immer das Motiv, Schrift/Kanten nicht
+    Yc = chans[0]
+    Cb = 0.5 - 0.168736 * R - 0.331264 * G + 0.5 * B
+    Cr = 0.5 + 0.5 * R - 0.418688 * G - 0.081312 * B
+    skin = ((Cb > 77 / 255.0) & (Cb < 127 / 255.0) & (Cr > 137 / 255.0) & (Cr < 173 / 255.0) & (Yc > 0.12) & (Yc < 0.95)).astype(np.float32)
+    skin = _blur(np, skin, 2)
+    skin_frac = skin.reshape(k, -1).mean(axis=1)
+    yy, xx = np.mgrid[0:Ha, 0:Wa]
+    cx, cy = (xx + 0.5) / Wa, (yy + 0.5) / Ha
+    bias = np.exp(-((cx - 0.5) ** 2) / (2 * 0.32 ** 2) - ((cy - 0.48) ** 2) / (2 * 0.34 ** 2))   # leichte Mitte-Vorliebe
+    out = []
+    for i in range(k):
+        s_ = sal[i] / (sal[i].max() + 1e-9)
+        m_ = mot[i] / (mot[i].max() + 1e-9) if mot[i].max() > 0.012 else 0 * mot[i]
+        sk = skin[i] / (skin[i].max() + 1e-9) if 0.003 < skin_frac[i] < 0.45 else 0 * skin[i]   # zu viel = Wüste/Holz
+        M = (0.6 * s_ + 0.55 * m_ + 0.7 * sk) * bias
+        th = np.percentile(M, 92)
+        w = np.maximum(0, M - th)
+        sw = float(w.sum())
+        if sw <= 1e-9:
+            out.append([i / float(fps), 0.5, 0.5, 0.0])
+            continue
+        x, y = float((w * cx).sum() / sw), float((w * cy).sum() / sw)
+        spread = float(np.sqrt((w * ((cx - x) ** 2 + (cy - y) ** 2)).sum() / sw))
+        out.append([i / float(fps), x, y, max(0.0, min(1.0, 1.0 - spread / 0.22))])
+    # Glätten wie ein Kameramann: Median gegen Ausreißer, dann vor- und rückwärts nachziehen (kein Wackeln, kein Vorlauf)
+    for j in (1, 2):
+        v = [o[j] for o in out]
+        med = [sorted(v[max(0, i - 2):i + 3])[len(v[max(0, i - 2):i + 3]) // 2] for i in range(len(v))]
+        a_ = 0.45
+        for _ in range(2):
+            for i in range(1, len(med)):
+                med[i] = med[i - 1] + a_ * (med[i] - med[i - 1])
+            med.reverse()
+        for i, o in enumerate(out):
+            o[j] = round(med[i], 4)
+    conf = sum(o[3] for o in out) / len(out)
+    return {"pts": [[round(o[0], 2), o[1], o[2]] for o in out], "conf": round(conf, 3)}
+
+
 def motion_profile(path, start, dur, crop=None, fps=10):
     """Bewegungsrichtung am Anfang und am Ende einer Einstellung (v2.3, für Match-Cuts):
     Graubild 64×36, je zwei Bilder im Abstand 0,1 s werden gegeneinander verschoben (±4 px waagrecht, ±3 senkrecht)
@@ -2710,7 +2814,30 @@ def ramp_filters(L, speed, ramp):
             "split[ra][rb];[rb]tmix=frames=3[rt];[ra][rt]overlay=enable='%s'" % en]
 
 
-def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False, edge=None, grade=None, ramp=None, pan=0):
+def subj_expr(subj, L, speed, reverse, axis=1):
+    """Motiv-Lage (aus subject_track) als ffmpeg-Ausdruck über die Zeit t der Einstellung → Anteil 0…1 (stückweise linear).
+    Unsichere Motive werden zur Mitte gezogen."""
+    if not subj or not subj.get("pts"):
+        return None
+    conf = float(subj.get("conf") or 0)
+    if conf < 0.1:
+        return None
+    w = min(1.0, conf / 0.3) * (1.0 if axis == 1 else 0.5)
+    lo, hi = (0.18, 0.82) if axis == 1 else (0.3, 0.7)
+    pts = [(float(q[0]), min(hi, max(lo, 0.5 + (float(q[axis]) - 0.5) * w))) for q in subj["pts"]]
+    step = max(1, int(len(pts) / 12.0 + 0.999))
+    pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+    span = L * speed
+    T = "(%.4f-t*%.4f)" % (span, speed) if reverse else "(t*%.4f)" % speed
+    if len(pts) == 1:
+        return "%.4f" % pts[0][1]
+    e = "%.4f" % pts[-1][1]
+    for (t0, v0), (t1, v1) in reversed(list(zip(pts, pts[1:]))):
+        e = "if(lt(%s\\,%.3f)\\,%.4f+(%.4f)*(%s-%.3f)/%.3f\\,%s)" % (T, t1, v0, v1 - v0, T, t0, max(0.01, t1 - t0), e)
+    return "if(lt(%s\\,%.3f)\\,%.4f\\,%s)" % (T, pts[0][0], pts[0][1], e)
+
+
+def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False, edge=None, grade=None, ramp=None, pan=0, subj=None, tight=False):
     """Pro Einstellung: Ausschnitt, Tempo, Kamerabewegung, Look.
     v1.8: „organische“ Kamera statt starrem Ken-Burns – langsamer, weich beschleunigter Schwenk (höchstens ~3 %
     der Bildbreite pro Sekunde) plus ganz leichtes Atmen wie aus der Hand. Die Hook-Einstellung am Anfang
@@ -2724,8 +2851,35 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
         p += ramp_filters(L, speed, ramp)
     elif abs(speed - 1) > 0.01:
         p.append("setpts=PTS/%.3f" % speed)
-    z = rnd.uniform(1.07, 1.13)
+    z = rnd.uniform(1.07, 1.13) * (PUNCH_ZOOM if tight and subj is not None else 1.0)   # v2.15 Ranschnitt: enger
     p.append("scale=%d:%d:force_original_aspect_ratio=increase" % (even(W * z), even(H * z)))
+    SX, SY = subj_expr(subj, L, speed, reverse, 1), subj_expr(subj, L, speed, reverse, 2)
+    if subj is not None:
+        # v2.15: Ausschnitt sitzt auf dem Motiv und folgt ihm (statt Zufallsstelle + Zufallsschwenk). Ohne klares Motiv: Mitte.
+        cxe = "iw*(%s)-ow/2" % (SX or "0.5")
+        cye = "ih*(%s)-oh/2" % (SY or "0.5")
+        aw_, ah_ = W * 0.0022, H * 0.0022
+        f1_, f2_, q1, q2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
+        wob_ = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1_, ph, f2_, ph * 1.7)
+        cam = (hook if isinstance(hook, str) else "push") if hook else rnd.choice(["push", "hold", "hold"])
+        if tight:
+            cam = "hold"                                               # nah: ruhig auf dem Motiv bleiben
+        E_ = "(1-cos(PI*min(t/%.3f\\,1)))/2" % max(0.3, L)
+        if cam in ("push", "pull"):
+            k = rnd.uniform(0.06, 0.09) if hook else rnd.uniform(0.03, 0.05)
+            Z = E_ if cam == "push" else "(1-%s)" % E_
+            p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, Z))
+        elif cam == "drift":                                           # vom Rand her aufs Motiv gleiten
+            sd = rnd.choice([-1, 1])
+            cxe = "iw*(%s)-ow/2+(iw-ow)*%.3f*(1-%s)" % (SX or "0.5", 0.25 * sd, E_)
+        p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,%s+%s))':y='max(0\\,min(ih-oh\\,%s+%s))'"
+                 % (W, H, cxe, wob_(aw_ * (1.3 if cam == "still" else 1), q1), cye, wob_(ah_ * (1.3 if cam == "still" else 1), q2)))
+        if grade:
+            p.append(grade)
+        p += edge_filters(W, H, L, edge)
+        p += look_chain(look, W, H, rnd, chaos, L)
+        p.append("fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3")
+        return ",".join(p)
     E = "(1-cos(PI*min(t/%.3f\\,1)))/2" % max(0.3, L)          # weich an- und auslaufen
     aw, ah = W * 0.0022, H * 0.0022
     f1, f2, ph1, ph2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
@@ -3076,7 +3230,7 @@ def build(job):
         mode = "eins" if nsel == 1 else "multi"
         o["mode"] = mode
         tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
-        look = o.get("look") if o.get("look") in LOOK_NAMES else ("roh" if mode == "eins" else "vhs")
+        look = o.get("look") if o.get("look") in PICK_LOOKS else PICK_LOOKS[0]      # v2.15: nur noch die vier Looks
         job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or (int(o["clips"]) if str(o.get("clips") or "").isdigit() else 5), CUT_NAMES.get(o.get("cut"), "Normal")),
                                     LOOK_NAMES.get(look, look)))
     elif mode in MODES:
@@ -4772,6 +4926,52 @@ def related_terms(term, hits, n=3):
     return out[:n]
 
 
+PUNCH_P = {"flow": 0.45, "mid": 0.32, "burst": 0.12, "hook": 0.25, "fast": 0.2, "slow": 0.4}
+PUNCH_ZOOM = 1.32        # Ranschnitt: so viel enger als die normale Einstellung
+
+
+def punch_split(picks, style, grid, bpm, rnd):
+    """v2.15 – Bericht 08.12. 19:15: „sieht jedes Mal genau gleich aus“. Mit 2 Clips lief es immer A-B-A-B (Ping-Pong).
+    Ein Cutter macht stattdessen Ranschnitte: Die Einstellung läuft weiter, auf einem Schlag wird nur enger auf das Motiv
+    geschnitten (oder umgekehrt von nah auf weit). Die Zeit im Clip springt nicht – es ist kein Sprung im selben Clip,
+    sondern ein Wechsel der Einstellungsgröße. Teilt dafür einzelne lange Einstellungen (nie Hook/Anfang) auf einem Schlag.
+    Gibt (neue Liste, Anzahl) zurück."""
+    if len(picks) < 2:
+        return picks, 0
+    nclips = len({p["path"] for p in picks})
+    base = PUNCH_P.get(style, 0.25) * (1.3 if nclips == 2 else 1.0)
+    beats = [b - CUT_LEAD for b in ((grid or {}).get("beats") or [])]
+    ib = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    out, t0, n, last = [], 0.0, 0, False
+    for p in picks:
+        L = p["L"]
+        cut = None
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None
+                and L >= 1.15 and rnd.random() < base):
+            lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
+            cand = [b for b in beats if lo <= b <= hi] if beats else \
+                [t0 + k * ib for k in range(1, int(L / ib) + 1) if lo <= t0 + k * ib <= hi]
+            if cand:
+                cut = min(cand, key=lambda b: abs(b - (t0 + L / 2)) + rnd.uniform(0, ib * 0.6))
+        if cut is None:
+            out.append(p)
+            last = False
+        else:
+            aL, sp = round(cut - t0, 3), p["speed"]
+            bL = round(L - aL, 3)
+            dur = float(p["c"].get("dur") or 0)
+            tight2 = rnd.random() < 0.75                 # meist weit → nah, manchmal nah → weit
+            keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj")}
+            b_st = round(p["start"] + aL * sp, 3)
+            out.append(dict(keep, L=aL, need=round(min(aL * sp + 0.3, dur - p["start"]), 3), tight=not tight2))
+            out.append(dict(keep, L=bL, start=b_st, need=round(min(max(p["need"] - aL * sp, bL * sp + 0.3), dur - b_st), 3),
+                            tight=tight2, punch=True))
+            n += 1
+            last = True
+        t0 += L
+    return out, n
+
+
 def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False):
     # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
     seed_given = seed is not None
@@ -4790,6 +4990,11 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         drop = 0.0
     drop = snap_drop(drop, grid) if drop else 0.0
     mem = intro_memory()
+    if not seed_given and o.get("mode") != "eins":       # v2.15: Ranschnitte (eigener Zufall – rnd bleibt wie vorher)
+        picks, npun = punch_split(list(picks), style, grid, float(o.get("bpm") or 0) or (grid or {}).get("bpm") or 120,
+                                     random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte
+        if npun:
+            job.say("  Ranschnitte: %d× läuft die Einstellung weiter, nur enger aufs Motiv (statt A-B-A-B)%s" % (npun, tag))
     match = o.get("match", True) and len(picks) > 2
     pans, cont = [0] * len(picks), 0
     if match:
@@ -4799,7 +5004,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
         # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
         # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
-        nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)))
+        nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
+                                                 {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)})
         for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
             idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
             rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
@@ -4817,6 +5023,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
         o["_avoid"] = mem[-1].get("trans") if mem else None
     trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"))
+    for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
+        if p.get("punch") and i < len(trans):
+            trans[i] = None
     if match:
         for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
             if t and t[0] == "whip" and i > 0:
@@ -4878,15 +5087,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
         segL = p["L"]
         seglens.append(segL)
-        if p.get("hook") or ramps[i] or (match and max(abs(v) for v in ((p.get("mot") or {}).get("a") or (0, 0)) + ((p.get("mot") or {}).get("e") or (0, 0))) >= 0.04):
+        if p.get("hook") or p.get("tight") is not None or ramps[i] or (match and max(abs(v) for v in ((p.get("mot") or {}).get("a") or (0, 0)) + ((p.get("mot") or {}).get("e") or (0, 0))) >= 0.04):
             rev = False                                  # rückwärts würde die Bewegungsrichtung umdrehen
         edge = {}
         if trans[i]:
             edge["in"] = (trans[i][0], trans[i][2], trans[i][3])
         if i + 1 < len(picks) and trans[i + 1]:
             edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
+        at_ = [round(start, 2), round(max(segL * p["speed"], 0.5), 2)]
+        if (p.get("subj") or {}).get("at") != at_:      # v2.15: Motiv suchen (steht danach im Rezept)
+            p["subj"] = dict(subject_track(p["path"], start, at_[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at_)
         vf = seg_filter(W, H, segL, p["speed"], seglook, chaos if not p.get("hook") else 0, rnd, rev, p["c"].get("crop"),
-                        (p.get("hookcam") or True) if p.get("hook") else False, edge, grades[i], ramps[i], pans[i])
+                        (p.get("hookcam") or True) if p.get("hook") else False, edge, grades[i], ramps[i], pans[i],
+                        subj=p.get("subj") or {}, tight=bool(p.get("tight")))
         # letzter Schnitt: kein Ausblenden am Ende (Video soll sauber loopen)
         out = os.path.join(work, "s%03d.mp4" % i)
         args = ["-ss", "%.2f" % start, "-t", "%.2f" % (max(p["need"], ramp_need(segL, p["speed"], ramps[i])) + 0.3), "-i", p["path"],
@@ -5182,7 +5395,10 @@ def relook(job):
 
 # v2.4: „bei den Looks gerne reduzieren, dafür paar krasse unterschiedliche“ – 8 statt 12. Deine Favoriten (Dusk,
 # Organisch, VHS) + ein Film-Look + vier neue, die sich deutlich unterscheiden. Alte Looks rendern weiter (alte Rezepte).
-PICK_LOOKS = ["organic", "dusk", "kino", "vhs", "neonnoir", "sw", "infrarot", "y2k"]
+# v2.15 – Bericht 08.12. 19:15: „nur 3, 4 richtig gute Stile für das Video“. Ausgesucht nach deinen Daten: Wahl-Quote
+# Schwarzweiß hart 70 %, Kino-Print 70 %, Dusk 68 %, Digicam 2003 50 % (am öftesten gesendet, 3×). Super 8 hast du 13× ersetzt,
+# VHS bekam ein 👎. Die anderen Looks bleiben in look_chain, damit alte Rezepte weiter rendern.
+PICK_LOOKS = ["y2k", "kino", "dusk", "sw"]
 
 
 def look_previews(name):
@@ -5207,7 +5423,7 @@ def look_previews(name):
     def one(lk):
         f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
         if not os.path.isfile(f):
-            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"))
+            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
             try:
                 run_ff(["-ss", "%.2f" % t, "-i", src["path"], "-vf", vf, "-frames:v", "1", "-q:v", "3", f])
             except Exception as e:
@@ -5216,7 +5432,7 @@ def look_previews(name):
         out[lk] = os.path.basename(f)
         v = os.path.join(TMP, "lp_%d_%s.mp4" % (key, lk))
         if not os.path.isfile(v):
-            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"))
+            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
             try:
                 run_ff(["-ss", "%.2f" % p["start"], "-i", src["path"], "-t", "%.2f" % clip_len, "-vf", vf, "-an", "-r", "24",
                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", v])
@@ -5248,6 +5464,8 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "inter":   ("Inter", "ofl/inter/Inter[opsz,wght].ttf", 1.0, 600, 0.8),            # clean, modern
     "serif":   ("Instrument Serif", "ofl/instrumentserif/InstrumentSerif-Italic.ttf", 1.0, 0, 1.05),  # editorial
     "mono":    ("Space Mono", "ofl/spacemono/SpaceMono-Bold.ttf", 1.0, 0, 0.7),       # Schreibmaschine
+    "arimo":   ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 400, 1.0),                  # v2.15: wie Arial/Helvetica
+    "marker":  ("Covered By Your Grace", "ofl/coveredbyyourgrace/CoveredByYourGrace.ttf", 1.0, 0, 1.0),  # Edding-Handschrift
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
                  "/System/Library/Fonts/Supplemental/Arial Black.ttf",
@@ -5263,7 +5481,11 @@ CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", 
 CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
-CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster")
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy")
+# v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
+# weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
+CAP_NEW = {"soft": "arimo", "marker": "marker", "copy": "anton"}
+CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_ANIMS = ("aus", "flacker")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
@@ -5682,10 +5904,138 @@ def split_two(words):
     return [" ".join(words[:bi]), " ".join(words[bi:])]
 
 
+def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
+    """Die drei Text-Stile ab v2.15 (siehe CAP_NEW). Gibt (Pfad, Kasten x, y, b, h) zurück."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    look = style.get("look")
+    key = CAP_NEW[look]
+    fp = font_path(key)
+    weight = FONTS[key][3]
+    sz_f = float(style.get("size") or 1.0)
+    text = re.sub(r"\s+", " ", text.replace("'", "’")).strip()
+    if look == "soft":
+        text = text.upper() if style.get("upper") else text.lower()
+    elif look == "marker":                              # Großbuchstaben, aber das „i“ bleibt klein (wie im Beispiel)
+        text = "".join("i" if ch in "iI" else ch.upper() for ch in text)
+    else:
+        text = text.upper()
+    forced = [x.strip() for x in text.split("/") if x.strip()]
+    words = " ".join(forced).split()
+    if not words:
+        words = [" "]
+    maxw = {"soft": 0.8, "marker": 0.8, "copy": 0.92}[look] * W
+    per = {"soft": (3, 16), "marker": (3, 16), "copy": (2, 10)}[look]     # höchstens Wörter / Zeichen pro Zeile
+    if len(forced) > 1:
+        lines = [l.split() for l in forced[:4]]
+    else:
+        lines, cur = [], []
+        for w in words:
+            if cur and (len(cur) >= per[0] or len(" ".join(cur + [w])) > per[1]):
+                lines.append(cur)
+                cur = []
+            cur.append(w)
+        lines.append(cur)
+        if len(lines) > 1 and len(lines[-1]) == 1 and len(lines[-2]) >= 3:   # kein einsames Wort hinten, wenn's geht
+            lines[-1].insert(0, lines[-2].pop())
+
+    def load(sz):
+        f = ImageFont.truetype(fp, max(8, int(sz)))
+        if weight:
+            try:
+                f.set_variation_by_axes([weight if b"eight" in (a.get("name") or b"") else a.get("default")
+                                         for a in f.get_variation_axes()])
+            except Exception:
+                pass
+        return f
+    base = W * {"soft": 0.1, "marker": 0.095, "copy": 0.15}[look] * sz_f
+    f = load(base)
+    nat = max(f.getlength(" ".join(l)) for l in lines)
+    size = base * maxw / max(1.0, nat)                  # Block füllt die Breite: längste Zeile passt genau
+    size = min(size, W * {"soft": 0.17, "marker": 0.2, "copy": 0.26}[look] * sz_f)
+    f = load(size)
+    asc, desc = f.getmetrics()
+    lh = int((asc + desc) * (0.92 if look == "soft" else 0.98 if look == "marker" else 0.86))
+    pad = int(size * 0.6)
+    bw = int(maxw) + 2 * pad
+    bh = lh * len(lines) + 2 * pad
+    mask = Image.new("L", (bw, bh), 0)
+    d = ImageDraw.Draw(mask)
+    sw = max(1, int(size / 26)) if look == "marker" else 0
+    for i, l in enumerate(lines):
+        y = pad + i * lh
+        widths = [f.getlength(w) for w in l]
+        if look == "soft" and len(l) >= 3 and (i < len(lines) - 1 or len(lines) == 1):
+            gap = (maxw - sum(widths)) / (len(l) - 1)  # Blocksatz: Wortabstände füllen die Zeile (erst ab 3 Wörtern,
+            gap = min(gap, size * 1.2)                 # bei 2 Wörtern reißt es auseinander)
+            x = pad + (maxw - (sum(widths) + gap * (len(l) - 1))) / 2
+        else:
+            gap = f.getlength(" ")
+            tw = sum(widths) + gap * (len(l) - 1)
+            x = pad + ((maxw - tw) / 2 if look != "soft" else 0)
+        for w, ww in zip(l, widths):
+            d.text((x, y), w, font=f, fill=255, stroke_width=sw, stroke_fill=255)
+            x += ww + gap
+    bb = mask.getbbox() or (0, 0, bw, bh)
+    m = np.asarray(mask, dtype=np.float32) / 255.0
+    dark = color in ("#111111", "#000000") or sum(int(color[i:i + 2], 16) for i in (1, 3, 5)) < 200
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    layer = np.zeros((bh, bw, 4), np.float32)
+
+    def blur(a, r):
+        return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)),
+                          dtype=np.float32) / 255.0
+
+    def put(alpha, col):                                # „über“ zusammensetzen (vormultipliziert)
+        a = np.clip(alpha, 0, 1)[..., None]
+        layer[..., :3] = layer[..., :3] * (1 - a) + np.array(col, np.float32)[None, None, :] / 255.0 * a
+        layer[..., 3:] = layer[..., 3:] * (1 - a) + a
+    if look == "soft":
+        core = blur(m, max(1.2, size * 0.028))
+        if not dark:
+            put(blur(m, size * 0.22) * 0.28, rgb)          # leichter Schein wie im Beispiel
+        put(core * (0.9 if dark else 1.0), rgb)
+    elif look == "marker":
+        core = blur(m, max(0.6, size * 0.008))
+        if not dark:
+            put(blur(m, size * 0.09) * (0.35 + 0.4 * boost), (0, 0, 0))   # weicher Schatten, nur so viel wie nötig
+        put(core, rgb)
+    else:                                                # Kopierer: Toner verschmiert waagrecht, Scan-Schlieren
+        r_ = np.random.default_rng(rnd.randrange(1 << 30))
+        core = blur(m, max(1.0, size * 0.012))
+        k = max(3, int(size * 0.18))
+        cs = np.cumsum(np.pad(core, ((0, 0), (k, k)), mode="constant"), axis=1)
+        smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :bw] / (2 * k)
+        a = np.maximum(core * 0.92, smear * 0.75)
+        for _ in range(rnd.randint(3, 7)):              # einzelne Zeilen reißen weit aus (Scanner-Zug)
+            y0 = rnd.randint(bb[1], max(bb[1] + 1, bb[3] - 2))
+            hh = rnd.randint(1, max(2, int(size * 0.05)))
+            sh = rnd.choice([-1, 1]) * rnd.randint(int(size * 0.2), int(size * 0.9))
+            band = np.roll(a[y0:y0 + hh], sh, axis=1)
+            a[y0:y0 + hh] = np.maximum(a[y0:y0 + hh] * 0.5, band * rnd.uniform(0.4, 0.85))
+        a = blur(a, max(0.8, size * 0.006))
+        a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
+        a = np.clip((a - 0.08) * 1.25, 0, 1)
+        put(a, rgb if not dark else (24, 22, 20))
+    rgba = np.zeros_like(layer)
+    al = layer[..., 3:]
+    rgba[..., :3] = np.where(al > 1e-4, layer[..., :3] / np.maximum(al, 1e-4), 0)    # vormultipliziert → normal
+    rgba[..., 3:] = al
+    img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cy = {"mitte": 0.47, "unten": 0.72, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    x0, y0 = int((W - bw) / 2), int(H * cy - bh / 2)
+    frame.paste(img, (x0, y0))                          # Rahmen ist leer → einfach einsetzen (schneidet am Rand ab)
+    frame.save(out, optimize=False, compress_level=1)
+    return out, (x0, y0, bw, bh)
+
+
 def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
     """Eine Textzeile als durchsichtiges PNG in Videogröße. boost (0…1) kommt aus der Kontrast-Messung
     (legibility_boost): je schlechter lesbar auf dem Hintergrund, desto kräftiger Halo und weiche Abdunklung.
     Gibt (Pfad, Kasten x, y, b, h) zurück."""
+    if style.get("look") in CAP_NEW:
+        return caption_png2(text, style, W, H, color, rnd, out, boost)
     lazy_import("PIL", ["pillow"])
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
     key = style.get("font") if style.get("font") in FONTS else "anton"
@@ -5867,6 +6217,8 @@ def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
 
 def caption_colors(n, style, rnd):
     mode = style.get("color") or "bunt"
+    if mode == "auto":
+        return [["auto"]] * n                          # v2.15: Weiß oder Schwarz, je nachdem was auf dem Bild besser lesbar ist
     if mode in CAP_SOLID:
         return [[CAP_SOLID[mode]]] * n
     if mode == "eigen" and re.match(r"^#[0-9a-fA-F]{6}$", str(style.get("custom") or "")):
@@ -6085,8 +6437,9 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     cols = caption_colors(len(caps), style, rnd)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     look = style.get("look") or "vhs"
-    bg = bg_frames(src, W, H) if mode == "auto" else None
-    boosted = []
+    auto_col = any(c == ["auto"] for c in cols)
+    bg = bg_frames(src, W, H) if mode == "auto" or auto_col else None
+    boosted, prev_auto = [], None
     inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
     for i, (t, s, e) in enumerate(caps):
         seq = cols[i]
@@ -6097,7 +6450,17 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
             flash = col == "flash"
             c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
             rs = r2.random()
-            png, box = caption_png(t, style, W, H, c_, random.Random(rs), os.path.join(work, "c%03d.png" % k))
+            out_ = os.path.join(work, "c%03d.png" % k)
+            if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
+                score = {}
+                for c2 in CAP_AUTO:
+                    png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
+                    score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
+                c_ = min(CAP_AUTO, key=lambda c2: score[c2])
+                if prev_auto and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
+                    c_ = prev_auto
+                prev_auto = c_
+            png, box = caption_png(t, style, W, H, c_, random.Random(rs), out_)
             bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
             if flash and mode == "auto":
                 bst = max(bst, 0.3)                    # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
@@ -6337,7 +6700,8 @@ def beat_status(sid, retry=False):
         return {"state": "error", "msg": "Song nicht gefunden"}
     d = song_beats(sid)
     if d:
-        return {"state": "done", "bpm": d["bpm"], "beats": d["beats"], "downbeats": d["downbeats"]}
+        B, D = grid_to_zero(d["beats"], d["downbeats"])
+        return {"state": "done", "bpm": d["bpm"], "beats": B, "downbeats": D}
     st = BEATS.get(sid)
     if not st or (retry and st["state"] in ("error", "unavailable")):
         BEATS[sid] = {"state": "running", "msg": "Takt-KI startet …"}
@@ -6346,14 +6710,38 @@ def beat_status(sid, retry=False):
     return dict(st)
 
 
+def grid_to_zero(beats, downs):
+    """v2.15 – Bericht 08.12. 19:15: „kann den Track nicht von vorne laufen lassen“. Die Takt-KI findet in leisen Intros
+    oft erst nach ein paar Sekunden den ersten Schlag. Das Raster wird mit dem üblichen Abstand bis zum Songanfang
+    nach vorne verlängert, damit Ausschnitt und Schnitte auch dort auf dem Takt liegen."""
+    B, D = sorted(float(x) for x in beats or []), sorted(float(x) for x in downs or [])
+    if len(B) < 4:
+        return B, D
+    ibi = sorted(B[i + 1] - B[i] for i in range(min(len(B) - 1, 32)))
+    P = ibi[len(ibi) // 2]
+    pre = []
+    t = B[0] - P
+    while t > -0.03:
+        pre.insert(0, round(max(0.0, t), 4))
+        t -= P
+    preD = []
+    if D:
+        t = D[0] - 4 * P
+        while t > -0.03:
+            preD.insert(0, round(max(0.0, t), 4))
+            t -= 4 * P
+    return pre + B, preD + D
+
+
 def beat_grid(song, total):
     """Schläge/Taktanfänge des Songs relativ zum gewählten Ausschnitt (oder None ohne KI-Takt)."""
     d = song_beats(os.path.basename(str((song or {}).get("id") or "")))
     if not d:
         return None
     st = float(song.get("start") or 0)
-    b = [x - st for x in d["beats"] if -0.05 <= x - st <= total + 0.05]
-    dn = [x - st for x in d["downbeats"] if -0.05 <= x - st <= total + 0.05]
+    B, D = grid_to_zero(d["beats"], d["downbeats"])
+    b = [x - st for x in B if -0.05 <= x - st <= total + 0.05]
+    dn = [x - st for x in D if -0.05 <= x - st <= total + 0.05]
     if len(b) < 4:
         return None
     ibi = sorted(b[i + 1] - b[i] for i in range(len(b) - 1))
@@ -6837,7 +7225,12 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);border-radius:8px}
 .cap button{min-height:36px;padding:0;font-size:14px}.cap input{padding:6px 8px;font-size:15px}.cap input[type=number]{font-size:13px;padding:6px 4px}
 .fonts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fonts button{min-height:70px;font-size:22px;font-weight:400;line-height:1;overflow:hidden;white-space:nowrap;padding:6px 4px}.fonts button.on{border-color:var(--acc);background:#2a2610}
-.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}.presets button{min-height:32px;padding:0 12px;font-size:13px;border-radius:99px}.presets button.on{border-color:var(--acc);color:var(--acc)}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
+.styles3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}.styles3 button{min-height:76px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#0b0c12}
+.styles3 button.on{border-color:var(--acc);background:#1c1a0c}.styles3 small{font:12px -apple-system,sans-serif;color:var(--mut)}.styles3 button.on small{color:var(--acc)}
+.st3{font-size:20px;line-height:1;color:#f4f4f0;white-space:nowrap}.st3-soft{filter:blur(.5px);text-shadow:0 0 6px rgba(255,255,255,.35);font-size:17px}.st3-marker{-webkit-text-stroke:.7px #f4f4f0;font-size:21px}
+.st3-copy{font-size:24px;filter:blur(.3px);text-shadow:2px 0 2px rgba(244,244,240,.4),-4px 0 3px rgba(244,244,240,.2)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:6px}.seg button{flex:1;border:0;border-radius:0;min-height:34px;background:transparent}.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--acc)!important;color:#111!important;font-weight:600}.presets button{min-height:32px;padding:0 12px;font-size:13px;border-radius:99px}.presets button.on{border-color:var(--acc);color:var(--acc)}
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
 .txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
 .capPrev span{position:absolute;left:4px;right:4px;top:47%;text-align:center;line-height:1;white-space:pre-line;transform-origin:center}
@@ -6913,7 +7306,8 @@ button.pri{margin-top:14px}
 .cap{grid-template-columns:38px minmax(0,1fr) 38px;gap:8px}.cap button{min-height:38px}
 .cap input[type=text]{min-height:38px;padding:6px 10px}
 .side .capPrev{width:min(100%,176px);margin:0 auto;border-radius:12px}
-.tray .hint{grid-column:1/-1;margin:0}.tray .clip .tag{display:none}.hold .btns .pri{width:auto;margin:0}
+.tray .hint{grid-column:1/-1;margin:0}.tray .clip{cursor:grab}.tray .clip.dragging{opacity:.3}
+.tray .clip.dropL{box-shadow:-4px 0 0 var(--acc)}.tray .clip.dropR{box-shadow:4px 0 0 var(--acc)}.ghostDrag{border-radius:10px;overflow:hidden;box-shadow:0 8px 24px #0008}.tray .clip .tag{display:none}.hold .btns .pri{width:auto;margin:0}
 .side .fonts{grid-template-columns:repeat(3,1fr)}.fonts button{min-height:64px;font-size:20px}
 .hold{margin-top:14px;border:1px solid var(--acc);background:#1d1a0b;border-radius:var(--r);padding:18px}
 .holdTop{display:flex;gap:12px;align-items:center}.holdTop .hint{flex:1;margin:0}.holdTop select{width:auto;min-height:36px;padding:4px 8px;font-size:13px}
@@ -6963,7 +7357,7 @@ button.pri{margin-top:14px}
 <div class="wave"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
 <div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
-<p class="hint">Ziehen = neuer Ausschnitt · ins Fenster greifen = verschieben · Ränder = länger/kürzer · rastet auf Takten ein (Shift = auf jeden Schlag) · Leertaste = abspielen. Das Video bekommt genau diesen Ausschnitt als Ton.</p></div></div></section>
+<p class="hint">Ziehen = neuer Ausschnitt · ins Fenster greifen = verschieben · Ränder = länger/kürzer · rastet auf Takten ein, der Songanfang geht immer (Shift = frei) · Leertaste = abspielen. Das Video bekommt genau diesen Ausschnitt als Ton.</p></div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
 <div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
@@ -6987,17 +7381,18 @@ button.pri{margin-top:14px}
 <div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
 <p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
-<h3>Schnell-Stile</h3><div class="presets" id="presets"></div>
-<h3>Schrift</h3><div class="fonts" id="fonts"></div>
-<div class="row"><div><label for="capColor">Farbe</label><select id="capColor"><option value="bunt">Bunt wechselnd</option><option value="flash">⚡ Flash – alle Farben</option><option value="neon">Neon</option><option value="pastell">Pastell</option><option value="weiss">Weiß</option><option value="creme">Creme (warmes Weiß)</option><option value="schwarz">Schwarz</option><option value="eigen">Eigene Farbe</option></select>
-<input type="color" id="capCustom" value="#ff3cf0" hidden style="margin-top:6px;width:100%;height:36px"></div>
-<div><label for="capLook">Stil</label><select id="capLook"><option value="vhs">VHS (weich)</option><option value="clean">Clean (scharf)</option><option value="spaced">Clean gesperrt</option><option value="glow">Glow (weich)</option><option value="neon">Neon-Röhre</option><option value="outline">Kontur</option><option value="raster">Raster (Pixel)</option></select></div></div>
-<label for="capAnim">Animation</label><select id="capAnim"><option value="aus">Keine</option><option value="flacker">⚡ Flackern wie Neon</option></select>
+<h3>Stil</h3><div class="styles3" id="presets"></div>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option></select>
+<label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
+<select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
+<p class="hint">Auto = pro Zeile Weiß oder Schwarz, je nachdem, was auf dem Bild darunter besser lesbar ist.</p>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
-<label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort Schatten/Abdunklung drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer kräftiger Schatten</option><option value="aus">Aus – Text pur</option></select>
+<details class="help"><summary>Feinheiten</summary>
+<label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer Schatten</option><option value="aus">Aus – Text pur</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
-<label class="chk"><input type="checkbox" id="capUpper" checked> GROSSBUCHSTABEN</label></aside>
+<select id="capAnim" hidden><option value="aus">Keine</option></select>
+<label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
 </div></div></section>
 
 <section class="pane" id="p-clips" hidden><div class="lay">
@@ -7040,7 +7435,7 @@ button.pri{margin-top:14px}
 
 <div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
 
-<input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="roh"><input type="hidden" id="lookMulti" value="vhs"><input type="hidden" id="lofi" value="leicht">
+<input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
 
 <div class="sheet" id="sheet" hidden><div class="sbox">
 <div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
@@ -7135,18 +7530,25 @@ async function find(){const o=opts();if(!o.terms.trim()){$('terms').focus();retu
  $('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Suche Clips …';
  const r=await api('/api/search',o);$('find').disabled=false;$('find').textContent='🔎 Suchen';
  if(r.error){$('pickEmpty').innerHTML='<span class="err"></span>';$('pickEmpty').firstChild.textContent=r.error;if(/Schlüssel/.test(r.error))openSheet('settings');return}
- pools=r.pools;more=r.more||{};pg={};pos={};allMode={};loading={};$('rows').innerHTML='';
+ // v2.15: alte Suchen bleiben stehen (neue oben, ✕ entfernt eine Reihe) – vorher war alles weg und man musste neu suchen
+ const fresh=Object.keys(r.pools),old=Object.keys(pools).filter(t=>!fresh.includes(t));
+ const P2={};fresh.forEach(t=>{P2[t]=r.pools[t];pg[t]=1;pos[t]=0;allMode[t]=false;loading[t]=null;more[t]=!!(r.more||{})[t];IDEAS[t]=(r.ideas||{})[t]||[]});
+ old.forEach(t=>P2[t]=pools[t]);pools=P2;drawRows()}
+let IDEAS={};
+function drawRows(){$('rows').innerHTML='';
  $('pickEmpty').hidden=true;$('pickBody').hidden=false;PER=perPage();$('rows').style.setProperty('--per',PER);
- for(const t of Object.keys(pools)){pg[t]=1;pos[t]=0;const row=document.createElement('div');row.className='trow';row.dataset.t=t;
+ for(const t of Object.keys(pools)){const row=document.createElement('div');row.className='trow';row.dataset.t=t;
   const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t;
-  const ch=document.createElement('span');ch.className='chips rel';((r.ideas||{})[t]||[]).forEach(x=>chip(x,ch));
+  const ch=document.createElement('span');ch.className='chips rel';(IDEAS[t]||[]).forEach(x=>chip(x,ch));
   const nav=document.createElement('div');nav.className='rnav';
   const pv=document.createElement('button');pv.textContent='◀';pv.title='Zurück blättern';pv.onclick=()=>step(t,-1);
   const ps=document.createElement('span');ps.className='rpos';
   const nx=document.createElement('button');nx.textContent='▶';nx.title='Weitere Clips';nx.onclick=()=>step(t,1);
   const al=document.createElement('button');al.className='ghost';al.textContent='▦ Alle';al.title='Alle Treffer als Raster zeigen';al.onclick=()=>{allMode[t]=!allMode[t];ev('click',{label:'Alle '+t,on:allMode[t]});showRow(t)};
-  nav.append(pv,ps,nx,al);h.append(b,ch,nav);
+  const cl=document.createElement('button');cl.className='ghost rx';cl.textContent='✕';cl.title='Diese Suche ausblenden';cl.onclick=()=>{delete pools[t];ev('click',{label:'Suche ausblenden '+t});drawRows()};
+  nav.append(pv,ps,nx,al,cl);h.append(b,ch,nav);
   const st=document.createElement('div');st.className='strip';st.id=sid(t);row.append(h,st);$('rows').appendChild(row);showRow(t)}
+ if(!Object.keys(pools).length){$('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Such oben nach Clips.'}
  renderTray();$('rows').scrollTop=0}
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
@@ -7192,7 +7594,25 @@ function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forE
  if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}}
 function renderTray(){const tr=$('tray');tr.innerHTML='';if(!sel.size){tr.innerHTML='<p class="hint">Noch nichts ausgewählt.</p>';return}
  [...sel.values()].forEach(c=>{const d=card(c,true);const x=document.createElement('button');x.className='rm';x.textContent='×';x.title='Entfernen';
-  x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);tr.appendChild(d)});upd2()}
+  x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);d.onclick=null;trayDrag(d,c);tr.appendChild(d)});
+ if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge ändern · 1 kommt zuerst (Hook) · ⤢ = groß';tr.appendChild(h)}upd2()}
+// v2.15 – Bericht 08.12. 19:15: „warum kann ich die nicht einfach ziehen, dass das andere die 1 wird?“ Zeiger-Ereignisse statt
+// HTML-Drag&Drop (geht im App-Fenster zuverlässiger). Antippen ohne Ziehen = groß ansehen (Abwählen über ×).
+function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('button'))return;
+ const x0=e.clientX,y0=e.clientY;let on=false,ghost=null;const tr=$('tray');
+ const mv=ev2=>{const dx=ev2.clientX-x0,dy=ev2.clientY-y0;if(!on&&Math.hypot(dx,dy)<6)return;
+  if(!on){on=true;d.classList.add('dragging');ghost=d.cloneNode(true);ghost.className='clip ghostDrag';const r=d.getBoundingClientRect();
+   Object.assign(ghost.style,{position:'fixed',width:r.width+'px',height:r.height+'px',left:r.left+'px',top:r.top+'px',pointerEvents:'none',zIndex:99,opacity:.85});document.body.appendChild(ghost)}
+  ghost.style.transform='translate('+dx+'px,'+dy+'px)';
+  const cards=[...tr.querySelectorAll('.clip:not(.dragging)')];let best=null,bd=1e9;
+  cards.forEach(k=>{const q=k.getBoundingClientRect(),cx=q.left+q.width/2,cy=q.top+q.height/2,dd=Math.hypot(ev2.clientX-cx,ev2.clientY-cy);if(dd<bd){bd=dd;best=k}});
+  cards.forEach(k=>k.classList.remove('dropL','dropR'));if(best){const q=best.getBoundingClientRect();best.classList.add(ev2.clientX<q.left+q.width/2?'dropL':'dropR')}};
+ const up=ev2=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);
+  if(!on){openModal(c);return}ghost&&ghost.remove();d.classList.remove('dragging');
+  const t=tr.querySelector('.dropL,.dropR');if(!t)return renderTray();const before=t.classList.contains('dropL'),tid=t.dataset.id;
+  const ids=[...sel.keys()].filter(i=>i!==c.id);let k=ids.indexOf(tid)+(before?0:1);ids.splice(k,0,c.id);
+  const m=new Map();ids.forEach(i=>m.set(i,sel.get(i)));sel=m;ev('click',{label:'Reihenfolge',v:ids.join(',')});upd()};
+ window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up)})}
 function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip').forEach(e=>{e.querySelector('.num').textContent=ids.indexOf(e.dataset.id)+1})}
 let modalClip=null;
 function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b.innerHTML='';b.appendChild(mediaEl(c,true));
@@ -7214,12 +7634,13 @@ function lookPrev(l,btn){if(!curInfo)return;if(lkPrevKey===l.key){lookPrevClose(
  const o=document.createElement('div');o.id='lkPrev';o.innerHTML='<video autoplay loop muted playsinline></video><div class="pbar"><b></b><button type="button" class="pri">✓ Nehmen</button><button type="button">✕</button></div>';
  const v=o.querySelector('video');v.src=l.vid||l.img;if(!l.vid)v.poster=l.img;o.querySelector('b').textContent='Vorschau: '+l.name+' (ohne Text, kleiner gerechnet)';
  const bs=o.querySelectorAll('.pbar button');bs[0].onclick=()=>{lookPrevClose();relook({look:l.key})};bs[1].onclick=lookPrevClose;$('stage').appendChild(o);ev('look_preview',{look:l.key})}
-const TXT_CHIPS=['Clean Weiß','⚡ Neon flackernd','Neon-Röhre','⚡ Flash','Neon Flash','VHS bunt','Raster','Kontur'];
+const TXT_CHIPS=['Blocksatz','Marker','Kopierer'];
 function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{const p=(PRESETS.find(x=>x[0]===b.dataset.n)||[])[1];
- b.classList.toggle('on',!!p&&!!st&&p.font===st.font&&p.color===st.color&&p.look===st.look&&(p.anim||'aus')===(st.anim||'aus'))})}
+ b.classList.toggle('on',!!p&&!!st&&p.look===st.look)})}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
  document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=true);$('txtMsg').textContent='Setzt Text „'+n+'“ …';
- const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video istdocument.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
+ const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video ist
+ document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n+'. Antippen = anderer Stil.';if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
@@ -7284,7 +7705,8 @@ function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(
  for(const t of ts){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
 function barLen(){return 4*60/curBpm()}
 function useDowns(){return !!(song&&song.an.downs&&song.an.downs.length>1&&$('bpm').dataset.auto)}
-function nearDown(t){const D=song.an.downs;let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+function nearDown(t){const D=downsAll();let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+function downsAll(){const D=song.an.downs;return D[0]>0.05?[0].concat(D):D}   // v2.15: Songanfang geht immer
 async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if(!song||song.id!==id)return;let r;
   try{r=await api('/api/beats?id='+encodeURIComponent(id)+(retry&&!k?'&retry=1':''))}catch(e){return}
   if(!song||song.id!==id)return;
@@ -7295,7 +7717,8 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
 function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)*bar)}
-function setRegion(a,b){if(useDowns()){const D=song.an.downs,d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
+function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min(song.an.dur,b);info();draw();return}
+ if(useDowns()){const D=downsAll(),d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
   const s0=D[i],want=Math.max(0.5,b-a);let j=i+1;while(j+1<D.length&&Math.abs(D[j+1]-s0-want)<Math.abs(D[j]-s0-want))j++;
   song.start=s0;song.end=Math.min(d,D[j]);const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();return}
  const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
@@ -7311,16 +7734,21 @@ function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)re
  if(useDowns())song.an.downs.forEach((t,i)=>line(t,i%4===0));else{let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++)line(t,bi%4===0)}
  c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
  const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
+ (song.lyr||[]).forEach(([a,b])=>{c.fillStyle='#4ade80';c.fillRect(x(a),2,Math.max(2,x(b)-x(a)-1),5)});
+ if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.fillText('▬ schon Text',W-78,20)}
  if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
 async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade Song hoch …';let j;
  try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm im Terminal noch?';return}
  if(j.error){w.textContent=j.error;return}
  await useSong(j,f.name);songLib()}
+// v2.15 – „man sieht nicht, welcher Teil vom Song schon Text hat“: gespeicherte Zeilen als Balken über der Welle
+async function songLyr(){if(!song)return;const id=song.id;try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);
+ if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);draw()}}catch(e){}}
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';beatsAI(j.id);
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';beatsAI(j.id);songLyr();
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
@@ -7336,19 +7764,19 @@ $('sPlay').onclick=playSong;
 
 $('sClear').onclick=()=>{stopSong();song=null;$('songUI').hidden=true;$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
 $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});
-(()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
+(()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
  cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
   drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
  cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
   cv.style.cursor=(Math.abs(t-song.start)<px||Math.abs(t-song.end)<px)?'ew-resize':(t>song.start&&t<song.end)?'grab':'crosshair'});
  window.addEventListener('mousemove',e=>{if(!drag||!song)return;const t=tAt(e);
   const bar=barLen(),d=song.an.dur;
-  const f=e.shiftKey;
+  const f=e.shiftKey;dragFree=f;
   if(drag==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,song.end-snapLen(song.end-st))}
   else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
   else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
   else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
- window.addEventListener('mouseup',()=>{if(!drag||!song)return;drag=null;setRegion(song.start,song.end);$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+ window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
  window.addEventListener('resize',()=>song&&draw());
  document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();
 // v2.8: Leertaste spielt nur, was im aktuellen Schritt zu sehen ist (vorher immer den Song-Ausschnitt)
@@ -7555,7 +7983,7 @@ let MEM=null,CAPS_EDITED=false,memDirty=false,memTimer=0,memLogged='',memBusy=fa
 const regKey=()=>song?song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'';
 async function memSave(log,key){key=key||capsFor;if(!key||!song)return;const [id,st,en]=key.split('|');clearTimeout(memTimer);
  if(!memDirty&&!(log&&memLogged!==key&&CAPS.length))return;memDirty=false;if(log)memLogged=key;
- try{await api('/api/lyrics',{song:{id,start:+st,end:+en},lines:capsClean(),pasted:$('lyrics').value,edited:CAPS_EDITED,log:!!log})}catch(e){}}
+ try{await api('/api/lyrics',{song:{id,start:+st,end:+en},lines:capsClean(),pasted:$('lyrics').value,edited:CAPS_EDITED,log:!!log});songLyr()}catch(e){}}
 function memSoon(edited){if(edited)CAPS_EDITED=true;memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500)}
 async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!force&&k===capsFor)return;memBusy=true;
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
@@ -7592,10 +8020,11 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
   const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
   const tm=document.createElement('div');tm.className='tm';tm.append(s,e);r.append(pl,t,x,tm);box.appendChild(r)});tlDraw()}
 const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#ff00d4','#00f0ff','#39ff14','#ffe600','#ff2a2a','#8a2bff','#ff7a00'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
-function capColor(i,t){const m=$('capColor').value;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
+function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
  if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3,neo=['neon','glow'].includes($('capLook').value);return'hsl('+Math.round((330+k*137.5)%360)+',100%,'+(neo?56:68)+'%)'}
  if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
 function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
+ if(NEW3[st.look])return prevShow3(sp,c,i,st);sp.style.width='';sp.style.left='';sp.style.right='';
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
  if(st.look!=='spaced'){sp.style.letterSpacing='0';const w=sp.getBoundingClientRect().width,want=pw*0.5*Math.min(1,st.size),mx=pw*(st.look==='vhs'||st.look==='glow'?0.94:0.86);if(w>0&&w<want*0.98){fs*=Math.min(1.3,want/w,mx/w*0.98);sp.style.fontSize=fs+'px'}}sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
@@ -7610,18 +8039,44 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
 // Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
 function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
-const PRESETS=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
+// v2.15: nur noch drei Text-Stile (wie caption_png2). Die alten bleiben unten stehen, damit alte Einstellungen lesbar bleiben.
+const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.8,cap:0.17,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.8,cap:0.2,base:0.095,lh:0.98},copy:{font:'anton',per:[2,10],maxw:0.92,cap:0.26,base:0.15,lh:0.86}};
+function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace(/\s+/g,' ').trim();
+ t=look==='soft'?(upper?t.toUpperCase():t.toLowerCase()):look==='marker'?[...t].map(ch=>/[iI]/.test(ch)?'i':ch.toUpperCase()).join(''):t.toUpperCase();
+ const f=t.split('/').map(x=>x.trim()).filter(Boolean);if(f.length>1)return f.slice(0,4).map(l=>l.split(' '));
+ const out=[];let cur=[];f.join(' ').split(' ').filter(Boolean).forEach(w=>{if(cur.length&&(cur.length>=P.per[0]||(cur.concat([w]).join(' ')).length>P.per[1])){out.push(cur);cur=[]}cur.push(w)});out.push(cur);
+ if(out.length>1&&out[out.length-1].length===1&&out[out.length-2].length>=3)out[out.length-1].unshift(out[out.length-2].pop());return out}
+function prevShow3(sp,c,i,st){const P=NEW3[st.look],pw=$('capPrev').clientWidth||112,mw=pw*P.maxw,L=lines3(c.t,st.look,st.upper);
+ const m=$('capColor').value,dark=m==='schwarz',col=dark?'#111111':'#f4f4f0';$('capPrev').style.background=dark?'#c9ccd3':'';
+ sp.style.cssText='';sp.style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";sp.style.fontWeight=(FONTS[P.font]||[])[3]||400;sp.style.whiteSpace='nowrap';
+ sp.style.left=((pw-mw)/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
+ sp.style.transform='translateY(-50%)';sp.style.lineHeight=P.lh;sp.style.color=col;
+ sp.innerHTML='';L.forEach((l,k)=>{const d=document.createElement('div');d.textContent=l.join(' ');if(st.look==='soft'&&l.length>=3&&(k<L.length-1||L.length===1)){d.style.textAlign='justify';d.style.textAlignLast='justify';d.style.whiteSpace='normal'}sp.appendChild(d)});
+ let fs=pw*P.base*st.size;sp.style.fontSize=fs+'px';const w=Math.max(...[...sp.children].map(d=>{d.style.display='inline-block';const x=d.getBoundingClientRect().width;d.style.display='';return x}));
+ if(w>0)fs=Math.min(fs*mw/w,pw*P.cap*st.size);sp.style.fontSize=fs+'px';
+ sp.style.filter=st.look==='soft'?'blur('+Math.max(.35,fs*.028).toFixed(2)+'px)':st.look==='copy'?'blur(.4px) contrast(1.2)':'none';
+ sp.style.webkitTextStroke=st.look==='marker'?(fs/26).toFixed(2)+'px '+col:'0';
+ sp.style.textShadow=st.look==='soft'?(dark?'none':'0 0 '+(fs*.22).toFixed(1)+'px rgba(255,255,255,.35)'):st.look==='marker'?(dark?'none':'0 0 '+(fs*.09).toFixed(1)+'px rgba(0,0,0,.5)')
+  :[.08,.16,.3].map((r,k)=>((k%2?-1:1)*fs*r).toFixed(1)+'px 0 '+(fs*.06).toFixed(1)+'px color-mix(in srgb,'+col+' '+[45,30,15][k]+'%,transparent)').join(',');
+ sp.style.opacity=1;document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
+const PRESETS3=[['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'aus'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'aus'},'LiLA'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'STAR']];
+const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
  ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
  ['Editorial',{font:'serif',color:'creme',look:'clean',upper:false,anim:'aus'}],
  ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}],
  ['Raster',{font:'archivo',color:'weiss',look:'raster',upper:true,anim:'aus'}]];
+const PRESETS=PRESETS3;
 function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
-function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>{const p=PRESETS[i][1];b.classList.toggle('on',p.font===st.font&&p.color===st.color&&p.look===st.look&&p.upper===st.upper&&(p.anim||'aus')===st.anim)})}
-function capApply(p){if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
+function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
+ document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color))}
+function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
  if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
-PRESETS.forEach(([n,p])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>{capApply(p);capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
-try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
+PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';const P=NEW3[p.look];
+ b.innerHTML='<span class="st3 st3-'+p.look+'"></span><small></small>';b.querySelector('span').textContent=demo;b.querySelector('span').style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";b.querySelector('small').textContent=n;
+ b.onclick=()=>{capApply(Object.assign({},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
+document.querySelectorAll('#capColSeg button').forEach(b=>b.onclick=()=>{$('capColor').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Farbe',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0])});
+capApply(PRESETS[0][1]);try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;

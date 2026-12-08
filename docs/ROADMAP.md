@@ -67,6 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.15 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 19:15
+- [x] Kamera folgt dem Motiv (`subject_track`) statt Zufallsstelle/Zufallsschwenk
+- [x] Ranschnitte gegen A-B-A-B (`punch_split`)
+- [x] 3 Text-Stile nach den Beispielbildern + Farbe „Auto“ (Weiß/Schwarz je Zeile)
+- [x] 4 Looks (Digicam 2003, Kino-Print, Dusk, Schwarzweiß hart)
+- [x] Auswahl ziehen, Suche bleibt, Welle zeigt Text, Ausschnitt ab 0:00
+- [ ] Oberfläche insgesamt entschlacken („überladen, unintuitiv“) – braucht deine Vorgaben als Designer: was muss auf den ersten Blick da sein?
+- [ ] Schnitt auf Aktion: Schnitt dahin legen, wo im Bild etwas passiert (Bewegungsspitzen), nicht nur auf den Schlag
+- [ ] Motiv-Erkennung ist eine Heuristik (kein KI-Detektor) – bei Gruppen/Totalen auf dem Mac prüfen, sonst Personen-Detektor (z. B. YOLO) nachrüsten
+- [ ] Kopierer-Stil: Schlieren evtl. kräftiger/gröber? Marker-Schrift auf echten Videos prüfen
+
 ## v2.14 – erledigt (2026-12-07), aus dem Bericht vom 08.12. 00:22
 - [x] „Schrift nicht VHS“: kräftige Farbränder, Schlieren, Zeilen; Auto-Kontrast bei VHS dezenter; Vorschau gleich
 - [x] Neuer Text-Stil „Raster“ (Pixel/LED-Wand) – Nutzerwunsch „aufgerastert“
