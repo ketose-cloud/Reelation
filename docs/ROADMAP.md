@@ -67,6 +67,15 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.17 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 20:38
+- [x] Look automatisch nach Material (Licht, Farbe, Haut, Ausfressen/Absaufen, CLIP-Inhalt, Ästhetik, Vorliebe, Abwechslung)
+- [x] S/W-Look hatte Lila-Stich
+- [x] Clip-Vorschauen schwarz (zu viele Video-Decoder) · Suche abbrechen · „Neues Video“ · Format oben sichtbar · Senden-Rückmeldung
+- [x] Text in der TikTok/Reels-Sicherheitszone, etwas kleiner · „3you“ raus · Hinweistexte gekürzt
+- [ ] Auto-Look auf echtem Pixabay-Material prüfen (im Container nur Internet-Archive-Clips) – Log-Zeile „Auto-Look:“ zeigt die Punkte
+- [ ] Kino-Print hat durch `halation()` ohne rgb einen leichten Lila-Stich in den Schatten – Absicht? Nutzer fragen, bevor es geändert wird
+- [ ] Look-Leiste: anzeigen, welcher Look automatisch gewählt wurde und warum
+
 ## v2.15 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 19:15
 - [x] Kamera folgt dem Motiv (`subject_track`) statt Zufallsstelle/Zufallsschwenk
 - [x] Ranschnitte gegen A-B-A-B (`punch_split`)

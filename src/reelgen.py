@@ -48,8 +48,18 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.16"
+VERSION = "2.17"
 CHANGELOG = [
+    ("2.17", ["Look wählt sich selbst nach deinem Material: Licht, Farbe, Hauttöne, ob es noch natürlich aussieht, was im Bild ist – "
+              "und wechselt ab statt immer Digicam",
+              "Schwarzweiß ist jetzt wirklich schwarzweiß (hatte einen Lila-Stich)",
+              "Text bleibt in der sicheren Zone von TikTok/Reels und ist etwas kleiner",
+              "Suche lässt sich abbrechen (✕) – Enter sucht sofort neu",
+              "Clip-Vorschauen werden nicht mehr schwarz, auch mit „Alle“",
+              "„＋ Neues Video“: alles leeren und frisch anfangen (nichts wird gelöscht)",
+              "Oben steht immer, ob du gerade Squash 16:9 oder Reel 9:16 baust",
+              "Senden: bleibt auf „✓ Gesendet“ stehen – kein doppeltes Schicken mehr",
+              "Weniger Erklärtext in der Oberfläche"]),
     ("2.16", ["Fehler behoben: Mit nur einem ausgewählten Clip brach das Bauen ab („not enough values to unpack“)"]),
     ("2.15", ["Kamera folgt jetzt dem Motiv (Person, Bewegung, Gesicht) statt irgendwo hinzuzoomen",
               "Ranschnitte: Die Einstellung läuft weiter und es wird enger aufs Motiv geschnitten – kein stures A-B-A-B mehr",
@@ -178,7 +188,7 @@ CHANGELOG = [
 ]
 FORMATS = {
     "squash":    (1920, 1080, "Squash (16:9 bauen, danach selbst stauchen)"),
-    "wide":      (1920, 408,  "Ultra-Wide-Streifen (wie 3you)"),
+    "wide":      (1920, 408,  "Ultra-Wide-Streifen"),
     "cinema":    (1920, 816,  "Kino 2.35:1"),
     "reel":      (1080, 1920, "Reel 9:16 (Vollbild)"),
     "square":    (1080, 1080, "Quadrat 1:1"),
@@ -2748,8 +2758,9 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
                      "colorbalance=rs=-0.18:gs=0.04:bs=0.16:rm=-0.04:bm=0.06:rh=0.14:gh=-0.1:bh=0.1",
                      "eq=saturation=1.45:contrast=1.08", halation(W, H, 0.45, (0.25, 0.85)), "noise=alls=8:allf=t", "vignette=PI/3.6"],
         # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
+        # v2.17: Schein jetzt in RGB – vorher landete er in den Farbebenen und das „Schwarzweiß“ war lila (G ≈ 17 unter R/B)
         "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
-               halation(W, H, 0.2), "noise=alls=22:allf=t+u", "vignette=PI/4"],
+               halation(W, H, 0.2, rgb=True), "noise=alls=22:allf=t", "vignette=PI/4"],
         # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
         "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
                      "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
@@ -3231,9 +3242,10 @@ def build(job):
         mode = "eins" if nsel == 1 else "multi"
         o["mode"] = mode
         tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
-        look = o.get("look") if o.get("look") in PICK_LOOKS else PICK_LOOKS[0]      # v2.15: nur noch die vier Looks
+        # v2.17: neue Videos wählen den Look selbst nach dem Material („auto“); nur ein ausdrücklich gesetzter Look bleibt
+        look = o.get("look") if o.get("lookFix") and o.get("look") in PICK_LOOKS else "auto"
         job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or (int(o["clips"]) if str(o.get("clips") or "").isdigit() else 5), CUT_NAMES.get(o.get("cut"), "Normal")),
-                                    LOOK_NAMES.get(look, look)))
+                                    "wird nach deinem Material gewählt" if look == "auto" else LOOK_NAMES.get(look, look)))
     elif mode in MODES:
         look, tempo, fx = MODES[mode]
     else:
@@ -3390,6 +3402,7 @@ def build(job):
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
+    alook = None
     for vi, (vlook, vstyle, vchaos, vname) in enumerate(variants):
         if vstyle not in plans:   # gleicher Stil = gleiche Schnitte (fairer Vergleich Normal/Chaos)
             vtotal = total or organic_length(sources, vstyle, bpm, rnd)
@@ -3399,6 +3412,13 @@ def build(job):
             plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
                                       grid, cap_starts(o), job)
             say_intro(job, plans[vstyle])
+        if vlook == "auto":
+            # v2.17: bewertet genau die Stellen, die im Video landen (die längsten Einstellungen) – nicht irgendwo im Clip
+            if not alook:
+                big = sorted(plans[vstyle], key=lambda q: -q["L"])[:6]
+                alook, why = auto_look(sources, W, H, pts=[(q["c"], q["start"] + q["L"] * q.get("speed", 1.0) * 0.5) for q in big])
+                job.say("Look automatisch: %s (%s)" % (LOOK_NAMES.get(alook, alook), why))
+            vlook = alook
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
@@ -5401,6 +5421,174 @@ def relook(job):
 # VHS bekam ein 👎. Die anderen Looks bleiben in look_chain, damit alte Rezepte weiter rendern.
 PICK_LOOKS = ["y2k", "kino", "dusk", "sw"]
 
+# v2.17 – Bericht 08.12. 20:38: „die ganze Zeit Digicam“ (neue Videos nahmen den zuletzt gewählten Look) und „anhand der Footage
+# entscheiden, welcher Filter am sinnvollsten, am ästhetischsten wäre“. Jedes neue Video startet jetzt mit „auto“:
+# ein paar Bilder aus deinen Clips werden in allen vier Looks gerendert und bewertet.
+AUTO_LOOK_PROMPTS = {   # wofür ein Look gemacht ist – CLIP vergleicht die Bilder mit diesen Beschreibungen
+    "y2k": ["people outdoors on a sunny day", "friends having fun at a party", "a busy city street in daylight",
+            "sports or a skateboarder in action", "a colorful toy or object"],
+    "kino": ["a city at night with street lights", "a moody portrait of a person in low light", "a car driving at night",
+             "neon lights in the dark", "a person walking alone in the rain"],
+    "dusk": ["a sunset", "ocean waves and the sea", "clouds in the sky", "a calm landscape in nature", "mountains and hills"],
+    "sw": ["a black and white photograph", "architecture with hard shadows", "a gritty urban street scene",
+           "a high contrast portrait", "smoke and silhouettes"],
+}
+AUTO_AES_BIAS = {"y2k": -0.24, "kino": 0.48, "dusk": 0.02, "sw": -0.26}
+AUTO_LOOK_WHY = {"y2k": "Tageslicht/Alltag/Action", "kino": "Nacht/Stadt/Personen", "dusk": "Himmel/Landschaft/Natur",
+                 "sw": "Archiv/Kontrast/Architektur"}
+
+
+def _skin_mask(a):
+    """Hautton-Maske (YCbCr-Bereich wie in subject_track) für ein H×W×3-uint8-Bild."""
+    f = a.astype("float32")
+    R, G, B = f[..., 0], f[..., 1], f[..., 2]
+    Y = 0.299 * R + 0.587 * G + 0.114 * B
+    cb = 128 - 0.168736 * R - 0.331264 * G + 0.5 * B
+    cr = 128 + 0.5 * R - 0.418688 * G - 0.081312 * B
+    return (cb >= 77) & (cb <= 127) & (cr >= 135) & (cr <= 173) & (Y > 45) & (Y < 235)
+
+
+def _skin_ok(a, m):
+    """Anteil der Haut-Pixel, die noch nach Haut aussehen: R ≥ G ≥ B (warm), nicht grau, nicht übersättigt."""
+    f = a.astype("float32")[m]
+    if not len(f):
+        return 1.0
+    R, G, B = f[:, 0], f[:, 1], f[:, 2]
+    ok = (R >= G - 2) & (G >= B - 6) & (R - B >= 12) & (R - B <= 120)
+    return float(ok.mean())
+
+
+def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
+    """Wählt den Look, der zu deinem Material passt (v2.17). Jeder der vier Looks wird auf ein paar Bilder aus deinen Clips
+    gerendert und bekommt Punkte für:
+    1. Licht und Farbe des Materials: fast schwarzweiß → S/W; dunkel → kein überbelichteter Digicam-Look.
+    2. Sieht es noch normal aus? Haut muss hautfarben bleiben (nicht lila/blau, S/W ausgenommen), Lichter dürfen
+       nicht ausfressen, Schatten nicht großflächig absaufen – jeweils verglichen mit dem Original.
+    3. Inhalt (nur mit Bild-KI): CLIP vergleicht die Bilder mit Beschreibungen, wofür jeder Look gemacht ist
+       (Nacht/Stadt → Kino-Print, Himmel/Meer/Landschaft → Dusk, Tageslicht/Party/Sport → Digicam, Kontrast/Architektur → S/W).
+    4. Wie schön (nur mit Bild-KI): LAION-Ästhetik der gerenderten Fassung, abzüglich dessen, was der Schätzer einem Look
+       sowieso immer gibt.
+    5. Deine gelernte Vorliebe – und gegen „immer das Gleiche“: Abzug für die Looks der letzten Videos; liegen zwei Looks
+       knapp beieinander, wird zwischen ihnen gewürfelt.
+    Gibt (look, grund) zurück."""
+    rnd = rnd or random.Random()
+    np = lazy_import("numpy", ["numpy"])
+    seen = None
+    pts = [(s_, t) for s_, t in (pts or []) if isinstance(s_, dict) and os.path.isfile(s_.get("path") or "")]
+    for s_ in ([] if pts else sources[:5]):
+        d = float(s_.get("dur") or 0)
+        if d <= 0 or not os.path.isfile(s_.get("path") or ""):
+            continue
+        for f in ((0.35,) if len(sources) >= 3 else (0.3, 0.68)):
+            pts.append((s_, min(d - 0.3, max(0.2, d * f))))
+    score = {lk: 0.0 for lk in PICK_LOOKS}
+    why = []
+    if not pts:
+        return rnd.choice(PICK_LOOKS), "kein Material zum Messen"
+    raw = [clip_frames(s_["path"], [t], s_.get("crop"))[0] for s_, t in pts]
+
+    def graded(args):
+        lk, (s_, t) = args
+        vf = seg_filter(216, 384, 1.0, 1.0, lk, 0, random.Random(7), False, s_.get("crop"), subj={}) + "," + CLIP_VF
+        try:
+            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % t, "-i", s_["path"], "-frames:v", "1", "-vf", vf,
+                                "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        except Exception:
+            return None
+        return np.frombuffer(r.stdout, dtype=np.uint8).reshape(224, 224, 3) if len(r.stdout) == 224 * 224 * 3 else None
+    jobs = [(lk, p) for lk in PICK_LOOKS for p in pts]
+    with ThreadPoolExecutor(4) as ex:
+        gr = dict(zip([(lk, i) for lk in PICK_LOOKS for i in range(len(pts))], ex.map(graded, jobs)))
+    # 1. Licht und Farbe
+    ok_raw = [a for a in raw if a is not None]
+    if ok_raw:
+        st = np.stack(ok_raw).astype("float32")
+        Y = float((0.299 * st[..., 0] + 0.587 * st[..., 1] + 0.114 * st[..., 2]).mean())
+        S = float((st.max(-1) - st.min(-1)).mean())
+        if S < 14:
+            score["sw"] += 1.2
+            score["y2k"] -= 0.5
+            score["dusk"] -= 0.2
+            why.append("Material fast ohne Farbe")
+        elif S < 28:
+            score["sw"] += 0.3
+        if Y < 70:
+            score["y2k"] -= 0.8
+            score["kino"] += 0.25
+            why.append("eher dunkel")
+        elif Y > 125 and S >= 28:
+            score["y2k"] += 0.2
+    # 2. Sieht es noch normal aus?
+    skin_n = 0
+    for i, a in enumerate(raw):
+        if a is None:
+            continue
+        Yr = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+        m = _skin_mask(a)
+        frac = float(m.mean())
+        use_skin = 0.02 <= frac <= 0.45 and _skin_ok(a, m) > 0.6
+        skin_n += use_skin
+        for lk in PICK_LOOKS:
+            g = gr.get((lk, i))
+            if g is None:
+                continue
+            Yg = 0.299 * g[..., 0] + 0.587 * g[..., 1] + 0.114 * g[..., 2]
+            blown = float((Yg > 247).mean() - (Yr > 247).mean())
+            crushed = float((Yg < 10).mean() - (Yr < 10).mean())
+            pen = 2.0 * max(0.0, blown - 0.04) + 0.8 * max(0.0, crushed - 0.15)
+            if use_skin and lk != "sw":
+                pen += 1.2 * max(0.0, _skin_ok(a, m) - _skin_ok(g, m) - 0.1)
+            score[lk] -= pen / len(ok_raw)
+    if skin_n:
+        why.append("Haut im Bild")
+    # 3. + 4. Bild-KI
+    m = clip_ready()
+    if m and ok_raw:
+        try:
+            torch = m.torch
+            with _CLIP_LOCK:
+                im = m.images(ok_raw)
+                prompts = [(lk, p) for lk in PICK_LOOKS for p in AUTO_LOOK_PROMPTS[lk]]
+                pr = torch.softmax((im @ m.texts([p for _, p in prompts]).T) * 100, 1).mean(0)
+                for lk in PICK_LOOKS:
+                    score[lk] += 2.0 * (float(sum(pr[i] for i, (k, _) in enumerate(prompts) if k == lk)) - 0.25)
+                seen = prompts[int(pr.argmax())]
+                aes = {}
+                for lk in PICK_LOOKS:
+                    arr = [gr[(lk, i)] for i in range(len(pts)) if gr.get((lk, i)) is not None]
+                    if arr:
+                        aes[lk] = float(((m.images(arr) @ m.aes_w.T).squeeze(1) + m.aes_b).mean())
+                if len(aes) == len(PICK_LOOKS):
+                    # LAION mag manche Looks grundsätzlich mehr (Kino-Print dunkel + kontrastreich ≈ +0,5, Digicam
+                    # überbelichtet ≈ −0,25, gemessen an 12 Clips) – zählt nur, was auf DIESEM Material besser ist als sonst
+                    mu = sum(aes.values()) / len(aes)
+                    for lk in PICK_LOOKS:
+                        score[lk] += 0.8 * (aes[lk] - mu - AUTO_AES_BIAS.get(lk, 0))
+        except Exception as e:
+            logline("Auto-Look Bild-KI: %r" % e)
+    # 5. Vorliebe + Abwechslung
+    P = load_json(PREFS, {}).get("v_look") or {}
+    for lk in PICK_LOOKS:
+        if lk in P:
+            score[lk] += 0.5 * (_rate(P[lk]) - 0.6)
+    hist = (load_json(CFG, {}).get("last") or {}).get("autoLooks") or []
+    for i, lk in enumerate(hist[-3:][::-1]):
+        if lk in score:
+            score[lk] -= (0.25, 0.12, 0.06)[i]
+    order = sorted(PICK_LOOKS, key=lambda k: -score[k])
+    close = [k for k in order if score[order[0]] - score[k] < 0.15]
+    look = rnd.choice(close) if len(close) > 1 else order[0]
+    if seen and seen[0] == look:
+        why.append("Bild-KI sieht: „%s“" % seen[1])
+    logline("Auto-Look: " + ", ".join("%s %.2f" % (k, score[k]) for k in order) + (" → knapp, gewürfelt: %s" % look if len(close) > 1 else ""))
+    try:
+        c = load_json(CFG, {})
+        c.setdefault("last", {})["autoLooks"] = (hist + [look])[-6:]
+        save_json(CFG, c)
+    except Exception:
+        pass
+    return look, "passt zu %s" % AUTO_LOOK_WHY[look] + (" · " + " · ".join(why) if why else "")
+
 
 def look_previews(name):
     """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
@@ -5905,6 +6093,20 @@ def split_two(words):
     return [" ".join(words[:bi]), " ".join(words[bi:])]
 
 
+SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # Hochformat: oben Kopfzeile, unten Beschreibung + Leiste von TikTok/Reels
+
+
+SAFE_CX = 0.4725                      # Mitte der sicheren Zone (links 5,5 %, rechts 11 % für die Knöpfe)
+
+
+def safe_y(y0, bh, W, H, pad=0):
+    """v2.17: Text im Hochformat in der sicheren Zone halten (oben 11 %, unten 22 % frei). pad = leerer Rand des
+    PNG-Kastens für Schein/Schatten, der darf drüber."""
+    if H <= W:
+        return y0
+    return int(max(H * SAFE_TOP - pad, min(y0, H * SAFE_BOTTOM - bh + pad)))
+
+
 def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     """Die drei Text-Stile ab v2.15 (siehe CAP_NEW). Gibt (Pfad, Kasten x, y, b, h) zurück."""
     np = lazy_import("numpy", ["numpy"])
@@ -5925,7 +6127,8 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     words = " ".join(forced).split()
     if not words:
         words = [" "]
-    maxw = {"soft": 0.8, "marker": 0.8, "copy": 0.92}[look] * W
+    # v2.17 – Bericht 20:38: „sehr, sehr nah am Rand“ → schmaler, damit nichts unter TikTok-/Reels-Knöpfen landet
+    maxw = {"soft": 0.74, "marker": 0.74, "copy": 0.76}[look] * W
     per = {"soft": (3, 16), "marker": (3, 16), "copy": (2, 10)}[look]     # höchstens Wörter / Zeichen pro Zeile
     if len(forced) > 1:
         lines = [l.split() for l in forced[:4]]
@@ -5953,7 +6156,7 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     f = load(base)
     nat = max(f.getlength(" ".join(l)) for l in lines)
     size = base * maxw / max(1.0, nat)                  # Block füllt die Breite: längste Zeile passt genau
-    size = min(size, W * {"soft": 0.17, "marker": 0.2, "copy": 0.26}[look] * sz_f)
+    size = min(size, W * {"soft": 0.155, "marker": 0.18, "copy": 0.23}[look] * sz_f)
     f = load(size)
     asc, desc = f.getmetrics()
     lh = int((asc + desc) * (0.92 if look == "soft" else 0.98 if look == "marker" else 0.86))
@@ -6024,8 +6227,9 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
     rgba[..., 3:] = al
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
     frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    cy = {"mitte": 0.47, "unten": 0.72, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
-    x0, y0 = int((W - bw) / 2), int(H * cy - bh / 2)
+    cy = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    x0 = int(W * SAFE_CX - bw / 2) if H > W else int((W - bw) / 2)
+    y0 = safe_y(int(H * cy - bh / 2), bh, W, H, pad)
     frame.paste(img, (x0, y0))                          # Rahmen ist leer → einfach einsetzen (schneidet am Rand ab)
     frame.save(out, optimize=False, compress_level=1)
     return out, (x0, y0, bw, bh)
@@ -7166,6 +7370,7 @@ textarea{min-height:90px;resize:vertical}.row{display:grid;grid-template-columns
 .chk{display:flex;gap:8px;align-items:center;color:var(--ink);margin:8px 0}.chk input{width:18px;height:18px;accent-color:var(--acc)}
 button{font:600 16px inherit;font-family:inherit;min-height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:#20243a;color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100%;margin-top:16px}button:disabled{opacity:.5}
+#find.stop{background:#3a1f24;border-color:#c0505a;color:#fff}#exportBtn:disabled{background:#183526;border-color:#2f8a55;color:#b6f0c9;opacity:1}
 .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}summary{cursor:pointer;font-weight:600}
 .hint{font-size:13px;color:var(--mut);margin:6px 0 0}a{color:var(--acc2)}
 .bar{height:6px;background:#0d0f19;border-radius:3px;overflow:hidden;margin:6px 0 10px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
@@ -7344,10 +7549,10 @@ button.pri{margin-top:14px}
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
-<h2>Was für ein Video machst du?</h2><p class="hint">Danach geht's Schritt für Schritt weiter: Song → (Text) → Clips → Video.</p>
+<h2>Was für ein Video machst du?</h2>
 <div class="tabs big" id="tabs">
-<button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Aesthetic-Video ohne Text – am Ende schmal gestaucht, wie bei 3you.</span></button>
-<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochkant. Was du rappst oder singst, läuft als Untertitel mit.</span></button></div></div></section>
+<button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Querformat 16:9 ohne Text, am Ende schmal gestaucht.</span></button>
+<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochformat, dein Text läuft als Untertitel mit.</span></button></div></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
@@ -7358,7 +7563,7 @@ button.pri{margin-top:14px}
 <div class="wave"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
 <div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
-<p class="hint">Ziehen = neuer Ausschnitt · ins Fenster greifen = verschieben · Ränder = länger/kürzer · rastet auf Takten ein, der Songanfang geht immer (Shift = frei) · Leertaste = abspielen. Das Video bekommt genau diesen Ausschnitt als Ton.</p></div></div></section>
+<p class="hint">Ziehen = Ausschnitt · Ränder = länger/kürzer · Shift = ohne Takt-Raster · Leertaste = abspielen</p></div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
 <div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
@@ -7369,7 +7574,7 @@ button.pri{margin-top:14px}
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <h3>Zeitleiste</h3>
 <div class="tl" id="tl"><canvas id="tlc"></canvas></div>
-<p class="hint tlhint">Blöcke = Einblendungen. <b>Ziehen</b> verschiebt, <b>Ränder ziehen</b> = früher/später an/aus, <b>Klick</b> (auf Welle oder Block) = ab da abspielen, <b>Doppelklick</b> = ganze Zeile. Grüne Streifen = hier wird gesungen.</p>
+<p class="hint tlhint"><b>Ziehen</b> = verschieben · <b>Ränder</b> = an/aus · <b>Klick</b> = ab da abspielen · <b>Doppelklick</b> = ganze Zeile</p>
 <div class="btns"><button id="capPlay">▶ Mit Text anhören</button><button id="capTap" class="tapbtn">🎙 Live einsprechen</button><button id="capAdd">+ Zeile</button>
 <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="hold" id="hold" hidden><div class="holdTop"><b>🎙 Live einsprechen</b><span class="hint" id="holdStat"></span>
@@ -7380,13 +7585,12 @@ button.pri{margin-top:14px}
 <div class="btns"><button id="holdStart" class="pri">▶ Start</button><button id="holdCancel">Abbrechen</button></div></div>
 <h3>Zeilen</h3><div class="caps" id="caps"></div>
 <div class="row"><div><label for="wpc">Text pro Einblendung</label><select id="wpc"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig (mehr Text)</option></select></div><div></div></div>
-<p class="hint" id="tapHint">Tippfehler direkt korrigieren · <b>Enter</b> = ab hier neue Einblendung · <b>Shift+Enter</b> = Zeilenumbruch (zweizeilig, steht als „/“) · <b>Rücktaste</b> am Anfang = mit der Zeile davor zusammen. Alles wird pro Song gemerkt 📚 – jeden Teil machst du nur einmal.</p></div>
-<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div><p class="hint center">Vorschau – läuft beim Anhören mit</p>
+<p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
+<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
 <div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option></select>
-<label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
+<label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
-<p class="hint">Auto = pro Zeile Weiß oder Schwarz, je nachdem, was auf dem Bild darunter besser lesbar ist.</p>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
 <details class="help"><summary>Feinheiten</summary>
@@ -7397,17 +7601,16 @@ button.pri{margin-top:14px}
 </div></div></section>
 
 <section class="pane" id="p-clips" hidden><div class="lay">
-<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? z. B. smoke, nebula, purple sky, night city (Englisch findet mehr)"></textarea><button class="pri" id="find">🔎 Suchen</button></div>
+<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? Englisch findet mehr · Enter = suchen"></textarea><button class="pri" id="find">🔎 Suchen</button></div>
 <div class="chips" id="typeIdeas"></div>
 <details class="help srcs"><summary>Quellen</summary><div class="srcrow">
 <label class="chk"><input type="checkbox" id="pixabay" checked> Pixabay</label>
 <label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
 <label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
-<div id="pickEmpty" class="empty">Oben Suchbegriffe eingeben und „Suchen“ – dann erscheinen hier alle Treffer zum Durchblättern.</div>
+<div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
 <aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
-<p class="hint">1 Clip = eine durchgehende Einstellung · ab 2 Clips = Schnitte im Takt. Der schönste Clip wird automatisch zum Hook am Anfang.</p>
 <button class="pri" id="build" disabled>🎬 Video bauen</button>
 <div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></aside>
 </div></section>
@@ -7417,10 +7620,10 @@ button.pri{margin-top:14px}
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
-<div id="txtBox" hidden><h3>1 · Text</h3><div class="presets" id="txtChips"></div><p class="hint" id="txtMsg">Antippen = Schrift wird neu draufgesetzt (ein paar Sekunden).</p></div>
-<div id="lookBox" hidden><h3 id="lookH">Look</h3><p class="hint">Antippen = große Vorschau im Player. Passt es: nochmal tippen oder „Nehmen“ (gleiche Schnitte).</p><div class="looks" id="looks"></div></div>
+<div id="txtBox" hidden><h3>1 · Text</h3><div class="presets" id="txtChips"></div><p class="hint" id="txtMsg"></p></div>
+<div id="lookBox" hidden><h3 id="lookH">Look</h3><p class="hint">Antippen = Vorschau · nochmal tippen = nehmen</p><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><p class="hint">Jede Fassung ist gemerkt – antippen holt sie genau so zurück (Schnitte, Effekte, Look).</p><div class="presets" id="histChips"></div></div>
+<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
@@ -7429,6 +7632,7 @@ button.pri{margin-top:14px}
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
 <button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
 <button id="exportBtn" class="pri">☁️ An Clip Transfer senden</button>
+<button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein? (optional)"><button id="rSend">Senden</button></div>
@@ -7484,22 +7688,29 @@ async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content
 async function init(){const c=await api('/api/config');$('kPix').value=c.pixabay||'';$('kPex').value=c.pexels||'';if(!c.pixabay)openSheet('settings');
  const l=c.last||{};fields.forEach(f=>{if(l[f]!==undefined)$(f).value=l[f]});checks.forEach(k=>{if(l[k]!==undefined)$(k).checked=l[k]});recent();setLofi($('lofi').value||'leicht');setTab(TAB)}
 $('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value.trim(),pexels:$('kPex').value.trim()});$('keyMsg').textContent='Gespeichert.';if($('kPix').value.trim())closeSheet()};
-const SQ=[['Smash',408],['Kino',698],['3you',768],['Schlitz',256]];let sqH=0,sqW=1920;
+const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sqW=1920;
 function sqApply(h,w){sqH=h;sqW=w||1920;const v=$('stage').querySelector('video');if(!v)return;
  if(h||sqW<1920){const hh=h||1080;v.style.width=(sqW/1920*100)+'%';v.style.aspectRatio=sqW+'/'+hh;v.style.objectFit='fill';v.style.height='auto';v.style.margin='0 auto'}else{v.style.width='';v.style.aspectRatio='';v.style.objectFit=''}
  $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920))}
 function sqSetup(f,v){v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return;
- const g=$('sqGrid');g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
+ const g=$('sqGrid');freeIn(g);g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
   const m=document.createElement('video');m.src=v.src;m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.style.aspectRatio='1920/'+h;d.appendChild(m);
   const s=document.createElement('span');s.textContent=n+' '+h;d.appendChild(s);d.onclick=()=>sqApply(h,1920);g.appendChild(d);m.play().catch(()=>{})});
  sqApply(0);$('sqMsg').textContent=''},{once:true})}
-let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');let f=last;
- if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent=q.error;return}f=q.file}
- btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
- $('exportBtn').textContent=j.error?j.error:'✓ Gesendet: '+f;if(!j.error){ev('sent',{file:f});lastSq='';recent()}setTimeout(()=>$('exportBtn').textContent='☁️ An Clip Transfer senden',3500)};
+// v2.17 – Bericht 20:38: „nicht immer beim ersten Mal Senden abgeschickt“. Laut Log WAR es beim ersten Klick gesendet
+// (20:36:42), der Knopf sprang aber nach 3,5 s zurück – also nochmal geklickt, zweite Kopie. Jetzt: gesperrt während es läuft,
+// danach bleibt „✓ Gesendet“ stehen, und „Neues Video“ wird zum Hauptknopf.
+const EXPORT_TXT='☁️ An Clip Transfer senden',sentF=new Set();
+function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=done;b.textContent=done?'✓ Gesendet · iCloud › clip transfer':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
+let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;btn.disabled=true;let f=last;const src=last;
+ try{if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
+  btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
+  if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
+  ev('sent',{file:f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
+ catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>sqApply(+e.target.value,sqW);$('sqW').oninput=e=>sqApply(sqH||1080,+e.target.value);$('sqOff').onclick=()=>sqApply(0,1920);
-function show(f){lastSq='';$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!(TAB==='text');api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+function show(f){lastSq='';freeIn($('stage'));$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
+ $('recap').hidden=!(TAB==='text');exportUI();api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(f=>{const b=document.createElement('button');b.textContent=f;b.title=f;b.onclick=()=>show(f);$('recent').appendChild(b)})}
 function busyUI(msg){goStep('result');$('post').hidden=true;$('stage').innerHTML='<div class="empty"></div>';$('stage').firstChild.textContent=msg||'Wird gebaut …';$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
@@ -7527,19 +7738,28 @@ const sid=t=>'strip_'+t.replace(/\W/g,'_');
 // lädt am Ende automatisch die nächste Seite nach und kann alles als Raster zeigen (▦ Alle).
 const perPage=()=>{const w=($('rows')&&$('rows').clientWidth)||900;return Math.max(3,Math.min(6,Math.floor((w+10)/200)))};
 let PER=4;
-async function find(){const o=opts();if(!o.terms.trim()){$('terms').focus();return}$('find').disabled=true;$('find').textContent='Suche …';
- $('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Suche Clips …';
- const r=await api('/api/search',o);$('find').disabled=false;$('find').textContent='🔎 Suchen';
+// v2.17 – Bericht 20:38: „wenn man sich vertippt und schon auf Abschicken drückt, kann man gar nicht neu laden“.
+// Während der Suche wird der Knopf zu „✕ Abbrechen“; Enter mit geändertem Begriff startet sofort neu (die alte Suche wird ignoriert).
+let findSeq=0,finding=false;
+function findIdle(){finding=false;$('find').textContent='🔎 Suchen';$('find').classList.remove('stop');$('find').disabled=false}
+function findCancel(){findSeq++;findIdle();ev('click',{label:'Suche abgebrochen'});const has=Object.keys(pools).length;$('pickEmpty').hidden=!!has;$('pickBody').hidden=!has;if(!has)$('pickEmpty').textContent='Abgebrochen – Begriff ändern und nochmal suchen.';$('terms').focus()}
+async function find(){if(finding){findCancel();return}return findNow()}
+async function findNow(){const o=opts();if(!o.terms.trim()){$('terms').focus();return}const my=++findSeq;finding=true;$('find').textContent='✕ Abbrechen';$('find').classList.add('stop');
+ $('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Suche „'+o.terms.trim()+'“ …';
+ let r;try{r=await api('/api/search',o)}catch(e){r={error:'Suche fehlgeschlagen – Internet da?'}}
+ if(my!==findSeq)return;findIdle();
  if(r.error){$('pickEmpty').innerHTML='<span class="err"></span>';$('pickEmpty').firstChild.textContent=r.error;if(/Schlüssel/.test(r.error))openSheet('settings');return}
  // v2.15: alte Suchen bleiben stehen (neue oben, ✕ entfernt eine Reihe) – vorher war alles weg und man musste neu suchen
  const fresh=Object.keys(r.pools),old=Object.keys(pools).filter(t=>!fresh.includes(t));
  const P2={};fresh.forEach(t=>{P2[t]=r.pools[t];pg[t]=1;pos[t]=0;allMode[t]=false;loading[t]=null;more[t]=!!(r.more||{})[t];IDEAS[t]=(r.ideas||{})[t]||[]});
+ (r.log||[]).forEach(l=>{const m=/Nichts zu „(.+?)“ – ich zeige stattdessen „(.+?)“/.exec(l);if(m)NOTE[m[2]]='„'+m[1]+'“ fand nichts – ähnlicher Begriff'});
  old.forEach(t=>P2[t]=pools[t]);pools=P2;drawRows()}
+let NOTE={};
 let IDEAS={};
-function drawRows(){$('rows').innerHTML='';
+function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
  $('pickEmpty').hidden=true;$('pickBody').hidden=false;PER=perPage();$('rows').style.setProperty('--per',PER);
  for(const t of Object.keys(pools)){const row=document.createElement('div');row.className='trow';row.dataset.t=t;
-  const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t;
+  const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t;if(NOTE[t]){const n=document.createElement('small');n.className='hint';n.textContent=' '+NOTE[t];b.appendChild(n)}
   const ch=document.createElement('span');ch.className='chips rel';(IDEAS[t]||[]).forEach(x=>chip(x,ch));
   const nav=document.createElement('div');nav.className='rnav';
   const pv=document.createElement('button');pv.textContent='◀';pv.title='Zurück blättern';pv.onclick=()=>step(t,-1);
@@ -7554,7 +7774,7 @@ function drawRows(){$('rows').innerHTML='';
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
  const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
- st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips – probier einen anderen Begriff.</p>'}
+ freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips – probier einen anderen Begriff.</p>'}
  const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
  if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
  const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
@@ -7576,12 +7796,22 @@ async function step(t,dir){const P=pools[t]||[];if(!P.length)return;
 function flash(t,msg){const row=rowEl(t);if(!row)return;const n=document.createElement('p');n.className='hint flash';n.textContent=msg;row.appendChild(n);setTimeout(()=>n.remove(),2600)}
 window.addEventListener('resize',()=>{const n=perPage();if(n!==PER&&Object.keys(pools).length){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}});
 // Vorschauen erst laden/abspielen, wenn sie sichtbar sind (sonst laufen 50 Videos gleichzeitig)
-const vio='IntersectionObserver' in window?new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src&&v.dataset.src)v.src=v.dataset.src;v.play().catch(()=>{})}else if(!v.paused)v.pause()}),{rootMargin:'120px'}):null;
+// v2.17 – Bericht 20:38: „die Hälfte jetzt schwarz“ nach „Alle“ + Neu laden. WebKit hat nur eine begrenzte Zahl
+// Video-Decoder; versteckte/entfernte Vorschauen hielten ihren weiter fest. Jetzt: höchstens PREV_MAX gleichzeitig,
+// was aus dem Bild geht oder entfernt wird, gibt den Decoder sofort frei; ohne Decoder zeigt die Kachel das Standbild.
+const PREV_MAX=8,liveV=new Set();
+function vFree(v){if(!v)return;try{v.pause()}catch(e){}if(v.getAttribute('src')){v.removeAttribute('src');try{v.load()}catch(e){}}liveV.delete(v)}
+function freeIn(el){if(!el)return;el.querySelectorAll('video').forEach(v=>{if(vio)vio.unobserve(v);vFree(v)})}
+function vLoad(v,force){if(!v.dataset.src||v.dataset.err)return;if(!v.getAttribute('src')){
+  for(const o of [...liveV]){if(liveV.size<PREV_MAX)break;if(!o.isConnected||(!o._vis&&!o._hov)||(force&&!o._hov))vFree(o)}
+  if(liveV.size>=PREV_MAX)return;v.src=v.dataset.src;liveV.add(v)}v.play().catch(()=>{})}
+const vio='IntersectionObserver' in window?new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;v._vis=e.isIntersecting;if(e.isIntersecting)vLoad(v);else vFree(v)}),{rootMargin:'60px'}):null;
 function mediaEl(c,big){let m;const src=big?bigSrc(c):c.preview;
  if(src){m=document.createElement('video');m.muted=true;m.loop=true;m.playsInline=true;if(c.thumb)m.poster=c.thumb;
   if(big){m.autoplay=true;m.preload='auto';m.controls=true;const alts=[src].concat((c.var||[]).map(v=>v[2]).filter(u=>u!==src));alts.slice(0,4).forEach(u=>{const so=document.createElement('source');so.src=u;m.appendChild(so)});
    m.addEventListener('loadedmetadata',()=>{if(m.duration>60)m.currentTime=m.duration*0.3})}
-  else if(vio){m.preload='none';m.dataset.src=src;vio.observe(m)}else{m.autoplay=true;m.src=src}}
+  else if(vio){m.preload='none';m.dataset.src=src;vio.observe(m);m.addEventListener('error',()=>{m.dataset.err=1;vFree(m)});
+   m.addEventListener('mouseenter',()=>{m._hov=true;vLoad(m,true)});m.addEventListener('mouseleave',()=>{m._hov=false})}else{m.autoplay=true;m.src=src}}
  else{m=document.createElement('img');m.src=c.thumb||'';m.alt='';m.loading='lazy'}return m}
 function bigSrc(c){const v=(c.var||[]).slice().sort((a,b)=>a[0]*a[1]-b[0]*b[1]);const ok=v.find(x=>Math.max(x[0],x[1])>=960&&/\.(mp4|webm)(\?|$)/i.test(x[2]))||v.find(x=>/\.(mp4|webm)(\?|$)/i.test(x[2]))||v[v.length-1];return ok?ok[2]:c.preview}
 function card(c,inTray){const d=document.createElement('div');d.className='clip'+(sel.has(c.id)?' on':'');d.title=c.src+' · '+Math.round(c.dur)+' s · '+c.term;
@@ -7591,12 +7821,13 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
  d.onclick=()=>toggle(c);d.ondblclick=e=>{e.preventDefault();openModal(c)};return d}
 function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)})}else{sel.set(c.id,c);ev('select',{clip:slim(c)})}upd()}
 function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
- $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Tippe Clips an, die rein sollen. ⤢ = groß ansehen.';$('build').disabled=!ids.length;buildLabel();renderTray();
+ $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Clips antippen = auswählen';$('build').disabled=!ids.length;buildLabel();renderTray();
  if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}}
-function renderTray(){const tr=$('tray');tr.innerHTML='';if(!sel.size){tr.innerHTML='<p class="hint">Noch nichts ausgewählt.</p>';return}
+let traySig=null;
+function renderTray(force){const tr=$('tray'),sig=[...sel.keys()].join('|');if(!force&&sig===traySig&&tr.childElementCount){upd2();return}traySig=sig;freeIn(tr);tr.innerHTML='';if(!sel.size)return;
  [...sel.values()].forEach(c=>{const d=card(c,true);const x=document.createElement('button');x.className='rm';x.textContent='×';x.title='Entfernen';
   x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);d.onclick=null;trayDrag(d,c);tr.appendChild(d)});
- if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge ändern · 1 kommt zuerst (Hook) · ⤢ = groß';tr.appendChild(h)}upd2()}
+ if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge · 1 = Anfang';tr.appendChild(h)}upd2()}
 // v2.15 – Bericht 08.12. 19:15: „warum kann ich die nicht einfach ziehen, dass das andere die 1 wird?“ Zeiger-Ereignisse statt
 // HTML-Drag&Drop (geht im App-Fenster zuverlässiger). Antippen ohne Ziehen = groß ansehen (Abwählen über ×).
 function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('button'))return;
@@ -7618,13 +7849,26 @@ function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip
 let modalClip=null;
 function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b.innerHTML='';b.appendChild(mediaEl(c,true));
  $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
-function closeModal(){$('modal').hidden=true;$('mBody').innerHTML='';modalClip=null}
+// v2.17 – Bericht 20:38: „nach so 'nem gefinishten Video einen Knopf, um von neu anzufangen … nicht löschen, frische Instanz“.
+// Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
+function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('click',{label:'Neues Video'});
+ try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
+ pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();
+ sel.clear();upd();closeModal();
+ freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
+ last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
+ if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
+ $('songLib').value='';goStep('format')}
+$('newVid').onclick=resetAll;
+function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 $('mSel').onclick=()=>{if(modalClip)toggle(modalClip)};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 async function buildSel(nv){if(TAB==='text'&&song&&regKey()!==capsFor)await memLoad();memSave(true);const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}cur=r.id;lastMode='sel';lastNv=nv;poll()}
-$('find').onclick=find;$('build').onclick=()=>buildSel(1);
-function buildLabel(){const n=sel.size;$('build').textContent=n===0?'🎬 Video bauen':n===1?'🎬 Video bauen · eine Einstellung':'🎬 Video bauen · '+n+' Clips im Takt'}
+$('find').onclick=find;$('terms').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();findNow()}});$('build').onclick=()=>buildSel(1);
+// v2.17 – Bericht 20:38: „aus Versehen im falschen Tab gerendert … du siehst nicht mehr, ob Hochformat oder Querformat“
+const fmtName=()=>TAB==='text'?'Reel 9:16':'Squash 16:9';
+function buildLabel(){const n=sel.size;$('build').textContent='🎬 '+fmtName()+' bauen'+(n===1?' · 1 Clip':n>1?' · '+n+' Clips':'')}
 let curInfo=null;
 // v2.9 „Look-Bereich zu viel – man will rumprobieren, was zur Footage passt, vorher Text (weiß, flackern …) festlegen“:
 // 1 · Text (Schnell-Stile, Sekunden), 2 · Look als bewegte Vorschau – antippen = groß im Player, nochmal/„Nehmen“ = rendern.
@@ -7792,7 +8036,7 @@ function spaceKey(){
 /* ---------- Abteile: Squash / Reel + Text ---------- */
 const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
 function setTab(t){TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
- $('textCard').hidden=t!=='text';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper()}
+ $('textCard').hidden=t!=='text';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}
 /* ---------- Schritte ---------- */
 const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 function steps(){return STEPS.filter(x=>x[0]!=='text'||TAB==='text')}
@@ -7800,11 +8044,11 @@ function goStep(k){if(!steps().some(x=>x[0]===k))k='song';if(STEP==='text'&&k!==
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
- st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(l);
+ st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(k==='format'&&STEP!=='format'?fmtName():l);if(k==='format')b.title='Format wechseln';
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
  const nx=st[i+1];$('navBack').style.visibility=i>0?'visible':'hidden';
  const showNext=nx&&!(STEP==='clips'&&!last)&&STEP!=='format';$('navNext').hidden=!showNext;if(nx)$('navNext').textContent='Weiter: '+nx[1]+' →';
- $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'Clips antippen, dann rechts „Video bauen“.',result:''}[STEP]||''}
+ $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 $('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
 function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';$('sheetStats').hidden=w!=='stats';
@@ -8041,7 +8285,7 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
 function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.15: nur noch drei Text-Stile (wie caption_png2). Die alten bleiben unten stehen, damit alte Einstellungen lesbar bleiben.
-const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.8,cap:0.17,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.8,cap:0.2,base:0.095,lh:0.98},copy:{font:'anton',per:[2,10],maxw:0.92,cap:0.26,base:0.15,lh:0.86}};
+const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.74,cap:0.155,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.74,cap:0.18,base:0.095,lh:0.98},copy:{font:'anton',per:[2,10],maxw:0.76,cap:0.23,base:0.15,lh:0.86}};
 function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace(/\s+/g,' ').trim();
  t=look==='soft'?(upper?t.toUpperCase():t.toLowerCase()):look==='marker'?[...t].map(ch=>/[iI]/.test(ch)?'i':ch.toUpperCase()).join(''):t.toUpperCase();
  const f=t.split('/').map(x=>x.trim()).filter(Boolean);if(f.length>1)return f.slice(0,4).map(l=>l.split(' '));
@@ -8050,7 +8294,7 @@ function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace
 function prevShow3(sp,c,i,st){const P=NEW3[st.look],pw=$('capPrev').clientWidth||112,mw=pw*P.maxw,L=lines3(c.t,st.look,st.upper);
  const m=$('capColor').value,dark=m==='schwarz',col=dark?'#111111':'#f4f4f0';$('capPrev').style.background=dark?'#c9ccd3':'';
  sp.style.cssText='';sp.style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";sp.style.fontWeight=(FONTS[P.font]||[])[3]||400;sp.style.whiteSpace='nowrap';
- sp.style.left=((pw-mw)/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
+ sp.style.left=(pw*0.4725-mw/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'70%',oben:'25%'}[st.pos];
  sp.style.transform='translateY(-50%)';sp.style.lineHeight=P.lh;sp.style.color=col;
  sp.innerHTML='';L.forEach((l,k)=>{const d=document.createElement('div');d.textContent=l.join(' ');if(st.look==='soft'&&l.length>=3&&(k<L.length-1||L.length===1)){d.style.textAlign='justify';d.style.textAlignLast='justify';d.style.whiteSpace='normal'}sp.appendChild(d)});
  let fs=pw*P.base*st.size;sp.style.fontSize=fs+'px';const w=Math.max(...[...sp.children].map(d=>{d.style.display='inline-block';const x=d.getBoundingClientRect().width;d.style.display='';return x}));
