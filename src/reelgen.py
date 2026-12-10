@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.22"
+VERSION = "2.23"
 CHANGELOG = [
+    ("2.23", ["Schnitt mit Sinn: erst wird entschieden, welche Szene läuft (2–4 s), darin wird im Takt weiter-geschnitten (nah/weit) – "
+              "kein wildes Hin und Her zwischen den Clips mehr",
+              "Neue Clips kommen in deiner Reihenfolge und lang genug, dass man versteht, was zu sehen ist",
+              "Zurück zu einem Clip erst, wenn er dran ist – und dann läuft er dort weiter, wo er aufgehört hat"]),
     ("2.22", ["Heißt jetzt Reelation",
               "Squash: Hochkant-Videos werden in die Breite gezogen statt nur ein Streifen ausgeschnitten",
               "⏮ in „Deine Auswahl“: Clip läuft ab seiner ersten Sekunde",
@@ -3862,6 +3866,8 @@ def choose_hook(picks, sources, rnd):
     best = None
     T_h = sum(p["L"] for p in picks[:h])                 # v2.19: Hook aus dem gewünschten Clip (dein Clip 1 / passt zum Text)
     want = [s_ for s_ in sources if wish_of(s_, T_h, L) >= 0.5 and float(s_.get("dur") or 0) >= need + 0.6]
+    if T_h < 0.05 and any(s_.get("first") for s_ in want):
+        want = [s_ for s_ in want if s_.get("first")]
     for s_ in (want[:1] or sources):
         dur = float(s_.get("dur") or 0)
         if dur < need + 0.6:
@@ -3873,13 +3879,14 @@ def choose_hook(picks, sources, rnd):
         if act:
             top = sorted(act)[int(len(act) * 0.75)] or 1.0
         for st in cands:
-            if crosses_cut(s_, st, L * sp + 0.4):
+            cross = crosses_cut(s_, st, L * sp + 0.4)
+            if cross and not want:                       # gewünschter Clip (Clip 1 / Text): lieber mit Schnitt als gar nicht
                 continue
             a = frame_aesthetics(s_["path"], st + L * sp * 0.5, s_.get("crop"))
             if a is None:
                 continue
             liv = min(1.0, window_activity(act, st, L * sp) / top) if act else 0.6
-            sc = a * (0.75 + 0.25 * liv) * rnd.uniform(0.88, 1.12)
+            sc = a * (0.75 + 0.25 * liv) * rnd.uniform(0.88, 1.12) * (0.5 if cross else 1.0)
             j = clip_judge_at(s_, [st + L * sp * 0.3, st + L * sp * 0.7], s_.get("term") or "")
             if j:                                        # Bild-KI: keine Texttafel als Hook, lieber schön + passend
                 pb = max(clip_penalty(x["bad"]) for x in j)
@@ -4022,6 +4029,8 @@ def plan_score(picks, style="mid"):
         sc -= 0.4 * sum(1 for i, p in enumerate(picks) if p["L"] < 0.5 and i > h)   # Mini-Schnitte nach dem Anfang
         sc -= 0.3 * sum(1 for i, p in enumerate(picks) if p["L"] > 6.5 and i != h)  # sehr lange Standbilder
     tgt = ASL_TARGET.get(style)
+    if tgt and any(p.get("scene") for p in picks):       # v2.23: Szenen sind länger, der Takt kommt über scene_split
+        tgt = sum(SCENE_LEN.get(style, SCENE_LEN["mid"])) / 2.0
     body = [p["L"] for i, p in enumerate(picks) if i != h]
     if tgt and body:                                     # v2.13: Tempo des Schnitts passt zum Stil (Umpacken kann zusammenlegen)
         sc -= 1.2 * abs(math.log((sum(body) / len(body)) / tgt))
@@ -4914,10 +4923,12 @@ def set_wishes(sources, caps, first=True):
     """Wünsche an die Clips hängen (siehe oben). caps = [(text, von, bis)] in Video-Zeit. → Liste (zeile, clip) fürs Log."""
     for s_ in sources:
         s_["wish"] = []
+        s_.pop("first", None)
     if len(sources) < 2:
         return []
     if first:                                            # Anfang = dein erster Clip (Reihenfolge der Auswahl)
         sources[0]["wish"].append((0.0, 0.01, 1.0))
+        sources[0]["first"] = True                       # v2.23: hat am Anfang Vorrang vor Textzeilen-Wünschen
     lines = [(t, a, e, [LYRIC_EN[w] for w in _word_set(t) if w in LYRIC_EN]) for t, a, e in caps or []]
     tw = [set(_word_set(s_.get("term"))) for s_ in sources]
     sc = _clip_wish_scores(sources, sorted({q for *_, qs in lines for q in qs}))
@@ -5001,6 +5012,80 @@ def hook_lengths(lengths, bar, drop=0):
     return L
 
 
+# v2.23 – Bericht 10.12. 22:30: „die Reihenfolge und Sinnhaftigkeit – Tunnel ganz kurz, dann Medieval, so kurz, dass man nichts
+# checkt, dann wieder Tunnel … so würde ein Mensch nie entscheiden“. Vorher wurde für JEDEN Takt-Schnitt neu gewürfelt, welcher Clip
+# kommt (bei 3 Clips: 15 Szenenwechsel in 19 s). Jetzt zwei Ebenen wie beim Cutter: SZENEN (welcher Clip läuft, 2–4 s bei Normal,
+# erster Auftritt ≥ READ_MIN, Clips in deiner Reihenfolge eingeführt, zurück nur zum am längsten nicht gesehenen) und darin der
+# RHYTHMUS (die Takt-Schnitte bleiben, werden aber zu Ranschnitten im selben Clip – scene_split() beim Rendern, Zeit läuft weiter).
+SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
+READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
+SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
+
+
+def scene_blocks(lens, at, drop, style, rnd):
+    """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
+    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
+    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
+    first = (at + 1) if at is not None else 0
+    out = [(L, []) for L in lens[:first]]
+    cur, T = [], sum(lens[:first])
+    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else 1.0)
+    target, t0 = None, T
+    for L in lens[first:]:
+        at_drop = bool(drop) and abs(T - drop) < 0.06
+        if cur and (at_drop or sum(cur) >= target):
+            out.append((sum(cur), cur))
+            cur = []
+        if not cur:
+            t0 = T
+            target = max(READ_MIN, tgt(t0))
+        cur.append(L)
+        T += L
+    if cur:
+        if out and sum(cur) < 0.9 and len(out) > first and not (drop and abs(t0 - drop) < 0.06):
+            pl, pg = out.pop()
+            cur = pg + cur if pg else [pl] + cur
+        out.append((sum(cur), cur))
+    res = []
+    for L, parts in out:
+        offs, acc = [], 0.0
+        for x in parts[:-1]:
+            acc += x
+            offs.append(round(acc, 3))
+        res.append((round(L, 4), offs))
+    return res
+
+
+def scene_split(picks, style, rnd):
+    """Szenen auf ihren Takt-Schnitten teilen: gleiche Zeit im Clip, abwechselnd weit/nah (Ranschnitt). → (Liste, Anzahl)."""
+    pr, out, n = SPLIT_P.get(style, 0.5), [], 0
+    for p in picks:
+        offs = p.get("grid") or []
+        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None:
+            out.append(p)
+            continue
+        cuts, last = [], 0.0
+        for o in offs:
+            if o - last >= 0.55 and p["L"] - o >= 0.55 and rnd.random() < pr:
+                cuts.append(o)
+                last = o
+        if not cuts:
+            out.append(p)
+            continue
+        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid")}
+        tight, prev, dur, sp = rnd.random() < 0.3, 0.0, float(p["c"].get("dur") or 0), p["speed"]
+        for k, o in enumerate(cuts + [p["L"]]):
+            st = round(p["start"] + prev * sp, 3)
+            L = round(o - prev, 3)
+            q = dict(keep, L=L, start=st, need=round(min(L * sp + 0.3, max(0.3, dur - st)), 3), tight=tight)
+            if k:
+                q["punch"] = True
+            out.append(q)
+            tight, prev = not tight, o
+        n += len(cuts)
+    return out, n
+
+
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid"):
     """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
@@ -5017,14 +5102,28 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
     if slowmo and total / mat > 0.55:
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, prev, T = [], None, 0.0
-    for L in lens:
-        if L <= 0.05:
-            continue
-        # v2.13: ab 3 Clips nicht stur A-B-C-A-B-C, sondern nie zweimal derselbe hintereinander, gewichtet nach Restmaterial
+    solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd)   # v2.23: Szenen statt Einzelschnitte
+    first = (solo + 1) if solo is not None else 0
+    seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
+    for bi, (L, offs) in enumerate(blocks):
         pool = [x for x in order if x is not prev] or order
-        left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
-        s = pool[0] if len(pool) == 1 else rnd.choices(pool, [lf * rnd.uniform(0.7, 1.3) * (1 + 30 * wish_of(x, T, L))   # v2.19
-                                                             for lf, x in zip(left, pool)])[0]
+        if bi == 0 and any(x.get("first") for x in pool):     # v2.23: Clip 1 macht immer den Anfang
+            pool = [x for x in pool if x.get("first")]
+        fresh = [x for x in intro_q if x in pool and id(x) not in seen]
+        if bi >= first and fresh and (L >= READ_MIN - 0.05 or len(seen) < 1) and \
+                not any(wish_of(x, T, L) >= 0.5 for x in pool if x not in fresh):
+            s = fresh[0]                                 # noch nicht gezeigt → jetzt einführen
+        elif len(pool) == 1:
+            s = pool[0]
+        else:                                            # zurück zum am längsten nicht gesehenen (mit etwas Zufall + Wünschen)
+            if L < READ_MIN - 0.05 and bi >= first:      # kurze Szene: nur Bekanntes, nichts Neues einführen
+                pool = [x for x in pool if id(x) in seen] or pool
+            left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
+            age = [bi - seen.get(id(x), -3) for x in pool]
+            s = rnd.choices(pool, [(a ** 2) * min(1.0, lf / 3.0) * rnd.uniform(0.8, 1.25) * (1 + 30 * wish_of(x, T, L))
+                                   for a, lf, x in zip(age, left, pool)])[0]
+        seen[id(s)] = bi
         T += L
         prev = s
         speed = uni if uni < 1.0 else (0.8 if slowmo and style != "burst" and L >= 2.5 and rnd.random() < 0.25 else 1.0)
@@ -5038,8 +5137,11 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
         st = max(0.0, min(st, s["dur"] - need - 0.1))
         s["usedw"].append(st)
         s["pos"] = st + L * speed                       # nächstes Mal geht's dort weiter
-        picks.append({"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True})
-    return mark_intro(picks, at, intro)
+        q = {"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True, "scene": True}
+        if offs:
+            q["grid"] = offs
+        picks.append(q)
+    return mark_intro(picks, (min(at, len(picks) - 1) if at is not None else None), intro)
 
 
 def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
@@ -5551,6 +5653,10 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         drop = 0.0
     drop = snap_drop(drop, grid) if drop else 0.0
     mem = intro_memory()
+    if not seed_given and o.get("mode") != "eins" and any(p.get("grid") for p in picks):   # v2.23: Takt in der Szene
+        picks, nsc = scene_split(list(picks), style, random.Random(zlib.crc32(stamp.encode()) ^ 0x5CE))
+        nscn = sum(1 for i, p in enumerate(picks) if not p.get("punch"))
+        job.say("  Szenen: %d Szenen, darin %d Ranschnitte im Takt (statt ständig den Clip zu wechseln)%s" % (nscn, nsc, tag))
     if not seed_given and o.get("mode") != "eins":       # v2.15: Ranschnitte (eigener Zufall – rnd bleibt wie vorher)
         picks, npun = punch_split(list(picks), style, grid, float(o.get("bpm") or 0) or (grid or {}).get("bpm") or 120,
                                      random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte

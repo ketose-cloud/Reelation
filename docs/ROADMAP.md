@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.23 – erledigt (2026-12-10): „Reihenfolge und Sinnhaftigkeit – so würde ein Mensch nie entscheiden“
+- [x] Szenen statt Einzelschnitt-Würfeln (`scene_blocks` → `scene_split`): gemessen (3 Clips, 3 Songs, 12 Läufe) Szenenwechsel
+      Normal 9,9–11,2 → 4,7–5,2, schnelle Rückkehr (A-x-A mit x < 2 s) 3,9–4,7 → 0–0,1, kürzester Erstauftritt Ø 0,8–1,55 → 1,8–2,7 s
+- [x] Clip 1 macht immer den Anfang (auch gegen Textzeilen-Wunsch), Hook darf dafür über einen Schnitt im Material
+- [ ] Inhalt erkennen: Kamerafahrt/Bewegung (globale Bewegung: Zoom = Fahrt nach innen) → längere Szenen, nicht mitten in der Fahrt schneiden
+- [ ] „cold“-Anfang (2–4 schnelle Teaser-Bilder) bei 3+ Clips seltener? Nutzer beobachten
+
 ## v2.22 – erledigt (2026-12-10), Bericht 21:58
 - [x] Squash + Hochkant-Clip: in die Breite ziehen ((16/9 ÷ Seitenverhältnis)^0,8, 9:16 → ×2,5) statt 32-%-Streifen
 - [x] ⏮ „ab Anfang“ je Clip (Einstellung beginnt bei 0 s, Rest des Clips dahinter)
