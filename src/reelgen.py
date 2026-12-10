@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.20"
+VERSION = "2.21"
 CHANGELOG = [
+    ("2.21", ["Ordner „Downloads › Reel-Clips“: von Pexels direkt dort speichern – der Clip taucht von selbst bei „📁 Eigene Clips“ auf "
+              "(und ist gleich ausgewählt)",
+              "Reingezogene Videos landen auch dort, im Finder gelöscht = in der App weg · „Ordner öffnen“ neben dem Knopf"]),
     ("2.20", ["Eigene Clips: Videos von deinem Mac reinziehen (oder „📁 Eigene Videos hinzufügen“) – z. B. von pexels.com geladen. "
               "Sie bleiben gespeichert und stehen oben als „📁 Eigene Clips“",
               "Was drauf ist, nimmt die App aus dem Dateinamen oder rät es mit der Bild-KI – ✎ zum Ändern (zählt für „Bild passt zum Text“)",
@@ -2275,6 +2278,12 @@ def download(url, path):
 OWN = os.path.join(HOME, "eigene")
 OWN_JSON = os.path.join(OWN, "eigene.json")
 OWN_LOCK = threading.Lock()
+# v2.21 – „am einfachsten: von Pexels direkt in einen Ordner speichern, und er zeigt es mir bei meinen eigenen Clips“. Der Ordner
+# ~/Downloads/Reel-Clips ist die Sammlung: was drin liegt, ist ein eigener Clip; reingezogene Videos landen auch dort; im Finder
+# gelöscht = weg. eigene/ hält nur die vorbereiteten Fassungen (gedreht, ≤ 2560 px) + Vorschauen.
+OWN_INBOX_DEFAULT = os.path.expanduser("~/Downloads/Reel-Clips")
+VID_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+OWN_BUSY, OWN_SKIP = set(), set()
 OWN_STOP = set("""pexels pixabay mixkit coverr videvo stock video videos clip clips footage free uhd fhd hd sd qhd fps mp4 mov m4v
 webm final copy kopie img mvi dsc vid pxl export edit edited new neu und and the der die das ein eine of in on at by from
 production productions studio""".split())
@@ -2309,13 +2318,16 @@ def name_term(name):
     toks = [w for w in re.split(r"[^a-zA-Z0-9äöüÄÖÜß]+", os.path.splitext(os.path.basename(name))[0].lower()) if w]
     ws, skip = [], False
     for w in toks:
-        if w == "pexels":                                # „pexels-cottonbro-studio-5765454“: danach kommt der Fotograf
+        if w == "pexels":                                # „pexels-cottonbro-5765454“: direkt danach kommt der Fotograf
             skip = True
             continue
         if any(ch.isdigit() for ch in w):                # Nummern, 4k, 2160p, 3840x2160, 25fps
             skip = False
             continue
-        if not skip and len(w) >= 3 and w not in OWN_STOP:
+        if skip:
+            skip = False
+            continue
+        if len(w) >= 3 and w not in OWN_STOP:
             ws.append(w)
     return " ".join(ws[:4])
 
@@ -2357,19 +2369,27 @@ def clip_guess(path, dur, crop=None):
         return ""
 
 
-def own_import(tmp, name):
-    """Hochgeladene Datei vorbereiten: aufrecht drehen, höchstens 2560 px, H.264 ohne Ton, Vorschau + Standbild.
-    → Eintrag (gleiche Datei schon da → der alte)."""
+def own_inbox():
+    d = (load_json(CFG, {}).get("own_dir") if os.path.exists(CFG) else "") or OWN_INBOX_DEFAULT
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = os.path.join(OWN, "Reel-Clips")
+        os.makedirs(d, exist_ok=True)
+    return d
+
+
+def own_import(tmp, name, src_file=None):
+    """Datei vorbereiten: aufrecht drehen, höchstens 2560 px, H.264 ohne Ton, Vorschau + Standbild. Das Original (src_file im
+    Ordner Reel-Clips) bleibt unangetastet. → (Eintrag, schon_da) – gleicher Inhalt schon da → der alte Eintrag."""
     os.makedirs(OWN, exist_ok=True)
     digest = file_sha1(tmp)
     with OWN_LOCK:
         old = next((x for x in own_list() if x.get("sha1") == digest), None)
     if old and os.path.isfile(os.path.join(OWN, old["file"])):
-        os.remove(tmp)
         return old, True
     info = media_probe(tmp)
     if not info or info[2] < 0.5:
-        os.remove(tmp)
         raise UserError("„%s“ kann ich nicht als Video lesen." % name)
     w, h, dur, codec, rot = info
     cid = "own_" + digest[:12]
@@ -2385,11 +2405,12 @@ def own_import(tmp, name):
             run_ff(["-i", tmp, "-map", "0:v:0", "-vf", "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-an",
                     "-movflags", "+faststart", dst])
-    finally:
+    except Exception:
         try:
-            os.remove(tmp)
+            os.remove(dst)
         except OSError:
             pass
+        raise
     info = media_probe(dst) or (W, H, dur, "h264", 0)
     W, H, dur = info[0], info[1], info[2]
     pv, th = cid + "_prev.mp4", cid + "_thumb.jpg"
@@ -2408,7 +2429,7 @@ def own_import(tmp, name):
     e = {"id": cid, "file": os.path.basename(dst), "prev": pv if os.path.isfile(os.path.join(OWN, pv)) else "",
          "thumb": th if os.path.isfile(os.path.join(OWN, th)) else "", "w": W, "h": H, "dur": round(dur, 2),
          "term": term or "eigener Clip", "guess": guess, "name": os.path.basename(name)[:120], "src": src, "sha1": digest,
-         "added": time.strftime("%Y-%m-%d %H:%M")}
+         "added": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(), "src_file": src_file}
     with OWN_LOCK:
         lst = [x for x in own_list() if x["id"] != cid]
         own_save([e] + lst)
@@ -2416,24 +2437,112 @@ def own_import(tmp, name):
     return e, False
 
 
-def own_remove(cid):
+def own_forget(cid, why="entfernt"):
+    """Eintrag + vorbereitete Fassung weg (das Original im Ordner fasst das nicht an)."""
     with OWN_LOCK:
         lst = own_list()
         e = next((x for x in lst if x["id"] == cid), None)
         if not e:
-            return False
+            return None
         own_save([x for x in lst if x["id"] != cid])
-    p = os.path.join(OWN, e["file"])
-    if os.path.isfile(p):
-        to_trash(p)                                      # Papierkorb – falls ein altes Rezept ihn noch braucht, kann man ihn zurücklegen
-    for k in ("prev", "thumb"):
+    for k in ("file", "prev", "thumb"):
         try:
             if e.get(k):
-                os.remove(os.path.join(OWN, e[k]))
+                os.remove(os.path.join(OWN, os.path.basename(e[k])))
         except OSError:
             pass
-    logline("EIGENER CLIP entfernt: %s (%s)" % (e.get("name"), e["file"]))
+    logline("EIGENER CLIP %s: %s" % (why, e.get("src_file") or e.get("name")))
+    return e
+
+
+def own_remove(cid):
+    """🗑 in der App: Original aus Reel-Clips in den Papierkorb (zurücklegbar), vorbereitete Fassung weg."""
+    e = next((x for x in own_list() if x["id"] == cid), None)
+    if not e:
+        return False
+    if e.get("src_file"):
+        p = os.path.join(own_inbox(), os.path.basename(e["src_file"]))
+        OWN_BUSY.add(e["src_file"])
+        try:
+            if os.path.isfile(p):
+                to_trash(p)
+        finally:
+            OWN_BUSY.discard(e["src_file"])
+    own_forget(cid, "in den Papierkorb")
     return True
+
+
+def own_scan():
+    """Ordner Reel-Clips abgleichen: neue Videos vorbereiten, im Finder gelöschte vergessen. Läuft alle 3 s im Hintergrund."""
+    d = own_inbox()
+    files = {}
+    for f in os.listdir(d):
+        if f.startswith(".") or not f.lower().endswith(VID_EXT):
+            continue                                     # .crdownload/.download/.part (lädt noch) haben andere Endungen
+        try:
+            st = os.stat(os.path.join(d, f))
+        except OSError:
+            continue
+        if st.st_size >= 50000 and time.time() - st.st_mtime >= 3:   # erst, wenn die Datei fertig geschrieben ist
+            files[f] = st
+    lst = own_list()
+    for e in lst:
+        sf = e.get("src_file")
+        if sf and sf not in OWN_BUSY and not os.path.exists(os.path.join(d, sf)):
+            own_forget(e["id"], "im Finder gelöscht")
+        elif not sf and os.path.isfile(os.path.join(OWN, e["file"])):
+            # aus v2.20 (nur hochgeladen): die vorbereitete Fassung in den Ordner legen, damit alles an einem Ort ist
+            nm = own_unique(d, e.get("name") or e["file"])
+            shutil.copy2(os.path.join(OWN, e["file"]), os.path.join(d, nm))
+            with OWN_LOCK:
+                l2 = own_list()
+                for x in l2:
+                    if x["id"] == e["id"]:
+                        x["src_file"] = nm
+                own_save(l2)
+    known = {e.get("src_file") for e in own_list()}
+    for f, st in sorted(files.items(), key=lambda x: x[1].st_mtime):
+        key = (f, st.st_size)
+        if f in known or f in OWN_BUSY or key in OWN_SKIP:
+            continue
+        OWN_BUSY.add(f)
+        try:
+            e, dup = own_import(os.path.join(d, f), f, src_file=f)
+            if dup:
+                if e.get("src_file") and os.path.exists(os.path.join(d, e["src_file"])):
+                    OWN_SKIP.add(key)                    # dieselbe Datei liegt zweimal im Ordner → einmal reicht
+                    logline("EIGENER CLIP doppelt im Ordner: %s = %s" % (f, e["src_file"]))
+                else:
+                    with OWN_LOCK:
+                        l2 = own_list()
+                        for x in l2:
+                            if x["id"] == e["id"]:
+                                x["src_file"] = f
+                        own_save(l2)
+            else:
+                record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "via": "ordner"})
+        except Exception as ex:
+            OWN_SKIP.add(key)
+            logline("EIGENER CLIP FEHLER %s: %s" % (f, str(ex)[-300:]))
+        finally:
+            OWN_BUSY.discard(f)
+
+
+def own_unique(d, name):
+    base, ext = os.path.splitext(os.path.basename(name) or "clip.mp4")
+    nm, k = base + (ext or ".mp4"), 2
+    while os.path.exists(os.path.join(d, nm)):
+        nm, k = "%s %d%s" % (base, k, ext or ".mp4"), k + 1
+    return nm
+
+
+def own_watch():
+    while True:
+        try:
+            own_scan()
+        except Exception as e:
+            logline("Ordner Reel-Clips: %r" % e)
+        time.sleep(3)
 
 
 # ---------------------------------------------------------------- Schnitt
@@ -8056,7 +8165,7 @@ button.pri{margin-top:14px}
 .strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
 .strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
 .ownAdd{display:flex;align-items:center;gap:12px;margin:10px 0 0}.ownAdd .filebtn{margin:0;min-height:36px;padding:0 14px;font-size:14px;flex:none}
-.ownAdd .hint{margin:0}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
+.ownAdd .hint{margin:0}.ownAdd #ownDir{min-height:36px;font-size:14px;padding:0 12px;flex:none;background:transparent}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
  display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
 .clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
 .clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn{background:#c0392b;color:#fff}
@@ -8134,7 +8243,7 @@ button.pri{margin-top:14px}
 <label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
 <label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
-<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><span class="hint" id="ownMsg"></span></div>
+<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><span class="hint" id="ownMsg"></span></div>
 <div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
 <aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
@@ -8363,12 +8472,26 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
 // Von Hand laden ist erlaubt → eigene Videos rein (Knopf oder ins Fenster ziehen). Sie bleiben gespeichert (eigene/), stehen als
 // erste Reihe „📁 Eigene Clips“, frisch hinzugefügte sind gleich ausgewählt. Begriff aus dem Dateinamen (sonst rät die Bild-KI) –
 // er zählt für „Text ↔ Bild“, deshalb ✎ zum Ändern.
-const OWN_T='📁 Eigene Clips',OWN_HINT='z. B. von pexels.com geladen – oder einfach ins Fenster ziehen. Bleiben gespeichert.';let OWN=[];$('ownMsg').textContent=OWN_HINT;
+// v2.21: Der Ordner Downloads › Reel-Clips IST die Sammlung – von Pexels direkt dort speichern, taucht hier von selbst auf
+// (alle 4 s nachsehen, solange die Clips offen sind). Was neu dazukommt, während die App offen ist, wird gleich ausgewählt.
+const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];
+const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern – taucht hier von selbst auf. Oder ins Fenster ziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
-async function ownLoad(){try{OWN=await api('/api/own')}catch(e){OWN=[]}ownPool()}
+async function ownLoad(quiet){let r;try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=r.clips.map(c=>c.id+':'+c.term).join('|');
+ const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
+ if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));
+  fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
+ const msg=$('ownMsg');
+ if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
+ else if(fresh.length&&quiet)msg.textContent='✓ Neu aus dem Ordner: '+fresh.map(c=>c.term).join(', ')+' – ausgewählt';
+ else if(ownBusy.length&&!busy.length&&!fresh.length)msg.textContent=ownHint();
+ else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
+setInterval(()=>{if(STEP==='clips'&&!document.hidden)ownLoad(true)},4000);
+$('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
-function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
+function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
  ed.onclick=e=>{e.stopPropagation();const i=document.createElement('input');i.className='tagIn';i.value=c.term;i.onclick=x=>x.stopPropagation();
   let done=false;const save=async()=>{if(done)return;done=true;const t=i.value.trim();if(!t||t===c.term){i.remove();return}
@@ -8376,14 +8499,14 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
   i.onkeydown=x=>{x.stopPropagation();if(x.key==='Enter')save();if(x.key==='Escape'){done=true;i.remove()}};i.onblur=save;d.appendChild(i);i.focus();i.select()};
  const del=document.createElement('button');del.className='del';del.textContent='🗑';del.title='Aus deinen Clips entfernen';let t0=0;
  del.onclick=async e=>{e.stopPropagation();if(!del.classList.contains('warn')){del.classList.add('warn');del.textContent='Weg?';clearTimeout(t0);t0=setTimeout(()=>{del.classList.remove('warn');del.textContent='🗑'},3000);return}
-  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);sel.delete(c.id);ownPool();upd()};
+  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
  d.append(ed,del)}
 async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
  if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0;const added=[];$('ownBtn').classList.add('busy');
  for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird hochgeladen und vorbereitet …';
   let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
   if(j.error){msg.textContent='⚠ '+j.error;continue}
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
+  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
  $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
  if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
@@ -8421,7 +8544,7 @@ function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
 function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('click',{label:'Neues Video'});
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
- pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=OWN_HINT;
+ pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  sel.clear();upd();closeModal();
  freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
  last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
@@ -8570,7 +8693,7 @@ window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classL
 window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
  const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length){ownAdd(vs);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
-$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();
+$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
  srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
@@ -9125,7 +9248,9 @@ class H(BaseHTTPRequestHandler):
                     res.append(d)
             self.send_json(res)
         elif u.path == "/api/own":
-            self.send_json([own_clip(e) for e in own_list()])
+            d = own_inbox()
+            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY),
+                            "folder": d.replace(os.path.expanduser("~"), "~", 1)})
         elif u.path.startswith("/own/"):
             path = os.path.join(OWN, os.path.basename(urllib.parse.unquote(u.path[5:])))
             if not os.path.isfile(path):
@@ -9306,8 +9431,8 @@ class H(BaseHTTPRequestHandler):
             if n <= 0 or n > 6 * 1024 ** 3:
                 return self.send_json({"error": "Datei zu groß oder leer."})
             raw = os.path.basename(urllib.parse.unquote(self.headers.get("X-Filename") or "clip.mp4"))
-            os.makedirs(OWN, exist_ok=True)
-            tmp = os.path.join(OWN, "upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6] or ".mp4"))
+            d = own_inbox()                              # v2.21: Original landet im Ordner Reel-Clips (versteckt, bis fertig)
+            tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6] or ".mp4"))
             with open(tmp, "wb") as f:
                 left = n
                 while left > 0:
@@ -9319,13 +9444,28 @@ class H(BaseHTTPRequestHandler):
             if os.path.getsize(tmp) < n:
                 os.remove(tmp)
                 return self.send_json({"error": "Upload abgebrochen – probier es nochmal."})
+            digest = file_sha1(tmp)
+            old = next((x for x in own_list() if x.get("sha1") == digest), None)
+            if old:
+                os.remove(tmp)
+                return self.send_json({"clip": own_clip(old), "dup": True})
+            nm = own_unique(d, raw)
+            OWN_BUSY.add(nm)
             try:
-                e, dup = own_import(tmp, raw)
+                os.replace(tmp, os.path.join(d, nm))
+                e, dup = own_import(os.path.join(d, nm), raw, src_file=nm)
             except UserError as e_:
+                os.remove(os.path.join(d, nm))
                 return self.send_json({"error": str(e_)})
             except Exception as e_:
                 logline("EIGENER CLIP FEHLER %s: %s" % (raw, str(e_)[-300:]))
+                try:
+                    os.remove(os.path.join(d, nm))
+                except OSError:
+                    pass
                 return self.send_json({"error": "„%s“ ließ sich nicht vorbereiten." % raw})
+            finally:
+                OWN_BUSY.discard(nm)
             record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup})
             return self.send_json({"clip": own_clip(e), "dup": dup})
         if u.path == "/api/song":
@@ -9630,7 +9770,9 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"path": path})
         elif u.path == "/api/reveal":
             path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
-            if not b.get("file") and sys.platform == "darwin":       # v2.18: „Ordner zeigen“ in den Einstellungen
+            if b.get("own") and sys.platform == "darwin":            # v2.21: Ordner Reel-Clips im Finder
+                subprocess.run(["open", own_inbox()])
+            elif not b.get("file") and sys.platform == "darwin":       # v2.18: „Ordner zeigen“ in den Einstellungen
                 subprocess.run(["open", HOME])
             elif os.path.isfile(path) and sys.platform == "darwin":
                 subprocess.run(["open", "-R", path])
@@ -10121,6 +10263,7 @@ def main():
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
     threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
+    threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         show_ui(url)                                      # blockiert, bis das Fenster zu ist
