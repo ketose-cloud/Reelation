@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.19 – erledigt (2026-12-09), aus dem Bericht vom 10.12. 00:26
+- [x] Gestaucht gewählt, Look gewechselt → ungestaucht gesendet (Longboard): Stauch-Wahl bleibt beim Neu-Rendern, neue Videos
+      starten mit der zuletzt gesendeten, Senden-Knopf nennt die Höhe
+- [x] Verlauf zeigt gesendete Videos (iCloud) – abspielen, neu rendern, nochmal senden (→ `…_v2.mp4`, das alte bleibt)
+- [x] Erster Schnitt = erster Clip der Auswahl (vorher bei „Normal“ mit kurzen Clips nur 7 %)
+- [x] Text ↔ Bild: Wörter (übersetzt, `LYRIC_EN`) gegen Suchbegriff + Bilder je Clip (CLIP), Treffer 89–100 % statt 31–87 %
+- [ ] Mit echtem Pixabay-Material prüfen, ob „Text ↔ Bild“ zu oft/zu selten greift (Log-Zeile „Text ↔ Bild: …“)
+- [ ] `LYRIC_EN` aus den eigenen Songtexten erweitern (Slang, Marken)
+- [ ] Bei kurzem Material kostet das Zuordnen etwas Schnitt-Qualität (plan_score „Hart“ 1,1 → 0,6 bei 8 s + 15 s)
+
 ## v2.18 – erledigt (2026-12-08), aus dem Bericht vom 08.12. 21:31
 - [x] Nach dem Senden neu gerendert → wieder sendbar; „nochmal senden“ mit Bestätigung
 - [x] Aufräumen: alte nicht gesendete Videos → Papierkorb, unbenutzte Clips/Zwischendateien weg, Speicher-Anzeige

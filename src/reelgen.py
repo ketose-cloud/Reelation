@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.18"
+VERSION = "2.19"
 CHANGELOG = [
+    ("2.19", ["Stauchen bleibt: nach einem Look-Wechsel ist deine Stauch-Wahl noch da, neue Videos starten mit der zuletzt "
+              "gesendeten – der Knopf sagt jetzt, was er schickt („Gestaucht senden · 408 px“)",
+              "Verlauf zeigt auch gesendete Videos (☁️) – ansehen, neuen Look geben und nochmal senden",
+              "Das Video fängt mit deinem ersten Clip an (Reihenfolge in „Deine Auswahl“, ziehen zum Ändern)",
+              "Bild passt zum Text: singst du „Handy“, „Auto“ oder „Geld“, läuft dort der Clip, der danach aussieht "
+              "(Suchbegriff + Bild-KI)"]),
     ("2.18", ["Nach dem Senden Look/Text geändert? Die neue Fassung lässt sich wieder senden – und „nochmal senden“ geht auch",
               "Aufräumen: nicht gesendete Videos kommen nach 3 Tagen in den Papierkorb, unbenutzte Clips nach 14 Tagen weg "
               "(Einstellungen → Speicher, dort auch „Jetzt aufräumen“)",
@@ -3412,6 +3418,7 @@ def build(job):
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
     alook = None
+    say_wishes(job, sources, set_wishes(sources, clean_caps(o.get("captions")), first=bool(sel)), bool(sel))
     for vi, (vlook, vstyle, vchaos, vname) in enumerate(variants):
         if vstyle not in plans:   # gleicher Stil = gleiche Schnitte (fairer Vergleich Normal/Chaos)
             vtotal = total or organic_length(sources, vstyle, bpm, rnd)
@@ -3507,7 +3514,9 @@ def choose_hook(picks, sources, rnd):
     L, sp = p0["L"], p0["speed"]
     need = L * sp + 1.0
     best = None
-    for s_ in sources:
+    T_h = sum(p["L"] for p in picks[:h])                 # v2.19: Hook aus dem gewünschten Clip (dein Clip 1 / passt zum Text)
+    want = [s_ for s_ in sources if wish_of(s_, T_h, L) >= 0.5 and float(s_.get("dur") or 0) >= need + 0.6]
+    for s_ in (want[:1] or sources):
         dur = float(s_.get("dur") or 0)
         if dur < need + 0.6:
             continue
@@ -3649,7 +3658,7 @@ def plan_score(picks, style="mid"):
     n = len(picks)
     if not n:
         return -99.0
-    sc = 0.0
+    sc = 1.2 * wish_score(picks)                         # v2.19: dein Clip 1 vorne, Bild passt zum Text
     sc -= 3.0 * sum(same_clip_jump(a, b) for a, b in zip(picks, picks[1:]))
     sp = [round(p["speed"], 2) for p in picks]
     base = max(set(sp), key=lambda v: (sum(1 for x in sp if abs(x - v) < 0.01), v))
@@ -3710,7 +3719,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return unique_windows(picks, sources, rnd, job)
+    return mark_wished(unique_windows(picks, sources, rnd, job))
 
 
 def same_clip_jump(a, b):
@@ -4460,6 +4469,178 @@ def phrase_lengths(total, bpm, style, rnd, drop=0):
     return [round(x, 4) for x in out if x > 0.01]
 
 
+# v2.19 – Bericht 10.12.: „wenn ich Clip 1 und 2 auswähle, soll er mit Clip 1 anfangen – das ist meistens, was ich zuerst sage“
+# und „am liebsten erkennt er, was im Bild ist, und passt es an den Text an“. Jeder Clip bekommt Wünsche `wish` =
+# [(von, bis, stärke)] in Video-Zeit; der Schnittplan nimmt dort bevorzugt diesen Clip (plan_phrase/plan_picks), der Hook
+# auch (choose_hook), plan_score belohnt Treffer, match_order tauscht sie nicht weg.
+# Text → Bild: Wörter werden ins Englische übersetzt (LYRIC_EN, CLIP versteht kein Deutsch – „Handy“ landete beim Auto),
+# dann mit CLIP gegen den Suchbegriff des Clips (stärkstes Signal, gemessen: richtiger Begriff z ≈ 2,7–5, andere ≈ 0,5–1,9)
+# und gegen Bilder aus dem Clip verglichen (je Clip gegen IDEA_VOCAB normiert – sonst gewinnt immer derselbe Clip).
+LYRIC_EN = {
+    "handy": "phone", "handys": "phone", "telefon": "phone", "iphone": "phone", "smartphone": "phone", "phone": "phone",
+    "geld": "money", "guap": "money", "cash": "money", "kohle": "money", "knete": "money", "para": "money", "racks": "money",
+    "bands": "money", "scheine": "money", "euro": "money", "euros": "money", "money": "money", "patte": "money", "flous": "money",
+    "auto": "car", "autos": "car", "wagen": "car", "karre": "car", "benz": "car", "mercedes": "car", "bmw": "car", "audi": "car",
+    "porsche": "sports car", "lambo": "sports car", "ferrari": "sports car", "bentley": "luxury car", "rolls": "luxury car",
+    "maybach": "luxury car", "car": "car", "whip": "car", "lane": "highway", "autobahn": "highway", "highway": "highway",
+    "rennen": "race", "race": "race", "racing": "race", "drift": "drift", "motorrad": "motorcycle", "bike": "motorcycle",
+    "himmel": "sky", "sky": "sky", "stern": "star", "sterne": "stars", "star": "star", "stars": "stars", "mond": "moon",
+    "moon": "moon", "sonne": "sun", "sun": "sun", "sonnenuntergang": "sunset", "sunset": "sunset", "wolke": "cloud",
+    "wolken": "clouds", "regen": "rain", "rain": "rain", "gewitter": "lightning", "blitz": "lightning", "sturm": "storm",
+    "polarlicht": "aurora", "nordlicht": "aurora", "polarisierst": "aurora", "meer": "ocean", "ozean": "ocean", "ocean": "ocean",
+    "see": "lake", "wasser": "water", "water": "water", "welle": "wave", "wellen": "waves", "strand": "beach", "beach": "beach",
+    "insel": "island", "palme": "palm tree", "palmen": "palm trees", "pool": "pool", "feuer": "fire", "fire": "fire",
+    "flamme": "flame", "flammen": "flames", "rauch": "smoke", "smoke": "smoke", "nebel": "fog", "schnee": "snow", "snow": "snow",
+    "eis": "ice", "berg": "mountain", "berge": "mountains", "wald": "forest", "baum": "tree", "blume": "flower",
+    "blumen": "flowers", "rose": "rose", "rosen": "roses", "wüste": "desert", "nacht": "night", "night": "night",
+    "stadt": "city", "city": "city", "straße": "street", "strasse": "street", "street": "street", "brücke": "bridge",
+    "bridge": "bridge", "hood": "street", "block": "street", "club": "club", "party": "party", "bühne": "stage",
+    "tanzen": "dancing", "tanz": "dance", "dance": "dance", "herz": "heart", "heart": "heart", "kuss": "kiss", "kiss": "kiss",
+    "tränen": "tears", "träne": "tear", "blut": "blood", "augen": "eyes", "auge": "eye", "eyes": "eyes", "lippen": "lips",
+    "haare": "hair", "hair": "hair", "gesicht": "face", "hand": "hand", "hände": "hands", "mädchen": "girl", "girl": "girl",
+    "baby": "girl", "frau": "woman", "bh": "lingerie", "dessous": "lingerie", "kleid": "dress", "gold": "gold",
+    "kette": "gold chain", "chain": "gold chain", "uhr": "watch", "rolex": "luxury watch", "diamant": "diamond",
+    "diamanten": "diamonds", "diamond": "diamond", "diamonds": "diamonds", "ice": "diamonds", "schmuck": "jewelry",
+    "ring": "ring", "safe": "safe", "tresor": "safe", "champagner": "champagne", "flasche": "bottle", "wein": "wine",
+    "lean": "purple drink", "becher": "cup", "zigarette": "cigarette", "kippe": "cigarette", "joint": "smoke", "weed": "weed",
+    "flugzeug": "airplane", "jet": "private jet", "privatjet": "private jet", "boot": "boat", "yacht": "yacht",
+    "zug": "train", "bahn": "train", "train": "train", "hund": "dog", "dog": "dog", "katze": "cat", "pferd": "horse",
+    "vogel": "bird", "vögel": "birds", "fisch": "fish", "hai": "shark", "löwe": "lion", "tiger": "tiger", "wolf": "wolf",
+    "schlange": "snake", "snake": "snake", "hirsch": "deer", "reh": "deer", "ball": "ball", "fußball": "soccer",
+    "fussball": "soccer", "basketball": "basketball", "skate": "skateboard", "longboard": "skateboard", "gym": "gym",
+    "schuhe": "sneakers", "sneaker": "sneakers", "sneakers": "sneakers", "spiegel": "mirror", "kamera": "camera",
+    "fernseher": "television", "laptop": "laptop", "macbook": "laptop", "computer": "computer", "kerze": "candle",
+    "licht": "light", "lichter": "lights", "neon": "neon lights", "laser": "laser", "tempel": "temple", "kirche": "church",
+    "haus": "house", "villa": "villa", "penthouse": "penthouse", "fenster": "window", "bett": "bed", "dach": "rooftop",
+}
+
+
+def _word_set(text):
+    return [w.replace("*", "") for w in re.findall(r"[a-zäöüß*]+", str(text or "").lower()) if len(w.replace("*", "")) >= 2]
+
+
+_WISH_BASE = {}
+
+
+def _clip_wish_scores(sources, queries):
+    """CLIP: pro Anfrage (englisches Bildwort) und Clip ein z-Wert = Begriff + 0,6 × Bild, je Clip gegen IDEA_VOCAB normiert.
+    → {anfrage: [z je Clip]} oder None ohne Bild-KI."""
+    m = clip_ready()
+    if not m or not queries:
+        return None
+    try:
+        with _CLIP_LOCK:
+            B = m.texts(["a photo of a %s" % v for v in IDEA_VOCAB])
+            T = m.texts(["a photo of a %s" % (s_.get("term") or "thing") for s_ in sources])
+            ims = []
+            for s_ in sources:
+                key = (s_.get("path"), round(float(s_.get("dur") or 0), 1))
+                if key not in _WISH_BASE:
+                    d = float(s_.get("dur") or 0)
+                    fr = [f for f in clip_frames(s_["path"], [d * q for q in (0.15, 0.35, 0.55, 0.75)], s_.get("crop")) if f is not None]
+                    e = m.images(fr).mean(0) if fr else None
+                    _WISH_BASE[key] = None if e is None else e / e.norm()
+                ims.append(_WISH_BASE[key])
+            Q = m.texts(["a photo of a %s" % q for q in queries])
+
+            def z(E):
+                bb = E @ B.T
+                return ((E @ Q.T) - bb.mean(1, keepdim=True)) / bb.std(1, keepdim=True)
+            zt = z(T)                                    # Clips × Anfragen
+            out = {}
+            ok = [i for i, e in enumerate(ims) if e is not None]
+            zi = z(m.torch.stack([ims[i] for i in ok])) if ok else None
+            for qi, q in enumerate(queries):
+                row = []
+                for ci in range(len(sources)):
+                    v = float(zt[ci, qi])
+                    if zi is not None and ci in ok:
+                        v += 0.6 * float(zi[ok.index(ci), qi])
+                    row.append(v)
+                out[q] = row
+            return out
+    except Exception as e:
+        logline("Text ↔ Bild: %r" % e)
+        return None
+
+
+def set_wishes(sources, caps, first=True):
+    """Wünsche an die Clips hängen (siehe oben). caps = [(text, von, bis)] in Video-Zeit. → Liste (zeile, clip) fürs Log."""
+    for s_ in sources:
+        s_["wish"] = []
+    if len(sources) < 2:
+        return []
+    if first:                                            # Anfang = dein erster Clip (Reihenfolge der Auswahl)
+        sources[0]["wish"].append((0.0, 0.01, 1.0))
+    lines = [(t, a, e, [LYRIC_EN[w] for w in _word_set(t) if w in LYRIC_EN]) for t, a, e in caps or []]
+    tw = [set(_word_set(s_.get("term"))) for s_ in sources]
+    sc = _clip_wish_scores(sources, sorted({q for *_, qs in lines for q in qs}))
+    hits = []
+    for t, a, e, qs in lines:
+        best = None
+        for w in _word_set(t):                           # Wort steht wörtlich im Suchbegriff („Longboard“, „Bentley“)
+            if len(w) >= 4:
+                ks = [i for i, ws in enumerate(tw) if any(x.startswith(w) or w.startswith(x) for x in ws if len(x) >= 4)]
+                if len(ks) == 1:
+                    best = (9.0, ks[0])
+        for q in qs:
+            if sc:
+                row = sc[q]
+                o = sorted(range(len(row)), key=lambda i: -row[i])
+                if row[o[0]] >= 2.4 and row[o[0]] - row[o[1]] >= 0.9 and (best is None or row[o[0]] > best[0]):
+                    best = (row[o[0]], o[0])
+            else:                                        # ohne Bild-KI: Übersetzung steckt im Suchbegriff („phone“ ⊂ „smartphone“)
+                ks = [i for i, ws in enumerate(tw) if any(q.split()[-1] in x for x in ws)]
+                if len(ks) == 1 and best is None:
+                    best = (5.0, ks[0])
+        if best:
+            sources[best[1]]["wish"].append((a, e, 0.85))
+            hits.append((t, sources[best[1]].get("term") or "?"))
+    return hits
+
+
+def say_wishes(job, sources, hits, first):
+    if len(sources) < 2:
+        return
+    if first:
+        job.say("  Anfang mit deinem ersten Clip (%s)" % (sources[0].get("term") or "Clip 1"))
+    if hits:
+        job.say("  Text ↔ Bild: " + " · ".join("„%s“ → %s" % (t[:28], c) for t, c in hits[:6]) + (" …" if len(hits) > 6 else ""))
+
+
+def wish_of(s_, T, L):
+    """Wie sehr soll Clip s_ im Zeitraum T … T+L laufen? 0 … 1 (Anteil des kürzeren Stücks × Stärke)."""
+    best = 0.0
+    for a, b, w in s_.get("wish") or ():
+        ov = min(b, T + L) - max(a, T)
+        if ov > 0:
+            best = max(best, w * min(1.0, ov / max(0.01, min(b - a, L))))
+    return best
+
+
+def wish_score(picks):
+    """Für plan_score: je Einstellung +1, wenn der gewünschte Clip läuft, −1, wenn ein anderer gewünscht war."""
+    cs = list({id(p["c"]): p["c"] for p in picks}.values())
+    if not any(c.get("wish") for c in cs):
+        return 0.0
+    T, sc = 0.0, 0.0
+    for p in picks:
+        own = wish_of(p["c"], T, p["L"])
+        other = max([wish_of(c, T, p["L"]) for c in cs if c is not p["c"]] or [0.0])
+        sc += own - other
+        T += p["L"]
+    return sc
+
+
+def mark_wished(picks):
+    T = 0.0
+    for p in picks:
+        if wish_of(p["c"], T, p["L"]) >= 0.5:
+            p["wished"] = True
+        T += p["L"]
+    return picks
+
+
 def hook_lengths(lengths, bar, drop=0):
     """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
     if len(lengths) < 3 or sum(lengths) < 8:
@@ -4489,14 +4670,16 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
     uni = 1.0
     if slowmo and total / mat > 0.55:
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
-    picks, prev = [], None
+    picks, prev, T = [], None, 0.0
     for L in lens:
         if L <= 0.05:
             continue
         # v2.13: ab 3 Clips nicht stur A-B-C-A-B-C, sondern nie zweimal derselbe hintereinander, gewichtet nach Restmaterial
         pool = [x for x in order if x is not prev] or order
         left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
-        s = pool[0] if len(pool) == 1 else rnd.choices(pool, [lf * rnd.uniform(0.7, 1.3) for lf in left])[0]
+        s = pool[0] if len(pool) == 1 else rnd.choices(pool, [lf * rnd.uniform(0.7, 1.3) * (1 + 30 * wish_of(x, T, L))   # v2.19
+                                                             for lf, x in zip(left, pool)])[0]
+        T += L
         prev = s
         speed = uni if uni < 1.0 else (0.8 if slowmo and style != "burst" and L >= 2.5 and rnd.random() < 0.25 else 1.0)
         need = L * speed + 0.6
@@ -4542,8 +4725,9 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=
         acc += x
         cuts.append(int(round(acc * 30)))
     lengths = [(cuts[i + 1] - cuts[i]) / 30.0 for i in range(len(raw)) if cuts[i + 1] > cuts[i]]
-    picks, prev = [], None
+    picks, prev, T = [], None, 0.0
     for L in lengths:
+        T0, T = T, T + L
         # v2.7: „zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“.
         # Absichtliche Sprünge/Stotterer im selben Clip gibt es nur noch, wenn es nur einen Clip gibt.
         stutter = len(sources) == 1 and style != "flow" and prev is not None and prev["last"] is not None and rnd.random() < 0.12
@@ -4551,7 +4735,8 @@ def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=
             s = prev
         else:
             pool = [x for x in sources if x is not prev] or sources
-            s = rnd.choices(pool, [min(30.0, max(3.0, float(x.get("dur") or 10))) * x.get("clean", 1.0) for x in pool])[0]   # lange Clips öfter, Abspann-Rollen seltener
+            s = rnd.choices(pool, [min(30.0, max(3.0, float(x.get("dur") or 10))) * x.get("clean", 1.0) * (1 + 30 * wish_of(x, T0, L))
+                                   for x in pool])[0]   # lange Clips öfter, Abspann-Rollen seltener; v2.19: Wunsch (Clip 1, Text)
         speed = rnd.choice([0.5, 0.6, 0.75]) if slowmo and L >= 1.0 and rnd.random() < 0.4 else 1.0
         if speedups and rnd.random() < 0.2:
             speed = rnd.choice([1.6, 2.0])
@@ -5035,7 +5220,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
         # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
         nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
-                                                 {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)})
+                                                 {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
+                                                 {i for i, p in enumerate(picks) if p.get("wished")})
         for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
             idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
             rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
@@ -5199,7 +5385,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
 
 def rec_name(name):
     """Gestauchte Fassung (…_squash408.mp4) hat dieselben Schnitte wie das Original → dessen Rezept/Text."""
-    return re.sub(r"_squash\d+(?=\.mp4$)", "", os.path.basename(str(name)))
+    # v2.19: auch …_squash1600x408 und nochmal Gesendetes (…_v2.mp4)
+    return re.sub(r"(_squash[\dx]+)?(_v\d+)?\.mp4$", ".mp4", os.path.basename(str(name)))
 
 
 def recipe_path(name):
@@ -5392,6 +5579,7 @@ def relook(job):
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
         intro = pick_intro(rnd, total, style, len(sources))
+        say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
         picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
                           grid, cap_starts(o), job)
         say_intro(job, picks)
@@ -6604,7 +6792,8 @@ def cleanup_files(say=None):
                 drop_base(p, keep_meta=True)
     alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
     need = set()
-    for f in alive:
+    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch
+    for f in alive | {n for t, n in sent_videos() if now - t < KEEP_DAYS * 86400}:
         rec = load_json(recipe_path(rec_name(f)), None) or {}
         for s_ in rec.get("sources") or []:
             if s_.get("path"):
@@ -6637,6 +6826,33 @@ def cleanup_files(say=None):
         logline("AUFGERÄUMT: %d alte Videos in den Papierkorb, %d Clips, %d Zwischendateien – %.1f GB frei"
                 % (res["videos"], res["clips"], res["tmp"], res["freed"] / 1e9))
     return res
+
+
+def sent_videos(limit=40):
+    """v2.19: Gesendete Videos (im iCloud-Ordner), die hier gebaut wurden (es gibt ein Rezept) – neueste zuerst.
+    Bericht 10.12.: „da sind die letzten Videos nicht drin“ – gesendete lagen nicht mehr in videos/ und fehlten im Verlauf."""
+    d = export_dir()
+    if d == OUT or not os.path.isdir(d):
+        return []
+    out = []
+    for f in os.listdir(d):
+        p = os.path.join(d, f)
+        if f.endswith(".mp4") and os.path.isfile(p) and os.path.isfile(recipe_path(rec_name(f))):
+            try:
+                out.append((os.path.getmtime(p), f))
+            except OSError:
+                pass
+    return sorted(out, reverse=True)[:limit]
+
+
+def video_path(name):
+    """Wo liegt das Video? Erst videos/, dann der iCloud-Ordner (gesendet). None, wenn nirgends."""
+    name = os.path.basename(name or "")
+    for d in (OUT, export_dir()):
+        p = os.path.join(d, name)
+        if name.endswith(".mp4") and os.path.isfile(p):
+            return p
+    return None
 
 
 def storage_info():
@@ -7527,6 +7743,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100
 .vcard details{margin-top:8px}.vcard details summary{font-size:12.5px;color:var(--mut)}.vcard .stat{border:0;padding:6px 0 0;margin:0}
 .badge{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:#0006}
 .recent button{min-height:38px;font-size:13px;font-weight:500;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent button.sent{color:var(--muted,#9aa)}
 .err{color:#ff8080}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}.modes button{min-height:58px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 12px}
 .modes button b{font-size:15px}.modes button span{font-size:12px;color:var(--mut);font-weight:400}.modes button.on{border-color:var(--acc);background:#2a2610}
@@ -7769,7 +7986,7 @@ button.pri{margin-top:14px}
 <div class="sheet" id="sheet" hidden><div class="sbox">
 <div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
 <div id="sheetRecent"><div class="recent" id="recent"></div>
-<p class="hint">☁️ Senden verschiebt ein Video in deinen iCloud-Ordner „clip transfer“ und löscht es vom Mac.</p></div>
+<p class="hint">☁️ = schon gesendet. Antippen zum Ansehen – mit neuem Look kannst du es nochmal senden.</p></div>
 <div id="sheetLearn"><div class="btns"><button id="lReport" class="pri">📄 Bericht für Claude speichern</button><button id="lRefresh">↻ Neu auswerten</button></div>
 <p class="hint" id="lMsg">Alles bleibt auf deinem Mac (~/ReelGenerator/events.jsonl). Den Bericht kannst du Claude in den Chat ziehen.</p><div id="learnBody" class="learn"></div></div>
 <div id="sheetStats"><div id="shotDrop" class="drop"><b>📸 Screenshots reinziehen</b>
@@ -7819,29 +8036,35 @@ $('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value
 const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sqW=1920;
 function sqApply(h,w){sqH=h;sqW=w||1920;const v=$('stage').querySelector('video');if(!v)return;
  if(h||sqW<1920){const hh=h||1080;v.style.width=(sqW/1920*100)+'%';v.style.aspectRatio=sqW+'/'+hh;v.style.objectFit='fill';v.style.height='auto';v.style.margin='0 auto'}else{v.style.width='';v.style.aspectRatio='';v.style.objectFit=''}
- $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920))}
-function sqSetup(f,v){v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return;
+ $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920));if(window.exportUI&&last)exportUI()}
+function sqSetup(f,v){$('sqBox').hidden=true;v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return exportUI();
  const g=$('sqGrid');freeIn(g);g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
   const m=document.createElement('video');m.src=v.src;m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.style.aspectRatio='1920/'+h;d.appendChild(m);
   const s=document.createElement('span');s.textContent=n+' '+h;d.appendChild(s);d.onclick=()=>sqApply(h,1920);g.appendChild(d);m.play().catch(()=>{})});
- sqApply(0);$('sqMsg').textContent=''},{once:true})}
+ // v2.19 – Bericht 10.12.: gestaucht gewählt, dann Look gewechselt → Stauchen war still wieder aus, ungestaucht gesendet.
+ // Gleiches Video (neu gerendert) behält die Wahl; ein neues startet mit dem, was du zuletzt gesendet hast (anfangs Smash 408).
+ if(f===sqFile)sqApply(sqH,sqW);else{const p=sqPref();sqApply(p.h,p.w)}sqFile=f;$('sqMsg').textContent='';exportUI()},{once:true})}
+let sqFile='';function sqPref(){try{const p=JSON.parse(localStorage.sqPref||'null');if(p&&p.w)return p}catch(e){}return{h:408,w:1920}}
 // v2.17 – Bericht 20:38: „nicht immer beim ersten Mal Senden abgeschickt“. Laut Log WAR es beim ersten Klick gesendet
 // (20:36:42), der Knopf sprang aber nach 3,5 s zurück – also nochmal geklickt, zweite Kopie. Jetzt: gesperrt während es läuft,
 // danach bleibt „✓ Gesendet“ stehen, und „Neues Video“ wird zum Hauptknopf.
 var sentF=new Set();const EXPORT_TXT='☁️ An Clip Transfer senden';let askT=0;
-function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=false;delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
+function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=false;delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':($('sqBox').hidden?EXPORT_TXT:(sqH||sqW<1920)?'☁️ Gestaucht senden · '+(sqW<1920?sqW+'×':'')+(sqH||1080)+' px':'☁️ Ungestaucht senden');$('newVid').classList.toggle('pri',done)}
 let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;
  if(sentF.has(last)&&!btn.dataset.ask){btn.dataset.ask='1';btn.textContent='Wirklich nochmal senden? Nochmal tippen';clearTimeout(askT);askT=setTimeout(exportUI,4000);return}
  clearTimeout(askT);btn.disabled=true;let f=last;const src=last;
  try{if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
   if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
-  ev('sent',{file:f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
+  if(!$('sqBox').hidden)localStorage.sqPref=JSON.stringify({h:sqH,w:sqW});
+  ev('sent',{file:j.file||f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f){lastSq='';freeIn($('stage'));$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
  $('recap').hidden=!(TAB==='text');exportUI();api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
-async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(f=>{const b=document.createElement('button');b.textContent=f;b.title=f;b.onclick=()=>show(f);$('recent').appendChild(b)})}
+async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
+ // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
+ b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
 function busyUI(msg){goStep('result');$('post').hidden=true;$('stage').innerHTML='<div class="empty"></div>';$('stage').firstChild.textContent=msg||'Wird gebaut …';$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}cur=r.id;poll()}
@@ -8684,9 +8907,14 @@ class H(BaseHTTPRequestHandler):
                     res.append(d)
             self.send_json(res)
         elif u.path == "/api/videos":
-            fs = sorted((f for f in os.listdir(OUT) if f.endswith(".mp4")),
-                        key=lambda f: os.path.getmtime(os.path.join(OUT, f)), reverse=True)
-            self.send_json(fs[:24])
+            # v2.19: auch gesendete (iCloud) – mit „sent“, neueste zuerst
+            here = [(os.path.getmtime(os.path.join(OUT, f)), f, False) for f in os.listdir(OUT) if f.endswith(".mp4")]
+            names, sent = {f for _, f, _ in here}, []
+            for t, f in sent_videos():                   # gestaucht/nochmal gesendet: nur das neueste je Video
+                if f not in names and rec_name(f) not in names:
+                    names |= {f, rec_name(f)}
+                    sent.append((t, f, True))
+            self.send_json([{"f": f, "sent": s_} for _, f, s_ in sorted(here + sent, reverse=True)[:24]])
         elif u.path.startswith("/song/"):
             path = os.path.join(SONGS, os.path.basename(urllib.parse.unquote(u.path[6:])))
             if not os.path.isfile(path):
@@ -8708,7 +8936,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/lookprev":
             f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
             try:
-                r = look_previews(f)
+                r = look_previews(f if os.path.isfile(recipe_path(f)) else rec_name(f))
             except Exception as e:
                 logline("Look-Vorschau Fehler: %r" % e)
                 r = None
@@ -8737,9 +8965,8 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(404)
         elif u.path.startswith("/v/"):
-            name = os.path.basename(urllib.parse.unquote(u.path[3:]))
-            path = os.path.join(OUT, name)
-            if not os.path.isfile(path):
+            path = video_path(urllib.parse.unquote(u.path[3:]))
+            if not path:
                 self.send_error(404)
                 return
             self.serve_file(path)
@@ -8902,8 +9129,8 @@ class H(BaseHTTPRequestHandler):
         b = self.body()
         if u.path == "/api/squash":
             name = os.path.basename(str(b.get("file") or ""))
-            src = os.path.join(OUT, name)
-            if not name.endswith(".mp4") or not os.path.isfile(src):
+            src = video_path(name)          # v2.19: geht auch mit einem schon gesendeten Video
+            if not src:
                 return self.send_json({"error": "Video nicht gefunden."})
             h = max(120, min(1080, int(float(b.get("h") or 408)))) // 2 * 2
             w = max(240, min(1920, int(float(b.get("w") or 1920)))) // 2 * 2
@@ -8924,12 +9151,18 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             src = os.path.join(OUT, name)
             if not name.endswith(".mp4") or not os.path.isfile(src):
+                if video_path(name):
+                    return self.send_json({"error": "Liegt schon in deiner Cloud."})
                 return self.send_json({"error": "Video nicht gefunden."})
             dest = export_dir()
             if dest == OUT:
                 return self.send_json({"error": "Ordner „clip transfer“ nicht erreichbar."})
-            copy_sources(src, name)
-            shutil.move(src, os.path.join(dest, name))
+            sname, k = name, 2       # v2.19: nochmal gesendet → das alte in der Cloud bleibt, das neue heißt …_v2.mp4
+            while os.path.exists(os.path.join(dest, sname)):
+                sname, k = name[:-4] + "_v%d.mp4" % k, k + 1
+            copy_sources(src, sname)
+            shutil.move(src, os.path.join(dest, sname))
+            name = sname
 
             def _fp(n=name, p_=os.path.join(dest, name)):   # v2.11: Fingerabdruck für die Statistik (im Hintergrund)
                 try:
@@ -9045,6 +9278,8 @@ class H(BaseHTTPRequestHandler):
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
             name = os.path.basename(str(b.get("file") or ""))
+            if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
+                name = rec_name(name)
             j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
@@ -9085,6 +9320,8 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             path = os.path.join(OUT, name)
             if not os.path.isfile(path):
+                if video_path(name):
+                    return self.send_json({"error": "Schon gesendet – wähl erst einen Look oder 🎲 Neu mischen, dann geht auch der Text wieder."})
                 return self.send_json({"error": "Video nicht gefunden."})
             try:
                 r = finish_video(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
