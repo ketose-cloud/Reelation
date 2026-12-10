@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.22 – erledigt (2026-12-10), Bericht 21:58
+- [x] Squash + Hochkant-Clip: in die Breite ziehen ((16/9 ÷ Seitenverhältnis)^0,8, 9:16 → ×2,5) statt 32-%-Streifen
+- [x] ⏮ „ab Anfang“ je Clip (Einstellung beginnt bei 0 s, Rest des Clips dahinter)
+- [x] Zeitleiste: Nachbarn werden kleiner, dann weggeschoben (zurückziehen stellt sie wieder her)
+- [x] Text-Timing: Median deiner Korrekturen (aus 62 Korrekturen in den Berichten: +0,51 s) auf neue Erkennungen; Vorschau zieht
+      `outputLatency` ab
+- [x] Name „Reelation“ (Oberfläche, Fenster, App – alte App wird beim Update umbenannt)
+- [ ] Unklar: „Clip, der dann schwarz-weiß wurde, 9:16 – nochmal neu mischen müssen“ (medival-knight 21:40) – Nutzer fragen, was nicht passte
+- [ ] Auf dem Mac prüfen: Umbenennen der App + Dock-Eintrag, `outputLatency` in WKWebView
+
 ## v2.21 – erledigt (2026-12-10): „von Pexels direkt in den Ordner speichern, und er zeigt es an“
 - [x] Ordner `~/Downloads/Reel-Clips` = Sammlung (alle 3 s abgeglichen), Reingezogenes landet dort, im Finder gelöscht = weg,
       neu Dazugekommenes wird ausgewählt; „Ordner öffnen“

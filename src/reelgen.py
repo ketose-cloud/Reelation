@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Reel-Generator
---------------
+Reelation (früher „Reel-Generator“)
+-----------------------------------
 Holt zu deinen Suchbegriffen echte, freie Clips von Pixabay (und optional Pexels),
 schneidet sie zusammen, legt einen Look drüber (VHS, Traum, Film, Nacht …)
 und speichert ein fertiges MP4. Deinen Song legst du danach drunter.
@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.21"
+VERSION = "2.22"
 CHANGELOG = [
+    ("2.22", ["Heißt jetzt Reelation",
+              "Squash: Hochkant-Videos werden in die Breite gezogen statt nur ein Streifen ausgeschnitten",
+              "⏮ in „Deine Auswahl“: Clip läuft ab seiner ersten Sekunde",
+              "Text-Zeitleiste: Ziehen schiebt die Nachbarzeilen weg bzw. macht sie kleiner",
+              "Text-Timing lernt aus deinen Korrekturen (bei dir: Zeilen ca. 0,5 s später), Vorschau gleicht Kopfhörer-Verzögerung aus"]),
     ("2.21", ["Ordner „Downloads › Reel-Clips“: von Pexels direkt dort speichern – der Clip taucht von selbst bei „📁 Eigene Clips“ auf "
               "(und ist gleich ausgewählt)",
               "Reingezogene Videos landen auch dort, im Finder gelöscht = in der App weg · „Ordner öffnen“ neben dem Knopf"]),
@@ -2034,7 +2039,7 @@ def write_claude_report():
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, "claude-bericht-%s.md" % time.strftime("%Y%m%d-%H%M"))
     with open(path, "w", encoding="utf-8") as f:
-        f.write("# Reel-Generator v%s – Bericht für Claude\n\n" % VERSION)
+        f.write("# Reelation v%s – Bericht für Claude\n\n" % VERSION)
         f.write("> Nur lokal erzeugt. Enthält keine API-Schlüssel.\n\n")
         f.write(ins["md"] + "\n## Letzte Einstellungen\n```json\n%s\n```\n" % json.dumps(cfg.get("last") or {}, ensure_ascii=False, indent=1))
         f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
@@ -2713,7 +2718,7 @@ def film_lut(name):
     os.makedirs(LUT_DIR, exist_ok=True)
     tmp = path + ".part"
     with open(tmp, "w") as f:
-        f.write('TITLE "Reel-Generator %s"\nLUT_3D_SIZE %d\n' % (name, n))
+        f.write('TITLE "Reelation %s"\nLUT_3D_SIZE %d\n' % (name, n))
         f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in c) + "\n")
     os.replace(tmp, path)
     return path
@@ -3640,7 +3645,12 @@ def build(job):
         raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
     def analyze(s):
         s["crop"] = detect_crop(s["path"], s["dur"])
-        if s["crop"]:
+        if fmt == "squash":                              # v2.22: hochkant ins Breitbild → in die Breite ziehen statt Streifen
+            k = squash_stretch(s["path"], s["crop"])
+            if k:
+                s["crop"] = (s["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
+                job.say("  %s: hochkant → in die Breite gezogen (×%.1f), damit alles drauf ist" % (s["term"], k))
+        if s["crop"] and "scale=" not in s["crop"]:
             job.say("  Schwarzen Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
@@ -3700,7 +3710,7 @@ def build(job):
             logline("Bumerang fehlgeschlagen: %r" % e)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean")} for s_ in sources]
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
@@ -3725,6 +3735,55 @@ def build(job):
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
     _finish_build(job, [p for pl in plans.values() for p in pl])
+
+
+# v2.22 – Bericht 10.12. 21:58: „vertikales Video für die Smash-Geschichte – hat es gar nicht gescheit verzerrt. Der kann es ja in
+# die Breite verzerren und dann minimal noch stauchen, damit es witzig reinpasst“. Vorher: Ausschnitt füllt 16:9 → bei 9:16 blieb
+# ein Streifen von 32 % der Höhe (Gesichter weg). Jetzt erst waagrecht strecken (Faktor (16/9 ÷ Seitenverhältnis)^0,8, bei 9:16
+# ×2,5 – im Vergleichsbogen mit 0/0,5/0,65/0,8/1,0 der beste: ganze Szene drin, deutlich verzerrt), der Rest wird beschnitten.
+# Steht im „crop“ des Clips → Bewegungsmessung, Motiv-Kamera, Bild-KI und Neu-Rendern sehen dasselbe Bild.
+SQUASH_STRETCH = 0.8
+
+
+def squash_stretch(path, crop=None):
+    info = media_probe(path)
+    if not info:
+        return None
+    w, h = (info[1], info[0]) if info[4] in (90, 270) else (info[0], info[1])
+    m = re.match(r"crop=(\d+):(\d+)", crop or "")
+    if m:
+        w, h = int(m.group(1)), int(m.group(2))
+    a = w / float(h or 1)
+    if a >= 0.9:
+        return None
+    return round((16 / 9.0 / a) ** SQUASH_STRETCH, 3)
+
+
+# v2.22 – „einen Clip von Anfang an laufen lassen – wo ich den Anfang definitiv haben muss, weil danach verschickte Sachen passieren“.
+# Clip mit „from0“ (Schalter ⏮ in „Deine Auswahl“): seine erste Einstellung im Video beginnt bei Sekunde 0 des Clips, die anderen
+# Einstellungen dieses Clips werden dahinter neu gelegt (relay_clip, vorwärts). Auch wenn es der Hook ist.
+def pin_start(picks, sources, rnd, job=None):
+    for c in sources:
+        if not c.get("from0"):
+            continue
+        idx = [i for i, p in enumerate(picks) if p["path"] == c["path"]]
+        if not idx or picks[idx[0]]["start"] < 0.05:
+            if idx:
+                picks[idx[0]]["pin0"] = True
+            continue
+        f = idx[0]
+        items = [{"w": picks[k]["L"] * picks[k]["speed"], "glue": n > 0 and k == idx[n - 1] + 1,   # direkt danach: läuft nahtlos weiter
+                  "fixed": 0.0 if k == f else None} for n, k in enumerate(idx)]
+        st = relay_clip(picks[f]["c"], items, rnd)
+        if st:
+            for k, x in zip(idx, st):
+                picks[k] = dict(picks[k], start=x)
+        else:                                            # passt nicht anders: nur die erste setzen, die anderen bleiben
+            picks[f] = dict(picks[f], start=0.0)
+        picks[f]["pin0"] = True
+        if job:
+            job.say("  %s läuft ab der ersten Sekunde (wie gewünscht)" % (c.get("term") or "Clip"))
+    return picks
 
 
 def organic_length(sources, style, bpm, rnd, lo=15.0, hi=40.0):
@@ -4006,7 +4065,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return mark_wished(unique_windows(picks, sources, rnd, job))
+    return mark_wished(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job))
 
 
 def same_clip_jump(a, b):
@@ -5508,7 +5567,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
         nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
                                                  {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
-                                                 {i for i, p in enumerate(picks) if p.get("wished")})
+                                                 {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
         for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
             idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
             rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
@@ -6354,9 +6413,62 @@ def transcribe(job):
         n0 = len(words)
         words = align_lyrics(words, lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
+    sh = timing_shift()
+    if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
+        words = shift_words(words, sh, end - start)
+        job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
     logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
     job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
+
+
+# v2.22 – Bericht 10.12. 21:58: „die Texterkennung trifft nicht richtig, wann ich das sage“. Im Log: fast jede von Hand
+# verschobene Zeile kam 0,5–0,9 s ZU FRÜH (Whisper legt Wortanfänge bei Gesang über Musik gern vor), Zeilenenden zu kurz.
+# Lernen aus deinen Korrekturen: je Zeile (Sitzung + Text) erster → letzter Stand, Median über alle; ab 6 Zeilen angewendet.
+_TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
+
+
+def timing_shift(min_lines=6):
+    first, last = {}, {}
+    for e in read_events(80000):
+        el = str(e.get("el") or "")
+        if e.get("type") != "ui" or e.get("k") != "set" or not el.startswith("Zeitleiste"):
+            continue
+        m = _TL_RE.match(str(e.get("v") or ""))
+        if not m:
+            continue
+        key = (e.get("sid"), m.group(1).strip())
+        a, b, c, d = (float(m.group(i)) for i in range(2, 6))
+        first.setdefault(key, (a, b))
+        last[key] = (c, d)
+    ds, de = [], []
+    for k, (a, b) in first.items():
+        c, d = last[k]
+        if 0.03 < abs(c - a) < 2.0:
+            ds.append(c - a)
+        if 0.03 < abs(d - b) < 2.5:
+            de.append(d - b)
+    if len(ds) < min_lines:
+        return None
+    med = lambda v: sorted(v)[len(v) // 2]
+    st = max(-0.3, min(0.8, med(ds)))
+    tail = max(0.0, min(0.6, (med(de) if len(de) >= min_lines else st) - st))
+    if abs(st) < 0.05 and tail < 0.05:
+        return None
+    return {"start": round(st, 2), "tail": round(tail, 2), "n": len(ds)}
+
+
+def shift_words(words, sh, dur):
+    """Alle Wörter um sh.start verschieben; das letzte Wort jeder Phrase (danach ≥ 0,3 s Pause) um sh.tail länger."""
+    out = [dict(w, s=round(max(0.0, w["s"] + sh["start"]), 3), e=round(max(0.05, w["e"] + sh["start"]), 3)) for w in words]
+    for i, w in enumerate(out):
+        nxt = out[i + 1]["s"] if i + 1 < len(out) else dur
+        if nxt - w["e"] >= 0.3:
+            w["e"] = round(min(nxt - 0.05, w["e"] + sh["tail"]), 3)
+        w["e"] = round(min(w["e"], dur), 3)
+        if w["e"] <= w["s"]:
+            w["e"] = round(w["s"] + 0.08, 3)
+    return out
 
 
 def vocal_regions(audio, sr=16000, offset=0.3):
@@ -7985,7 +8097,7 @@ def clip_score_thumbs(cands, limit=80):
 
 # ---------------------------------------------------------------- Web-Oberfläche
 PAGE = r"""<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reel-Generator</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reelation</title>
 <style>
 :root{--bg:#0b0d14;--card:#151826;--line:#2a2f45;--ink:#f3f4fa;--mut:#9aa1bd;--acc:#ffd60a;--acc2:#8b7bff}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 70% -10%,#2a1f5c 0,transparent 60%),var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Inter",sans-serif}
@@ -8088,6 +8200,8 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 #lkPrev .pbar{display:flex;gap:8px;align-items:center;padding:8px;background:#111}#lkPrev .pbar b{flex:1;font-size:14px}#lkPrev .pbar button{width:auto;margin:0;min-height:36px;padding:0 14px}.lk span{font-size:12px;font-weight:500;line-height:1.25;min-height:2.5em;overflow-wrap:anywhere;hyphens:auto}.lk.on{border-color:var(--acc);background:#2a2610}#resBtns .pri{margin-top:6px}
 .wrap{max-width:1280px;padding-top:18px}
 .top{display:flex;align-items:center;gap:16px;margin:0 0 18px;flex-wrap:wrap}.brand{font:700 20px/1 -apple-system,sans-serif;letter-spacing:-.3px}
+.brand .logo{font:800 23px/1 -apple-system,"SF Pro Display",sans-serif;letter-spacing:-.9px;background:linear-gradient(92deg,#fff 0%,#fff 38%,var(--acc) 62%,#ff5fb8 100%);
+ -webkit-background-clip:text;background-clip:text;color:transparent}.brand .logo i{font-style:italic;font-weight:900;letter-spacing:-.4px;padding-right:1px}
 .stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
 .st i{font-style:normal;width:24px;height:24px;border-radius:50%;background:#20243a;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
 .st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
@@ -8169,6 +8283,8 @@ button.pri{margin-top:14px}
  display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
 .clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
 .clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn{background:#c0392b;color:#fff}
+.clip .f0{position:absolute;left:4px;bottom:4px;min-height:24px;padding:0 6px;font-size:11px;border-radius:7px;background:rgba(0,0,0,.65);border:0;white-space:nowrap}
+.clip .f0.on{background:var(--acc);color:#14121f;font-weight:700}
 .clip .tagIn{position:absolute;left:4px;right:4px;bottom:4px;font-size:13px;min-height:28px;padding:2px 6px;border-radius:6px}
 .moreBtn{aspect-ratio:16/9;min-height:0;border-style:dashed}
 .clip{border-radius:10px;border-width:2px}.clip .tag{font-size:11px;left:6px;bottom:6px}
@@ -8180,7 +8296,7 @@ button.pri{margin-top:14px}
 .navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
 @media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand">Reel-Generator <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
+<header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
@@ -8517,8 +8633,13 @@ function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forE
 let traySig=null;
 function renderTray(force){const tr=$('tray'),sig=[...sel.keys()].join('|');if(!force&&sig===traySig&&tr.childElementCount){upd2();return}traySig=sig;freeIn(tr);tr.innerHTML='';if(!sel.size)return;
  [...sel.values()].forEach(c=>{const d=card(c,true);const x=document.createElement('button');x.className='rm';x.textContent='×';x.title='Entfernen';
-  x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);d.onclick=null;trayDrag(d,c);tr.appendChild(d)});
- if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge · 1 = Anfang';tr.appendChild(h)}upd2()}
+  x.onclick=e=>{e.stopPropagation();toggle(c)};d.appendChild(x);
+  // v2.22: „⏮ ab Anfang“ – der Clip läuft ab seiner ersten Sekunde (wenn am Anfang was Wichtiges passiert)
+  const f0=document.createElement('button');f0.className='f0'+(c.from0?' on':'');f0.textContent=c.from0?'⏮ ab Anfang':'⏮';
+  f0.title='Ab der ersten Sekunde zeigen (wenn am Anfang was Wichtiges passiert)';
+  f0.onclick=e=>{e.stopPropagation();c.from0=!c.from0;ev('click',{label:'Ab Anfang',id:c.id,on:c.from0});renderTray(true)};
+  d.appendChild(f0);d.onclick=null;trayDrag(d,c);tr.appendChild(d)});
+ if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge · 1 = Anfang · ⏮ = ab erster Sekunde';tr.appendChild(h)}upd2()}
 // v2.15 – Bericht 08.12. 19:15: „warum kann ich die nicht einfach ziehen, dass das andere die 1 wird?“ Zeiger-Ereignisse statt
 // HTML-Drag&Drop (geht im App-Fenster zuverlässiger). Antippen ohne Ziehen = groß ansehen (Abwählen über ×).
 function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('button'))return;
@@ -8874,8 +8995,8 @@ async function appInfo(){storeInfo();let r={};try{r=await api('/api/appinfo')}ca
  $('appInstall').textContent=r.installed?'🖥 App neu installieren / aktualisieren':'🖥 Als Mac-App installieren';
  $('changelog').innerHTML='';(r.changelog||[]).forEach(([v,items])=>{const b=document.createElement('b');b.textContent='v'+v;const ul=document.createElement('ul');items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});$('changelog').append(b,ul)})}
 $('appInstall').onclick=async()=>{$('appInstall').disabled=true;$('appInfo').textContent='Installiere …';const r=await api('/api/install',{});$('appInstall').disabled=false;
- if(r.error){$('appInfo').textContent=r.error;return}$('appInfo').textContent='✓ Installiert: '+r.path+'. Ab jetzt einfach „Reel-Generator“ in Programme / Spotlight öffnen.';ev('app_install',{path:r.path})};
-$('appQuit').onclick=async()=>{if(!confirm('Reel-Generator beenden?'))return;try{await api('/api/quit',{})}catch(e){}document.body.innerHTML='<div style="padding:80px;text-align:center;font:20px -apple-system,sans-serif;color:#9aa1bd">Reel-Generator ist beendet. Du kannst das Fenster schließen.</div>'};
+ if(r.error){$('appInfo').textContent=r.error;return}$('appInfo').textContent='✓ Installiert: '+r.path+'. Ab jetzt einfach „Reelation“ in Programme / Spotlight öffnen.';ev('app_install',{path:r.path})};
+$('appQuit').onclick=async()=>{if(!confirm('Reelation beenden?'))return;try{await api('/api/quit',{})}catch(e){}document.body.innerHTML='<div style="padding:80px;text-align:center;font:20px -apple-system,sans-serif;color:#9aa1bd">Reelation ist beendet. Du kannst das Fenster schließen.</div>'};
 let UPD={};
 function updUI(r){if(r)UPD=r;const ready=UPD.state==='ready'&&UPD.version;$('updBtn').hidden=!ready;$('updGo').hidden=!ready;
  if(ready)$('updBtn').textContent='⬆ Update '+UPD.version;
@@ -9028,7 +9149,9 @@ let capSrc=null,capRaf=0;
 function playCaps(a,b,rate){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
  rate=rate||1;capSrc.playbackRate.value=rate;const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
- const tick=()=>{if(capSrc!==me)return;const t=(a||0)+(A.currentTime-t0)*rate,sh=+$('capShift').value;capNow=t;
+ // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
+ const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));
+ const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
   if(t>=to){try{me.stop()}catch(e){}return}
   prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
 let capNow=0;
@@ -9051,16 +9174,26 @@ function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;cons
  if(t!=null){g.fillStyle='#ffd60a';g.fillRect(X(t),0,2,H)}}
 function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;let best=null;if(y!=null&&y<60)return null;   // obere Hälfte = Welle
  CAPS.forEach((c,i)=>{const x0=(c.s+sh)/D*W,x1=(c.e+sh)/D*W;if(Math.abs(x-x0)<=7)best={i,m:'l'};else if(Math.abs(x-x1)<=7&&(!best||best.m!=='l'))best={i,m:'r'};else if(!best&&x>x0&&x<x1)best={i,m:'m'}});return best}
+// v2.22 – „das Schieben wäre geiler, wenn die Dinger aufeinander reagieren: was man zieht, schiebt das andere weg, das wird
+// in die Richtung kleiner“. Nachbarn werden erst kleiner (bis TL_MIN), dann mitgeschoben – immer vom Stand beim Anfassen aus
+// gerechnet, d. h. zieht man zurück, gehen die Nachbarn wieder in ihre alte Form.
+const TL_MIN=0.25,TL_GAP=0.02;
+function tlPush(d,dt,D){const i=d.i,S=d.snap,n=CAPS.length,c=CAPS[i],len=S[i][1]-S[i][0],r=x=>+x.toFixed(2);
+ const roomL=i*(TL_MIN+TL_GAP),roomR=(n-1-i)*(TL_MIN+TL_GAP);let ns=S[i][0],ne=S[i][1];
+ if(d.m==='l')ns=Math.min(Math.max(roomL,S[i][0]+dt),ne-0.15);
+ else if(d.m==='r')ne=Math.max(Math.min(D-roomR,S[i][1]+dt),ns+0.15);
+ else{ns=Math.min(Math.max(roomL,S[i][0]+dt),D-roomR-len);ne=ns+len}
+ c.s=r(ns);c.e=r(ne);if(c.w&&(c.s!==S[i][0]||c.e!==S[i][1]))delete c.w;
+ let b=ne+TL_GAP;for(let j=i+1;j<n;j++){const q=CAPS[j],s0=Math.max(S[j][0],b),e0=Math.max(S[j][1],s0+TL_MIN);   // rechts: kleiner, dann schieben
+  q.s=r(s0);q.e=r(e0);if(q.w&&(q.s!==S[j][0]||q.e!==S[j][1]))delete q.w;b=e0+TL_GAP}
+ b=ns-TL_GAP;for(let j=i-1;j>=0;j--){const q=CAPS[j],e0=Math.min(S[j][1],b),s0=Math.min(S[j][0],e0-TL_MIN);        // links genauso
+  q.e=r(e0);q.s=r(s0);if(q.w&&(q.s!==S[j][0]||q.e!==S[j][1]))delete q.w;b=s0-TL_GAP}}
 (()=>{const cv=$('tlc');if(!cv)return;const tx=e=>e.clientX-cv.getBoundingClientRect().left,ty=e=>e.clientY-cv.getBoundingClientRect().top;
  cv.addEventListener('pointerdown',e=>{if(!song||HOLD)return;const x=tx(e),h=tlHit(x,ty(e)),W=cv.clientWidth,D=song.end-song.start;
-  if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
+  if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false,snap:CAPS.map(q=>[q.s,q.e])};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
  cv.addEventListener('pointermove',e=>{const x=tx(e);if(!tlDrag){const h=song&&tlHit(x,ty(e));cv.style.cursor=h?(h.m==='m'?'grab':'ew-resize'):'pointer';return}
-  const W=cv.clientWidth,D=song.end-song.start,dt=(x-tlDrag.x0)/W*D,c=CAPS[tlDrag.i],p=CAPS[tlDrag.i-1],n=CAPS[tlDrag.i+1],lo=p?p.e+0.02:0,hi=n?n.s-0.02:D;
-  if(Math.abs(x-tlDrag.x0)>2)tlDrag.moved=true;
-  if(tlDrag.m==='l')c.s=+Math.min(Math.max(lo,tlDrag.s+dt),c.e-0.15).toFixed(2);
-  else if(tlDrag.m==='r')c.e=+Math.max(Math.min(hi,tlDrag.e+dt),c.s+0.15).toFixed(2);
-  else{const len=tlDrag.e-tlDrag.s,ns=Math.min(Math.max(lo,tlDrag.s+dt),hi-len);c.s=+ns.toFixed(2);c.e=+(ns+len).toFixed(2)}
-  if(c.w)delete c.w;tlDraw(capSrc?capNow:null)});
+  const W=cv.clientWidth,D=song.end-song.start,dt=(x-tlDrag.x0)/W*D;
+  if(Math.abs(x-tlDrag.x0)>2)tlDrag.moved=true;tlPush(tlDrag,dt,D);tlDraw(capSrc?capNow:null)});
  const up=e=>{if(!tlDrag)return;const d=tlDrag,c=CAPS[d.i];tlDrag=null;
   if(!d.moved&&e&&e.type==='pointerup'){const D=song.end-song.start;playCaps(Math.max(0,Math.min(D-0.05,tx(e)/cv.clientWidth*D)));return}   // nur geklickt → ab da abspielen
   if(d.moved){uPush({k:'set',el:'Zeitleiste '+({l:'Anfang',r:'Ende',m:'verschoben'})[d.m],v:c.t+' '+d.s+'–'+d.e+' → '+c.s+'–'+c.e,where:'Text erkennen'});capsUI();memSoon(true)}};
@@ -9784,7 +9917,8 @@ class H(BaseHTTPRequestHandler):
 
 
 APP_DIR = os.path.join(HOME, "app")
-APP_NAME = "Reel-Generator.app"
+APP_NAME = "Reelation.app"
+OLD_APP_NAMES = ("Reel-Generator.app",)        # v2.22: umbenannt – die alte App wird beim Update umbenannt (Dock-Eintrag bleibt)
 RUN_AS_APP = "--app" in sys.argv
 TOKEN = ""
 LAST_PING = time.time()
@@ -9809,15 +9943,16 @@ def file_version(path):
 
 
 def installed_app():
-    for base in ("/Applications", os.path.expanduser("~/Applications")):
-        p = os.path.join(base, APP_NAME)
-        if os.path.isdir(p):
-            return p
+    for name in (APP_NAME,) + OLD_APP_NAMES:
+        for base in ("/Applications", os.path.expanduser("~/Applications")):
+            p = os.path.join(base, name)
+            if os.path.isdir(p):
+                return p
     return None
 
 
 APP_LAUNCHER = r"""#!/bin/bash
-# Reel-Generator: startet ohne Terminal. Sucht ein Python ab 3.10, nimmt die neueste Programmversion
+# Reelation: startet ohne Terminal. Sucht ein Python ab 3.10, nimmt die neueste Programmversion
 # (~/ReelGenerator/app/reelgen.py oder die in der App eingebaute) und öffnet die Oberfläche im Browser.
 RES="$(cd "$(dirname "$0")/../Resources" && pwd)"
 RG="$HOME/ReelGenerator"
@@ -9834,7 +9969,7 @@ for c in __PREFERRED__ /Library/Frameworks/Python.framework/Versions/3.15/bin/py
   if [ -x "$c" ] && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then PY="$c"; break; fi
 done
 if [ -z "$PY" ]; then
-  osascript -e 'display dialog "Für den Reel-Generator brauchst du Python 3 (ab Version 3.10). Ich öffne die Download-Seite – nach der Installation die App einfach nochmal starten." buttons {"OK"} default button 1 with title "Reel-Generator"' >/dev/null 2>&1
+  osascript -e 'display dialog "Für Reelation brauchst du Python 3 (ab Version 3.10). Ich öffne die Download-Seite – nach der Installation die App einfach nochmal starten." buttons {"OK"} default button 1 with title "Reelation"' >/dev/null 2>&1
   open "https://www.python.org/downloads/macos/"
   exit 1
 fi
@@ -9865,8 +10000,8 @@ def write_app_bundle(app, preferred_python=""):
         f.write(icns_bytes(base64.b64decode(ICON_PNG)))
     plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
              '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'
-             '<key>CFBundleName</key><string>Reel-Generator</string>'
-             '<key>CFBundleDisplayName</key><string>Reel-Generator</string>'
+             '<key>CFBundleName</key><string>Reelation</string>'
+             '<key>CFBundleDisplayName</key><string>Reelation</string>'
              '<key>CFBundleIdentifier</key><string>de.macbookmike.reelgenerator</string>'
              '<key>CFBundleExecutable</key><string>reelgen</string>'
              '<key>CFBundleIconFile</key><string>icon</string>'
@@ -9891,7 +10026,7 @@ def bundle_version(app):
 
 
 def install_app():
-    """Baut eine echte Mac-App (Programme → Reel-Generator). Sie startet den Generator ohne Terminal
+    """Baut eine echte Mac-App (Programme → Reelation). Sie startet den Generator ohne Terminal
     und öffnet ihn im Browser. Das Programm selbst liegt in ~/ReelGenerator/app/reelgen.py."""
     if sys.platform != "darwin":
         raise UserError("Die App-Installation geht nur auf dem Mac.")
@@ -9950,6 +10085,17 @@ def self_update():
     if me != dst and vtuple(VERSION) > vtuple(file_version(dst) or "0"):
         shutil.copyfile(me, dst)                     # Start aus der App heraus: Arbeitskopie aktuell halten
     app = installed_app()
+    if app and os.path.basename(app) != APP_NAME:   # v2.22: „Reel-Generator.app“ → „Reelation.app“ (umbenennen, nicht neu
+        new = os.path.join(os.path.dirname(app), APP_NAME)   # anlegen: so bleibt ein Dock-Eintrag gültig)
+        if not os.path.exists(new):
+            try:
+                os.rename(app, new)
+                logline("App umbenannt: %s → %s" % (os.path.basename(app), APP_NAME))
+                app = new
+                write_app_bundle(app, sys.executable)
+                subprocess.run(["touch", app], capture_output=True)
+            except OSError as e:
+                logline("App nicht umbenennbar: %r" % e)
     if app and vtuple(VERSION) > vtuple(bundle_version(app) or "0"):
         try:                                         # alte App-Hülle (z. B. v1.5) auf den neuen Starter bringen
             write_app_bundle(app, sys.executable)
@@ -10121,7 +10267,7 @@ def run_window(url, own_server):
     except Exception:
         pass
     try:
-        win = webview.create_window("Reel-Generator", url, width=1440, height=920, min_size=(1000, 680),
+        win = webview.create_window("Reelation", url, width=1440, height=920, min_size=(1000, 680),
                                     background_color="#0b0d14", text_select=True)
         if own_server:
             # v2.0: Fenster zu = Prozess sofort weg. Vorher lief Python fensterlos weiter (Cocoa beendet die App nicht
@@ -10170,7 +10316,7 @@ def ask_quit():
     try:
         r = subprocess.run(["osascript", "-e", 'display dialog "Es wird gerade noch gerendert. Wenn du jetzt schließt, '
                             'ist das Video weg." buttons {"Weiter rendern", "Beenden"} default button 1 '
-                            'with title "Reel-Generator"'], capture_output=True, text=True, timeout=300)
+                            'with title "Reelation"'], capture_output=True, text=True, timeout=300)
         return "Beenden" in r.stdout
     except Exception:
         return True
@@ -10216,7 +10362,7 @@ def main():
     if "--install" in sys.argv:
         for d in (HOME, TMP):
             os.makedirs(d, exist_ok=True)
-        print("Installiert: %s\nAb jetzt startest du den Reel-Generator aus „Programme“." % install_app())
+        print("Installiert: %s\nAb jetzt startest du Reelation aus „Programme“." % install_app())
         subprocess.run(["open", installed_app()])
         return
     if RUN_AS_APP:
@@ -10250,12 +10396,12 @@ def main():
                     break                                  # gleiche/neuere Version läuft schon → nur Fenster öffnen
             time.sleep(0.7)
     if srv is None:
-        print("Der Reel-Generator läuft schon. Öffne %s" % url)
+        print("Reelation läuft schon. Öffne %s" % url)
         logline("Läuft schon – öffne nur das Fenster")
         show_ui(url, own_server=False)
         return
     logline("START v%s%s" % (VERSION, " (App)" if RUN_AS_APP else ""))
-    print("\n  Reel-Generator v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
+    print("\n  Reelation v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
     if RUN_AS_APP:      # Sicherheitsnetz: ohne offenes Fenster (kein /api/ping) nach 15 min von selbst beenden
         threading.Thread(target=idle_watch, daemon=True).start()
     if RUN_AS_APP or os.environ.get("REELGEN_UPDATE_URL"):
@@ -10279,10 +10425,10 @@ def main():
 
 def crash_dialog(e):
     """Als App gibt es kein Terminal: Fehler beim Start als Mac-Dialog zeigen statt still nichts zu tun."""
-    msg = ("Der Reel-Generator konnte nicht starten:\n%s\n\nDetails stehen in ~/ReelGenerator/app.log – "
+    msg = ("Reelation konnte nicht starten:\n%s\n\nDetails stehen in ~/ReelGenerator/app.log – "
            "schick die Datei gern an Claude." % str(e)[:300]).replace('"', "'").replace("\\", "/")
     try:
-        subprocess.run(["osascript", "-e", 'display dialog "%s" buttons {"OK"} default button 1 with title "Reel-Generator"' % msg],
+        subprocess.run(["osascript", "-e", 'display dialog "%s" buttons {"OK"} default button 1 with title "Reelation"' % msg],
                        timeout=120)
     except Exception:
         pass
