@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.20 – erledigt (2026-12-10), Nachricht vom 10.12.: „bei Pexels 10.000 Bentleys, aber API gesperrt“
+- [x] pexels.com gibt keine neuen API-Schlüssel mehr aus („New API key issuance is currently paused“) – Pexels-Suche bleibt eingebaut
+      für alle, die noch einen Schlüssel haben
+- [x] Eigene Clips: hochladen/reinziehen, gespeichert in `eigene/`, Reihe „📁 Eigene Clips“, Begriff aus Dateiname oder Bild-KI, ✎/🗑
+- [ ] Auf dem Mac prüfen: Ziehen aus dem Finder ins pywebview-Fenster (WKWebView) – sonst bleibt der Knopf
+- [ ] Optional: Ordner beobachten (z. B. ~/Downloads/Reel-Clips) statt Hochladen
+
 ## v2.19 – erledigt (2026-12-09), aus dem Bericht vom 10.12. 00:26
 - [x] Gestaucht gewählt, Look gewechselt → ungestaucht gesendet (Longboard): Stauch-Wahl bleibt beim Neu-Rendern, neue Videos
       starten mit der zuletzt gesendeten, Senden-Knopf nennt die Höhe

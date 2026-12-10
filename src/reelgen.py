@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.19"
+VERSION = "2.20"
 CHANGELOG = [
+    ("2.20", ["Eigene Clips: Videos von deinem Mac reinziehen (oder „📁 Eigene Videos hinzufügen“) – z. B. von pexels.com geladen. "
+              "Sie bleiben gespeichert und stehen oben als „📁 Eigene Clips“",
+              "Was drauf ist, nimmt die App aus dem Dateinamen oder rät es mit der Bild-KI – ✎ zum Ändern (zählt für „Bild passt zum Text“)",
+              "Hochkant gefilmte Handy-Videos werden richtig gedreht, 4K wird für schnelleres Rendern verkleinert"]),
     ("2.19", ["Stauchen bleibt: nach einem Look-Wechsel ist deine Stauch-Wahl noch da, neue Videos starten mit der zuletzt "
               "gesendeten – der Knopf sagt jetzt, was er schickt („Gestaucht senden · 408 px“)",
               "Verlauf zeigt auch gesendete Videos (☁️) – ansehen, neuen Look geben und nochmal senden",
@@ -2264,6 +2268,174 @@ def download(url, path):
     return path
 
 
+# ---------------------------------------------------------------- Eigene Clips (v2.20)
+# Bericht 10.12.: „Bentley gibt's in unseren Bibliotheken nicht, bei Pexels 10.000 – aber die API-Schlüssel sind gesperrt“
+# (pexels.com: „New API key issuance is currently paused“). Runterladen von Hand ist erlaubt → eigene Videos reinziehen.
+# Liegen in ~/ReelGenerator/eigene/ (das Aufräumen fasst den Ordner nie an), Liste in eigene/eigene.json.
+OWN = os.path.join(HOME, "eigene")
+OWN_JSON = os.path.join(OWN, "eigene.json")
+OWN_LOCK = threading.Lock()
+OWN_STOP = set("""pexels pixabay mixkit coverr videvo stock video videos clip clips footage free uhd fhd hd sd qhd fps mp4 mov m4v
+webm final copy kopie img mvi dsc vid pxl export edit edited new neu und and the der die das ein eine of in on at by from
+production productions studio""".split())
+
+
+def own_list():
+    return [x for x in load_json(OWN_JSON, []) if isinstance(x, dict) and x.get("id")]
+
+
+def own_save(lst):
+    os.makedirs(OWN, exist_ok=True)
+    save_json(OWN_JSON, lst)
+
+
+def own_path(cid):
+    e = next((x for x in own_list() if x["id"] == cid), None)
+    p = os.path.join(OWN, os.path.basename(e["file"])) if e else None
+    return p if p and os.path.isfile(p) else None
+
+
+def own_clip(e):
+    """Listeneintrag → Clip, wie ihn die Oberfläche und build() kennen."""
+    u = "/own/" + urllib.parse.quote(e["file"])
+    return {"id": e["id"], "dur": e["dur"], "var": [[e["w"], e["h"], u]], "term": e.get("term") or "eigener Clip",
+            "src": e.get("src") or "Eigener Clip", "page": "Datei: " + (e.get("name") or e["file"]),
+            "thumb": "/own/" + urllib.parse.quote(e["thumb"]) if e.get("thumb") else "",
+            "preview": "/own/" + urllib.parse.quote(e["prev"]) if e.get("prev") else u, "own": True, "guess": bool(e.get("guess"))}
+
+
+def name_term(name):
+    """Begriff aus dem Dateinamen: „bentley-continental-gt-at-night.mp4“ → „bentley continental gt night“ (ohne Zahlen, Füllwörter)."""
+    toks = [w for w in re.split(r"[^a-zA-Z0-9äöüÄÖÜß]+", os.path.splitext(os.path.basename(name))[0].lower()) if w]
+    ws, skip = [], False
+    for w in toks:
+        if w == "pexels":                                # „pexels-cottonbro-studio-5765454“: danach kommt der Fotograf
+            skip = True
+            continue
+        if any(ch.isdigit() for ch in w):                # Nummern, 4k, 2160p, 3840x2160, 25fps
+            skip = False
+            continue
+        if not skip and len(w) >= 3 and w not in OWN_STOP:
+            ws.append(w)
+    return " ".join(ws[:4])
+
+
+def media_probe(path):
+    """(Breite, Höhe, Dauer, Codec, Drehung) aus „ffmpeg -i“ (ffprobe gibt es mit imageio-ffmpeg nicht)."""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    t = r.stderr.decode("utf-8", "ignore")
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", t)
+    v = re.search(r"Stream #\S+.*?Video: (\w+).*?, (\d{2,5})x(\d{2,5})", t)
+    if not m or not v:
+        return None
+    rot = re.search(r"rotat\w* *:? *(?:of )?(-?\d+)", t)          # „displaymatrix: rotation of -90.00 degrees“ / „rotate: 90“
+    return (int(v.group(2)), int(v.group(3)), int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)),
+            v.group(1), int(rot.group(1)) % 360 if rot else 0)
+
+
+def clip_guess(path, dur, crop=None):
+    """Was ist drauf? Bestes Wort aus IDEA_VOCAB per Bild-KI – nur ein Vorschlag, du kannst es ändern."""
+    clip_start()
+    for _ in range(60):                                  # lädt gerade (z. B. kurz nach dem Start) → bis 30 s warten
+        if clip_ready() or CLIP_STATE["state"] != "loading":
+            break
+        time.sleep(0.5)
+    m = clip_ready()
+    if not m:
+        return ""
+    try:
+        fr = [f for f in clip_frames(path, [dur * q for q in (0.2, 0.5, 0.8)], crop) if f is not None]
+        if not fr:
+            return ""
+        with _CLIP_LOCK:
+            im = m.images(fr).mean(0)
+            T = m.texts(["a photo of %s" % v for v in IDEA_VOCAB])
+            s = T @ (im / im.norm())
+        return IDEA_VOCAB[int(s.argmax())]
+    except Exception as e:
+        logline("Eigener Clip, Bild-KI: %r" % e)
+        return ""
+
+
+def own_import(tmp, name):
+    """Hochgeladene Datei vorbereiten: aufrecht drehen, höchstens 2560 px, H.264 ohne Ton, Vorschau + Standbild.
+    → Eintrag (gleiche Datei schon da → der alte)."""
+    os.makedirs(OWN, exist_ok=True)
+    digest = file_sha1(tmp)
+    with OWN_LOCK:
+        old = next((x for x in own_list() if x.get("sha1") == digest), None)
+    if old and os.path.isfile(os.path.join(OWN, old["file"])):
+        os.remove(tmp)
+        return old, True
+    info = media_probe(tmp)
+    if not info or info[2] < 0.5:
+        os.remove(tmp)
+        raise UserError("„%s“ kann ich nicht als Video lesen." % name)
+    w, h, dur, codec, rot = info
+    cid = "own_" + digest[:12]
+    dst = os.path.join(OWN, cid + ".mp4")
+    if rot in (90, 270):
+        w, h = h, w
+    sc = min(1.0, 2560.0 / max(w, h))
+    W, H = even(w * sc), even(h * sc)
+    try:
+        if codec == "h264" and sc >= 1.0 and not rot and tmp.lower().endswith((".mp4", ".m4v", ".mov")):
+            run_ff(["-i", tmp, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", dst])
+        else:
+            run_ff(["-i", tmp, "-map", "0:v:0", "-vf", "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H),
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-an",
+                    "-movflags", "+faststart", dst])
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    info = media_probe(dst) or (W, H, dur, "h264", 0)
+    W, H, dur = info[0], info[1], info[2]
+    pv, th = cid + "_prev.mp4", cid + "_thumb.jpg"
+    t0 = max(0.0, min(dur * 0.3, dur - 6))
+    pw = 360 if W >= H else 202
+    try:
+        run_ff(["-ss", "%.2f" % t0, "-i", dst, "-t", "6", "-vf", "scale=%d:-2" % pw, "-an", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", os.path.join(OWN, pv)])
+        run_ff(["-ss", "%.2f" % (t0 + 0.5), "-i", dst, "-frames:v", "1", "-vf", "scale=%d:-2" % (pw * 2), "-q:v", "4", os.path.join(OWN, th)])
+    except Exception as e:
+        logline("Eigener Clip Vorschau: %s" % str(e)[-200:])
+    term, guess = name_term(name), False
+    if not term:
+        term, guess = clip_guess(dst, dur), True
+    src = "Pexels (selbst geladen)" if "pexels" in name.lower() else "Pixabay (selbst geladen)" if "pixabay" in name.lower() else "Eigener Clip"
+    e = {"id": cid, "file": os.path.basename(dst), "prev": pv if os.path.isfile(os.path.join(OWN, pv)) else "",
+         "thumb": th if os.path.isfile(os.path.join(OWN, th)) else "", "w": W, "h": H, "dur": round(dur, 2),
+         "term": term or "eigener Clip", "guess": guess, "name": os.path.basename(name)[:120], "src": src, "sha1": digest,
+         "added": time.strftime("%Y-%m-%d %H:%M")}
+    with OWN_LOCK:
+        lst = [x for x in own_list() if x["id"] != cid]
+        own_save([e] + lst)
+    logline("EIGENER CLIP: %s → %s (%dx%d, %.1f s, „%s“%s)" % (name, e["file"], W, H, dur, e["term"], ", Bild-KI geraten" if guess else ""))
+    return e, False
+
+
+def own_remove(cid):
+    with OWN_LOCK:
+        lst = own_list()
+        e = next((x for x in lst if x["id"] == cid), None)
+        if not e:
+            return False
+        own_save([x for x in lst if x["id"] != cid])
+    p = os.path.join(OWN, e["file"])
+    if os.path.isfile(p):
+        to_trash(p)                                      # Papierkorb – falls ein altes Rezept ihn noch braucht, kann man ihn zurücklegen
+    for k in ("prev", "thumb"):
+        try:
+            if e.get(k):
+                os.remove(os.path.join(OWN, e[k]))
+        except OSError:
+            pass
+    logline("EIGENER CLIP entfernt: %s (%s)" % (e.get("name"), e["file"]))
+    return True
+
+
 # ---------------------------------------------------------------- Schnitt
 def even(x):
     return int(round(x / 2.0)) * 2
@@ -3329,6 +3501,12 @@ def build(job):
 
     # 3) Laden (fehlgeschlagene Clips werden durch Reserve ersetzt)
     def dl(c):
+        if str(c.get("id") or "").startswith("own_"):    # v2.20: eigener Clip liegt schon da
+            p = own_path(c["id"])
+            if not p:
+                raise UserError("Eigener Clip „%s“ ist nicht mehr da." % (c.get("term") or c["id"]))
+            os.utime(p)
+            return p
         v = pick_variant(c, W, H)
         path = os.path.join(CLIPS, "%s_%dx%d.mp4" % (c["id"], v[0], v[1]))
         download(v[2], path)
@@ -6867,7 +7045,8 @@ def storage_info():
     v, vc = size(OUT, ".mp4")
     cl, cc = size(CLIPS)
     t, _ = size(TMP)
-    return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "keep_days": KEEP_DAYS,
+    ow = sum(os.path.getsize(os.path.join(OWN, e["file"])) for e in own_list() if os.path.isfile(os.path.join(OWN, e["file"])))
+    return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "own": ow, "own_n": len(own_list()), "keep_days": KEEP_DAYS,
             "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
 
 
@@ -7876,6 +8055,12 @@ button.pri{margin-top:14px}
 .rpos{font:500 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:92px;text-align:center}
 .strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
 .strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.ownAdd{display:flex;align-items:center;gap:12px;margin:10px 0 0}.ownAdd .filebtn{margin:0;min-height:36px;padding:0 14px;font-size:14px;flex:none}
+.ownAdd .hint{margin:0}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
+ display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
+.clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
+.clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn{background:#c0392b;color:#fff}
+.clip .tagIn{position:absolute;left:4px;right:4px;bottom:4px;font-size:13px;min-height:28px;padding:2px 6px;border-radius:6px}
 .moreBtn{aspect-ratio:16/9;min-height:0;border-style:dashed}
 .clip{border-radius:10px;border-width:2px}.clip .tag{font-size:11px;left:6px;bottom:6px}
 .flash{position:absolute;right:0;bottom:-4px;margin:0;color:var(--acc)}
@@ -7949,6 +8134,7 @@ button.pri{margin-top:14px}
 <label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
 <label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
+<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><span class="hint" id="ownMsg"></span></div>
 <div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
 <aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
@@ -8111,7 +8297,7 @@ let NOTE={};
 let IDEAS={};
 function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
  $('pickEmpty').hidden=true;$('pickBody').hidden=false;PER=perPage();$('rows').style.setProperty('--per',PER);
- for(const t of Object.keys(pools)){const row=document.createElement('div');row.className='trow';row.dataset.t=t;
+ for(const t of Object.keys(pools).sort((a,b)=>(b===OWN_T)-(a===OWN_T))){const row=document.createElement('div');row.className='trow';row.dataset.t=t;
   const h=document.createElement('div');h.className='rowhead';const b=document.createElement('b');b.textContent=t;if(NOTE[t]){const n=document.createElement('small');n.className='hint';n.textContent=' '+NOTE[t];b.appendChild(n)}
   const ch=document.createElement('span');ch.className='chips rel';(IDEAS[t]||[]).forEach(x=>chip(x,ch));
   const nav=document.createElement('div');nav.className='rnav';
@@ -8120,7 +8306,7 @@ function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
   const nx=document.createElement('button');nx.textContent='▶';nx.title='Weitere Clips';nx.onclick=()=>step(t,1);
   const al=document.createElement('button');al.className='ghost';al.textContent='▦ Alle';al.title='Alle Treffer als Raster zeigen';al.onclick=()=>{allMode[t]=!allMode[t];ev('click',{label:'Alle '+t,on:allMode[t]});showRow(t)};
   const cl=document.createElement('button');cl.className='ghost rx';cl.textContent='✕';cl.title='Diese Suche ausblenden';cl.onclick=()=>{delete pools[t];ev('click',{label:'Suche ausblenden '+t});drawRows()};
-  nav.append(pv,ps,nx,al,cl);h.append(b,ch,nav);
+  nav.append(pv,ps,nx,al);if(t!==OWN_T)nav.append(cl);h.append(b,ch,nav);
   const st=document.createElement('div');st.className='strip';st.id=sid(t);row.append(h,st);$('rows').appendChild(row);showRow(t)}
  if(!Object.keys(pools).length){$('pickEmpty').hidden=false;$('pickBody').hidden=true;$('pickEmpty').textContent='Such oben nach Clips.'}
  renderTray();$('rows').scrollTop=0}
@@ -8168,10 +8354,39 @@ function mediaEl(c,big){let m;const src=big?bigSrc(c):c.preview;
  else{m=document.createElement('img');m.src=c.thumb||'';m.alt='';m.loading='lazy'}return m}
 function bigSrc(c){const v=(c.var||[]).slice().sort((a,b)=>a[0]*a[1]-b[0]*b[1]);const ok=v.find(x=>Math.max(x[0],x[1])>=960&&/\.(mp4|webm)(\?|$)/i.test(x[2]))||v.find(x=>/\.(mp4|webm)(\?|$)/i.test(x[2]))||v[v.length-1];return ok?ok[2]:c.preview}
 function card(c,inTray){const d=document.createElement('div');d.className='clip'+(sel.has(c.id)?' on':'');d.title=c.src+' · '+Math.round(c.dur)+' s · '+c.term;
- const m=mediaEl(c,false);const tg=document.createElement('span');tg.className='tag';tg.textContent=c.src.split(' ')[0]+' · '+Math.round(c.dur)+'s';
+ const m=mediaEl(c,false);const tg=document.createElement('span');tg.className='tag';tg.textContent=c.own?'📁 '+c.term+(c.guess?' ?':'')+' · '+Math.round(c.dur)+'s':c.src.split(' ')[0]+' · '+Math.round(c.dur)+'s';
+ if(c.own&&!inTray)ownBtns(d,c,tg);
  const n=document.createElement('span');n.className='num';const z=document.createElement('button');z.className='zoom';z.textContent='⤢';z.title='Groß ansehen';
  z.onclick=e=>{e.stopPropagation();openModal(c)};d.append(m,tg,n,z);d.dataset.id=c.id;
  d.onclick=()=>toggle(c);d.ondblclick=e=>{e.preventDefault();openModal(c)};return d}
+// v2.20 – Bericht 10.12.: Pexels gibt keine neuen API-Schlüssel mehr raus („New API key issuance is currently paused“).
+// Von Hand laden ist erlaubt → eigene Videos rein (Knopf oder ins Fenster ziehen). Sie bleiben gespeichert (eigene/), stehen als
+// erste Reihe „📁 Eigene Clips“, frisch hinzugefügte sind gleich ausgewählt. Begriff aus dem Dateinamen (sonst rät die Bild-KI) –
+// er zählt für „Text ↔ Bild“, deshalb ✎ zum Ändern.
+const OWN_T='📁 Eigene Clips',OWN_HINT='z. B. von pexels.com geladen – oder einfach ins Fenster ziehen. Bleiben gespeichert.';let OWN=[];$('ownMsg').textContent=OWN_HINT;
+const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
+async function ownLoad(){try{OWN=await api('/api/own')}catch(e){OWN=[]}ownPool()}
+function ownPool(){if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
+ if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
+function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
+function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
+ ed.onclick=e=>{e.stopPropagation();const i=document.createElement('input');i.className='tagIn';i.value=c.term;i.onclick=x=>x.stopPropagation();
+  let done=false;const save=async()=>{if(done)return;done=true;const t=i.value.trim();if(!t||t===c.term){i.remove();return}
+   const r=await api('/api/own_term',{id:c.id,term:t});if(r.clip){ev('own_term',{id:c.id,from:c.term,to:t});ownSwap(r.clip)}else i.remove()};
+  i.onkeydown=x=>{x.stopPropagation();if(x.key==='Enter')save();if(x.key==='Escape'){done=true;i.remove()}};i.onblur=save;d.appendChild(i);i.focus();i.select()};
+ const del=document.createElement('button');del.className='del';del.textContent='🗑';del.title='Aus deinen Clips entfernen';let t0=0;
+ del.onclick=async e=>{e.stopPropagation();if(!del.classList.contains('warn')){del.classList.add('warn');del.textContent='Weg?';clearTimeout(t0);t0=setTimeout(()=>{del.classList.remove('warn');del.textContent='🗑'},3000);return}
+  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);sel.delete(c.id);ownPool();upd()};
+ d.append(ed,del)}
+async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
+ if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0;const added=[];$('ownBtn').classList.add('busy');
+ for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird hochgeladen und vorbereitet …';
+  let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
+  if(j.error){msg.textContent='⚠ '+j.error;continue}
+  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
+ $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
+ if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
+$('fOwn').onchange=e=>ownAdd(e.target.files);
 function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)})}else{sel.set(c.id,c);ev('select',{clip:slim(c)})}upd()}
 function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
  $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Clips antippen = auswählen';$('build').disabled=!ids.length;buildLabel();renderTray();
@@ -8206,7 +8421,7 @@ function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
 function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('click',{label:'Neues Video'});
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
- pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();
+ pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=OWN_HINT;
  sel.clear();upd();closeModal();
  freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
  last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
@@ -8350,9 +8565,12 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
-window.addEventListener('dragover',e=>{e.preventDefault()});
-window.addEventListener('drop',e=>{e.preventDefault();const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
-$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();
+window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
+window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
+window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
+ const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length){ownAdd(vs);return}
+ const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
+$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
  srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
@@ -8524,7 +8742,7 @@ window.addEventListener('unhandledrejection',e=>uPush({k:'jserr',msg:'Promise: '
 function closeSheet(){$('sheet').hidden=true}
 const GB=n=>(n/1e9).toFixed(n<1e9?2:1).replace('.',',')+' GB';
 async function storeInfo(msg){let r={};try{r=await api('/api/storage')}catch(e){return}
- $('storeInfo').textContent=(msg?msg+' ':'')+'Videos '+GB(r.videos)+' ('+r.videos_n+') · Clips '+GB(r.clips)+' · Zwischendateien '+GB(r.tmp)+'. Nicht gesendete Videos kommen nach '+r.keep_days+' Tagen automatisch in den Papierkorb, unbenutzte Clips nach '+r.clip_days+' Tagen weg.'}
+ $('storeInfo').textContent=(msg?msg+' ':'')+'Videos '+GB(r.videos)+' ('+r.videos_n+') · Clips '+GB(r.clips)+' · Zwischendateien '+GB(r.tmp)+(r.own_n?' · Eigene Clips '+GB(r.own)+' ('+r.own_n+', bleiben)':'')+'. Nicht gesendete Videos kommen nach '+r.keep_days+' Tagen automatisch in den Papierkorb, unbenutzte Clips nach '+r.clip_days+' Tagen weg.'}
 $('cleanNow').onclick=async()=>{$('cleanNow').disabled=true;const r=await api('/api/cleanup',{});$('cleanNow').disabled=false;
  if(r.error){$('storeInfo').textContent=r.error;return}storeInfo(r.freed?'✓ '+GB(r.freed)+' frei ('+r.videos+' Videos im Papierkorb).':'✓ Nichts Altes gefunden.');recent()};
 $('openHome').onclick=()=>api('/api/reveal',{file:''}).catch(()=>{});
@@ -8906,6 +9124,13 @@ class H(BaseHTTPRequestHandler):
                     seen.add(d["name"])
                     res.append(d)
             self.send_json(res)
+        elif u.path == "/api/own":
+            self.send_json([own_clip(e) for e in own_list()])
+        elif u.path.startswith("/own/"):
+            path = os.path.join(OWN, os.path.basename(urllib.parse.unquote(u.path[5:])))
+            if not os.path.isfile(path):
+                return self.send_error(404)
+            self.serve_file(path)
         elif u.path == "/api/videos":
             # v2.19: auch gesendete (iCloud) – mit „sent“, neueste zuerst
             here = [(os.path.getmtime(os.path.join(OUT, f)), f, False) for f in os.listdir(OUT) if f.endswith(".mp4")]
@@ -9076,6 +9301,33 @@ class H(BaseHTTPRequestHandler):
             sc = stats_apply()
             logline("STATISTIK: %d Einträge aus Screenshots gespeichert%s" % (n_, (" · Leistung " + ", ".join("%s %+.1f" % kv for kv in sc.items())) if sc else ""))
             return self.send_json(dict(stats_view(), saved=n_))
+        if u.path == "/api/own":                        # v2.20: eigenes Video hochladen
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 6 * 1024 ** 3:
+                return self.send_json({"error": "Datei zu groß oder leer."})
+            raw = os.path.basename(urllib.parse.unquote(self.headers.get("X-Filename") or "clip.mp4"))
+            os.makedirs(OWN, exist_ok=True)
+            tmp = os.path.join(OWN, "upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6] or ".mp4"))
+            with open(tmp, "wb") as f:
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            if os.path.getsize(tmp) < n:
+                os.remove(tmp)
+                return self.send_json({"error": "Upload abgebrochen – probier es nochmal."})
+            try:
+                e, dup = own_import(tmp, raw)
+            except UserError as e_:
+                return self.send_json({"error": str(e_)})
+            except Exception as e_:
+                logline("EIGENER CLIP FEHLER %s: %s" % (raw, str(e_)[-300:]))
+                return self.send_json({"error": "„%s“ ließ sich nicht vorbereiten." % raw})
+            record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup})
+            return self.send_json({"clip": own_clip(e), "dup": dup})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 300 * 1024 * 1024:
@@ -9176,6 +9428,18 @@ class H(BaseHTTPRequestHandler):
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})
+        if u.path == "/api/own_term":
+            cid, t = str(b.get("id") or ""), re.sub(r"\s+", " ", str(b.get("term") or "")).strip()[:60]
+            with OWN_LOCK:
+                lst = own_list()
+                for x in lst:
+                    if x["id"] == cid and t:
+                        x["term"], x["guess"] = t, False
+                own_save(lst)
+            e = next((x for x in lst if x["id"] == cid), None)
+            return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
+        if u.path == "/api/own_del":
+            return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/config":
             c = load_json(CFG, {})
             for k in ("pixabay", "pexels"):
