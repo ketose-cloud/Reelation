@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.26 – erledigt (2026-12-11): „solche Textanzeigefehler darf es nicht geben“ + Beispielbilder für Schriften
+- [x] Blocksatz-Fehler („doch du bist / ein profi“ bei Größe 60 %): Lücken bis 1,2 × Schriftgröße, letzte Zeile am Kastenrand.
+      Jetzt: jede Zeile eigene Maske, Block = längste Zeile, Blocksatz nur bei kleinen Lücken, letzte Zeile bündig am Block
+- [x] Blocksatz auf hellem Bild grau/blass: bekam nie einen Schatten (boost wurde ignoriert) → Schatten nach Lesbarkeit
+- [x] 6 neue Profile (`CAP_PROF`): Röhre, Plakat, Sticker, Gotik, Mix, Digital – Schriften OFL aus dem Google-Fonts-Repo
+- [x] Anzeige-Muster: Wort für Wort (echte Wortzeiten, sonst nach Wortlänge), Tippen, Pop, Flackern (ffconcat je Zeile)
+- [x] Vorschau = Server-Bild aus `cap_image()` (`/api/capprev`), Stil-Kacheln ebenso – keine CSS-Nachbildung mehr
+- [ ] Auf dem Mac prüfen: Schriften-Download der 6 neuen Schriften, Tempo der Vorschau beim Abspielen
+- [ ] Ideen aus den Beispielbildern, noch offen: Text als Ausstanzung („COOL GIRL“), gedrehte Zeilen („HUMAN NEEDS HUMAN“), Treppe („i was created to“)
+
 ## v2.25 – erledigt (2026-12-11): Stimm-Trennung + Messung, ob sie hilft
 - [x] Demucs htdemucs (84 MB) vor Whisper, ohne torchaudio (`demucs`/`openunmix`/`julius` mit `--no-deps`, Ersatz-Modul)
 - [x] „🧪 Testen“ (Einstellungen): bis 3 Ausschnitte nur aus korrigierten Zeilen, mit/ohne Trennung, Wortfehler + Zeilenanfang + Zeit;

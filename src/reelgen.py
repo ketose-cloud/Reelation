@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.25"
+VERSION = "2.26"
 CHANGELOG = [
+    ("2.26", ["Textfehler behoben: Blocksatz zog bei kleinerer Schrift die Wörter weit auseinander und die zweite Zeile klebte links",
+              "6 neue Schrift-Profile nach deinen Beispielen: Röhre (VHS-Bildschirm), Plakat, Sticker, Gotik, Mix (fett + Schreibschrift), Digital",
+              "Neu „Anzeige“: ganze Zeile, Wort für Wort, Tippen, Pop oder Flackern – jedes Profil bringt ein passendes mit",
+              "Die Text-Vorschau kommt jetzt aus demselben Code wie das Video – was du siehst, wird auch so eingebrannt"]),
     ("2.25", ["Texterkennung trennt vorher die Stimme vom Beat (Demucs) – bei lauten Beats oft deutlich verständlicher",
               "Einstellungen → „🧪 Testen“: vergleicht an Stellen, die du schon korrigiert hast, mit und ohne Trennung "
               "(falsche Wörter, Timing, Wartezeit) und lässt es nur an, wenn es dir wirklich Arbeit spart"]),
@@ -6309,6 +6313,13 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "mono":    ("Space Mono", "ofl/spacemono/SpaceMono-Bold.ttf", 1.0, 0, 0.7),       # Schreibmaschine
     "arimo":   ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 400, 1.0),                  # v2.15: wie Arial/Helvetica
     "marker":  ("Covered By Your Grace", "ofl/coveredbyyourgrace/CoveredByYourGrace.ttf", 1.0, 0, 1.0),  # Edding-Handschrift
+    # v2.26 – Schrift-Profile nach den Beispielbildern (alle OFL). Gewicht als dict = mehrere Achsen.
+    "shoulders": ("Big Shoulders Display", "ofl/bigshouldersdisplay/BigShouldersDisplay[wght].ttf", 1.0, 900, 1.0),  # Röhre
+    "archivoc": ("Archivo Condensed", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 900, "Width": 62}, 1.0),  # Plakat
+    "bagel":   ("Bagel Fat One", "ofl/bagelfatone/BagelFatOne-Regular.ttf", 1.0, 0, 1.0),                 # Sticker
+    "grenze":  ("Grenze Gotisch", "ofl/grenzegotisch/GrenzeGotisch[wght].ttf", 1.0, 800, 1.0),           # Gotik
+    "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
+    "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
                  "/System/Library/Fonts/Supplemental/Arial Black.ttf",
@@ -6324,12 +6335,29 @@ CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", 
 CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
-CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy")
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
+             "crt", "plakat", "sticker", "gotik", "mix", "digital")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
-CAP_NEW = {"soft": "arimo", "marker": "marker", "copy": "anton"}
+# v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
+# Profil = Schrift + Satz (align) + Effekt (fx). per = höchstens Wörter/Zeichen je Zeile, maxw = Blockbreite (Anteil W),
+# cap = größte Schrift (Anteil W), gap = Abstand zwischen den Zeilen (Anteil der Schriftgröße), sy = Höhe strecken.
+CAP_PROF = {
+    "soft":    {"font": "arimo", "case": "lower", "per": (3, 16), "maxw": 0.66, "cap": 0.13, "gap": 0.22, "align": "justify", "fx": "soft"},
+    "marker":  {"font": "marker", "case": "marker", "per": (3, 16), "maxw": 0.66, "cap": 0.15, "gap": 0.2, "align": "center", "fx": "marker"},
+    "copy":    {"font": "anton", "case": "upper", "per": (3, 13), "maxw": 0.68, "cap": 0.16, "gap": 0.1, "align": "center", "fx": "copy"},
+    "crt":     {"font": "shoulders", "case": "upper", "per": (3, 14), "maxw": 0.66, "cap": 0.15, "gap": 0.1, "sy": 1.3, "ws": 1.3, "align": "center", "fx": "crt"},
+    "plakat":  {"font": "archivoc", "case": "upper", "per": (2, 11), "maxw": 0.72, "cap": 0.28, "gap": 0.06, "ws": 1.7, "align": "stack", "fx": "solid"},
+    "sticker": {"font": "bagel", "case": "lower", "per": (3, 13), "maxw": 0.66, "cap": 0.15, "gap": 0.16, "tilt": 4.0, "align": "center", "fx": "sticker"},
+    "gotik":   {"font": "grenze", "case": "title", "per": (3, 15), "maxw": 0.68, "cap": 0.15, "gap": 0.18, "arch": 0.05, "align": "center", "fx": "gotik"},
+    "mix":     {"font": "archivoc", "font2": "dafoe", "case": "upper", "per": (2, 11), "maxw": 0.7, "cap": 0.24, "cap2": 0.42, "gap": 0.06, "ws": 1.7, "align": "mix", "fx": "mix"},
+    "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
+}
+CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
-CAP_ANIMS = ("aus", "flacker")
+CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
+CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
 
@@ -7119,112 +7147,318 @@ def safe_y(y0, bh, W, H, pad=0):
     return int(max(H * SAFE_TOP - pad, min(y0, H * SAFE_BOTTOM - bh + pad)))
 
 
-def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
-    """Die drei Text-Stile ab v2.15 (siehe CAP_NEW). Gibt (Pfad, Kasten x, y, b, h) zurück."""
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image, ImageDraw, ImageFont, ImageFilter
-    look = style.get("look")
-    key = CAP_NEW[look]
-    fp = font_path(key)
-    weight = FONTS[key][3]
-    sz_f = float(style.get("size") or 1.0)
-    text = re.sub(r"\s+", " ", text.replace("'", "’")).strip()
-    if look == "soft":
-        text = text.upper() if style.get("upper") else text.lower()
-    elif look == "marker":                              # Großbuchstaben, aber das „i“ bleibt klein (wie im Beispiel)
-        text = "".join("i" if ch in "iI" else ch.upper() for ch in text)
-    else:
-        text = text.upper()
+# v2.26 – Bericht 11.12. 22:29: Blocksatz „doch du bist / ein profi“ mit riesigen Lücken, zweite Zeile klebte links.
+# Ursache: Bei Größe < 100 % wurde die Schrift gedeckelt, die Blocksatz-Zeile aber weiter auf die volle Kastenbreite
+# gezogen (Lücken bis 1,2 × Schriftgröße), die letzte Zeile stand am linken Kastenrand. Jetzt wird jede Zeile als
+# eigene Maske gesetzt, der Block ist so breit wie seine längste Zeile, Blocksatz nur bei kleinen Lücken.
+# Gleichzeitig: Schrift-Profile nach den Beispielbildern (Röhre, Plakat, Sticker, Gotik, Mix, Digital) und
+# Anzeige-Muster (Wort für Wort, Tippen, Pop). Vorschau und Video kommen aus DEMSELBEN Code (/api/capprev).
+_FONT_CACHE = {}
+
+
+def font_load(key, sz):
+    """Schrift in Pixelgröße, mit Achsen für variable Schriften (Gewicht, Breite, Rundung). Je Thread zwischengespeichert –
+    FreeType-Objekte sollen nicht von zwei Threads gleichzeitig benutzt werden."""
+    from PIL import ImageFont
+    sz = max(8, int(round(sz)))
+    k = (key, sz, threading.get_ident())
+    f = _FONT_CACHE.get(k)
+    if f is not None:
+        return f
+    f = ImageFont.truetype(font_path(key), sz)
+    ax = FONTS.get(key, FONTS["anton"])[3]
+    if ax:
+        want = ax if isinstance(ax, dict) else {"Weight": ax}
+        try:
+            f.set_variation_by_axes([want.get((a.get("name") or b"").decode("latin-1", "ignore"), a.get("default"))
+                                     for a in f.get_variation_axes()])
+        except Exception:
+            pass
+    if len(_FONT_CACHE) > 600:
+        _FONT_CACHE.clear()
+    _FONT_CACHE[k] = f
+    return f
+
+
+def fonts_prefetch():
+    for k in sorted({f for p in CAP_PROF.values() for f in (p["font"], p.get("font2")) if f}):
+        try:
+            font_path(k)
+        except Exception as e:
+            logline("Schrift %s vorab laden: %r" % (k, e))
+
+
+def cap_case(text, case, upper=False):
+    if case == "lower":
+        return text.upper() if upper else text.lower()
+    if case == "marker":                                # Großbuchstaben, aber das „i“ bleibt klein (wie im Beispiel)
+        return "".join("i" if ch in "iI" else ch.upper() for ch in text)
+    if case == "upper":
+        return text.upper()
+    if case == "title":
+        return text[:1].upper() + text[1:]
+    return text
+
+
+def cap_lines(text, look, upper=False):
+    """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift)."""
+    P = CAP_PROF[look]
+    text = re.sub(r"\s+", " ", str(text).replace("'", "’")).strip()
     forced = [x.strip() for x in text.split("/") if x.strip()]
-    words = " ".join(forced).split()
-    if not words:
-        words = [" "]
-    # v2.17 – Bericht 20:38: „sehr, sehr nah am Rand“ → schmaler, damit nichts unter TikTok-/Reels-Knöpfen landet
-    maxw = {"soft": 0.66, "marker": 0.66, "copy": 0.68}[look] * W     # v2.18: „immer noch einen Ticken zu groß“
-    per = {"soft": (3, 16), "marker": (3, 16), "copy": (3, 13)}[look]     # höchstens Wörter / Zeichen pro Zeile
-    if len(forced) > 1:
-        lines = [l.split() for l in forced[:4]]
-    else:
-        lines, cur = [], []
-        for w in words:
+    words = " ".join(forced).split() or ["…"]
+
+    def brk(ws, per):
+        out, cur = [], []
+        for w in ws:
             if cur and (len(cur) >= per[0] or len(" ".join(cur + [w])) > per[1]):
-                lines.append(cur)
+                out.append(cur)
                 cur = []
             cur.append(w)
-        lines.append(cur)
-        if len(lines) > 1 and len(lines[-1]) == 1 and len(lines[-2]) >= 3:   # kein einsames Wort hinten, wenn's geht
-            lines[-1].insert(0, lines[-2].pop())
-
-    def load(sz):
-        f = ImageFont.truetype(fp, max(8, int(sz)))
-        if weight:
-            try:
-                f.set_variation_by_axes([weight if b"eight" in (a.get("name") or b"") else a.get("default")
-                                         for a in f.get_variation_axes()])
-            except Exception:
-                pass
-        return f
-    base = W * {"soft": 0.1, "marker": 0.095, "copy": 0.15}[look] * sz_f
-    f = load(base)
-    nat = max(f.getlength(" ".join(l)) for l in lines)
-    size = base * maxw / max(1.0, nat)                  # Block füllt die Breite: längste Zeile passt genau
-    size = min(size, W * {"soft": 0.13, "marker": 0.15, "copy": 0.16}[look] * sz_f)
-    f = load(size)
-    asc, desc = f.getmetrics()
-    lh = int((asc + desc) * (0.92 if look == "soft" else 0.98 if look == "marker" else 0.86))
-    pad = int(size * 0.6)
-    bw = int(maxw) + 2 * pad
-    bh = lh * len(lines) + 2 * pad
-    mask = Image.new("L", (bw, bh), 0)
-    d = ImageDraw.Draw(mask)
-    sw = max(1, int(size / 26)) if look == "marker" else 0
-    for i, l in enumerate(lines):
-        y = pad + i * lh
-        widths = [f.getlength(w) for w in l]
-        if look == "soft" and len(l) >= 3 and (i < len(lines) - 1 or len(lines) == 1):
-            gap = (maxw - sum(widths)) / (len(l) - 1)  # Blocksatz: Wortabstände füllen die Zeile (erst ab 3 Wörtern,
-            gap = min(gap, size * 1.2)                 # bei 2 Wörtern reißt es auseinander)
-            x = pad + (maxw - (sum(widths) + gap * (len(l) - 1))) / 2
+        out.append(cur)
+        if len(out) > 1 and len(out[-1]) == 1 and len(out[-2]) >= 3:    # kein einsames Wort hinten, wenn's geht
+            out[-1].insert(0, out[-2].pop())
+        return out
+    if P["align"] == "mix":
+        if len(forced) > 1:
+            ls = [(f.split(), k % 2) for k, f in enumerate(forced[:4])]
+        elif len(words) == 1:
+            ls = [(words, 0)]
         else:
-            gap = f.getlength(" ")
-            tw = sum(widths) + gap * (len(l) - 1)
-            x = pad + ((maxw - tw) / 2 if look != "soft" else 0)
-        for w, ww in zip(l, widths):
-            d.text((x, y), w, font=f, fill=255, stroke_width=sw, stroke_fill=255)
-            x += ww + gap
-    bb = mask.getbbox() or (0, 0, bw, bh)
-    m = np.asarray(mask, dtype=np.float32) / 255.0
-    dark = color in ("#111111", "#000000") or sum(int(color[i:i + 2], 16) for i in (1, 3, 5)) < 200
-    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
-    layer = np.zeros((bh, bw, 4), np.float32)
+            ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
+            ls = [(l, 0) for l in brk(words[:-ns], P["per"])] + [(words[-ns:], 1)]
+        return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
+    ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, P["per"])
+    if P["case"] == "title":                            # nur der allererste Buchstabe groß, nicht jedes Wort
+        return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
+    return [([cap_case(w, P["case"], upper) for w in l], 0) for l in ls]
+
+
+def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
+    """Eine Zeile als L-Maske (eng beschnitten nach der VOLLEN Zeile, damit Teil-Einblendungen gleich stehen).
+    reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen."""
+    from PIL import Image, ImageDraw
+    asc, desc = f.getmetrics()
+    widths = [f.getlength(w) for w in words]
+    tw = sum(widths) + sum(gaps)
+    m = int(f.size * 0.5)
+    im = Image.new("L", (int(tw) + 2 * m, asc + desc + 2 * m), 0)
+    part = Image.new("L", im.size, 0) if reveal else None
+    d, dp = ImageDraw.Draw(im), ImageDraw.Draw(part) if reveal else None
+    x, (wi, ci) = float(m), start
+    for j, (w, ww) in enumerate(zip(words, widths)):
+        d.text((x, m), w, font=f, fill=255)
+        if reveal:
+            if reveal[0] == "w" and wi < reveal[1]:
+                dp.text((x, m), w, font=f, fill=255)
+            elif reveal[0] == "c" and ci < reveal[1]:
+                dp.text((x, m), w[:max(0, reveal[1] - ci)], font=f, fill=255)
+        wi += 1
+        ci += len(w) + 1
+        x += ww + (gaps[j] if j < len(gaps) else 0)
+    bb = im.getbbox() or (0, 0, 1, 1)
+    out = (part if reveal else im).crop(bb)
+    if sy != 1.0:
+        out = out.resize((out.width, max(1, int(out.height * sy))), Image.LANCZOS)
+    return out, (wi, ci)
+
+
+def cap_masks(text, style, W, H, reveal=None):
+    """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, Größe der Hauptschrift) zurück.
+    Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    look = style.get("look")
+    P = CAP_PROF[look]
+    sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
+    lines = cap_lines(text, look, bool(style.get("upper")))
+    T = P["maxw"] * W * min(1.3, sz_f)                  # Zielbreite des Blocks
+    cap = P["cap"] * W * sz_f                           # größte Schrift
+    sy = P.get("sy", 1.0)
+    keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
+    nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
+    if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt
+        sizes = []
+        for (l, r), n in zip(lines, nat):
+            c = cap if r == 0 else P.get("cap2", 0.2) * W * sz_f
+            sizes.append(min(c, 200 * T * (0.92 if r else 1.0) / max(1.0, n)))
+    else:                                               # eine Größe für alle Zeilen, die längste füllt die Breite
+        s = min(cap, 200 * T / max(1.0, max(nat)))
+        sizes = [s] * len(lines)
+    # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
+    est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy for s in sizes)
+    if est > 0.4 * H:
+        sizes = [s * 0.4 * H / est for s in sizes]
+    main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
+    rend, cnt = [], (0, 0)
+    for (l, r), k, s in zip(lines, keys, sizes):
+        f = font_load(k, s)
+        gaps = [f.getlength(" ") * P.get("ws", 1.0)] * (len(l) - 1)
+        full, nxt = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
+        rend.append([l, r, f, s, gaps, full, cnt])
+        cnt = nxt
+    BW = max(x[5].width for x in rend)
+    if P["align"] == "justify":                         # Blocksatz nur, wenn die Lücken dabei klein bleiben
+        for i, x in enumerate(rend):
+            l, f, s, full = x[0], x[2], x[3], x[5]
+            extra = BW - full.width
+            if len(l) >= 3 and i < len(rend) - 1 and 0 < extra <= 0.9 * s * (len(l) - 1):
+                x[4] = [g + extra / (len(l) - 1) for g in x[4]]
+                x[5], _ = _cap_line_mask(l, f, x[4], sy)
+                if abs(x[5].width - BW) > 2:            # Rundung/Unterschneidung: lieber normal gesetzt lassen
+                    x[4] = [f.getlength(" ") * P.get("ws", 1.0)] * (len(l) - 1)
+                    x[5], _ = _cap_line_mask(l, f, x[4], sy)
+    gap_f = P.get("gap", 0.2)
+    pos, y = [], 0.0
+    for i, x in enumerate(rend):
+        r, s, full = x[1], x[3], x[5]
+        if i:
+            y += (-0.3 * rend[i - 1][5].height) if r == 1 else gap_f * s   # Mix: Schreibschrift greift ins untere Drittel darüber
+        if P["align"] == "justify":
+            px = 0.0
+        elif r == 1:
+            px = (BW - full.width) / 2 + 0.06 * BW
+        else:
+            px = (BW - full.width) / 2
+        pos.append((px, y))
+        y += full.height
+    M = int(main * 0.75) + 4
+    cw, ch = int(BW + 2 * M + 0.2 * BW), int(y + 2 * M + 0.25 * main + P.get("arch", 0) * BW)
+    rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
+    masks = {}
+    for x, (px, py) in zip(rend, pos):
+        l, r, f, s, gaps, full, start = x
+        im = _cap_line_mask(l, f, gaps, sy, reveal, start)[0] if reveal else full
+        if r == 1:                                      # Schreibschrift schräg drüber
+            im = im.rotate(7, resample=Image.BICUBIC, expand=True)
+            px -= (im.width - full.width) / 2
+            py -= (im.height - full.height) / 2
+        if r not in masks:
+            masks[r] = Image.new("L", (cw, ch), 0)
+        tmp = Image.new("L", (cw, ch), 0)
+        tmp.paste(im, (int(M + 0.1 * BW + px), int(M + py)))
+        from PIL import ImageChops
+        masks[r] = ImageChops.lighter(masks[r], tmp)
+    out = {}
+    for r, im in masks.items():
+        if P.get("tilt"):                               # Sticker: ganzer Block leicht schräg (je Text fest)
+            im = im.rotate(rnd_t.choice((-1, 1)) * rnd_t.uniform(2.0, P["tilt"]), resample=Image.BICUBIC)
+            rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
+        a = np.asarray(im, dtype=np.float32) / 255.0
+        if P.get("arch"):                               # Gotik: Bogen nach oben (wie „Sticky“)
+            xs = np.linspace(-1, 1, a.shape[1])
+            sh = np.round(P["arch"] * BW * (xs ** 2)).astype(int)
+            b = np.zeros_like(a)
+            for c in np.unique(sh):
+                cols = sh == c
+                b[c:, cols] = a[:a.shape[0] - c, cols] if c > 0 else a[:, cols]
+            a = b
+        out[r] = a
+    return out, main
+
+
+def cap_reveal_plan(text, style, a, b, ws=None):
+    """Wann welcher Teil sichtbar wird: [(Zeit ab Zeilenstart, reveal oder ("s", Zoom))]. Letzter Eintrag = ganz."""
+    anim = style.get("anim")
+    dur = max(0.1, b - a)
+    lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
+    words = [w for l, _ in lines for w in l]
+    if anim == "wort" and len(words) > 1:
+        n = len(words)
+        if ws and len(ws) == n:                         # echte Wort-Zeiten aus der Erkennung
+            ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+            ts[0] = 0.0
+        else:                                           # sonst nach Wortlänge über ~80 % der Zeile verteilt
+            wt = [len(w) + 2 for w in words]
+            span = dur * 0.8
+            ts, acc = [], 0.0
+            for w_ in wt:
+                ts.append(span * acc / sum(wt))
+                acc += w_
+        out, last = [], -1.0
+        for k, t in enumerate(ts):
+            t = max(t, last + 0.067)                    # mindestens 2 Bilder je Stufe
+            if t >= dur - 0.05:
+                break
+            out.append((t, ("w", k + 1)))
+            last = t
+        if out and out[-1][1][1] == n:
+            out[-1] = (out[-1][0], None)
+        else:
+            out.append((min(dur - 0.05, last + 0.067), None))
+        return out
+    if anim == "tippen":
+        n = len(" ".join(words))
+        steps = max(2, min(12, n))
+        span = min(0.55 * dur, 0.04 * n)
+        out = [(span * k / steps, ("c", int(math.ceil(n * k / steps)))) for k in range(1, steps)]
+        return [(0.0, ("c", 1))] + [o for o in out if o[1][1] > 1] + [(span, None)]
+    if anim == "pop":
+        zs = (0.62, 0.86, 1.05, 1.08, 1.03)
+        return [(k / 30.0, ("s", z)) for k, z in enumerate(zs)] + [(len(zs) / 30.0, None)]
+    return [(0.0, None)]
+
+
+def _hex(c):
+    return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def cap_fx(masks, look, size, color, boost, rnd):
+    """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageFilter
+    m = masks.get(0)
+    if m is None:
+        m = np.zeros_like(next(iter(masks.values())))
+    acc = masks.get(1)
+    h, w = m.shape
+    layer = np.zeros((h, w, 4), np.float32)
+    rgb = _hex(color)
+    dark = sum(rgb) < 200
 
     def blur(a, r):
+        if r < 0.3:
+            return a
         return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)),
                           dtype=np.float32) / 255.0
+
+    def dil(a, r):                                      # runde Verdickung um r Pixel (Unschärfe + Schwelle, schnell)
+        return np.clip((blur(a, max(0.5, r / 1.2)) - 0.08) / 0.14, 0, 1)
+
+    def shift(a, dx, dy=0):
+        return np.roll(np.roll(a, int(dy), axis=0), int(dx), axis=1)
 
     def put(alpha, col):                                # „über“ zusammensetzen (vormultipliziert)
         a = np.clip(alpha, 0, 1)[..., None]
         layer[..., :3] = layer[..., :3] * (1 - a) + np.array(col, np.float32)[None, None, :] / 255.0 * a
         layer[..., 3:] = layer[..., 3:] * (1 - a) + a
-    if look == "soft":
-        core = blur(m, max(1.2, size * 0.028))
+
+    def shadow(a, k=0.08, base=0.38):                   # weicher Schatten – hebt helle Schrift vom Bild ab
         if not dark:
-            put(blur(m, size * 0.22) * 0.28, rgb)          # leichter Schein wie im Beispiel
-        put(core * (0.9 if dark else 1.0), rgb)
-    elif look == "marker":
-        core = blur(m, max(0.6, size * 0.008))
+            put(blur(a, size * k) * (base + 0.4 * boost), (0, 0, 0))
+        elif boost > 0.05:
+            put(blur(a, size * k) * 0.5 * boost, (255, 255, 255))
+    fx = CAP_PROF[look]["fx"]
+    if fx == "soft":
+        core = blur(m, max(0.8, size * 0.018))
+        core = np.clip(core * 1.15, 0, 1)
+        shadow(m, 0.22, 0.12 + 0.25 * boost)            # v2.26: vorher ohne Schatten → auf hellem Bild grau und blass
         if not dark:
-            put(blur(m, size * 0.09) * (0.35 + 0.4 * boost), (0, 0, 0))   # weicher Schatten, nur so viel wie nötig
+            put(blur(m, size * 0.2) * 0.22, rgb)        # leichter Schein wie im Beispiel
         put(core, rgb)
-    else:                                                # Kopierer: Toner verschmiert waagrecht, Scan-Schlieren
+    elif fx == "marker":
+        shadow(m, 0.09, 0.35)
+        put(blur(m, max(0.6, size * 0.008)), rgb)
+    elif fx == "copy":                                   # Kopierer: Toner verschmiert waagrecht, Scan-Schlieren
         r_ = np.random.default_rng(rnd.randrange(1 << 30))
         core = blur(m, max(1.0, size * 0.012))
-        k = max(3, int(size * 0.1))                   # v2.18: weniger verschmiert („nicht so geil leserlich“)
+        k = max(3, int(size * 0.1))
         cs = np.cumsum(np.pad(core, ((0, 0), (k, k)), mode="constant"), axis=1)
-        smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :bw] / (2 * k)
+        smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :w] / (2 * k)
         a = np.maximum(core * 0.96, smear * 0.55)
+        ys, xs = np.nonzero(m > 0.5)
+        y_lo, y_hi = (int(ys.min()), int(ys.max())) if len(ys) else (0, h - 1)
         for _ in range(rnd.randint(3, 7)):              # einzelne Zeilen reißen weit aus (Scanner-Zug)
-            y0 = rnd.randint(bb[1], max(bb[1] + 1, bb[3] - 2))
+            y0 = rnd.randint(y_lo, max(y_lo + 1, y_hi - 2))
             hh = rnd.randint(1, max(2, int(size * 0.05)))
             sh = rnd.choice([-1, 1]) * rnd.randint(int(size * 0.2), int(size * 0.9))
             band = np.roll(a[y0:y0 + hh], sh, axis=1)
@@ -7232,31 +7466,155 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0):
         a = blur(a, max(0.8, size * 0.006))
         a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
         a = np.clip((a - 0.08) * 1.25, 0, 1)
-        if not dark:                                    # weicher Schatten wie beim Marker – hebt die Schrift vom Bild ab
-            put(blur(m, size * 0.08) * (0.4 + 0.35 * boost), (0, 0, 0))
+        shadow(m, 0.08, 0.4)
         put(a, rgb if not dark else (24, 22, 20))
+    elif fx == "crt":                                    # Röhre (wie „SUPERSTAR“): Zeilenraster, Leuchten, Nachzieher
+        core = blur(m, max(0.7, size * 0.008))
+        p = max(3, int(round(size * 0.07)))
+        rows = (np.arange(h) % p) < p * 0.62
+        lines = core * np.where(rows, 1.0, 0.22)[:, None]
+        ghost = np.maximum(shift(core, size * 0.05) * 0.4, shift(core, size * 0.12) * 0.18)
+        ghost = ghost * np.where(rows, 1.0, 0.3)[:, None]
+        if dark:
+            put(np.maximum(lines, ghost * 0.6), rgb)
+        else:
+            if boost > 0.05:
+                put(blur(m, size * 0.22) * 0.55 * boost, (0, 0, 0))
+            put(blur(m, size * 0.45) * 0.35, rgb)           # weiter Schein
+            put(blur(m, size * 0.12) * 0.6, rgb)            # naher Schein
+            put(ghost, rgb)
+            hot = tuple(int(c * 0.45 + 255 * 0.55) for c in rgb)    # Kern fast weiß, wie eine überstrahlte Röhre
+            put(lines, hot)
+    elif fx == "solid":                                  # Plakat: satt und sauber, nur ein Hauch Schatten
+        shadow(m, 0.06, 0.35)
+        put(m, rgb)
+    elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
+        fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
+        if not dark and rgb != (244, 244, 240):
+            fill = rgb
+        k1, k2 = dil(m, size * 0.075), dil(m, size * 0.16)
+        put(shift(blur(k2, size * 0.05), size * 0.05, size * 0.07) * 0.5, (0, 0, 0))
+        put(k2, fill)
+        put(k1, line)
+        put(m, fill)
+    elif fx == "gotik":                                  # Gotik: abgenutzter Druck (wie „Sticky“), Bogen kommt aus cap_masks
+        r_ = np.random.default_rng(rnd.randrange(1 << 30))
+        n1 = blur(r_.random(m.shape).astype(np.float32), max(1.0, size * 0.025))
+        n1 = (n1 - n1.mean()) / (n1.std() + 1e-6)
+        wear = np.clip(1.9 + 0.7 * n1, 0, 1) * (r_.random(m.shape) > 0.012)   # nur einzelne Fehlstellen
+        a = np.clip(blur(m, max(0.6, size * 0.006)) * wear, 0, 1)
+        shadow(m, 0.09, 0.4)
+        put(a, rgb if dark else tuple(min(255, int(c * 0.96)) for c in rgb))
+    elif fx == "mix":                                    # Mix: fette Versalien + rote Schreibschrift drüber
+        shadow(m, 0.06, 0.35)
+        put(m, rgb)
+        if acc is not None:
+            put(blur(acc, size * 0.06) * (0.55 + 0.3 * boost), (0, 0, 0))
+            put(blur(acc, max(0.5, size * 0.004)), _hex(CAP_ACCENT))
+    elif fx == "led":                                    # Digital: Punktmatrix mit leichtem LED-Leuchten
+        if not dark:
+            if boost > 0.05:
+                put(blur(m, size * 0.15) * 0.6 * boost, (0, 0, 0))
+            put(blur(m, size * 0.1) * 0.55, rgb)
+        else:
+            shadow(m, 0.1, 0.3)
+        put(np.clip(m * 1.1, 0, 1), rgb)
     rgba = np.zeros_like(layer)
     al = layer[..., 3:]
     rgba[..., :3] = np.where(al > 1e-4, layer[..., :3] / np.maximum(al, 1e-4), 0)    # vormultipliziert → normal
     rgba[..., 3:] = al
+    return rgba
+
+
+def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
+    """Fertiges RGBA-Bild (beschnitten) + Platz im Video (x0, y0). Gleicher Rahmen für alle reveal-Stufen."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    look = style.get("look")
+    zoom = reveal[1] if reveal and reveal[0] == "s" else None
+    full, size = cap_masks(text, style, W, H)
+    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()))
+    ink = np.maximum.reduce([a for a in full.values()])
+    ys, xs = np.nonzero(ink > 0.02)
+    if not len(xs):
+        ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
-    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    cy = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
-    # v2.18: „nicht ganz in der Mitte“ – nach der echten Schrift zentrieren (Marker hat schiefe Seitenränder),
-    # und wieder auf die Bildmitte statt 2,75 % nach links (sah versetzt aus)
-    x0 = int((W - bw) / 2 + bw / 2 - (bb[0] + bb[2]) / 2)
-    y0 = safe_y(int(H * cy - bh / 2), bh, W, H, pad)
-    frame.paste(img, (x0, y0))                          # Rahmen ist leer → einfach einsetzen (schneidet am Rand ab)
-    frame.save(out, optimize=False, compress_level=1)
-    return out, (x0, y0, bw, bh)
+    if zoom:                                            # Pop: um die Mitte der Schrift skaliert, Rahmen bleibt gleich
+        cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+        zw, zh = max(1, int(img.width * zoom)), max(1, int(img.height * zoom))
+        z = img.resize((zw, zh), Image.BICUBIC)
+        img2 = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        img2.paste(z, (int(cx - cx * zoom), int(cy - cy * zoom)))
+        img = img2
+    m = int(size * 0.7) + 4                             # Rand fürs Leuchten/Schatten
+    x_a, x_b = max(0, xs.min() - m), min(img.width, xs.max() + m + 1)
+    y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
+    img = img.crop((x_a, y_a, x_b, y_b))
+    cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
+    cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    x0 = int(round(W / 2 - cxi))
+    y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
+    if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
+        l_, t_ = max(0, -x0), max(0, -y0)
+        img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
+        x0, y0 = x0 + l_, y0 + t_
+    return img, x0, y0
 
 
-def caption_png(text, style, W, H, color, rnd, out, boost=0.0):
+def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
+    """Text-Profile ab v2.15/v2.26 (siehe CAP_PROF). Speichert NUR den Kasten (nicht das ganze Bild) –
+    burn_captions legt ihn an (x, y). Gibt (Pfad, Kasten x, y, b, h) zurück."""
+    img, x0, y0 = cap_image(text, style, W, H, color, rnd, boost, reveal)
+    img.save(out, optimize=False, compress_level=1)
+    return out, (x0, y0, img.width, img.height)
+
+
+_CAPPREV = {}
+
+
+def cap_preview(text, style, pw, dur=2.0, ws=None):
+    """Vorschau für die Oberfläche – derselbe Code wie beim Einbrennen (v2.26: die alte CSS-Nachbildung konnte abweichen).
+    Gibt Stufen [{at, img (data-URL), x, y, w, h (Anteile der Bildgröße)}] zurück."""
+    import base64
+    import io
+    look = style.get("look")
+    if look not in CAP_PROF:
+        return {"steps": []}
+    st = {k: style.get(k) for k in ("look", "size", "pos", "upper", "anim", "color", "custom", "contrast")}
+    W = max(180, min(720, int(pw) // 2 * 2))
+    H = int(W * 16 / 9) // 2 * 2
+    key = json.dumps([text, st, W, round(float(dur), 2), ws], sort_keys=True)
+    if key in _CAPPREV:
+        return _CAPPREV[key]
+    col = caption_colors(1, st, random.Random(0))[0][0]
+    if col == "auto":
+        col = CAP_AUTO_LOOK.get(look, CAP_AUTO)[0]
+    elif col == "flash":
+        col = CAP_FLASH_BASE
+    bst = 0.9 if st.get("contrast") == "stark" else 0.0
+    rs = zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
+    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws) if st.get("anim") in ("wort", "tippen", "pop") else [(0.0, None)]
+    out = []
+    for t0, rv in plan:
+        img, x0, y0 = cap_image(text, st, W, H, col, random.Random(rs), bst, rv)
+        bio = io.BytesIO()
+        img.save(bio, "PNG", compress_level=1)
+        out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
+                    "x": x0 / W, "y": y0 / H, "w": img.width / W, "h": img.height / H})
+    r = {"steps": out}
+    if len(_CAPPREV) > 300:
+        _CAPPREV.clear()
+    _CAPPREV[key] = r
+    return r
+
+
+def caption_png(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
     """Eine Textzeile als durchsichtiges PNG in Videogröße. boost (0…1) kommt aus der Kontrast-Messung
     (legibility_boost): je schlechter lesbar auf dem Hintergrund, desto kräftiger Halo und weiche Abdunklung.
     Gibt (Pfad, Kasten x, y, b, h) zurück."""
-    if style.get("look") in CAP_NEW:
-        return caption_png2(text, style, W, H, color, rnd, out, boost)
+    if style.get("look") in CAP_PROF:
+        return caption_png2(text, style, W, H, color, rnd, out, boost, reveal)
     lazy_import("PIL", ["pillow"])
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
     key = style.get("font") if style.get("font") in FONTS else "anton"
@@ -7470,7 +7828,8 @@ def video_size(path):
 LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
 
 
-def clean_caps(captions):
+def clean_caps(captions, words=False):
+    """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
     caps = []
     for c in captions or []:
         try:
@@ -7478,7 +7837,15 @@ def clean_caps(captions):
         except (TypeError, ValueError, AttributeError):
             continue
         if t and e > s_ + 0.05:
-            caps.append((t[:120], s_, e))
+            if words:
+                ws = None
+                try:
+                    ws = [float(x) for x in (c.get("w") or [])][:40] or None
+                except (TypeError, ValueError):
+                    pass
+                caps.append((t[:120], s_, e, ws))
+            else:
+                caps.append((t[:120], s_, e))
     return caps
 
 
@@ -7525,7 +7892,7 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
         m["seed"] = seed if seed is not None else random.randint(0, 99999)
     W, H = video_size(base)
     cur, tmps = base, []
-    caps = clean_caps(m.get("captions"))
+    caps = clean_caps(m.get("captions"), words=True)
     if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
         t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
         lofi_pass(cur, t2, m["lofi"], W, H)
@@ -7744,6 +8111,10 @@ def legibility_boost(bg, png, box, a, b, color, look, W, H):
         al = Image.open(png).getchannel("A")
     except Exception:
         return 0.0
+    if al.size != (W, H):                               # v2.26: Profile speichern nur den Kasten
+        full = Image.new("L", (W, H), 0)
+        full.paste(al, (int(box[0]), int(box[1])))
+        al = full
     cov = al.resize((aw, ah), Image.BOX)
     ring = np.asarray(cov.filter(ImageFilter.MaxFilter(3)), dtype=np.float32) / 255.0   # Buchstaben + direkter Rand
     if ring.sum() < 0.5:
@@ -7790,22 +8161,28 @@ def flicker_offs(a, b, rnd):
 
 
 def burn_captions(src, dst, caps, style, W, H, seed=0):
+    """Text ins Video. caps = [(Text, Start, Ende[, Wort-Anfänge])]. Profile (CAP_PROF) kommen als Kasten-PNG an ihren
+    Platz; Anzeige-Muster (Wort für Wort, Tippen, Pop) als Bildfolge je Zeile (ffconcat mit Dauer je Stufe)."""
     try:
         sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
     except (TypeError, ValueError):
         sh = 0.0
-    caps = [(t, max(0.0, a + sh), max(0.05, b + sh)) for t, a, b in caps]
+    caps = [(c[0], max(0.0, c[1] + sh), max(0.05, c[2] + sh), [x + sh for x in c[3]] if len(c) > 3 and c[3] else None)
+            for c in caps]
     rnd = random.Random(seed)
     work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
     os.makedirs(work, exist_ok=True)
     cols = caption_colors(len(caps), style, rnd)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     look = style.get("look") or "vhs"
+    prof = look in CAP_PROF
+    anim = style.get("anim") if style.get("anim") in CAP_ANIMS else "aus"
+    autos = CAP_AUTO_LOOK.get(look, CAP_AUTO)
     auto_col = any(c == ["auto"] for c in cols)
     bg = bg_frames(src, W, H) if mode == "auto" or auto_col else None
     boosted, prev_auto = [], None
     inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
-    for i, (t, s, e) in enumerate(caps):
+    for i, (t, s, e, ws) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
         r2 = random.Random(seed * 1000 + i)
@@ -7816,39 +8193,57 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
             rs = r2.random()
             out_ = os.path.join(work, "c%03d.png" % k)
             if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
-                score = {}
-                for c2 in CAP_AUTO:
-                    png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
-                    score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
-                c_ = min(CAP_AUTO, key=lambda c2: score[c2])
-                if prev_auto and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
-                    c_ = prev_auto
-                prev_auto = c_
+                if len(autos) == 1:
+                    c_ = autos[0]
+                else:
+                    score = {}
+                    for c2 in autos:
+                        png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
+                        score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
+                    c_ = min(autos, key=lambda c2: score[c2])
+                    if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
+                        c_ = prev_auto
+                    prev_auto = c_
             png, box = caption_png(t, style, W, H, c_, random.Random(rs), out_)
             bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
             if flash and mode == "auto":
                 bst = max(bst, 0.3)                    # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
             if bst > 0.05:
-                caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
+                png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
                 boosted.append(bst)
-            jit = "(random(0)-0.5)*%d*gt(random(1),0.75)" % (8 if look == "vhs" else 0)
-            # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
-            # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
-            inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
+            plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None) if prof and anim in ("wort", "tippen", "pop") \
+                else [(0.0, None)]
+            if len(plan) > 1 and a == s:               # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+                lst = os.path.join(work, "c%03d.txt" % k)
+                rows = ["ffconcat version 1.0"]
+                for j, (t0, rv) in enumerate(plan):
+                    f_ = png if rv is None else caption_png(t, style, W, H, c_, random.Random(rs),
+                                                            os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    d_ = (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)
+                    rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
+                rows.append("file '%s'" % png.replace("'", "'\\''"))    # letzter Eintrag doppelt (sonst zählt seine Dauer nicht)
+                open(lst, "w").write("\n".join(rows) + "\n")
+                inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+            else:
+                # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
+                # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
+                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
             if flash:
                 # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
                 fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
                           % (k, CAP_FLASH_STEP, i * 3, a, k))
             else:
                 fc.append("[%d:v]format=yuva420p,setpts=PTS+%.3f/TB[h%d]" % (k, a, k))
-            src = "[h%d]" % k
+            src_ = "[h%d]" % k
             en = "between(t,%.3f,%.3f)" % (a, b)
-            if style.get("anim") == "flacker":
+            if anim == "flacker":
                 offs = flicker_offs(a, b, random.Random(rs))
                 if offs:
                     en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in offs)
-            fc.append("%s%soverlay=x='%s':y=0:eval=frame:eof_action=pass:enable='%s'[o%d]"
-                      % (cur, src, jit, en, k))
+            x0, y0 = (box[0], box[1]) if prof else (0, 0)  # Profile: nur der Kasten, an seinen Platz
+            jit = "%d+(random(0)-0.5)*%d*gt(random(1),0.75)" % (x0, 8 if look == "vhs" else 0)
+            fc.append("%s%soverlay=x='%s':y=%d:eval=frame:eof_action=pass:enable='%s'[o%d]"
+                      % (cur, src_, jit, y0, en, k))
             cur = "[o%d]" % k
     try:
         run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
@@ -8594,8 +8989,8 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
 .styles3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}.styles3 button{min-height:76px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#0b0c12}
 .styles3 button.on{border-color:var(--acc);background:#1c1a0c}.styles3 small{font:12px -apple-system,sans-serif;color:var(--mut)}.styles3 button.on small{color:var(--acc)}
-.st3{font-size:20px;line-height:1;color:#f4f4f0;white-space:nowrap}.st3-soft{filter:blur(.5px);text-shadow:0 0 6px rgba(255,255,255,.35);font-size:17px}.st3-marker{-webkit-text-stroke:.7px #f4f4f0;font-size:21px}
-.st3-copy{font-size:24px;filter:blur(.3px);text-shadow:2px 0 2px rgba(244,244,240,.4),-4px 0 3px rgba(244,244,240,.2)}
+.st3{display:flex;align-items:center;justify-content:center;height:50px;width:100%}.st3 img{max-width:100%;max-height:50px}
+#capAnimSeg{display:grid;grid-template-columns:repeat(5,1fr)}#capAnimSeg button{padding:6px 0;font-size:12px;min-width:0;min-height:38px}#capPrevI{position:absolute;pointer-events:none;height:auto}.styles3 small{white-space:nowrap}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:6px}.seg button{flex:1;border:0;border-radius:0;min-height:34px;background:transparent}.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--acc)!important;color:#111!important;font-weight:600}.presets button{min-height:32px;padding:0 12px;font-size:13px;border-radius:99px}.presets button.on{border-color:var(--acc);color:var(--acc)}
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
 .txwrap{display:grid;grid-template-columns:1fr 112px;gap:10px;align-items:start}.capPrev{width:112px;aspect-ratio:9/16;background:#05060a;border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden}
@@ -8758,7 +9153,8 @@ button.pri{margin-top:14px}
 <p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
-<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option></select>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
+<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
 <label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
@@ -8766,7 +9162,7 @@ button.pri{margin-top:14px}
 <details class="help"><summary>Feinheiten</summary>
 <label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer Schatten</option><option value="aus">Aus – Text pur</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
-<select id="capAnim" hidden><option value="aus">Keine</option></select>
+<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
 <label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
 </div></div></section>
 
@@ -9113,7 +9509,7 @@ function lookPrev(l,btn){if(!curInfo)return;if(lkPrevKey===l.key){lookPrevClose(
  const o=document.createElement('div');o.id='lkPrev';o.innerHTML='<video autoplay loop muted playsinline></video><div class="pbar"><b></b><button type="button" class="pri">✓ Nehmen</button><button type="button">✕</button></div>';
  const v=o.querySelector('video');v.src=l.vid||l.img;if(!l.vid)v.poster=l.img;o.querySelector('b').textContent='Vorschau: '+l.name+' (ohne Text, kleiner gerechnet)';
  const bs=o.querySelectorAll('.pbar button');bs[0].onclick=()=>{lookPrevClose();relook({look:l.key})};bs[1].onclick=lookPrevClose;$('stage').appendChild(o);ev('look_preview',{look:l.key})}
-const TXT_CHIPS=['Blocksatz','Marker','Kopierer'];
+
 function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{const p=(PRESETS.find(x=>x[0]===b.dataset.n)||[])[1];
  b.classList.toggle('on',!!p&&!!st&&p.look===st.look)})}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
@@ -9124,7 +9520,7 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last||!r.looks||!r.looks.length)return;curInfo=r;const g=$('looks');g.innerHTML='';
- const tc=$('txtChips');tc.innerHTML='';TXT_CHIPS.forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ const tc=$('txtChips');tc.innerHTML='';PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
  r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
@@ -9454,7 +9850,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dat
   b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+Math.round(22*v[4])+'px;font-weight:'+(v[3]||400)+'">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();capSave();prevShow(CAPS[0])};$('fonts').appendChild(b)});fontsUI()})();
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
 function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value}}
-function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>({t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)}))}
+function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;return o})}
 /* ---- Zeilen bilden: wie ein Mensch – an Pausen und Satzzeichen, nie nach „der/von/und …“, und so, wie DU sonst trennst */
 const FW=new Set(__FUNCWORDS__);let LEARN={bond:{},avg:0,n:0};
 const nw=w=>String(w).toLowerCase().replace(/’/g,"'").replace(/[^\p{L}\p{N}']+/gu,'');
@@ -9522,8 +9918,8 @@ const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neo
 function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
  if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3,neo=['neon','glow'].includes($('capLook').value);return'hsl('+Math.round((330+k*137.5)%360)+',100%,'+(neo?56:68)+'%)'}
  if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
-function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
- if(NEW3[st.look])return prevShow3(sp,c,i,st);sp.style.width='';sp.style.left='';sp.style.right='';
+function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';capPrevImg().hidden=true;return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
+ if(NEW3[st.look])return prevShow3(sp,c,i,st);capPrevImg().hidden=true;sp.style.width='';sp.style.left='';sp.style.right='';
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
  if(st.look!=='spaced'){sp.style.letterSpacing='0';const w=sp.getBoundingClientRect().width,want=pw*0.5*Math.min(1,st.size),mx=pw*(st.look==='vhs'||st.look==='glow'?0.94:0.86);if(w>0&&w<want*0.98){fs*=Math.min(1.3,want/w,mx/w*0.98);sp.style.fontSize=fs+'px'}}sp.style.top={mitte:'47%',unten:'72%',oben:'25%'}[st.pos];
@@ -9538,27 +9934,26 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';return}cons
 // Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
 function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
-// v2.15: nur noch drei Text-Stile (wie caption_png2). Die alten bleiben unten stehen, damit alte Einstellungen lesbar bleiben.
-const NEW3={soft:{font:'arimo',per:[3,16],maxw:0.66,cap:0.13,base:0.1,lh:0.92},marker:{font:'marker',per:[3,16],maxw:0.66,cap:0.15,base:0.095,lh:0.98},copy:{font:'anton',per:[3,13],maxw:0.68,cap:0.16,base:0.15,lh:0.86}};
-function lines3(t,look,upper){const P=NEW3[look];t=t.replace(/'/g,'’').replace(/\s+/g,' ').trim();
- t=look==='soft'?(upper?t.toUpperCase():t.toLowerCase()):look==='marker'?[...t].map(ch=>/[iI]/.test(ch)?'i':ch.toUpperCase()).join(''):t.toUpperCase();
- const f=t.split('/').map(x=>x.trim()).filter(Boolean);if(f.length>1)return f.slice(0,4).map(l=>l.split(' '));
- const out=[];let cur=[];f.join(' ').split(' ').filter(Boolean).forEach(w=>{if(cur.length&&(cur.length>=P.per[0]||(cur.concat([w]).join(' ')).length>P.per[1])){out.push(cur);cur=[]}cur.push(w)});out.push(cur);
- if(out.length>1&&out[out.length-1].length===1&&out[out.length-2].length>=3)out[out.length-1].unshift(out[out.length-2].pop());return out}
-function prevShow3(sp,c,i,st){const P=NEW3[st.look],pw=$('capPrev').clientWidth||112,mw=pw*P.maxw,L=lines3(c.t,st.look,st.upper);
- const m=$('capColor').value,dark=m==='schwarz',col=dark?'#111111':'#f4f4f0';$('capPrev').style.background=dark?'#c9ccd3':'';
- sp.style.cssText='';sp.style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";sp.style.fontWeight=(FONTS[P.font]||[])[3]||400;sp.style.whiteSpace='nowrap';
- sp.style.left=((pw-mw)/2)+'px';sp.style.right='auto';sp.style.width=mw+'px';sp.style.textAlign=st.look==='soft'?'left':'center';sp.style.top={mitte:'47%',unten:'70%',oben:'25%'}[st.pos];
- sp.style.transform='translateY(-50%)';sp.style.lineHeight=P.lh;sp.style.color=col;
- sp.innerHTML='';L.forEach((l,k)=>{const d=document.createElement('div');d.textContent=l.join(' ');if(st.look==='soft'&&l.length>=3&&(k<L.length-1||L.length===1)){d.style.textAlign='justify';d.style.textAlignLast='justify';d.style.whiteSpace='normal'}sp.appendChild(d)});
- let fs=pw*P.base*st.size;sp.style.fontSize=fs+'px';const w=Math.max(...[...sp.children].map(d=>{d.style.display='inline-block';const x=d.getBoundingClientRect().width;d.style.display='';return x}));
- if(w>0)fs=Math.min(fs*mw/w,pw*P.cap*st.size);sp.style.fontSize=fs+'px';
- sp.style.filter=st.look==='soft'?'blur('+Math.max(.35,fs*.028).toFixed(2)+'px)':st.look==='copy'?'blur(.4px) contrast(1.2)':'none';
- sp.style.webkitTextStroke=st.look==='marker'?(fs/26).toFixed(2)+'px '+col:'0';
- sp.style.textShadow=st.look==='soft'?(dark?'none':'0 0 '+(fs*.22).toFixed(1)+'px rgba(255,255,255,.35)'):st.look==='marker'?(dark?'none':'0 0 '+(fs*.09).toFixed(1)+'px rgba(0,0,0,.5)')
-  :[.08,.16,.3].map((r,k)=>((k%2?-1:1)*fs*r).toFixed(1)+'px 0 '+(fs*.06).toFixed(1)+'px color-mix(in srgb,'+col+' '+[45,30,15][k]+'%,transparent)').join(',');
- sp.style.opacity=1;document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
-const PRESETS3=[['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'aus'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'aus'},'LiLA'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'STAR']];
+// v2.26: Text-Profile (wie CAP_PROF). Die Vorschau kommt als Bild vom Server – derselbe Code wie beim Einbrennen,
+// damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
+const NEW3={soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
+const CPV=new Map();let cpvKey='';
+function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
+function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
+function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
+ const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9;let s=r.steps[r.steps.length-1];
+ if(dt<1e8){s=r.steps[0];for(const x of r.steps){if(x.at<=dt)s=x;else break}}
+ if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;
+ im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%';
+ im.style.opacity=(st.anim==='flacker'&&capSrc)?(flickOn(capNow-c.s,i)?1:0.06):1}
+function prevShow3(sp,c,i,st){sp.textContent='';const pw=Math.round(($('capPrev').clientWidth||176)*2);
+ const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c)},key=JSON.stringify(body);cpvKey=key;
+ const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}if(r==='…')return;
+ CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,x);if(cpvKey===key)capPrevPaint(x,c,i,st)}).catch(()=>CPV.delete(key));
+ document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
+const PRESETS3=[['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],
+ ['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Sticker',{font:'bagel',color:'auto',look:'sticker',upper:false,anim:'pop'},'wear down'],
+ ['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM']];
 const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
  ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
@@ -9568,12 +9963,15 @@ const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper
 const PRESETS=PRESETS3;
 function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
- document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color))}
+ document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
+ document.querySelectorAll('#capAnimSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.anim))}
 function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
  if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
-PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';const P=NEW3[p.look];
- b.innerHTML='<span class="st3 st3-'+p.look+'"></span><small></small>';b.querySelector('span').textContent=demo;b.querySelector('span').style.fontFamily="'rg-"+P.font+"',Arial,sans-serif";b.querySelector('small').textContent=n;
+PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';
+ b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{if(r&&r.steps&&r.steps[0])b.querySelector('img').src=r.steps[0].img}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
+document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 document.querySelectorAll('#capColSeg button').forEach(b=>b.onclick=()=>{$('capColor').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Farbe',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0])});
 capApply(PRESETS[0][1]);try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
@@ -10277,6 +10675,14 @@ class H(BaseHTTPRequestHandler):
                     "von dir bearbeitet" if b.get("edited") else "unbearbeitet",
                     " | ".join(str(l.get("t")) for l in (b.get("lines") or []))[:900]))
             self.send_json({"ok": True, "key": key, "lines": n, "total": tot})
+        elif u.path == "/api/capprev":                   # v2.26: Text-Vorschau aus demselben Code wie das Video
+            try:
+                ws = [float(x) for x in (b.get("ws") or [])][:40] or None
+                self.send_json(cap_preview(str(b.get("t") or "")[:120], b.get("style") or {}, float(b.get("pw") or 352),
+                                           max(0.2, min(30.0, float(b.get("dur") or 2.0))), ws))
+            except Exception as e:
+                logline("Text-Vorschau: %r" % e)
+                self.send_json({"error": "Vorschau ging nicht: %s" % e})
         elif u.path == "/api/septest":                   # v2.25: bringt die Stimm-Trennung bei dir was?
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
@@ -10856,6 +11262,7 @@ def main():
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
     threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
+    threading.Timer(12.0, fonts_prefetch).start()        # v2.26: Schriften der Profile schon mal laden (sonst wartet die erste Vorschau)
     threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
