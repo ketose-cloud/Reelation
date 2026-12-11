@@ -48,8 +48,10 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.23"
+VERSION = "2.24"
 CHANGELOG = [
+    ("2.24", ["Texterkennung kennt deinen Wortschatz: Wörter, die du schon mal korrigiert hast (Slang, Marken, Namen), hört sie jetzt eher richtig",
+              "Bei neuen Songs nimmt sie deine Schreibweise aus anderen Songs als Vorlage („meim“, „spieln“ …)"]),
     ("2.23", ["Schnitt mit Sinn: erst wird entschieden, welche Szene läuft (2–4 s), darin wird im Takt weiter-geschnitten (nah/weit) – "
               "kein wildes Hin und Her zwischen den Clips mehr",
               "Neue Clips kommen in deiner Reihenfolge und lang genug, dass man versteht, was zu sehen ist",
@@ -6444,6 +6446,65 @@ def tidy_words(words):
     return out
 
 
+# v2.24 – Bericht 11.12.: „bei den Lyrics muss ich immer noch viel Hand anlegen – Slang und Verständlichkeit“. Ausgewertet: 102
+# Korrekturen, fast jede nur einmal („Takoya → Tag Heuer“, „schau dich → shawty“, „meinem → meim“) – eine Ersetzungsliste bringt
+# nichts. Whisper soll stattdessen VORHER wissen, wie du redest: Hotwords = dein Wortschatz (Wörter, die du in Korrekturen neu
+# geschrieben hast, zählen dreifach; dazu Wörter aus allen von dir bearbeiteten Zeilen), und bei neuen Songs deine Zeilen aus anderen
+# Songs als Schreibweise-Vorlage (Whisper übernimmt Stil und Schreibweise des Prompts: „meim“, „spieln“, „is“).
+LEX_SKIP = set("""ich du er sie es wir ihr nicht auch noch schon mal dann jetzt hier da was wer wie so ja nein mehr
+immer alles alle ganz gar nur sein bin bist ist sind war hab habe hat haben mach macht machen geht gehen kommt kommen will kann
+mir dir mich dich uns euch ihm ihn neu neue neues neuer genau viel viele nett davor danach warn musste muss wow yeah okay oh ey
+schwarz weiß gut gute guten heute morgen nacht tag""".split())
+
+
+def lyric_lexicon(limit=36):
+    """Dein Wortschatz für die Erkennung (häufigste zuerst, Schreibweise wie bei dir)."""
+    from collections import Counter
+    cnt, case = Counter(), {}
+
+    def add(text, w8):
+        for raw in re.findall(r"[A-Za-zÄÖÜäöüß*'][\wÄÖÜäöüß*'-]*", str(text or "")):
+            k = raw.lower().strip("'-")
+            if len(k) < 3 or k in LEX_SKIP or k in FUNC_WORDS or k.isdigit():
+                continue
+            cnt[k] += w8
+            case.setdefault(k, Counter())[raw] += 1
+    try:
+        files = [f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")]
+    except OSError:
+        files = []
+    for f in files:
+        for l in load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or []:
+            if l.get("u"):
+                add(re.sub(r"/", " ", l.get("t") or ""), 1)
+    for e in read_events(60000):
+        if e.get("type") == "ui" and e.get("k") == "set" and str(e.get("el") or "").startswith("Textzeile") and " → " in str(e.get("v") or ""):
+            a, b = str(e["v"]).split(" → ", 1)
+            old = {w.lower() for w in a.split()}
+            add(" ".join(w for w in b.split() if w.lower() not in old), 3)     # was Whisper falsch hatte, zählt mehr
+    best = [k for k, n in cnt.most_common() if n >= 2][:limit]
+    return [case[k].most_common(1)[0][0] for k in best]
+
+
+def style_prompt(exclude_key=None, chars=320):
+    """Deine bearbeiteten Zeilen aus ANDEREN Songs (neueste zuerst) – für Songs ohne eigenes Gedächtnis."""
+    out = []
+    try:
+        files = sorted((f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")),
+                       key=lambda f: -os.path.getmtime(os.path.join(LYRICS_DIR, f)))
+    except OSError:
+        files = []
+    for f in files:
+        if exclude_key and f[:-5] == exclude_key:
+            continue
+        for l in sorted(load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or [], key=lambda l: l.get("s", 0)):
+            if l.get("u"):
+                out.append(re.sub(r"\s*/\s*", " ", l.get("t") or ""))
+        if sum(len(x) + 1 for x in out) > chars:
+            break
+    return " ".join(out)[-chars:]
+
+
 def transcribe(job):
     o = job.opts
     song = o.get("song") or {}
@@ -6482,17 +6543,28 @@ def transcribe(job):
     job.say("Höre zu und schreibe mit …", 45)
     lyrics = (o.get("lyrics") or "").strip()
     lang = o.get("lang") or None
-    prompt = lyrics[-700:]
+    prompt = lyrics[-600:]
     if not lyrics:
         # Song-Gedächtnis: deine Zeilen rund um den Ausschnitt als Schreibweise-Vorlage (Namen, Slang, Englisch)
-        _, mem = lyrics_load(song.get("id"))
+        key, mem = lyrics_load(song.get("id"))
         near = [l["t"].replace("/", " ") for l in sorted(mem["lines"], key=lambda l: l["s"])
                 if l["e"] > start - 40 and l["s"] < end + 40]
-        prompt = " ".join(near)[-700:]
+        prompt = " ".join(near)[-600:]
         if near:
             job.say("Nehme %d bekannte Zeilen aus dem Song-Gedächtnis als Vorlage" % len(near), 46)
+        else:                                            # v2.24: neuer Song → deine Schreibweise aus anderen Songs
+            prompt = style_prompt(key)
+    kw = {}
+    try:
+        lex = lyric_lexicon()
+        import inspect
+        if lex and "hotwords" in inspect.signature(model.transcribe).parameters:
+            kw["hotwords"] = " ".join(lex)
+            job.say("Dein Wortschatz als Hilfe: %d Wörter (z. B. %s)" % (len(lex), ", ".join(lex[:5])), 47)
+    except Exception as e:
+        logline("Wortschatz: %r" % e)
     segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
-                                  condition_on_previous_text=False, initial_prompt=prompt or None)
+                                  condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
         if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):

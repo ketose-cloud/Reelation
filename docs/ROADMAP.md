@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.24 – erledigt (2026-12-11): „bei den Lyrics muss ich immer noch viel Hand anlegen – Slang, Verständlichkeit“
+- [x] 102 Korrekturen ausgewertet: fast jede einmalig → keine Ersetzungsliste, sondern Wortschatz (`lyric_lexicon`) als Whisper-`hotwords`
+      + Schreibweise-Vorlage aus anderen Songs (`style_prompt`) für Songs ohne Gedächtnis
+- [ ] Nächster großer Schritt: Stimme vom Beat trennen (Demucs/htdemucs, ~80 MB, torch ist da) vor der Erkennung – bei Rap über lauten
+      Beats der größte Hebel; braucht torchaudio-Ersatz wie bei Beat This!
+- [ ] Optional: „genau“-Modus mit large-v3 (statt turbo) – langsamer, bei Deutsch etwas besser
+
 ## v2.23 – erledigt (2026-12-10): „Reihenfolge und Sinnhaftigkeit – so würde ein Mensch nie entscheiden“
 - [x] Szenen statt Einzelschnitt-Würfeln (`scene_blocks` → `scene_split`): gemessen (3 Clips, 3 Songs, 12 Läufe) Szenenwechsel
       Normal 9,9–11,2 → 4,7–5,2, schnelle Rückkehr (A-x-A mit x < 2 s) 3,9–4,7 → 0–0,1, kürzester Erstauftritt Ø 0,8–1,55 → 1,8–2,7 s
