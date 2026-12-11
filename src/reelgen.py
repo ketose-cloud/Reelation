@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.24"
+VERSION = "2.25"
 CHANGELOG = [
+    ("2.25", ["Texterkennung trennt vorher die Stimme vom Beat (Demucs) – bei lauten Beats oft deutlich verständlicher",
+              "Einstellungen → „🧪 Testen“: vergleicht an Stellen, die du schon korrigiert hast, mit und ohne Trennung "
+              "(falsche Wörter, Timing, Wartezeit) und lässt es nur an, wenn es dir wirklich Arbeit spart"]),
     ("2.24", ["Texterkennung kennt deinen Wortschatz: Wörter, die du schon mal korrigiert hast (Slang, Marken, Namen), hört sie jetzt eher richtig",
               "Bei neuen Songs nimmt sie deine Schreibweise aus anderen Songs als Vorlage („meim“, „spieln“ …)"]),
     ("2.23", ["Schnitt mit Sinn: erst wird entschieden, welche Szene läuft (2–4 s), darin wird im Takt weiter-geschnitten (nah/weit) – "
@@ -6505,6 +6508,280 @@ def style_prompt(exclude_key=None, chars=320):
     return " ".join(out)[-chars:]
 
 
+def get_whisper(fw, name, say):
+    if name not in WHISPER_MODELS:
+        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
+        try:
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+        except Exception as e:
+            if name == "small":
+                raise
+            logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
+            name = "medium"
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+    return WHISPER_MODELS[name]
+
+
+def _norm_tokens(text):
+    return [t for t in (re.sub(r"[^a-zäöüß0-9']", "", w.lower().replace("*", "")) for w in re.sub(r"/", " ", text).split()) if t]
+
+
+def _edits(a, b):
+    """Wort-Editierdistanz (so viele Wörter müsstest du ändern/löschen/ergänzen)."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, y in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y))
+        prev = cur
+    return prev[-1]
+
+
+def sep_windows(maxn=3, span=20.0):
+    """Ausschnitte (≤ span s) aus deinen Songs, in denen ALLE Zeilen von dir korrigiert sind → [(sid, key, a, b, lines)]."""
+    songs = {}
+    for f in os.listdir(SONGS) if os.path.isdir(SONGS) else []:
+        if f.endswith(".json") and not f.endswith(".beats.json"):
+            sid = f[:-5]
+            if os.path.isfile(os.path.join(SONGS, sid)):
+                songs.setdefault(song_key(sid)[0], []).append(sid)
+    out = []
+    try:
+        files = sorted((f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")),
+                       key=lambda f: -os.path.getmtime(os.path.join(LYRICS_DIR, f)))
+    except OSError:
+        files = []
+    for f in files:
+        key = f[:-5]
+        if key not in songs:
+            continue
+        ls = sorted(load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or [], key=lambda l: l["s"])
+        best = None
+        for i in range(len(ls)):
+            j, words = i, 0
+            while j < len(ls) and ls[j]["e"] - ls[i]["s"] <= span and ls[j].get("u"):
+                words += len(_norm_tokens(ls[j]["t"]))
+                j += 1
+            if j - i >= 4 and words >= 12 and (best is None or words > best[0]):
+                best = (words, ls[i]["s"] - 0.4, ls[j - 1]["e"] + 0.4, ls[i:j])
+        if best:
+            out.append((sorted(songs[key])[-1], key, max(0.0, best[1]), best[2], best[3]))
+        if len(out) >= maxn:
+            break
+    return out
+
+
+def sep_test(job):
+    """Misst an deinen korrigierten Zeilen: wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben, wie lange dauert es –
+    einmal ohne, einmal mit Stimm-Trennung. Danach steht die Entscheidung in config.json (sep_test.on)."""
+    wins = sep_windows()
+    if not wins:
+        raise UserError("Noch zu wenig korrigierter Text: Ich brauche Ausschnitte mit mindestens 4 Zeilen, die du bearbeitet hast.")
+    fw = lazy_import("faster_whisper", ["faster-whisper"], job, "Einmalig: installiere die Spracherkennung …")
+    model = get_whisper(fw, "large-v3-turbo", job.say)
+    lex = lyric_lexicon()
+    import inspect
+    kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
+    sh = timing_shift()
+    res = {False: {"err": 0, "ref": 0, "t": 0.0, "dt": []}, True: {"err": 0, "ref": 0, "t": 0.0, "dt": []}}
+    sep_model(job.say)                                   # einmal laden, damit das nicht in die Zeit zählt
+    for k, (sid, key, a, b, lines) in enumerate(wins):
+        ref = [t for l in lines for t in _norm_tokens(l["t"])]
+        for use in (False, True):
+            job.say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
+                    10 + 80 * (2 * k + use) / (2 * len(wins)))
+            t0 = time.time()
+            audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
+            words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
+            voice = vocal_regions(audio)
+            if voice:
+                words = gate_words(words, voice)
+            words = tidy_words(words)
+            if sh and words:
+                words = shift_words(words, sh, b - a)
+            r = res[use]
+            r["t"] += time.time() - t0
+            hyp = [t for w in words for t in _norm_tokens(w["w"])]
+            r["err"] += _edits(ref, hyp)
+            r["ref"] += len(ref)
+            import difflib                               # Zeilenanfang: erstes Wort der Zeile im Ergebnis wiederfinden
+            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]
+            sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
+            pos, starts = 0, []
+            for l in lines:
+                starts.append((pos, l["s"]))
+                pos += len(_norm_tokens(l["t"]))
+            mp = {}
+            for blk in sm.get_matching_blocks():
+                for q in range(blk.size):
+                    mp[blk.a + q] = blk.b + q
+            for p_, s_ in starts:
+                if p_ in mp:
+                    r["dt"].append(abs(hw[mp[p_]][1] + a - s_))
+            logline("STIMM-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, "mit" if use else "ohne", _edits(ref, hyp), len(ref),
+                                                                         time.time() - t0))
+    off, on = res[False], res[True]
+    w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
+    dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
+    better = on["err"] <= off["err"] * 0.9 or off["err"] - on["err"] >= 3
+    out = {"on": bool(better), "n": len(wins), "words": off["ref"], "err_off": off["err"], "err_on": on["err"],
+           "wer_off": round(w_off, 3), "wer_on": round(w_on, 3), "t_off": round(off["t"] / len(wins), 1),
+           "t_on": round(on["t"] / len(wins), 1), "dt_off": dt(off) and round(dt(off), 2), "dt_on": dt(on) and round(dt(on), 2),
+           "date": time.strftime("%Y-%m-%d %H:%M")}
+    c = load_json(CFG, {})
+    c["sep_test"] = out
+    save_json(CFG, c)
+    logline("STIMM-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
+    job.say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
+            % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
+    job.result = out
+
+
+def run_sep_test(job):
+    try:
+        sep_test(job)
+        job.state, job.progress = "done", 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Test fehlgeschlagen: %s" % e
+
+
+def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
+    """Ausschnitt (mit 0,3 s Vorlauf) als 16-kHz-Mono-Zahlen. sep: vorher die Stimme vom Beat trennen (Demucs), sonst nur filtern
+    (Mitte L+R, Bass und Zischen raus). Audio selbst einlesen – so braucht faster-whisper kein PyAV
+    (manche PyAV-Versionen passen nicht → „unexpected keyword argument 'metadata_errors'“)."""
+    import wave
+    np = lazy_import("numpy", ["numpy"])
+    wav = os.path.join(TMP, "asr_%s.wav" % uuid.uuid4().hex[:8])
+    a0, dur = max(0.0, start - 0.3), end - start + 0.6
+    done = False
+    if sep:
+        try:
+            t0 = time.time()
+            separate_vocals(path, a0, dur, wav, say)
+            say("Stimme vom Beat getrennt (%.0f s)" % (time.time() - t0), 40)
+            done = True
+        except Exception as e:
+            logline("STIMM-TRENNUNG FEHLER: %s" % str(e)[-300:])
+            say("Stimm-Trennung ging nicht – erkenne ohne")
+    if not done:
+        run_ff(["-ss", "%.3f" % a0, "-t", "%.3f" % dur, "-i", path,
+                "-af", "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=140,lowpass=f=7500,dynaudnorm", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+    try:
+        with wave.open(wav, "rb") as wf:
+            return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    finally:
+        try:
+            os.remove(wav)
+        except OSError:
+            pass
+
+
+def asr_words(model, audio, lang, prompt, kw, length):
+    """Whisper laufen lassen → Wörter mit Zeiten relativ zum Ausschnitt (ohne den 0,3-s-Vorlauf), Halluzinationen raus."""
+    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
+                                  condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
+    words = []
+    for sg in segs:
+        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+            continue
+        for w in sg.words or []:
+            t = (w.word or "").strip()
+            if not t:
+                continue
+            s, e = w.start - 0.3, w.end - 0.3           # wieder auf den Ausschnitt beziehen
+            if e <= 0 or s >= length:
+                continue
+            words.append({"w": t, "s": round(max(0.0, s), 3), "e": round(min(length, e), 3),
+                          "p": round(getattr(w, "probability", 1.0), 2)})
+    return words, info
+
+
+# v2.25 – „wenn die 10–20 Sekunden dazu führen, dass ich deutlich weniger korrigieren muss, dann natürlich – sonst hinfällig.
+# Das müsste man herausfinden können.“ Stimm-Trennung mit Demucs (htdemucs, Meta, MIT-Lizenz, 84 MB) vor der Erkennung. Läuft
+# ohne torchaudio (nur torch, das mit der Takt-KI kommt). Ob es bei DIR hilft, misst sep_test() an deinen korrigierten Zeilen.
+DEMUCS_URL = "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th"
+_SEP = []
+
+
+def sep_wanted():
+    """Einstellung „Stimme trennen“: an / aus / auto (= Testergebnis; ohne Test aus – erst messen, dann warten lassen)."""
+    c = load_json(CFG, {})
+    mode = c.get("sep") or "auto"
+    if mode in ("an", "aus"):
+        return mode == "an"
+    return bool((c.get("sep_test") or {}).get("on"))
+
+
+def sep_model(say=lambda m, *a: None):
+    if _SEP:
+        return _SEP[0]
+    import importlib
+    import platform
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        raise UserError("Die Stimm-Trennung braucht einen Mac mit Apple-Chip")
+    try:
+        importlib.import_module("torch")
+    except ImportError:
+        say("Einmalig: installiere PyTorch (ca. 140 MB) …")
+        if not pip_install(["torch", "numpy", "einops"]):
+            raise UserError("PyTorch ließ sich nicht installieren")
+        _user_site_refresh()
+    import torch
+    try:
+        importlib.import_module("torchaudio")
+    except Exception:                                    # openunmix (von Demucs genutzt) importiert torchaudio – Ersatz reicht
+        ta = _torchaudio_shim(torch)
+        sys.modules.setdefault("torchaudio", ta)
+        sys.modules.setdefault("torchaudio.transforms", ta.transforms)
+    try:
+        importlib.import_module("demucs.apply")
+    except ImportError:
+        say("Einmalig: installiere die Stimm-Trennung (Demucs) …")
+        pip_install(["einops", "tqdm", "pyyaml"])
+        if not pip_install(["demucs", "openunmix", "julius"], opts=["--no-deps"]):   # ohne torchaudio (gibt es für 3.14 nicht)
+            raise UserError("Demucs ließ sich nicht installieren")
+        _user_site_refresh()
+    from demucs.states import load_model
+    os.makedirs(MODELS, exist_ok=True)
+    ck = os.path.join(MODELS, "htdemucs-955717e8.th")
+    if not os.path.isfile(ck) or os.path.getsize(ck) < 1000000:
+        say("Einmalig: lade das Modell zur Stimm-Trennung (ca. 84 MB) …")
+        download(DEMUCS_URL, ck)
+    m = load_model(ck)
+    m.eval()
+    _SEP.append(m)
+    return m
+
+
+def separate_vocals(path, a0, dur, out_wav, say=lambda m, *a: None):
+    """Nur die Stimme aus dem Ausschnitt → 16-kHz-Mono-WAV (Hochpass + dynaudnorm wie sonst)."""
+    np = lazy_import("numpy", ["numpy"])
+    import torch
+    m = sep_model(say)
+    sr = m.samplerate
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % a0, "-t", "%.3f" % dur, "-i", path, "-f", "f32le", "-ac", "2",
+                        "-ar", str(sr), "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    x = torch.from_numpy(np.frombuffer(r.stdout, dtype=np.float32).copy()).view(-1, 2).T
+    if x.shape[1] < sr:
+        raise RuntimeError("Ausschnitt zu kurz")
+    ref = x.mean(0)
+    mu, sd = ref.mean(), ref.std() + 1e-8
+    from demucs.apply import apply_model
+    torch.set_num_threads(max(1, (os.cpu_count() or 4) - 1))
+    with torch.no_grad():
+        out = apply_model(m, ((x - mu) / sd)[None], shifts=0, split=True, overlap=0.1, progress=False)[0]
+    v = (out[m.sources.index("vocals")] * sd + mu).mean(0).clamp(-1, 1).numpy().astype(np.float32)
+    p = subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-",
+                        "-af", "highpass=f=100,lowpass=f=8000,dynaudnorm", "-ar", "16000", "-c:a", "pcm_s16le", out_wav],
+                       input=v.tobytes(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.decode("utf-8", "ignore")[-300:])
+
+
 def transcribe(job):
     o = job.opts
     song = o.get("song") or {}
@@ -6518,28 +6795,10 @@ def transcribe(job):
                      "Einmalig: installiere die Spracherkennung (faster-whisper) … das dauert 1–3 Minuten.")
     quality = o.get("quality") or "best"
     name = "large-v3-turbo" if quality == "best" else "small"
-    wav = os.path.join(TMP, "asr_%s.wav" % job.id)
     job.say("Schneide den Ausschnitt für die Erkennung …", 10)
-    # Stimme hervorheben: Mitte (L+R), Bass und Zischen raus
-    run_ff(["-ss", "%.3f" % max(0, start - 0.3), "-t", "%.3f" % (end - start + 0.6), "-i", path,
-            "-af", "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=140,lowpass=f=7500,dynaudnorm", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
-    # Audio selbst einlesen und als Zahlen übergeben – so braucht faster-whisper kein PyAV zum Dekodieren
-    # (manche PyAV-Versionen passen nicht zu faster-whisper → „unexpected keyword argument 'metadata_errors'“)
-    import wave
-    np = lazy_import("numpy", ["numpy"])
-    with wave.open(wav, "rb") as wf:
-        audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-    if name not in WHISPER_MODELS:
-        job.say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
-        try:
-            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
-        except Exception as e:
-            if name == "small":
-                raise
-            logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
-            name = "medium"
-            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
-    model = WHISPER_MODELS[name]
+    use_sep = sep_wanted()
+    audio = asr_audio(path, start, end, use_sep, job.say)
+    model = get_whisper(fw, name, job.say)
     job.say("Höre zu und schreibe mit …", 45)
     lyrics = (o.get("lyrics") or "").strip()
     lang = o.get("lang") or None
@@ -6563,25 +6822,7 @@ def transcribe(job):
             job.say("Dein Wortschatz als Hilfe: %d Wörter (z. B. %s)" % (len(lex), ", ".join(lex[:5])), 47)
     except Exception as e:
         logline("Wortschatz: %r" % e)
-    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
-                                  condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
-    words = []
-    for sg in segs:
-        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
-            continue
-        for w in sg.words or []:
-            t = (w.word or "").strip()
-            if not t:
-                continue
-            s, e = w.start - 0.3, w.end - 0.3           # wieder auf den Ausschnitt beziehen
-            if e <= 0 or s >= end - start:
-                continue
-            words.append({"w": t, "s": round(max(0.0, s), 3), "e": round(min(end - start, e), 3),
-                          "p": round(getattr(w, "probability", 1.0), 2)})
-    try:
-        os.remove(wav)
-    except OSError:
-        pass
+    words, info = asr_words(model, audio, lang, prompt, kw, end - start)
     voice = vocal_regions(audio)
     if voice:
         words = gate_words(words, voice)
@@ -8601,6 +8842,9 @@ button.pri{margin-top:14px}
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
 <h3>Updates</h3><p class="hint" id="updInfo">Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
+<h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
+<div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
+<button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
 <h3>Speicher</h3><p class="hint" id="storeInfo"></p>
 <div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>
 <h3>Mac-App</h3><p class="hint" id="appInfo"></p>
@@ -9168,7 +9412,18 @@ async function storeInfo(msg){let r={};try{r=await api('/api/storage')}catch(e){
 $('cleanNow').onclick=async()=>{$('cleanNow').disabled=true;const r=await api('/api/cleanup',{});$('cleanNow').disabled=false;
  if(r.error){$('storeInfo').textContent=r.error;return}storeInfo(r.freed?'✓ '+GB(r.freed)+' frei ('+r.videos+' Videos im Papierkorb).':'✓ Nichts Altes gefunden.');recent()};
 $('openHome').onclick=()=>api('/api/reveal',{file:''}).catch(()=>{});
-async function appInfo(){storeInfo();let r={};try{r=await api('/api/appinfo')}catch(e){return}
+// v2.25: Stimm-Trennung – Test misst an deinen korrigierten Zeilen, ob sie dir Korrekturen spart
+function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.mode==='auto'?' (automatisch)':'')+'. ';
+ if(t)s+='Letzter Test ('+t.date+', '+t.n+' Ausschnitte, '+t.words+' Wörter): ohne Trennung '+t.err_off+' Wörter falsch, mit '+t.err_on+
+  ' · Wartezeit '+t.t_off+' s → '+t.t_on+' s'+(t.dt_off!=null&&t.dt_on!=null?' · Zeilenanfang daneben Ø '+t.dt_off+' s → '+t.dt_on+' s':'')+'. '+(t.on?'→ lohnt sich, bleibt an.':'→ bringt bei dir zu wenig, bleibt aus.');
+ else s+='Noch nicht getestet – der Test nimmt Stellen, die du schon korrigiert hast, und vergleicht mit/ohne (dauert ein paar Minuten).';return s}
+async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
+$('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
+$('sepTest').onclick=async()=>{const b=$('sepTest');b.disabled=true;$('sepMsg').textContent='Startet … (dauert ein paar Minuten)';
+ const r=await api('/api/septest',{});if(r.error){$('sepMsg').textContent=r.error;b.disabled=false;return}ev('click',{label:'Stimm-Test'});
+ const tp=async()=>{const st=await api('/api/status?id='+r.id);$('sepMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
+  if(st.state==='running')return setTimeout(tp,1500);b.disabled=false;if(st.state==='error')$('sepMsg').textContent='⚠ '+st.error;sepInfo()};tp()};
+async function appInfo(){storeInfo();sepInfo();let r={};try{r=await api('/api/appinfo')}catch(e){return}
  $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert. Danach startest du alles mit einem Klick aus „Programme“ – ohne Terminal.';
  $('appInstall').textContent=r.installed?'🖥 App neu installieren / aktualisieren':'🖥 Als Mac-App installieren';
  $('changelog').innerHTML='';(r.changelog||[]).forEach(([v,items])=>{const b=document.createElement('b');b.textContent='v'+v;const ul=document.createElement('ul');items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});$('changelog').append(b,ul)})}
@@ -10022,6 +10277,20 @@ class H(BaseHTTPRequestHandler):
                     "von dir bearbeitet" if b.get("edited") else "unbearbeitet",
                     " | ".join(str(l.get("t")) for l in (b.get("lines") or []))[:900]))
             self.send_json({"ok": True, "key": key, "lines": n, "total": tot})
+        elif u.path == "/api/septest":                   # v2.25: bringt die Stimm-Trennung bei dir was?
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
+            j = Job({"_septest": True})
+            JOBS[j.id] = j
+            logline("=== STIMM-TEST ===")
+            threading.Thread(target=run_sep_test, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
+        elif u.path == "/api/sep":
+            c = load_json(CFG, {})
+            if b.get("mode") in ("auto", "an", "aus"):
+                c["sep"] = b["mode"]
+                save_json(CFG, c)
+            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted()})
         elif u.path == "/api/transcribe":
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})

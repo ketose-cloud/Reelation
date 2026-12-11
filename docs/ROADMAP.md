@@ -67,11 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.25 – erledigt (2026-12-11): Stimm-Trennung + Messung, ob sie hilft
+- [x] Demucs htdemucs (84 MB) vor Whisper, ohne torchaudio (`demucs`/`openunmix`/`julius` mit `--no-deps`, Ersatz-Modul)
+- [x] „🧪 Testen“ (Einstellungen): bis 3 Ausschnitte nur aus korrigierten Zeilen, mit/ohne Trennung, Wortfehler + Zeilenanfang + Zeit;
+      Automatik schaltet nur an, wenn ≥ 10 % (oder ≥ 3 Wörter) weniger falsch. Ohne Test: aus.
+- [ ] Auf dem Mac prüfen: Installation von Demucs mit Python 3.14, Laufzeit (hier 8–10 s für 17 s auf 4 CPU-Kernen), ggf. `mps`
+- [ ] Ergebnis des Nutzer-Tests abwarten (im Bericht: „STIMM-TEST ERGEBNIS“)
+
 ## v2.24 – erledigt (2026-12-11): „bei den Lyrics muss ich immer noch viel Hand anlegen – Slang, Verständlichkeit“
 - [x] 102 Korrekturen ausgewertet: fast jede einmalig → keine Ersetzungsliste, sondern Wortschatz (`lyric_lexicon`) als Whisper-`hotwords`
       + Schreibweise-Vorlage aus anderen Songs (`style_prompt`) für Songs ohne Gedächtnis
-- [ ] Nächster großer Schritt: Stimme vom Beat trennen (Demucs/htdemucs, ~80 MB, torch ist da) vor der Erkennung – bei Rap über lauten
-      Beats der größte Hebel; braucht torchaudio-Ersatz wie bei Beat This!
+- [x] Stimme vom Beat trennen → v2.25
 - [ ] Optional: „genau“-Modus mit large-v3 (statt turbo) – langsamer, bei Deutsch etwas besser
 
 ## v2.23 – erledigt (2026-12-10): „Reihenfolge und Sinnhaftigkeit – so würde ein Mensch nie entscheiden“
