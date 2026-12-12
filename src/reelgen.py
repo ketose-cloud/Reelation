@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.26"
+VERSION = "2.27"
 CHANGELOG = [
+    ("2.27", ["Neu: Mini-Musikvideo – dein eigenes Video reinziehen, er erkennt deinen Text und macht Clips in 5:4 quer (oder 4:5) "
+              "mit Untertitel unten, schlicht wie im Film",
+              "Schneidet an Pausen und neuen Takes, Clips bewusst unterschiedlich lang (Auto 15–24 s) – oder nur den besten",
+              "Untertitel nach deinen Beispielen: Klassisch (wie Netflix), Kursiv gelb, Clean – klein und dezent",
+              "Ausschnitt folgt dir im Bild, auf Wunsch Kino-Farben"]),
     ("2.26", ["Textfehler behoben: Blocksatz zog bei kleinerer Schrift die Wörter weit auseinander und die zweite Zeile klebte links",
               "6 neue Schrift-Profile nach deinen Beispielen: Röhre (VHS-Bildschirm), Plakat, Sticker, Gotik, Mix (fett + Schreibschrift), Digital",
               "Neu „Anzeige“: ganze Zeile, Wort für Wort, Tippen, Pop oder Flackern – jedes Profil bringt ein passendes mit",
@@ -6319,6 +6324,10 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "bagel":   ("Bagel Fat One", "ofl/bagelfatone/BagelFatOne-Regular.ttf", 1.0, 0, 1.0),                 # Sticker
     "grenze":  ("Grenze Gotisch", "ofl/grenzegotisch/GrenzeGotisch[wght].ttf", 1.0, 800, 1.0),           # Gotik
     "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
+    # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
+    "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
+    "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
+    "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
     "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -6336,7 +6345,7 @@ CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
 CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital")
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "film", "filmgelb", "filmclean")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
 # v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
@@ -6351,11 +6360,17 @@ CAP_PROF = {
     "sticker": {"font": "bagel", "case": "lower", "per": (3, 13), "maxw": 0.66, "cap": 0.15, "gap": 0.16, "tilt": 4.0, "align": "center", "fx": "sticker"},
     "gotik":   {"font": "grenze", "case": "title", "per": (3, 15), "maxw": 0.68, "cap": 0.15, "gap": 0.18, "arch": 0.05, "align": "center", "fx": "gotik"},
     "mix":     {"font": "archivoc", "font2": "dafoe", "case": "upper", "per": (2, 11), "maxw": 0.7, "cap": 0.24, "cap2": 0.42, "gap": 0.06, "ws": 1.7, "align": "mix", "fx": "mix"},
+    # v2.27 Mini-Musikvideo: schlicht wie ein Film-Untertitel, unten, immer gleich groß (Größe nach der kurzen Bildseite)
+    # Beispiele 12.12.: klein, dezent, Unterkante knapp über dem Rand – Netflix-artig, gelbe Serifen-Kursive, clean linksbündig
+    "film":    {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.86, "cap": 0.042, "gap": 0.2, "minref": True, "align": "center", "fx": "sub"},
+    "filmgelb": {"font": "garamondi", "case": "keep", "per": (12, 66), "maxw": 0.9, "cap": 0.047, "gap": 0.16, "minref": True, "align": "center", "fx": "sub"},
+    "filmclean": {"font": "manrope", "case": "keep", "per": (6, 34), "maxw": 0.8, "cap": 0.04, "gap": 0.22, "minref": True, "align": "left", "fx": "sub"},
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
 }
 CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
-CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
+                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
@@ -7272,7 +7287,7 @@ def cap_masks(text, style, W, H, reveal=None):
     sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
     lines = cap_lines(text, look, bool(style.get("upper")))
     T = P["maxw"] * W * min(1.3, sz_f)                  # Zielbreite des Blocks
-    cap = P["cap"] * W * sz_f                           # größte Schrift
+    cap = P["cap"] * (min(W, H) if P.get("minref") else W) * sz_f    # größte Schrift
     sy = P.get("sy", 1.0)
     keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
     nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
@@ -7313,7 +7328,7 @@ def cap_masks(text, style, W, H, reveal=None):
         r, s, full = x[1], x[3], x[5]
         if i:
             y += (-0.3 * rend[i - 1][5].height) if r == 1 else gap_f * s   # Mix: Schreibschrift greift ins untere Drittel darüber
-        if P["align"] == "justify":
+        if P["align"] in ("justify", "left"):
             px = 0.0
         elif r == 1:
             px = (BW - full.width) / 2 + 0.06 * BW
@@ -7511,6 +7526,11 @@ def cap_fx(masks, look, size, color, boost, rnd):
         if acc is not None:
             put(blur(acc, size * 0.06) * (0.55 + 0.3 * boost), (0, 0, 0))
             put(blur(acc, max(0.5, size * 0.004)), _hex(CAP_ACCENT))
+    elif fx == "sub":                                    # Untertitel: klar, weicher Schatten, nur ein Hauch Kante (dezent)
+        edge = (0, 0, 0) if not dark else (255, 255, 255)
+        put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
+        put(dil(m, size * 0.035) * (0.22 + 0.45 * boost), edge)
+        put(m, rgb)
     elif fx == "led":                                    # Digital: Punktmatrix mit leichtem LED-Leuchten
         if not dark:
             if boost > 0.05:
@@ -7554,7 +7574,10 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
     cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
     x0 = int(round(W / 2 - cxi))
-    y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
+    if style.get("pos") == "untertitel":                # v2.27: wie im Kino – Unterkante der Schrift bei 89 % der Höhe
+        y0 = int(H * 0.89 - (ys.max() - y_a))
+    else:
+        y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
     if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
         l_, t_ = max(0, -x0), max(0, -y0)
         img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
@@ -7912,6 +7935,220 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
                 os.remove(t)
     json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
     return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
+
+
+# ---------------------------------------------------------------- Mini-Musikvideo (v2.27)
+# Nachricht 12.12.: „eine dritte Möglichkeit: ich nehme 30, 40 Sekunden von mir auf, und er macht mir aus der Footage ein 5:4-Video,
+# wo unten der Text mitläuft – schlicht, gut lesbar wie ein Film-Untertitel. Clips unterschiedlich lang, dynamisch aufs Footage
+# angepasst, oder gleich mehrere, wenn im Video mehrere mögliche Clips drin sind.“
+# Ablauf: Aufnahme wird wie ein Song geladen (Ton → Texterkennung, Zeilen-Editor, Song-Gedächtnis), dann schneidet mini_plan()
+# an Pausen zwischen den Zeilen und an harten Bildschnitten, build_mini() schneidet zu (4:5 hochkant oder 5:4 quer, Ausschnitt
+# folgt dem Motiv) und brennt den Text als Untertitel ein. Längen: Kurzvideos mit Musik laufen bei 15–25 s am besten (ganz
+# angesehen + Loop) – deshalb „Auto“ = 15–24 s, bewusst unterschiedlich lang.
+MINI_FMT = {"45": (1080, 1350, "4:5 hochkant"), "54": (1350, 1080, "5:4 quer")}
+MINI_LEN = {"kurz": (9, 11, 13), "auto": (15, 18, 21, 24), "lang": (26, 30, 34)}
+MINI_MAX = 6
+
+
+def mini_plan(dur, lines, cuts=(), mode="auto", n="auto", seed=0):
+    """Abschnitte [(a, b)] aus einer Aufnahme. lines = [(Start, Ende)] der Textzeilen (Zeit in der Aufnahme).
+    Geschnitten wird nur zwischen Zeilen: lieber an langen Pausen und an harten Bildschnitten (neuer Take), Länge nahe an
+    einem Ziel, das von Clip zu Clip wechselt. n = "1": nur der beste Abschnitt."""
+    rnd = random.Random(seed)
+    targets = MINI_LEN.get(mode, MINI_LEN["auto"])
+    lo, hi = min(targets) * 0.65, max(targets) * 1.3
+    lines = sorted((max(0.0, s), min(dur, e)) for s, e in lines if e > s + 0.05 and s < dur)
+    if not lines:                                       # kein Text (Instrumental): nach Bildschnitten, sonst gleichmäßig
+        out, s = [], 0.0
+        while dur - s >= lo * 0.8 and len(out) < MINI_MAX:
+            T = rnd.choice(targets)
+            near = [c for c in cuts if lo <= c - s <= hi]
+            e = min(near, key=lambda c: abs(c - s - T)) if near else min(dur, s + T)
+            out.append((round(s, 2), round(e, 2)))
+            s = e
+        return (out[:1] if n == "1" else out) or [(0.0, round(min(dur, max(targets)), 2))]
+
+    def inside(t):                                      # mitten in einer Zeile?
+        return any(s + 0.08 < t < e - 0.08 for s, e in lines)
+    gaps = []                                           # (Ende des Clips, Anfang des nächsten, Stärke)
+    for (s0, e0), (s1, e1) in zip(lines, lines[1:]):
+        g = s1 - e0
+        if g < -0.02:
+            continue
+        st = min(1.6, g) + (1.2 if any(e0 - 0.1 <= c <= s1 + 0.1 for c in cuts) else 0.0)
+        gaps.append((min(s1 - 0.02, e0 + min(0.7, max(0.12, g * 0.5))), max(e0 + 0.02, s1 - min(0.45, g * 0.5)), st))
+    for c in cuts:                                      # Bildschnitt mitten im Text → nur zur Not
+        if inside(c):
+            gaps.append((c, c, 0.25))
+    gaps.sort()
+    last = min(dur, lines[-1][1] + 0.8)
+    first = max(0.0, lines[0][0] - 0.45)
+
+    def best_end(s, T):
+        c = [g for g in gaps if lo <= g[0] - s <= hi]
+        if not c:
+            c = [g for g in gaps if g[0] - s >= 4.0]
+        if not c:
+            return None
+        return max(c, key=lambda g: g[2] * 3.0 - abs(g[0] - s - T) / 3.0)
+    if n == "1":                                        # der eine beste Abschnitt: fängt am Zeilenanfang an, endet an einer Pause
+        T = targets[len(targets) // 2]
+        best, bs = None, -1e9
+        starts = [first] + [g[1] for g in gaps if g[2] >= 0.3]
+        for s in starts:
+            if last - s <= hi:
+                L, gs, e = last - s, 2.0, last
+            else:
+                g = best_end(s, T)
+                if not g:
+                    continue
+                L, gs, e = g[0] - s, g[2], g[0]
+            if L < 5:
+                continue
+            speech = sum(max(0.0, min(e, b) - max(s, a)) for a, b in lines) / L
+            sc = gs * 3.0 - abs(L - T) / 3.0 + 3.0 * speech + (0.6 if s == first else 0.0)
+            if sc > bs:
+                best, bs = (round(s, 2), round(e, 2)), sc
+        return [best or (round(first, 2), round(min(last, first + T), 2))]
+    out, s, prev = [], first, None
+    while s < last - 0.5 and len(out) < MINI_MAX:
+        T = rnd.choice([t for t in targets if t != prev] or list(targets))
+        prev = T
+        if last - s <= hi:                              # Rest passt in einen Clip
+            out.append((s, last))
+            break
+        g = best_end(s, T)
+        if not g:
+            out.append((s, min(last, s + T)))
+            break
+        out.append((s, g[0]))
+        s = g[1] if g[1] - g[0] < 4.0 else g[1] - 0.2   # nach langer Pause: neuer Take, Stille dazwischen fällt weg
+    if len(out) > 1 and out[-1][1] - out[-1][0] < lo:   # zu kurzer Rest: an den vorigen hängen oder weglassen
+        a, b = out.pop()
+        if b - out[-1][0] <= hi + 4:
+            out[-1] = (out[-1][0], b)
+        elif b - a >= 6:
+            out.append((a, b))
+    return [(round(a, 2), round(b, 2)) for a, b in out]
+
+
+def mini_crop(path, a, L, sw, sh, ratio):
+    """Fester Ausschnitt (ruhig, kein Schwenk) im Seitenverhältnis ratio, so dass das Motiv drin ist."""
+    x, y = 0.5, 0.45
+    try:
+        tr = subject_track(path, a, L, None, fps=2)
+        if tr and tr.get("conf", 0) >= 0.1 and tr.get("pts"):
+            xs = sorted(p[1] for p in tr["pts"])
+            ys = sorted(p[2] for p in tr["pts"])
+            x, y = xs[len(xs) // 2], ys[len(ys) // 2]
+    except Exception as e:
+        logline("Mini: Motiv nicht gefunden (%r)" % e)
+    if sw / sh > ratio:                                 # zu breit → links/rechts weg
+        cw, ch = int(sh * ratio) // 2 * 2, sh // 2 * 2
+        cx, cy = int(max(0, min(sw - cw, x * sw - cw / 2))), 0
+    else:                                               # zu hoch → oben/unten weg, Motiv etwas über der Mitte (Platz für Text)
+        cw, ch = sw // 2 * 2, int(sw / ratio) // 2 * 2
+        cx, cy = 0, int(max(0, min(sh - ch, y * sh - ch * 0.42)))
+    return cw, ch, cx, cy
+
+
+def caps_window(caps, a, b):
+    """Textzeilen der Aufnahme → Zeilen eines Clips (Zeit ab Clipanfang, angeschnittene Zeilen nur, wenn genug zu sehen ist)."""
+    out = []
+    for c in caps:
+        t, s, e = c[0], c[1], c[2]
+        s2, e2 = max(s, a) - a, min(e, b) - a
+        if e2 - s2 < 0.3 or (e - s > 0.6 and (e2 - s2) < 0.5 * (e - s)):
+            continue
+        d = {"t": t, "s": round(s2, 2), "e": round(e2, 2)}
+        ws = c[3] if len(c) > 3 else None
+        if ws:
+            d["w"] = [round(max(0.0, x - a), 2) for x in ws]
+        out.append(d)
+    return out
+
+
+def build_mini(job):
+    o = job.opts
+    rec = o.get("song") or {}
+    path = os.path.join(SONGS, os.path.basename(str(rec.get("id") or "")))
+    if not os.path.isfile(path):
+        raise UserError("Erst eine Aufnahme reinziehen.")
+    pr = media_probe(path)
+    if not pr:
+        raise UserError("In dieser Datei finde ich kein Video. Ist es wirklich eine Videoaufnahme?")
+    sw, sh, dur, _, rot = pr
+    if rot in (90, 270):
+        sw, sh = sh, sw
+    fmt = o.get("fmt") if o.get("fmt") in MINI_FMT else "54"     # Nachricht 12.12.: „horizontal 5:4, so cinematic mäßig“
+    OW, OH, fname = MINI_FMT[fmt]
+    caps = clean_caps(o.get("captions"), words=True)
+    style = dict(o.get("capstyle") or {})
+    if not style.get("look"):
+        style = {"look": "film", "color": "auto", "size": 1.0, "pos": "untertitel", "contrast": "auto", "anim": "aus"}
+    job.say("Aufnahme: %d×%d, %.1f s · %d Textzeilen · Format %s%s" % (sw, sh, dur, len(caps), fname,
+                                                                    " · Kino-Farben" if o.get("grade") == "kino" else ""), 5)
+    cuts = []
+    try:
+        measure_activity(path, None, 4, cuts)
+    except Exception as e:
+        logline("Mini: Bewegung nicht messbar (%r)" % e)
+    if cuts:
+        job.say("%d harte Schnitte im Video gefunden (neue Takes)" % len(cuts))
+    seed = int(o.get("seed") or random.randint(1, 99999))
+    plan = mini_plan(dur, [(c[1], c[2]) for c in caps], cuts, o.get("len") or "auto", o.get("n") or "auto", seed)
+    job.say("Plan: %d Clip%s – %s" % (len(plan), "" if len(plan) == 1 else "s",
+                                      ", ".join("%s–%s (%.0f s)" % (fmt_t(a), fmt_t(b), b - a) for a, b in plan)), 10)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = slug(re.sub(r"^\d{8}-\d{6}_", "", os.path.splitext(os.path.basename(path))[0]))
+    for k, (a, b) in enumerate(plan):
+        L = b - a
+        p0 = 10 + 88 * k / len(plan)
+        job.say("Clip %d/%d: Ausschnitt suchen …" % (k + 1, len(plan)), p0)
+        cw, ch, cx, cy = mini_crop(path, a, L, sw, sh, OW / OH)
+        name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
+        out = os.path.join(OUT, name)
+        job.say("Clip %d/%d: schneide %s–%s (%.1f s) …" % (k + 1, len(plan), fmt_t(a), fmt_t(b), L), p0 + 30 / len(plan))
+        vf = "crop=%d:%d:%d:%d,scale=%d:%d:flags=lanczos,setsar=1,fps=30" % (cw, ch, cx, cy, OW, OH)
+        lut = film_lut("kino") if o.get("grade") == "kino" else None
+        if lut:                                         # „Kino“: Film-Farben zu 70 % + leichte Vignette, sonst Originalfarben
+            vf += ",split[g0][g1];[g1]lut3d=file=%s:interp=tetrahedral[g2];[g0][g2]blend=all_mode=normal:all_opacity=0.7,vignette=PI/5" % ff_quote(lut)
+        run_ff(["-ss", "%.3f" % a, "-t", "%.3f" % L, "-i", path,
+                "-vf", vf + ",format=yuv420p",
+                "-af", "afade=t=in:d=0.03,afade=t=out:st=%.3f:d=0.12" % max(0.0, L - 0.12),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", out])
+        cc = caps_window(caps, a, b)
+        _, meta = base_paths(out)
+        save_json(meta, {"mini": {"src": os.path.basename(path), "a": a, "b": b, "fmt": fmt, "grade": o.get("grade") or "original"}})
+        if cc:
+            job.say("Clip %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plan), len(cc)), p0 + 60 / len(plan))
+        finish_video(out, cc, style, "aus", seed=seed + k)
+        job.files.append({"file": name, "name": "Clip %d" % (k + 1), "label": "%s–%s · %.0f s" % (fmt_t(a), fmt_t(b), L),
+                          "a": a, "b": b})
+    job.file = job.files[0]["file"]
+    record_event({"type": "mini", "rec": os.path.basename(path), "dur": round(dur, 1), "fmt": fmt, "len": o.get("len"),
+                  "n": o.get("n"), "clips": [[f["a"], f["b"]] for f in job.files], "lines": len(caps),
+                  "capstyle": style.get("look")})
+    job.say("Fertig: %d Clip%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)
+
+
+def fmt_t(t):
+    return "%d:%04.1f" % (int(t) // 60, t - 60 * (int(t) // 60))
+
+
+def run_mini(job):
+    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
+    try:
+        build_mini(job)
+        job.state, job.progress = "done", 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:  # noqa
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Fehler: %s" % e
+    logline("ERGEBNIS: " + (job.error or "Fertig: %s" % ", ".join(f["file"] for f in job.files)))
 
 
 # v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
@@ -9022,8 +9259,9 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .tools{display:flex;gap:8px}.tools button{min-height:38px;font-size:14px;padding:0 12px}
 .pane{min-height:calc(100vh - 170px)}.pane[hidden]{display:none}
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
-.tabs.big{grid-template-columns:1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
+.tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
 .tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
+#recVid{width:100%;max-height:340px;background:#000;border-radius:12px;margin:8px 0}#p-rec .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
@@ -9117,7 +9355,20 @@ button.pri{margin-top:14px}
 <h2>Was für ein Video machst du?</h2>
 <div class="tabs big" id="tabs">
 <button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Querformat 16:9 ohne Text, am Ende schmal gestaucht.</span></button>
-<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochformat, dein Text läuft als Untertitel mit.</span></button></div></div></section>
+<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochformat, dein Text läuft als Untertitel mit.</span></button>
+<button type="button" data-t="mini"><em>🎬</em><b>Mini-Musikvideo 5:4</b><span>Dein eigenes Video rein – er sucht die besten Stellen und macht Clips mit Untertitel unten.</span></button></div></div></section>
+
+<section class="pane" id="p-rec" hidden><div class="card main solo">
+<h2>Deine Aufnahme</h2>
+<div class="row"><div><select id="recLib"><option value="">Frühere Aufnahme wählen …</option></select></div>
+<div><label class="filebtn">+ Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<p class="hint" id="recWait">Oder dein Video einfach ins Fenster ziehen. Ein Take oder mehrere hintereinander – er findet die Stellen selbst.</p>
+<div id="recUI" hidden><video id="recVid" controls playsinline preload="metadata"></video><p class="info" id="recInfo"></p>
+<label>Format</label><div class="seg seg2" id="recFmt"><button type="button" data-v="54">5:4 quer<small>Kino-Look</small></button><button type="button" data-v="45">4:5 hochkant<small>Instagram-Feed</small></button></div>
+<label>Länge je Clip</label><div class="seg" id="recLen"><button type="button" data-v="kurz">Kurz<small>9–13 s</small></button><button type="button" data-v="auto">Auto<small>15–24 s · empfohlen</small></button><button type="button" data-v="lang">Lang<small>26–34 s</small></button></div>
+<label>Farben</label><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original<small>so wie aufgenommen</small></button><button type="button" data-v="kino">Kino<small>Film-Farben, leichte Vignette</small></button></div>
+<label>Wie viele</label><div class="seg seg2" id="recN"><button type="button" data-v="auto">Alle guten Stellen<small>je nach Länge 1–6 Clips</small></button><button type="button" data-v="1">Nur den besten<small>ein Clip</small></button></div>
+<p class="hint">Weiter geht's mit dem Text: er erkennt, was du sagst – du liest kurz drüber, dann „🎬 Clips machen“.</p></div></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
@@ -9153,12 +9404,12 @@ button.pri{margin-top:14px}
 <p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
-<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
 <label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
 <label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
-<div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option></select></div></div>
+<div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option><option value="untertitel">Ganz unten (Untertitel)</option></select></div></div>
 <details class="help"><summary>Feinheiten</summary>
 <label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer Schatten</option><option value="aus">Aus – Text pur</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
@@ -9300,9 +9551,9 @@ async function go(){$('go').disabled=true;$('log').textContent='';$('barI').styl
 async function poll(){const s=await api('/api/status?id='+cur);$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
  if(s.state==='running'){setTimeout(poll,600);return}$('go').disabled=false;$('build').disabled=!sel.size;
  if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt – Grund steht unten.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
- $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files);recent()}
-function variantBar(files){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
- h.textContent='A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
+ $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
+function variantBar(files,hint){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
+ h.textContent=hint||'A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
  files.forEach(f=>{const r=document.createElement('div');r.className='btns';const pl=document.createElement('button');pl.textContent='▶ '+f.name+': '+f.label;
   pl.onclick=()=>{show(f.file);box.querySelectorAll('.vplay').forEach(x=>x.classList.remove('on'));pl.classList.add('on')};pl.className='vplay';
   const st=document.createElement('button');st.textContent='⭐ Favorit';st.onclick=()=>{ev('variant_pick',{picked:f,shown:files});box.querySelectorAll('.vstar').forEach(x=>{x.classList.remove('on');x.textContent='⭐ Favorit'});st.classList.add('on');st.textContent='⭐ Gemerkt'};st.className='vstar';
@@ -9497,7 +9748,7 @@ async function buildSel(nv){if(TAB==='text'&&song&&regKey()!==capsFor)await memL
  const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}cur=r.id;lastMode='sel';lastNv=nv;poll()}
 $('find').onclick=find;$('terms').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();findNow()}});$('build').onclick=()=>buildSel(1);
 // v2.17 – Bericht 20:38: „aus Versehen im falschen Tab gerendert … du siehst nicht mehr, ob Hochformat oder Querformat“
-const fmtName=()=>TAB==='text'?'Reel 9:16':'Squash 16:9';
+const fmtName=()=>TAB==='mini'?'Mini '+(REC.fmt==='45'?'4:5':'5:4'):TAB==='text'?'Reel 9:16':'Squash 16:9';
 function buildLabel(){const n=sel.size;$('build').textContent='🎬 '+fmtName()+' bauen'+(n===1?' · 1 Clip':n>1?' · '+n+' Clips':'')}
 let curInfo=null;
 // v2.9 „Look-Bereich zu viel – man will rumprobieren, was zur Footage passt, vorher Text (weiß, flackern …) festlegen“:
@@ -9519,8 +9770,10 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n+'. Antippen = anderer Stil.';if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
- if(f!==last||!r.looks||!r.looks.length)return;curInfo=r;const g=$('looks');g.innerHTML='';
- const tc=$('txtChips');tc.innerHTML='';PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
+ if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
+ curInfo=r;const g=$('looks');g.innerHTML='';
+ PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
  r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
@@ -9627,10 +9880,36 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+const REC={fmt:'54',len:'auto',n:'auto',grade:'original'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
+/* ---- v2.27 Mini-Musikvideo: deine Aufnahme wird wie ein Song geladen (Ton → Text), danach schneidet der Server die Clips */
+let RECLIB=[];async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+async function loadRec(f){stopSong();const w=$('recWait');w.textContent='Lade Video hoch … ('+Math.round(f.size/1e6)+' MB)';let j;
+ try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},body:f});j=await r.json()}
+ catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
+ if(j.error){w.textContent=j.error.replace('als Audio','als Video mit Ton');return}await useRec(j,f.name);recLib()}
+async function useRec(j,name){stopSong();const w=$('recWait');w.textContent='Höre mir den Ton an …';
+ try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
+  song={buf,an:analyze(buf),name,id:j.id,start:0,end:buf.duration,rec:true};CAPS=[];capsFor='';WORDS=[];try{capsUI()}catch(e){}
+  $('recUI').hidden=false;$('recVid').src='/song/'+encodeURIComponent(j.id);
+  $('recInfo').textContent=name+' · '+buf.duration.toFixed(1)+' s';w.textContent='Passt? Dann weiter zum Text.';renderStepper();ev('mini_rec',{name,dur:Math.round(buf.duration)})}
+ catch(e){w.textContent='In dem Video finde ich keinen Ton ('+(e&&e.message||e)+').';ev('mini_rec_error',{name,err:String(e&&e.message||e)})}}
+function recSegs(){[['recFmt','fmt'],['recLen','len'],['recN','n'],['recGrade','grade']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
+ b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Aufnahme'});recSegs();renderStepper()}}))}
+$('fRec').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};
+$('recLib').onchange=e=>{const x=RECLIB[+e.target.value];if(x){$('fRec').value='';useRec(x,x.name)}};recLib();recSegs();
+// Text: ist noch keiner da, erkennt er gleich los
+async function miniAutoText(){await new Promise(r=>setTimeout(r,150));for(let i=0;i<40&&memBusy;i++)await new Promise(r=>setTimeout(r,100));
+ if(!song||!song.rec||TAB!=='mini'||STEP!=='text')return;if(regKey()!==capsFor)await memLoad();if(!CAPS.length&&!$('txGo').disabled)$('txGo').click()}
+async function miniGo(){if(!song||!song.rec){goStep('rec');return}if(TAB==='mini'&&song&&regKey()!==capsFor)await memLoad();memSave(true);const c=capsClean();
+ if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel schneiden?'))return;
+ $('log').textContent='';$('barI').style.width='0';busyUI('Schneidet deine Clips …');
+ const r=await api('/api/mini',{song:{id:song.id},captions:c,capstyle:capStyle(),fmt:REC.fmt,len:REC.len,n:REC.n,grade:REC.grade});
+ if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
+ ev('mini_go',{fmt:REC.fmt,len:REC.len,n:REC.n,lines:c.length,style:capStyle().look});cur=r.id;poll()}
 window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
 window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
- const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length){ownAdd(vs);return}
+ const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){goStep('rec');loadRec(vs[0]);return}if(vs.length){ownAdd(vs);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
 $('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
@@ -9668,22 +9947,24 @@ function spaceKey(){
 
 /* ---------- Abteile: Squash / Reel + Text ---------- */
 const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
-function setTab(t){TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
- $('textCard').hidden=t!=='text';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}
+function setTab(t){const was=TAB;TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+ if((was==='mini')!==(t==='mini')&&typeof capLoad==='function'){if(song&&!!song.rec!==(t==='mini')){stopSong();song=null;CAPS=[];capsFor='';try{capsUI()}catch(e){}}capLoad()}
+ $('textCard').hidden=t!=='text'&&t!=='mini';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}
 /* ---------- Schritte ---------- */
-const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
-function steps(){return STEPS.filter(x=>x[0]!=='text'||TAB==='text')}
-function goStep(k){if(!steps().some(x=>x[0]===k))k='song';if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+const STEPS=[['format','Format'],['rec','Aufnahme'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
+// v2.27: Mini-Musikvideo = Format → Aufnahme → Text → Video (kein Song, keine Stock-Clips)
+function steps(){return STEPS.filter(x=>TAB==='mini'?['format','rec','text','result'].includes(x[0]):x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
+function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
- if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
+ if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='text'&&TAB==='mini')miniAutoText();if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
  st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(k==='format'&&STEP!=='format'?fmtName():l);if(k==='format')b.title='Format wechseln';
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
  const nx=st[i+1];$('navBack').style.visibility=i>0?'visible':'hidden';
- const showNext=nx&&!(STEP==='clips'&&!last)&&STEP!=='format';$('navNext').hidden=!showNext;if(nx)$('navNext').textContent='Weiter: '+nx[1]+' →';
- $('navHint').textContent={format:'Wähl oben eine Art aus.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'',result:''}[STEP]||''}
+ const showNext=nx&&!(STEP==='clips'&&!last)&&STEP!=='format'&&!(STEP==='rec'&&!(song&&song.rec));$('navNext').hidden=!showNext;if(nx)$('navNext').textContent=TAB==='mini'&&STEP==='text'?'🎬 Clips machen':'Weiter: '+nx[1]+' →';
+ $('navHint').textContent={format:'Wähl oben eine Art aus.',rec:(song&&song.rec)?'':'Video reinziehen oder wählen.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
-$('navNext').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
+$('navNext').onclick=()=>{if(TAB==='mini'&&STEP==='text'){miniGo();return}const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i<st.length-1)goStep(st[i+1][0])};
 function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';$('sheetStats').hidden=w!=='stats';
  $('sheetTitle').textContent=w==='recent'?'🕘 Deine letzten Videos':w==='learn'?'🧠 Was ich über dich gelernt habe':w==='stats'?'📊 Statistik':'⚙️ Einstellungen';$('sheet').querySelector('.sbox').classList.toggle('wide',w==='stats');if(w==='recent')recent();else if(w==='learn')learn();else if(w==='stats')statsLoad();else appInfo()}
 /* ---------- Statistik (v2.11): Screenshots → Zahlen → Video, Kurve über den Schnitten ---------- */
@@ -9936,7 +10217,7 @@ function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.1
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.26: Text-Profile (wie CAP_PROF). Die Vorschau kommt als Bild vom Server – derselbe Code wie beim Einbrennen,
 // damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
-const NEW3={soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
+const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
 const CPV=new Map();let cpvKey='';
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
@@ -9951,7 +10232,9 @@ function prevShow3(sp,c,i,st){sp.textContent='';const pw=Math.round(($('capPrev'
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}if(r==='…')return;
  CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,x);if(cpvKey===key)capPrevPaint(x,c,i,st)}).catch(()=>CPV.delete(key));
  document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
-const PRESETS3=[['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],
+const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well is the best revenge.'],
+ ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'The light fades slowly'],
+ ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel'},'His worry was / about tomorrow'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],
  ['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Sticker',{font:'bagel',color:'auto',look:'sticker',upper:false,anim:'pop'},'wear down'],
  ['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM']];
 const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
@@ -9961,7 +10244,12 @@ const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper
  ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}],
  ['Raster',{font:'archivo',color:'weiss',look:'raster',upper:true,anim:'aus'}]];
 const PRESETS=PRESETS3;
-function capSave(){try{localStorage.setItem('capstyle',JSON.stringify(capStyle()))}catch(e){}presetUI()}
+const capKey=()=>TAB==='mini'?'capstyle_mini':'capstyle';
+function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
+// v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
+function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
+ if(TAB!=='mini'&&(!p||/^film/.test(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)&&TAB!=='mini');presetUI()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
  document.querySelectorAll('#capAnimSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.anim))}
@@ -9973,7 +10261,7 @@ PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='
  b.onclick=()=>{capApply(Object.assign({},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 document.querySelectorAll('#capColSeg button').forEach(b=>b.onclick=()=>{$('capColor').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Farbe',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0])});
-capApply(PRESETS[0][1]);try{const p=JSON.parse(localStorage.getItem('capstyle')||'null');if(p)capApply(p)}catch(e){}presetUI();
+capApply(PRESETS[0][1]);capLoad();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
@@ -10081,7 +10369,7 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'. Lies kurz drüber und korrigier, was falsch ist – wird automatisch gemerkt.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
 let regSeen='',regAt=0;
-setInterval(()=>{if(TAB!=='text'||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
+setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 $('recap').onclick=async()=>{if(!last)return;memSave(true);const c=capsClean();$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';
@@ -10202,6 +10490,8 @@ class H(BaseHTTPRequestHandler):
                 if not os.path.isfile(os.path.join(SONGS, sid)):
                     continue
                 meta = load_json(os.path.join(SONGS, sid + ".json"), {})
+                if bool(meta.get("mini")) != ("1" in urllib.parse.parse_qs(u.query).get("mini", [])):
+                    continue                             # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
                 name = meta.get("name") or re.sub(r"^\d{8}-\d{6}_", "", sid)
                 out.append((os.path.getmtime(os.path.join(SONGS, f)), {"id": sid, "name": name,
                             "preview": "/song/" + urllib.parse.quote(f)}))
@@ -10254,7 +10544,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("Look-Vorschau Fehler: %r" % e)
                 r = None
-            self.send_json(r or {"looks": []})
+            if not r:                                    # v2.27: Mini-Video – kein Rezept, aber Text-Stil lässt sich wechseln
+                m = load_json(base_paths(f)[1], {})
+                r = {"looks": [], "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {},
+                     "mini": m.get("mini")}
+            self.send_json(r)
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
             if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
@@ -10479,8 +10773,8 @@ class H(BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 return self.send_json({"error": "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
-            save_json(src + ".json", {"name": raw, "sha1": digest})
-            logline("SONG geladen: %s" % raw)
+            save_json(src + ".json", {"name": raw, "sha1": digest, "mini": self.headers.get("X-Mini") == "1"})
+            logline("%s geladen: %s" % ("AUFNAHME" if self.headers.get("X-Mini") == "1" else "SONG", raw))
             return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy)})
         b = self.body()
         if u.path == "/api/squash":
@@ -10675,6 +10969,13 @@ class H(BaseHTTPRequestHandler):
                     "von dir bearbeitet" if b.get("edited") else "unbearbeitet",
                     " | ".join(str(l.get("t")) for l in (b.get("lines") or []))[:900]))
             self.send_json({"ok": True, "key": key, "lines": n, "total": tot})
+        elif u.path == "/api/mini":                      # v2.27: Mini-Musikvideo aus deiner Aufnahme
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
+            j = Job(b)
+            JOBS[j.id] = j
+            threading.Thread(target=run_mini, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
         elif u.path == "/api/capprev":                   # v2.26: Text-Vorschau aus demselben Code wie das Video
             try:
                 ws = [float(x) for x in (b.get("ws") or [])][:40] or None

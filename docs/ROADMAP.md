@@ -67,6 +67,15 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.27 – erledigt (2026-12-12): Mini-Musikvideo aus eigener Aufnahme
+- [x] Dritte Karte „Mini-Musikvideo 5:4“: Format → Aufnahme → Text → Video; Aufnahme läuft durch denselben Text-Weg wie Songs
+- [x] `mini_plan()`: Schnitt nur zwischen Zeilen (Pausen, harte Bildschnitte = neuer Take), Ziel-Länge wechselt (15/18/21/24 s), „nur den besten“
+- [x] `mini_crop()`: fester Ausschnitt nach dem Motiv (Hochkant → 5:4), Profil „Untertitel“ (Inter, Kante + Schatten, 92 % Höhe)
+- [x] Optional Kino-Farben (Film-LUT „kino“ zu 70 % + Vignette)
+- [ ] Mit echten Aufnahmen vom Nutzer prüfen: Länge der Clips, Ausschnitt bei Gesicht nah, Untertitel-Größe auf dem Handy
+- [x] Untertitel nach 3 Beispielbildern: Klassisch (Netflix-artig), Kursiv gelb, Clean linksbündig
+- [ ] Text nachträglich für alle Clips einer Aufnahme ändern (heute: Text-Schritt ändern → „Clips machen“ neu)
+
 ## v2.26 – erledigt (2026-12-11): „solche Textanzeigefehler darf es nicht geben“ + Beispielbilder für Schriften
 - [x] Blocksatz-Fehler („doch du bist / ein profi“ bei Größe 60 %): Lücken bis 1,2 × Schriftgröße, letzte Zeile am Kastenrand.
       Jetzt: jede Zeile eigene Maske, Block = längste Zeile, Blocksatz nur bei kleinen Lücken, letzte Zeile bündig am Block
