@@ -48,8 +48,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.30"
+VERSION = "2.31"
 CHANGELOG = [
+    ("2.31", ["Text springt nicht mehr: eine feste Schriftgröße je Stil, Zeilen auf einem festen Raster – die erste Zeile steht "
+              "bei jeder Einblendung exakt an derselben Stelle (auch bei 1 ↔ 2 Zeilen, „ja“ wie „Hoch“)",
+              "Untertitel: Platz für zwei Zeilen, die erste steht fest, die zweite kommt darunter; „Clean“ mit fester linker Kante",
+              "Umbruch wie vom Grafiker: so wenig Zeilen wie nötig, gleich breit, nie auf „der/und/mit“ enden; Blocksatz ohne Riesenlücken",
+              "Bild-Schritt: Drittel-Raster im Zuschnitt (▦ an/aus)",
+              "Song-Leiste mit Welle, Textzeilen und Drop – antippen, und die Probe startet genau da (⏮ Anfang, ⏭ kurz vor dem Drop)",
+              "Startseite neu: drei gleiche Kacheln mit klaren Format-Symbolen, ruhigere Knopfreihen"]),
     ("2.30", ["Mini-Musikvideo: du wählst die Stelle im Video selbst (Filmstreifen + gelbes Fenster) und schneidest zu – 5:4, 16:9, "
               "2,39:1, 4:5, 1:1, 9:16 oder frei; Probe spielt Bild, Song und Text zusammen",
               "Text-Editor: beim Abspielen läuft die Zeile unten mit, ohne dass die Seite springt",
@@ -7324,8 +7331,64 @@ def cap_case(text, case, upper=False):
     return text
 
 
-def cap_lines(text, look, upper=False):
-    """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift)."""
+CAP_REF = "abends mit mir liegst du hier noch wach und denkst an alles was war und kommt"
+
+
+def cap_wrap(ws, wl, sp, T, per0):
+    """v2.31 – Umbruch nach echter Breite (Pixel) statt Zeichen: so wenig Zeilen wie nötig, dann ausgeglichen (alle Zeilen
+    ähnlich breit, wie ein Grafiker setzt), nie auf „der/und/mit …“ enden, kein einsames Wort hinten. wl = Wortbreiten."""
+    n = len(ws)
+    if n <= 1:
+        return [ws]
+
+    def wid(i, j):
+        return sum(wl[i:j]) + sp * (j - i - 1)
+    k, cur, cnt = 1, 0, 0                               # gierig: wie viele Zeilen braucht es mindestens?
+    for i in range(n):
+        if cnt and (cnt >= per0 or wid(cur, i + 1) > T):
+            k, cur, cnt = k + 1, i, 0
+        cnt += 1
+    if k == 1:
+        return [ws]
+    avg = wid(0, n) / k
+    INF = float("inf")
+    best = {(0, 0): (0.0, None)}                        # (Wörter gesetzt, Zeilen) → (Kosten, vorher)
+    for li in range(k):
+        for i in range(n):
+            if (i, li) not in best:
+                continue
+            c0 = best[(i, li)][0]
+            for j in range(i + 1, n + 1):
+                if j - i > per0 + 1 or (wid(i, j) > T and j - i > 1):     # ein Wort mehr als üblich nur gegen Aufpreis
+                    break
+                if li == k - 1 and j < n:
+                    continue
+                w = wid(i, j)
+                c = ((w - avg) / max(1.0, T)) ** 2
+                if j < n and norm_word(ws[j - 1]) in FUNC_WORDS:
+                    c += 0.25
+                if j < n and re.search(r"[,;:.!?]$", ws[j - 1]):
+                    c -= 0.12
+                if j - i == 1 and n >= 3:
+                    c += 0.12
+                if j - i > per0:
+                    c += 0.2
+                key = (j, li + 1)
+                if c0 + c < best.get(key, (INF,))[0]:
+                    best[key] = (c0 + c, i)
+    if (n, k) not in best:
+        return [ws[i:i + max(1, per0)] for i in range(0, n, max(1, per0))]
+    out, j, li = [], n, k
+    while li:
+        i = best[(j, li)][1]
+        out.insert(0, ws[i:j])
+        j, li = i, li - 1
+    return out
+
+
+def cap_lines(text, look, upper=False, fit=None):
+    """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
+    fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen)."""
     P = CAP_PROF[look]
     text = re.sub(r"\s+", " ", str(text).replace("'", "’")).strip()
     forced = [x.strip() for x in text.split("/") if x.strip()]
@@ -7351,6 +7414,20 @@ def cap_lines(text, look, upper=False):
             ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
             ls = [(l, 0) for l in brk(words[:-ns], P["per"])] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
+    case = P["case"]
+    if fit and P["align"] != "stack":
+        f, wsf, T = fit
+        cw = [cap_case(w, case, upper) if case != "title" else w for w in words]
+        sp = f.getlength(" ") * wsf
+        segs, k = ([f_.split() for f_ in forced[:4]] if len(forced) > 1 else [words]), 0
+        ls = []
+        for seg in segs:
+            sw = cw[k:k + len(seg)]
+            k += len(seg)
+            ls += cap_wrap(sw, [f.getlength(w) for w in sw], sp, T, P["per"][0] if not P.get("maxl") and len(segs) == 1 else 99)
+        if case == "title":
+            return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
+        return [(l, 0) for l in ls]
     ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, P["per"])
     maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
     if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
@@ -7358,13 +7435,23 @@ def cap_lines(text, look, upper=False):
         while len(ls) > maxl:
             ls = brk(words, (99, cpl))
             cpl += 2
-    if P["case"] == "title":                            # nur der allererste Buchstabe groß, nicht jedes Wort
+    if case == "title":                                 # nur der allererste Buchstabe groß, nicht jedes Wort
         return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
-    return [([cap_case(w, P["case"], upper) for w in l], 0) for l in ls]
+    return [([cap_case(w, case, upper) for w in l], 0) for l in ls]
+
+
+def _cap_vref(f, upper):
+    """Feste Höhen der Schrift über/unter der Grundlinie (Versalhöhe bzw. Oberlänge, Unterlänge) – NICHT nach dem Text,
+    sonst steht „ja“ anders als „Hoch“."""
+    top = -f.getbbox("H", anchor="ls")[1]
+    if upper:
+        return float(top), 0.0
+    return float(max(top, -f.getbbox("dhklb", anchor="ls")[1])), float(max(0, f.getbbox("gjpqy", anchor="ls")[3]))
 
 
 def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
-    """Eine Zeile als L-Maske (eng beschnitten nach der VOLLEN Zeile, damit Teil-Einblendungen gleich stehen).
+    """Eine Zeile als L-Maske, waagrecht eng beschnitten nach der VOLLEN Zeile (Teil-Einblendungen stehen gleich), senkrecht
+    v2.31 der volle Schriftrahmen – gibt (Maske, Zähler, Grundlinie in der Maske) zurück.
     reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen."""
     from PIL import Image, ImageDraw
     asc, desc = f.getmetrics()
@@ -7386,63 +7473,96 @@ def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
         ci += len(w) + 1
         x += ww + (gaps[j] if j < len(gaps) else 0)
     bb = im.getbbox() or (0, 0, 1, 1)
-    out = (part if reveal else im).crop(bb)
+    out = (part if reveal else im).crop((bb[0], 0, bb[2], im.height))
     if sy != 1.0:
-        out = out.resize((out.width, max(1, int(out.height * sy))), Image.LANCZOS)
-    return out, (wi, ci)
+        out = out.resize((out.width, max(1, int(round(out.height * sy)))), Image.LANCZOS)
+    return out, (wi, ci), (m + asc) * sy
 
 
 def cap_masks(text, style, W, H, reveal=None):
-    """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, Größe der Hauptschrift) zurück.
-    Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen."""
+    """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, meta) zurück.
+    Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen.
+    v2.31 – Bericht 14.12. 21:01 „Text springt … muss immer an der gleichen Stelle sein, nicht unterschiedlich hoch“:
+    (1) EINE Schriftgröße je Stil (wie ein Grafiker: feste Größe, Umbruch nach Breite) statt „jede Zeile füllt die Breite“
+    – nur wenn's sonst nicht passt (lange Wörter, zu viele Zeilen), wird diese eine Zeile kleiner.
+    (2) Zeilen stehen auf einem Grundlinien-Raster (Abstand aus der Schrift, nicht aus der Tinte – „ja“ und „Hoch“ gleich).
+    (3) meta: l0 = Mitte der Versalhöhe der ersten Zeile (Anker), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     look = style.get("look")
     P = CAP_PROF[look]
     sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
-    lines = cap_lines(text, look, bool(style.get("upper")))
+    upr = bool(style.get("upper"))
     T = P["maxw"] * W * min(1.3, sz_f)                  # Zielbreite des Blocks
     cap = P["cap"] * (min(W, H) if P.get("minref") else W) * sz_f    # größte Schrift
     sy = P.get("sy", 1.0)
-    keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
-    nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
-    if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt
+    wsf = P.get("ws", 1.0)
+    tref = None
+    if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
+        lines = cap_lines(text, look, upr)
+        keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
+        nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
         sizes = []
         for (l, r), n in zip(lines, nat):
             c = cap if r == 0 else P.get("cap2", 0.2) * W * sz_f
             sizes.append(min(c, 200 * T * (0.92 if r else 1.0) / max(1.0, n)))
-    else:                                               # eine Größe für alle Zeilen, die längste füllt die Breite
-        s = min(cap, 200 * T / max(1.0, max(nat)))
+    else:
+        key = P["font"]
+        ref = " ".join(cap_case(w, P["case"], upr) for w in CAP_REF.split())[:P["per"][1]].strip()
+        f200 = font_load(key, 200)
+        s = min(cap, 200 * T / max(1.0, f200.getlength(ref)))   # Satzgröße: eine volle Zeile (per[1] Zeichen) füllt die Breite
+        tref = min(T, f200.getlength(ref) * s / 200.0)
+        maxl = P.get("maxl") or 4
+        s0 = s
+        for _ in range(10):
+            f = font_load(key, s)
+            lines = cap_lines(text, look, upr, (f, wsf, T))
+            sp = f.getlength(" ") * wsf
+            wmax = max(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) for l, _ in lines)
+            if wmax > T * 1.001:                        # ein Wort allein ist zu breit → nur dann kleiner
+                s *= max(0.5, T / wmax)
+                continue
+            if len(lines) > maxl and s > 0.72 * s0:
+                s *= 0.9
+                continue
+            break
+        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T))
+        keys = [key] * len(lines)
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
-    est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy for s in sizes)
+    est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy * (1 + P.get("gap", 0.2)) for s in sizes)
     if est > 0.4 * H:
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
     rend, cnt = [], (0, 0)
     for (l, r), k, s in zip(lines, keys, sizes):
         f = font_load(k, s)
-        gaps = [f.getlength(" ") * P.get("ws", 1.0)] * (len(l) - 1)
-        full, nxt = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
-        rend.append([l, r, f, s, gaps, full, cnt])
+        gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
+        full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
+        up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr))
+        rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up)])
         cnt = nxt
     BW = max(x[5].width for x in rend)
     if P["align"] == "justify":                         # Blocksatz nur, wenn die Lücken dabei klein bleiben
         for i, x in enumerate(rend):
             l, f, s, full = x[0], x[2], x[3], x[5]
             extra = BW - full.width
-            if len(l) >= 3 and i < len(rend) - 1 and 0 < extra <= 0.9 * s * (len(l) - 1):
+            if len(l) >= 3 and i < len(rend) - 1 and 0 < extra <= 0.4 * s * (len(l) - 1):   # v2.31: max. 0,4 × Größe je Lücke
                 x[4] = [g + extra / (len(l) - 1) for g in x[4]]
-                x[5], _ = _cap_line_mask(l, f, x[4], sy)
+                x[5] = _cap_line_mask(l, f, x[4], sy)[0]
                 if abs(x[5].width - BW) > 2:            # Rundung/Unterschneidung: lieber normal gesetzt lassen
-                    x[4] = [f.getlength(" ") * P.get("ws", 1.0)] * (len(l) - 1)
-                    x[5], _ = _cap_line_mask(l, f, x[4], sy)
+                    x[4] = [f.getlength(" ") * wsf] * (len(l) - 1)
+                    x[5] = _cap_line_mask(l, f, x[4], sy)[0]
     gap_f = P.get("gap", 0.2)
-    pos, y = [], 0.0
+    pos, base = [], 0.0
     for i, x in enumerate(rend):
-        r, s, full = x[1], x[3], x[5]
-        if i:
-            y += (-0.3 * rend[i - 1][5].height) if r == 1 else gap_f * s   # Mix: Schreibschrift greift ins untere Drittel darüber
+        r, s, full, bl, (top, dsc) = x[1], x[3], x[5], x[7], x[8]
+        if i == 0:
+            base = top * sy
+        elif r == 1:                                    # Mix: Schreibschrift greift ins untere Drittel darüber
+            base += -0.3 * rend[i - 1][8][0] * sy + top * sy
+        else:                                           # Grundlinien-Raster: Unterlänge davor + Durchschuss + Versalhöhe
+            base += rend[i - 1][8][1] * sy + gap_f * s + top * sy
         if P["align"] == "left":
             px = 0.0
         elif P["align"] == "justify":                   # v2.29 „Linkstouch“: kurze letzte Zeile unter dem Block mitteln
@@ -7451,14 +7571,15 @@ def cap_masks(text, style, W, H, reveal=None):
             px = (BW - full.width) / 2 + 0.03 * BW
         else:
             px = (BW - full.width) / 2
-        pos.append((px, y))
-        y += full.height
+        pos.append((px, base - bl, base))
     M = int(main * max(0.75, P.get("pad", 0.7) + 0.1)) + 4
-    cw, ch = int(BW + 2 * M + 0.2 * BW), int(y + 2 * M + 0.25 * main + P.get("arch", 0) * BW)
+    yend = max(py + x[5].height for x, (_, py, _) in zip(rend, pos))
+    cw, ch = int(BW + 2 * M + 0.2 * BW), int(yend + 2 * M + P.get("arch", 0) * BW)
     rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
-    masks, anchor = {}, [None]
-    for li, (x, (px, py)) in enumerate(zip(rend, pos)):
-        l, r, f, s, gaps, full, start = x
+    masks, rows = {}, []
+    from PIL import ImageChops
+    for li, (x, (px, py, base)) in enumerate(zip(rend, pos)):
+        l, r, f, s, gaps, full, start, bl, (top, dsc) = x
         if reveal and reveal[0] == "l":                 # v2.30 „2 Zeilen zusammen“: Zeile für Zeile, wie gerappt
             im = full if li < reveal[1] else Image.new("L", full.size, 0)
         else:
@@ -7470,10 +7591,8 @@ def cap_masks(text, style, W, H, reveal=None):
         if r not in masks:
             masks[r] = Image.new("L", (cw, ch), 0)
         tmp = Image.new("L", (cw, ch), 0)
-        tmp.paste(im, (int(M + 0.1 * BW + px), int(M + py)))
-        if li == 0:
-            anchor[0] = M + py + full.height / 2.0      # Mitte der ersten Zeile (fester Lesepunkt, v2.30)
-        from PIL import ImageChops
+        tmp.paste(im, (int(round(M + 0.1 * BW + px)), int(round(M + py))))
+        rows.append((M + base - top * sy, M + base + dsc * sy))
         masks[r] = ImageChops.lighter(masks[r], tmp)
     out = {}
     for r, im in masks.items():
@@ -7490,7 +7609,9 @@ def cap_masks(text, style, W, H, reveal=None):
                 b[c:, cols] = a[:a.shape[0] - c, cols] if c > 0 else a[:, cols]
             a = b
         out[r] = a
-    out_meta = {"main": main, "l0": anchor[0], "lines": len(rend)}
+    t0 = rend[0][8][0] * sy
+    out_meta = {"main": main, "l0": M + pos[0][2] - t0 / 2.0, "lines": len(rend), "rows": rows,
+                "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
     return out, out_meta
 
 
@@ -7570,8 +7691,8 @@ def _ink_bands(m, thr=0.1):
     return bands
 
 
-def cap_fx(masks, look, size, color, boost, rnd):
-    """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils."""
+def cap_fx(masks, look, size, color, boost, rnd, rows=None):
+    """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageFilter
     m = masks.get(0)
@@ -7687,9 +7808,12 @@ def cap_fx(masks, look, size, color, boost, rnd):
     elif fx == "box":                                    # Kasten: halbdurchsichtiges Schwarz hinter der Schrift, runde Ecken
         from PIL import ImageDraw
         box = Image.new("L", (w, h), 0)
-        for y_a, y_b in _ink_bands(m):                  # je Zeile ein Kasten (wie YouTube/Doku-Untertitel)
-            xs_ = np.nonzero(m[y_a:y_b].max(axis=0) > 0.1)[0]
-            px_, py_ = size * 0.32, size * 0.16
+        for y_a, y_b in (rows or _ink_bands(m)):         # je Zeile ein Kasten (wie YouTube/Doku-Untertitel) – v2.31 alle gleich
+            y_a, y_b = int(y_a), int(math.ceil(y_b))     # hoch (Schriftrahmen statt Tinte, „ja“ = „Hoch“)
+            xs_ = np.nonzero(m[max(0, y_a):max(y_a + 1, y_b)].max(axis=0) > 0.1)[0]
+            if not len(xs_):
+                continue
+            px_, py_ = size * 0.32, size * 0.2
             ImageDraw.Draw(box).rounded_rectangle((xs_.min() - px_, y_a - py_, xs_.max() + px_, y_b + py_),
                                                   radius=int(size * 0.18), fill=255)
         put(blur(np.asarray(box, dtype=np.float32) / 255.0, 0.8) * (0.62 + 0.2 * boost), (0, 0, 0) if not dark else (255, 255, 255))
@@ -7718,7 +7842,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     full, meta = cap_masks(text, style, W, H)
     size = meta["main"]
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
-    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()))
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"))
     ink = np.maximum.reduce([a for a in full.values()])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
@@ -7736,18 +7860,25 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
     cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
-    if CAP_PROF[look]["align"] == "mix" and 0 in full:  # v2.29 „leichter Linkstouch“: Mix nach der Hauptzeile mitteln – die
+    P = CAP_PROF[look]
+    if P["align"] == "mix" and 0 in full:               # v2.29 „leichter Linkstouch“: Mix nach der Hauptzeile mitteln – die
         xm = np.nonzero(full[0].max(axis=0) > 0.02)[0]  # Schreibschrift ragt absichtlich nach rechts raus und zog sie nach links
         if len(xm):
             cxi = (xm.min() + xm.max()) / 2 - x_a
     cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
     x0 = int(round(W / 2 - cxi))
-    if style.get("pos") == "untertitel":                # v2.27: wie im Kino – Unterkante der Schrift bei 89 % der Höhe
-        y0 = int(H * 0.89 - (ys.max() - y_a))
-    elif meta.get("l0") is not None and not CAP_PROF[look].get("arch") and not CAP_PROF[look].get("tilt"):
-        # v2.30 „Zeilen gehen hoch – das darf nicht springen“: die ERSTE Zeile steht immer an derselben Stelle, weitere wachsen nach
-        # unten (vorher wurde der ganze Block gemittelt → bei 2 Zeilen sprang die erste nach oben)
-        y0 = safe_y(int(H * cyp - (meta["l0"] - y_a)), img.height, W, H, m)
+    if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
+        x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
+    rows = meta.get("rows") or []
+    if style.get("pos") == "untertitel" and rows:
+        # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
+        # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
+        fh = rows[0][1] - rows[0][0]
+        y0 = int(round(H * 0.89 - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
+    elif meta.get("l0") is not None:
+        # v2.30/v2.31 „Zeilen gehen hoch – das darf nicht springen“: die Mitte der Versalhöhe der ERSTEN Zeile steht immer an
+        # derselben Stelle (fest aus der Schrift, nicht aus der Tinte), weitere Zeilen wachsen nach unten
+        y0 = safe_y(int(round(H * cyp - (meta["l0"] - y_a))), img.height, W, H, m)
     else:
         y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
     if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
@@ -9633,8 +9764,21 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 .recBox .crop{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 2000px rgba(5,6,10,.6);cursor:move;overflow:hidden}
 .recBox .hdl{position:absolute;right:-2px;bottom:-2px;width:18px;height:18px;background:var(--acc);border-radius:4px 0 6px 0;cursor:nwse-resize}
 #recCap{position:absolute;pointer-events:none;height:auto}
-.recSong{position:relative;margin-top:10px;padding:7px 10px;border-radius:8px;background:#121626;font-size:13px;color:var(--mut);overflow:hidden}
-.recSong i{position:absolute;left:0;bottom:0;height:3px;width:0;background:var(--acc)}
+/* v2.31 Song-Leiste: Welle der Song-Stelle, Textzeilen, Drop – antippen = Probe startet dort */
+.recSong{position:relative;margin-top:10px;height:64px;border-radius:10px;background:#0d1020;overflow:hidden;cursor:pointer;touch-action:none;user-select:none}
+.recSong canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.recSong #recSongT{position:absolute;left:10px;top:7px;font:600 12px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 20px)}
+.recSong #recSongBar{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(255,214,0,.13);border-right:2px solid #fff;pointer-events:none}
+.recSong .ps{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--acc);pointer-events:none}
+.recSong .ps b{position:absolute;top:22px;left:4px;padding:2px 5px;border-radius:4px;background:var(--acc);color:#111;font:700 11px/1 system-ui,sans-serif;white-space:nowrap}
+.recSong .ps.r b{left:auto;right:4px}
+.recCtl .chip{width:auto;padding:0 12px;min-height:34px;font-size:13px}
+/* v2.31 Drittel-Raster im Zuschnitt (wie in der Kamera-App) – beim Ziehen deutlicher */
+.recBox .crop::before,.recBox .crop::after{content:'';position:absolute;inset:0;pointer-events:none;opacity:.5;transition:opacity .15s}
+.recBox .crop::before{background:linear-gradient(90deg,transparent calc(33.333% - .5px),#fff calc(33.333% - .5px),#fff calc(33.333% + .5px),transparent calc(33.333% + .5px),transparent calc(66.667% - .5px),#fff calc(66.667% - .5px),#fff calc(66.667% + .5px),transparent calc(66.667% + .5px))}
+.recBox .crop::after{background:linear-gradient(180deg,transparent calc(33.333% - .5px),#fff calc(33.333% - .5px),#fff calc(33.333% + .5px),transparent calc(33.333% + .5px),transparent calc(66.667% - .5px),#fff calc(66.667% - .5px),#fff calc(66.667% + .5px),transparent calc(66.667% + .5px))}
+.recBox.drag .crop::before,.recBox.drag .crop::after{opacity:.9}
+.recBox.nogrid .crop::before,.recBox.nogrid .crop::after{opacity:0}
 .recStrip{position:relative;height:62px;margin-top:12px;border-radius:10px;background:#05060a center/100% 100% no-repeat;overflow:hidden;touch-action:none;cursor:pointer;user-select:none}
 .recStrip .win{position:absolute;top:0;bottom:0;border:3px solid var(--acc);border-radius:9px;box-shadow:0 0 0 2000px rgba(5,6,10,.62);cursor:grab}
 .recStrip .win:active{cursor:grabbing}.recStrip .win b{position:absolute;left:6px;bottom:3px;font:600 12px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap}
@@ -9645,6 +9789,29 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 #recNew[hidden]{display:none}.recDrop .filebtn{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;min-height:44px}
 @media(max-width:1180px){.stepper{flex-wrap:nowrap;gap:4px}.st{padding:0 10px 0 6px;gap:6px;font-size:13px;white-space:nowrap}.st i{width:22px;height:22px}}
 @media(max-width:640px){.tabs.big{grid-template-columns:1fr!important}}
+
+/* ===== v2.31 Feinschliff – Bericht 14.12. 21:01: „tight wie von 'nem Graphic Designer“ =====
+   Regeln: ein 4er-Raster für Abstände, eine Höhe für Knöpfe in einer Reihe (40 px), eine Schriftskala (12/13/15/17/24/30),
+   gleiche Formensprache für Icons (Umriss-Rahmen statt gemischter Emojis), ruhige Flächen, Akzentfarbe nur für „aktiv“. */
+:root{--h-btn:40px}
+.hero h2{font-size:30px;letter-spacing:-.01em;margin:8px 0 0}
+.tabs.big{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:var(--gap);margin-top:24px}
+.tabs.big button{min-height:max(300px,calc(100vh - 330px));padding:32px;justify-content:flex-end;gap:12px;position:relative;transition:border-color .15s,background .15s,transform .15s}
+.tabs.big button:hover{border-color:#4a5070;transform:translateY(-2px)}
+.tabs.big button.on{border-color:var(--acc);background:linear-gradient(180deg,#221f0c,#171a28)}
+.tabs.big em.fr{position:absolute;left:0;right:0;top:0;bottom:46%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-size:0}
+.tabs.big em.fr i{display:block;width:var(--w);height:var(--h);border:2px solid var(--acc);border-radius:6px;position:relative}
+.tabs.big em.fr i.sq{border-style:solid;opacity:.55}
+.tabs.big em.fr u{position:absolute;left:18%;right:18%;bottom:22%;height:3px;border-radius:2px;background:var(--acc);opacity:.8}
+.tabs.big em.fr u.sub{bottom:12%;left:26%;right:26%}
+.tabs.big b{font-size:24px;letter-spacing:-.01em}.tabs.big span{font-size:15px;line-height:1.45;color:var(--mut);max-width:34ch;min-height:4.35em}
+.tabs.big small{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#6f7694;font-weight:600;margin-top:4px}
+@media(max-width:900px){.tabs.big{grid-template-columns:1fr!important}.tabs.big button{min-height:200px}}
+/* Bild-Schritt: eine Reihe, eine Höhe */
+.recCtl{gap:8px;align-items:center}.recCtl button,.recCtl .chip{min-height:var(--h-btn);height:var(--h-btn);margin:0;width:auto;flex:none;font-size:14px;font-weight:600;padding:0 14px;border-radius:10px;display:inline-flex;align-items:center;gap:6px}
+.recCtl .chip.on{border-color:var(--acc);color:var(--acc)}
+.recCtl #recSync{margin-left:auto}@media(max-width:1300px){.recCtl #recSync{margin-left:0}}
+.recCtl .hint{flex-basis:100%;margin:0;min-height:18px}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
@@ -9652,9 +9819,9 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2>
 <div class="tabs big" id="tabs">
-<button type="button" data-t="squash"><em>▭</em><b>Squash</b><span>Querformat 16:9 ohne Text, am Ende schmal gestaucht.</span></button>
-<button type="button" data-t="text"><em>▯</em><b>Reel 9:16 + Text</b><span>Hochformat, dein Text läuft als Untertitel mit.</span></button>
-<button type="button" data-t="mini"><em>🎬</em><b>Mini-Musikvideo</b><span>Dein eigenes Video + dein Song: Stelle und Zuschnitt (5:4, 16:9, Kino …) wählst du selbst, Untertitel wie im Film.</span></button></div></div></section>
+<button type="button" data-t="squash"><em class="fr"><i style="--w:96px;--h:54px"></i><i class="sq" style="--w:96px;--h:20px"></i></em><b>Squash</b><span>Stock-Clips im Takt deines Songs, 16:9 ohne Text – am Ende schmal gestaucht.</span><small>16:9 · Stock-Clips · ohne Text</small></button>
+<button type="button" data-t="text"><em class="fr"><i style="--w:44px;--h:78px"><u></u></i></em><b>Reel + Text</b><span>Stock-Clips im Takt, Hochformat – dein Text läuft mit.</span><small>9:16 · Stock-Clips · Text</small></button>
+<button type="button" data-t="mini"><em class="fr"><i style="--w:90px;--h:72px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein eigenes Video, stumm, mit deinem Song drunter. Stelle und Zuschnitt wählst du selbst, Untertitel wie im Film.</span><small>5:4 · 16:9 · Kino · eigenes Video</small></button></div></div></section>
 
 <section class="pane" id="p-rec" hidden><div class="lay">
 <div class="card main"><div class="chead"><h2>Dein Video</h2><span class="hint" id="recInfo"></span></div>
@@ -9662,16 +9829,16 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 <label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video>
 <div class="crop" id="recCrop"><img id="recCap" alt="" hidden><i class="hdl" id="recHdl" title="Größe ändern"></i></div></div>
-<div class="recSong" id="recSong"><span id="recSongT"></span><i id="recSongBar"></i></div>
+<div class="recSong" id="recSong" title="Antippen: Probe startet an dieser Stelle"><canvas id="recWave"></canvas><i id="recSongBar"></i><i class="ps" id="recPsM"><b id="recPsT"></b></i><span id="recSongT"></span></div>
 <div class="recStrip" id="recStrip"><i class="ph" id="recPh" hidden></i><div class="win" id="recWin"><b id="recWinT"></b></div></div>
-<div class="recCtl"><button type="button" class="pri" id="recPlay">▶ Probe mit Song + Text</button><button type="button" id="recSync" title="Läuft der Song beim Dreh mit, findet er die passende Stelle">🎯 Lippensynchron suchen</button><span class="hint" id="recMsg"></span></div></div>
+<div class="recCtl"><button type="button" class="pri" id="recPlay">▶ Probe mit Song + Text</button><button type="button" class="chip" id="recPs0" title="Probe wieder vom Anfang der Song-Stelle">⏮ Anfang</button><button type="button" class="chip" id="recPsDrop" title="Probe kurz vor dem Drop starten" hidden>⏭ Drop</button><button type="button" class="chip" id="recGrid" title="Drittel-Raster im Rahmen an/aus">▦ Raster</button><button type="button" id="recSync" title="Läuft der Song beim Dreh mit, findet er die passende Stelle">🎯 Lippensynchron</button><span class="hint" id="recMsg"></span></div></div>
 <div class="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><label class="filebtn" id="recNew" hidden>Anderes Video<input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <aside class="card side">
 <h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4<small>Kino-Look</small></button><button type="button" data-v="169">16:9<small>quer</small></button><button type="button" data-v="239">2,39:1<small>Cinemascope</small></button>
 <button type="button" data-v="45">4:5<small>Feed</small></button><button type="button" data-v="11">1:1<small>Quadrat</small></button><button type="button" data-v="916">9:16<small>Reel</small></button>
 <button type="button" data-v="frei" style="grid-column:1/-1">Frei<small>Rahmen selbst aufziehen</small></button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original<small>wie gedreht</small></button><button type="button" data-v="kino">Kino<small>Film-Farben</small></button></div>
-<p class="hint"><b>Rahmen im Bild</b> verschieben = Ausschnitt, Ecke unten rechts = Größe. <b>Gelbes Fenster</b> im Filmstreifen = welche Sekunden zu deiner Song-Stelle laufen. „Probe“ spielt Bild, Song und Text zusammen – der Ton deines Videos wird nicht benutzt.</p>
+<p class="hint"><b>Rahmen im Bild</b> verschieben = Ausschnitt, Ecke unten rechts = Größe, die Linien teilen in Drittel (Motiv auf eine Linie oder einen Schnittpunkt). <b>Gelbes Fenster</b> im Filmstreifen = welche Sekunden zu deiner Song-Stelle laufen. <b>Song-Leiste</b> antippen = Probe startet dort (z. B. kurz vor dem Drop). Der Ton deines Videos wird nicht benutzt.</p>
 </aside></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
@@ -10204,7 +10371,7 @@ async function loadRec(f){const w=$('recWait'),mb=f.size/1e6,big=mb>400||/\.mov$
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
  if(j.error){w.textContent=j.error;return}useRec(j,f.name);recLib()}
 // v2.30: Stelle im Video selbst wählen – Filmstreifen + gelbes Fenster (so lang wie die Song-Stelle), Probe mit Song + Text
-let recAt=null,recSyncAt=null,recKey='',recDur=0,recProbe=null,recSeekT=0;
+let recAt=null,recSyncAt=null,recKey='',recDur=0,recProbe=null,recSeekT=0,recPs=0;
 function useRec(j,name){RECF={id:j.id,name,prep:j.prep||''};recAt=null;recSyncAt=null;recKey='';RECC=null;$('recDrop').hidden=true;$('recStage').hidden=false;
  const v=$('recVid');v.src='/song/'+encodeURIComponent(j.id);
  v.onloadedmetadata=()=>{RECF.dur=recDur=v.duration;$('recInfo').textContent=name+' · '+v.duration.toFixed(1)+' s'+(RECF.prep?' · umgewandelt':'');recSetup()};
@@ -10227,12 +10394,12 @@ window.addEventListener('resize',()=>{if(STEP==='rec')recLayout()});
  box.onpointerdown=e=>{if(!RECC)return;const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
   const mode=e.target.id==='recHdl'?'size':(px>=RECC.x&&px<=RECC.x+RECC.w&&py>=RECC.y&&py<=RECC.y+RECC.h)?'move':'jump';
   if(mode==='jump'){RECC.x=Math.max(0,Math.min(1-RECC.w,px-RECC.w/2));RECC.y=Math.max(0,Math.min(1-RECC.h,py-RECC.h/2));cropDraw()}
-  op={mode,r,px,py,c:Object.assign({},RECC)};box.setPointerCapture(e.pointerId);e.preventDefault()};
+  op={mode,r,px,py,c:Object.assign({},RECC)};box.classList.add('drag');box.setPointerCapture(e.pointerId);e.preventDefault()};
  box.onpointermove=e=>{if(!op)return;const px=(e.clientX-op.r.left)/op.r.width,py=(e.clientY-op.r.top)/op.r.height,c=op.c;
   if(op.mode==='size'){const va=recVA(),ar=FMT_AR[REC.fmt];let w=Math.max(0.12,Math.min(1-c.x,px-c.x)),h;
    if(ar){h=w*va/ar;if(c.y+h>1){h=1-c.y;w=h*ar/va}}else h=Math.max(0.12,Math.min(1-c.y,py-c.y));RECC=Object.assign({},c,{w,h})}
   else{RECC=Object.assign({},c,{x:Math.max(0,Math.min(1-c.w,c.x+px-op.px)),y:Math.max(0,Math.min(1-c.h,c.y+py-op.py))})}cropDraw()};
- box.onpointerup=box.onpointercancel=()=>{if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});prevBox()}}}
+ box.onpointerup=box.onpointercancel=()=>{box.classList.remove('drag');if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});prevBox()}}}
 function recWinDraw(){const d=recDur||1,L=Math.min(recL(),d),w=$('recWin');w.style.left=(recAt/d*100)+'%';w.style.width=(L/d*100)+'%';
  $('recWinT').textContent=fmt(recAt)+'–'+fmt(recAt+L)+(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05?' · 🎯 lippensynchron':'')}
 function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{try{v.currentTime=Math.min(t,(recDur||t)-0.05)}catch(e){}},30)}
@@ -10240,9 +10407,10 @@ function recSet(t,why){const d=recDur||0,L=Math.min(recL(),d);recAt=Math.max(0,M
 async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('recStage').hidden=!RECF;return}
  if(!recDur)return;recLayout();if(!RECC)cropFit();
  $('recSongT').textContent=song?'♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)':'♪ Noch kein Song gewählt';
+ recWaveDraw();
  if(!song){$('recMsg').textContent='Erst im Schritt „Song“ die Stelle im Song wählen.';return}
  const k=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
- if(k!==recKey){recKey=k;recSyncAt=null;if(recAt==null)recAt=0;recSet(recAt);recFindSync(true)}else recSet(recAt);
+ if(k!==recKey){recKey=k;recSyncAt=null;recPs=0;if(recAt==null)recAt=0;recSet(recAt);recFindSync(true)}else recSet(recAt);recPsDraw();
  $('recMsg').textContent=recDur<recL()?'Dein Video ist kürzer als die Song-Stelle – der Rest wird rückwärts weitergespielt.':''}
 async function recFindSync(auto){const b=$('recSync');b.disabled=true;$('recMsg').textContent='Suche deinen Song im Ton des Videos …';const k=recKey;
  let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}b.disabled=false;if(k!==recKey)return;
@@ -10254,6 +10422,37 @@ $('recSync').onclick=()=>recFindSync(false);
   drag={off:(x>=recAt&&x<=recAt+L)?x-recAt:L/2,r};st.setPointerCapture(e.pointerId);recSet(x-drag.off)};
  st.onpointermove=e=>{if(!drag)return;const x=(e.clientX-drag.r.left)/drag.r.width*recDur;recSet(x-drag.off)};
  st.onpointerup=st.onpointercancel=()=>{if(drag){drag=null;recSet(recAt,'gezogen')}}}
+// v2.31 – „in dem Slider immer wieder die Stelle aussuchen, wo ich starten will, damit ich gucken kann, wann es droppt“:
+// Song-Leiste = Welle der Song-Stelle + Textzeilen + Drop; antippen/ziehen setzt den Probe-Start (rastet auf den Takt)
+let recWK='',recWP=null;
+const recDrop=()=>{const d=parseFloat(($('drop')||{}).value);return d>0&&song&&d<song.end-song.start?d:0};
+function recWaveDraw(){const cv=$('recWave');if(!cv)return;const W=cv.clientWidth||600,H=cv.clientHeight||64,dpr=devicePixelRatio||1;
+ cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);
+ $('recPsDrop').hidden=!recDrop();if(!song||!song.buf){$('recPsM').hidden=true;return}
+ const L=recL(),n=Math.max(40,Math.floor(W/3)),k=song.id+'|'+song.start+'|'+song.end+'|'+n;
+ if(k!==recWK){const d=song.buf.getChannelData(0),sr=song.buf.sampleRate,a=Math.floor(song.start*sr),b=Math.min(d.length,Math.floor(song.end*sr)),st=Math.max(1,Math.floor((b-a)/n));
+  recWP=new Float32Array(n);let mx=1e-6;for(let i=0;i<n;i++){let m=0;const i0=a+i*st,i1=Math.min(b,i0+st);for(let j=i0;j<i1;j+=4){const v=Math.abs(d[j]);if(v>m)m=v}recWP[i]=m;if(m>mx)mx=m}
+  for(let i=0;i<n;i++)recWP[i]/=mx;recWK=k}
+ const sh=+(($('capShift')||{}).value)||0;c.fillStyle='rgba(126,231,135,.22)';
+ for(const x of (typeof CAPS!=='undefined'?CAPS:[])){const a=Math.max(0,(x.s+sh)/L),b=Math.min(1,(x.e+sh)/L);if(b>a)c.fillRect(a*W+1,H-7,Math.max(2,(b-a)*W-2),4)}
+ const bw=W/n;c.fillStyle='rgba(255,255,255,.34)';for(let i=0;i<n;i++){const h=Math.max(1,recWP[i]*(H-30));c.fillRect(i*bw+0.5,H-10-h,Math.max(1,bw-1),h)}
+ const dr=recDrop();if(dr){c.fillStyle='#ff5a8f';c.fillRect(dr/L*W-1,0,2,H);c.font='600 11px system-ui,sans-serif';c.textAlign=dr/L>0.85?'right':'left';c.fillText('Drop',dr/L*W+(dr/L>0.85?-5:5),H-14)}
+ recPsDraw()}
+function recPsDraw(){const L=recL(),m=$('recPsM');m.hidden=!song||(!recPs&&!recProbe);m.style.left=(recPs/L*100)+'%';m.classList.toggle('r',recPs/L>0.8);$('recPsT').textContent='▶ ab '+fmt(recPs)}
+function recPsSet(t,why){if(!song)return;const L=recL();t=Math.max(0,Math.min(L-0.5,t));
+ if(song.an&&song.an.downs){let best=null;for(const d of song.an.downs){const x=d-song.start;if(Math.abs(x-t)<0.25&&(best==null||Math.abs(x-t)<Math.abs(best-t)))best=x}if(best!=null&&best>=0)t=best}
+ recPs=t<0.15?0:t;recPsDraw();if(why)uPush({k:'set',el:'Mini Probe ab',v:recPs.toFixed(2)+' ('+why+')',where:'Bild'})}
+{let dn=null;const sg=$('recSong');
+ const at=e=>{const r=sg.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*recL()};
+ sg.onpointerdown=e=>{if(!song)return;dn=1;sg.setPointerCapture(e.pointerId);recPsSet(at(e))};
+ sg.onpointermove=e=>{if(dn)recPsSet(at(e))};
+ sg.onpointerup=sg.onpointercancel=()=>{if(!dn)return;dn=null;recPsSet(recPs,'getippt');if(recProbe){recStop();$('recPlay').click()}}}
+$('recPs0').onclick=()=>{recPsSet(0,'Anfang');if(recProbe){recStop();$('recPlay').click()}};
+$('recPsDrop').onclick=()=>{const d=recDrop();if(!d)return;const bar=song&&song.an&&song.an.downs&&song.an.downs.length>1?60/Math.max(40,curBpm())*4:2;
+ recPsSet(Math.max(0,d-bar),'vor dem Drop');if(recProbe){recStop()}$('recPlay').click()};
+$('recGrid').onclick=()=>{const b=$('recBox').classList.toggle('nogrid');$('recGrid').classList.toggle('on',!b);try{localStorage.setItem('recGrid',b?'0':'1')}catch(e){}};
+try{if(localStorage.getItem('recGrid')==='0')$('recBox').classList.add('nogrid')}catch(e){}$('recGrid').classList.toggle('on',!$('recBox').classList.contains('nogrid'));
+window.addEventListener('resize',()=>{if(STEP==='rec')recWaveDraw()});
 // Probe: Bild ab der Stelle (stumm) + deine Song-Stelle + Text drüber
 function recCapPaint(c,dt,st){const im=$('recCap');if(!c){im.hidden=true;return}if(st.pair)c=pairGroups(st).map.get(c)||c;
  const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);
@@ -10261,12 +10460,12 @@ function recCapPaint(c,dt,st){const im=$('recCap');if(!c){im.hidden=true;return}
  const paint=r=>{if(!r||!r.steps||!r.steps.length){im.hidden=true;return}const d=dt-(c.s);let s=r.steps[0];for(const x of r.steps){if(x.at<=d)s=x;else break}
   if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'};
  if(r&&r!=='…'){paint(r);return}if(r==='…')return;CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}CPV.set(key,x)}).catch(()=>CPV.delete(key))}
-function recStop(){if(!recProbe)return;try{recProbe.src.stop()}catch(e){}cancelAnimationFrame(recProbe.raf);$('recVid').pause();recProbe=null;$('recPlay').textContent='▶ Probe mit Song + Text';$('recPh').hidden=true;$('recCap').hidden=true;$('recSongBar').style.width='0';recSeek(recAt)}
+function recStop(){if(!recProbe)return;try{recProbe.src.stop()}catch(e){}cancelAnimationFrame(recProbe.raf);$('recVid').pause();recProbe=null;$('recPlay').textContent='▶ Probe mit Song + Text';$('recPh').hidden=true;$('recCap').hidden=true;$('recSongBar').style.width='0';recSeek(recAt+recPs);recPsDraw()}
 $('recPlay').onclick=()=>{if(recProbe){recStop();return}if(!song||!recDur)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}
- const A=ac();A.resume();const src=A.createBufferSource();src.buffer=song.buf;src.connect(A.destination);const L=recL(),v=$('recVid');
- v.currentTime=recAt;v.play().catch(()=>{});src.start(0,song.start,L);const t0=A.currentTime,lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),st=capStyle();
- recProbe={src,raf:0};$('recPlay').textContent='■ Stopp';$('recPh').hidden=false;ev('mini_probe',{at:recAt});
- const tick=()=>{if(!recProbe)return;const t=Math.max(0,A.currentTime-t0-lat);if(t>=L){recStop();return}
+ const A=ac();A.resume();const src=A.createBufferSource();src.buffer=song.buf;src.connect(A.destination);const L=recL(),ps=Math.min(recPs,L-0.5),v=$('recVid');
+ v.currentTime=Math.min(recAt+ps,recDur-0.05);v.play().catch(()=>{});src.start(0,song.start+ps,L-ps);const t0=A.currentTime,lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),st=capStyle();
+ recProbe={src,raf:0};$('recPlay').textContent='■ Stopp';$('recPh').hidden=false;recPsDraw();ev('mini_probe',{at:recAt,ps});
+ const tick=()=>{if(!recProbe)return;const t=ps+Math.max(0,A.currentTime-t0-lat);if(t>=L){recStop();return}
   if(t<L-0.3&&Math.abs(v.currentTime-(recAt+t))>0.25&&recAt+t<recDur)v.currentTime=recAt+t;
   $('recPh').style.left=((recAt+Math.min(t,recDur-recAt))/recDur*100)+'%';$('recSongBar').style.width=(t/L*100)+'%';const sh=+$('capShift').value||0;
   recCapPaint(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null,t-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};

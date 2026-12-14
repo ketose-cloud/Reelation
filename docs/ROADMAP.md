@@ -67,6 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.31 – erledigt (2026-12-14): Bericht 21:01 „Text springt“, Drittel-Raster, Probe-Start, Design
+- [x] Feste Schriftgröße je Stil (Satzgröße aus `CAP_REF`), Umbruch nach Pixelbreite + Ausgleich (`cap_wrap`), nur in Notfällen kleiner
+- [x] Grundlinien-Raster aus der Schrift (`_cap_vref`), Anker = Mitte der Versalhöhe der ersten Zeile; gemessen: erste Grundlinie
+      ±0–5 px über 8 Texte (vorher bis 270 px bei Sticker/Röhre/Gotik)
+- [x] Untertitel: erste Zeile fest im Zwei-Zeilen-Platz, `filmclean` feste linke Kante, Kasten je Zeile gleich hoch
+- [x] Bild-Schritt: Drittel-Raster, Song-Leiste (Welle, Textzeilen, Drop) zum Setzen des Probe-Starts, rastet auf Takt
+- [x] Startseite: 3 gleiche Kacheln, Umriss-Icons; Knopfreihen eine Höhe
+- [ ] Plakat/Mix ändern die Größe je Zeile mit Absicht – Nutzer fragen, ob auch dort eine feste Größe besser wäre
+- [ ] Sehr lange Einblendungen (≥ 4 Zeilen) werden von `safe_y` hochgeschoben – evtl. lieber kleiner setzen
+- [ ] Design-Feinschliff für Text-, Clips- und Ergebnis-Seite (heute nur Start + Bild-Schritt)
+
 ## v2.30 – erledigt (2026-12-14): Bericht 20:10 + Nachricht „Zuschneiden, One-Taker bauen“
 - [x] Mini: Song → Text → Bild; Stelle im Video selbst wählen (Filmstreifen, Fenster = Länge der Song-Stelle), Lippensync als Vorschlag
 - [x] Zuschnitt-Rahmen im ganzen Bild: 5:4, 16:9, 2,39:1, 4:5, 1:1, 9:16, frei; Probe mit Song + Text im Rahmen; Song-Zeile sichtbar
