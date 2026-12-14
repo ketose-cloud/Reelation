@@ -67,6 +67,14 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.29 – erledigt (2026-12-14): Mini-Video richtig verstanden + Layout + mittig
+- [x] Mini: Video stumm, Song + Stelle + Text wie im Reel, Song wird drunter gelegt
+- [x] Lippensync, wenn der Song beim Dreh mitläuft; je Take ein Video
+- [x] Startseite 2×2, Aufnahme-Seite neu, Stepper passt auf MacBook-Breite
+- [x] Text optisch mittig (Blocksatz-Ausgangszeile, Mix nach Hauptzeile)
+- [ ] Mit echter Aufnahme prüfen: Sync bei lautem Umgebungston, Takes ohne Bildschnitt (ein langer Take mit mehreren Song-Durchläufen geht über die Läufe)
+- [ ] Ein langer Take ohne Sync → heute nur EIN Fenster; evtl. mehrere Fenster aus einem Take anbieten
+
 ## v2.28 – erledigt (2026-12-14): Bericht 18:29 – ProRes ging nicht rein, Löschen, Stile durcheinander
 - [x] ProRes/HDR/4K: Upload-Grenze 300 MB (still, ohne Log) → 40 GB für Aufnahmen; `rec_prepare()` macht eine Arbeitskopie (H.264, SDR, 1440 px)
 - [x] Eigene Clips: gleiche Umwandlung inkl. HDR → SDR; „🗑 Alle entfernen“; 2× 🗑 = Doppelklick öffnete groß → gestoppt
