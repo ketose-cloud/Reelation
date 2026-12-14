@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.27"
+VERSION = "2.28"
 CHANGELOG = [
+    ("2.28", ["ProRes, 10 Bit, HDR und 4K gehen jetzt rein (Mini-Musikvideo und eigene Clips) – er macht beim Laden eine schnelle "
+              "Arbeitskopie, das fertige Video kommt ganz normal raus",
+              "Eigene Clips: „🗑 Alle entfernen“ – und 2× auf 🗑 tippen öffnet nicht mehr das Video groß",
+              "Untertitel-Stile nur noch im Mini-Musikvideo, die Reel-Stile nur im Reel – nicht mehr durcheinander",
+              "Zwei neue Untertitel: Kasten und Schreibmaschine; Vorschau-Kacheln groß genug zum Erkennen"]),
     ("2.27", ["Neu: Mini-Musikvideo – dein eigenes Video reinziehen, er erkennt deinen Text und macht Clips in 5:4 quer (oder 4:5) "
               "mit Untertitel unten, schlicht wie im Film",
               "Schneidet an Pausen und neuen Takes, Clips bewusst unterschiedlich lang (Auto 15–24 s) – oder nur den besten",
@@ -2368,6 +2373,95 @@ def media_probe(path):
             v.group(1), int(rot.group(1)) % 360 if rot else 0)
 
 
+# v2.28 – Bericht 14.12.: „ProRes-Video ließ sich nicht reinladen“ (handling_1_00103174.mov, Upload-Grenze 300 MB, kein Log).
+# Profi-Material (ProRes, 10 Bit, HDR/HLG vom iPhone, 4K) wird beim Laden EINMAL in eine Arbeitskopie umgewandelt – wie die
+# „optimierten Medien/Proxys“ in Schnittprogrammen: H.264, 8 Bit, Rec.709 (SDR), höchstens 1440 px an der kurzen Seite (reicht für
+# 1350×1080 und 1080×1920 mit Ausschnitt), Ton AAC. Danach läuft alles wie mit Handy-Videos; das Ergebnis hat die normale Größe.
+_FF_CAPS = {}
+
+
+def ff_has(kind, name):
+    """Kann dieses ffmpeg den Filter/Encoder? (imageio-ffmpeg auf dem Mac hat nicht alles, z. B. zscale oder videotoolbox.)"""
+    if kind not in _FF_CAPS:
+        try:
+            r = subprocess.run([FFMPEG, "-hide_banner", "-" + kind], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+            _FF_CAPS[kind] = r.stdout.decode("utf-8", "ignore")
+        except Exception:
+            _FF_CAPS[kind] = ""
+    return re.search(r"\s%s\s" % re.escape(name), _FF_CAPS[kind]) is not None
+
+
+def media_color(path):
+    """Farb-Infos des ersten Videostreams: {bits, hdr ('hlg'|'pq'|None), prim, codec}."""
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    t = r.stderr.decode("utf-8", "ignore")
+    v = re.search(r"Stream #\S+.*?Video: (\w+)[^,]*, (\w+)(?:\(([^)]*)\))?", t)
+    if not v:
+        return {}
+    pix, tags = v.group(2), (v.group(3) or "")
+    bits = 10 if re.search(r"p1[0-6]|10le|12le|16le", pix) else 8
+    hdr = "hlg" if "arib-std-b67" in tags else "pq" if "smpte2084" in tags else None
+    return {"codec": v.group(1), "pix": pix, "bits": bits, "hdr": hdr, "bt2020": "bt2020" in tags}
+
+
+def sdr_chain(col):
+    """ffmpeg-Filter: HDR (HLG/PQ) → SDR Rec.709. Mit zscale echte Tonwert-Abbildung (HLG: mobius, PQ: hable), sonst Näherung."""
+    if not col.get("hdr"):
+        return "colorspace=all=bt709:iall=bt2020:format=yuv420p" if col.get("bt2020") else ""
+    tin = "arib-std-b67" if col["hdr"] == "hlg" else "smpte2084"
+    if ff_has("filters", "zscale"):
+        return ("zscale=tin=%s:min=bt2020nc:pin=bt2020:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                "tonemap=tonemap=%s:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p" % (tin, "mobius" if col["hdr"] == "hlg" else "hable"))
+    return "colorspace=all=bt709:iall=bt2020:itrc=bt2020-10:format=yuv420p"     # HLG ist SDR-verträglich – Farben grob umrechnen
+
+
+def h264_args(q="hq"):
+    """Schnellster gute Encoder: Apple-Chip (videotoolbox) wenn da, sonst x264."""
+    if ff_has("encoders", "h264_videotoolbox"):
+        return ["-c:v", "h264_videotoolbox", "-b:v", "26M" if q == "hq" else "12M", "-allow_sw", "1"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"]
+
+
+def ff_h264(pre, post, q="hq"):
+    """ffmpeg mit H.264 – erst Apple-Chip-Encoder, wenn der scheitert, x264."""
+    try:
+        run_ff(pre + h264_args(q) + post)
+    except Exception as e:
+        if "videotoolbox" not in " ".join(h264_args(q)):
+            raise
+        logline("videotoolbox ging nicht (%s) – nehme x264" % str(e)[-200:])
+        run_ff(pre + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"] + post)
+
+
+def rec_prepare(src, dst, short=1440, audio=True, say=None):
+    """Arbeitskopie für Profi-Material. Gibt (Pfad, Beschreibung) zurück; normales H.264-SDR bleibt unangetastet."""
+    pr = media_probe(src)
+    if not pr:
+        raise UserError("In dieser Datei finde ich kein Video.")
+    w, h, dur, codec, rot = pr
+    col = media_color(src)
+    sw, sh = (h, w) if rot in (90, 270) else (w, h)
+    if codec == "h264" and col.get("bits", 8) == 8 and not col.get("hdr") and not col.get("bt2020") and min(sw, sh) <= 2160 \
+            and src.lower().endswith((".mp4", ".mov", ".m4v")):
+        return src, ""
+    k = min(1.0, float(short) / max(1, min(sw, sh)))
+    W, H = int(sw * k) // 2 * 2, int(sh * k) // 2 * 2
+    vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos" % (W, H), "setsar=1", "format=yuv420p") if x)
+    desc = "%s %d×%d%s%s → H.264 %d×%d" % (codec.upper() if codec != "prores" else "ProRes", sw, sh,
+                                          " %d Bit" % col["bits"] if col.get("bits", 8) > 8 else "",
+                                          " " + col["hdr"].upper() if col.get("hdr") else "", W, H)
+    if say:
+        say("Wandle um: %s …" % desc)
+    t0 = time.time()
+    args = ["-i", src, "-map", "0:v:0"] + (["-map", "0:a:0?"] if audio else []) + ["-vf", vf]
+    tail = (["-c:a", "aac", "-b:a", "256k"] if audio else ["-an"]) + ["-movflags", "+faststart",
+                                                                       "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", dst]
+    ff_h264(args, tail)
+    desc += " (%.0f s)" % (time.time() - t0)
+    logline("ARBEITSKOPIE: %s ← %s" % (desc, os.path.basename(src)))
+    return dst, desc
+
+
 def clip_guess(path, dur, crop=None):
     """Was ist drauf? Bestes Wort aus IDEA_VOCAB per Bild-KI – nur ein Vorschlag, du kannst es ändern."""
     clip_start()
@@ -2421,13 +2515,14 @@ def own_import(tmp, name, src_file=None):
         w, h = h, w
     sc = min(1.0, 2560.0 / max(w, h))
     W, H = even(w * sc), even(h * sc)
+    col = media_color(tmp)                               # v2.28: ProRes/10 Bit/HDR (iPhone HLG) → SDR, sonst falsche Farben
     try:
-        if codec == "h264" and sc >= 1.0 and not rot and tmp.lower().endswith((".mp4", ".m4v", ".mov")):
+        if codec == "h264" and sc >= 1.0 and not rot and col.get("bits", 8) == 8 and not col.get("hdr") and not col.get("bt2020") \
+                and tmp.lower().endswith((".mp4", ".m4v", ".mov")):
             run_ff(["-i", tmp, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", dst])
         else:
-            run_ff(["-i", tmp, "-map", "0:v:0", "-vf", "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H),
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-an",
-                    "-movflags", "+faststart", dst])
+            vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H)) if x)
+            ff_h264(["-i", tmp, "-map", "0:v:0", "-vf", vf], ["-an", "-movflags", "+faststart", dst])
     except Exception:
         try:
             os.remove(dst)
@@ -6328,6 +6423,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
     "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
     "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
+    "courier": ("Courier Prime", "ofl/courierprime/CourierPrime-Bold.ttf", 1.0, 0, 1.0),
     "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -6345,7 +6441,7 @@ CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
 CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital", "film", "filmgelb", "filmclean")
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "film", "filmgelb", "filmclean", "filmbox", "filmmono")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
 # v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
@@ -6362,15 +6458,18 @@ CAP_PROF = {
     "mix":     {"font": "archivoc", "font2": "dafoe", "case": "upper", "per": (2, 11), "maxw": 0.7, "cap": 0.24, "cap2": 0.42, "gap": 0.06, "ws": 1.7, "align": "mix", "fx": "mix"},
     # v2.27 Mini-Musikvideo: schlicht wie ein Film-Untertitel, unten, immer gleich groß (Größe nach der kurzen Bildseite)
     # Beispiele 12.12.: klein, dezent, Unterkante knapp über dem Rand – Netflix-artig, gelbe Serifen-Kursive, clean linksbündig
-    "film":    {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.86, "cap": 0.042, "gap": 0.2, "minref": True, "align": "center", "fx": "sub"},
-    "filmgelb": {"font": "garamondi", "case": "keep", "per": (12, 66), "maxw": 0.9, "cap": 0.047, "gap": 0.16, "minref": True, "align": "center", "fx": "sub"},
-    "filmclean": {"font": "manrope", "case": "keep", "per": (6, 34), "maxw": 0.8, "cap": 0.04, "gap": 0.22, "minref": True, "align": "left", "fx": "sub"},
+    "film":    {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.86, "cap": 0.042, "gap": 0.2, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    "filmgelb": {"font": "garamondi", "case": "keep", "per": (12, 66), "maxw": 0.9, "cap": 0.047, "gap": 0.16, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    "filmclean": {"font": "manrope", "case": "keep", "per": (6, 34), "maxw": 0.8, "cap": 0.04, "gap": 0.22, "minref": True, "align": "left", "fx": "sub", "maxl": 2},
+    # v2.28 – „alle sehen gleich aus“: zwei klar andere dazu – Kasten (wie YouTube/Doku) und Schreibmaschine
+    "filmbox": {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.84, "cap": 0.04, "gap": 0.42, "minref": True, "align": "center", "fx": "box", "maxl": 2, "pad": 1.05},
+    "filmmono": {"font": "courier", "case": "keep", "per": (7, 38), "maxw": 0.84, "cap": 0.042, "gap": 0.24, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
 }
 CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
-                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
@@ -7243,6 +7342,12 @@ def cap_lines(text, look, upper=False):
             ls = [(l, 0) for l in brk(words[:-ns], P["per"])] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, P["per"])
+    maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
+    if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
+        cpl = int(math.ceil(len(" ".join(words)) / float(maxl)))
+        while len(ls) > maxl:
+            ls = brk(words, (99, cpl))
+            cpl += 2
     if P["case"] == "title":                            # nur der allererste Buchstabe groß, nicht jedes Wort
         return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
     return [([cap_case(w, P["case"], upper) for w in l], 0) for l in ls]
@@ -7336,7 +7441,7 @@ def cap_masks(text, style, W, H, reveal=None):
             px = (BW - full.width) / 2
         pos.append((px, y))
         y += full.height
-    M = int(main * 0.75) + 4
+    M = int(main * max(0.75, P.get("pad", 0.7) + 0.1)) + 4
     cw, ch = int(BW + 2 * M + 0.2 * BW), int(y + 2 * M + 0.25 * main + P.get("arch", 0) * BW)
     rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
     masks = {}
@@ -7415,6 +7520,21 @@ def cap_reveal_plan(text, style, a, b, ws=None):
 
 def _hex(c):
     return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _ink_bands(m, thr=0.1):
+    """Zeilen im Maskenbild: zusammenhängende Zeilen-Bereiche mit Tinte (Lücke ≥ 2 px trennt)."""
+    np = lazy_import("numpy", ["numpy"])
+    rows = np.nonzero(m.max(axis=1) > thr)[0]
+    if not len(rows):
+        return []
+    bands, a = [], rows[0]
+    for r0, r1 in zip(rows, rows[1:]):
+        if r1 - r0 > 2:
+            bands.append((a, r0))
+            a = r1
+    bands.append((a, rows[-1]))
+    return bands
 
 
 def cap_fx(masks, look, size, color, boost, rnd):
@@ -7531,6 +7651,16 @@ def cap_fx(masks, look, size, color, boost, rnd):
         put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
         put(dil(m, size * 0.035) * (0.22 + 0.45 * boost), edge)
         put(m, rgb)
+    elif fx == "box":                                    # Kasten: halbdurchsichtiges Schwarz hinter der Schrift, runde Ecken
+        from PIL import ImageDraw
+        box = Image.new("L", (w, h), 0)
+        for y_a, y_b in _ink_bands(m):                  # je Zeile ein Kasten (wie YouTube/Doku-Untertitel)
+            xs_ = np.nonzero(m[y_a:y_b].max(axis=0) > 0.1)[0]
+            px_, py_ = size * 0.32, size * 0.16
+            ImageDraw.Draw(box).rounded_rectangle((xs_.min() - px_, y_a - py_, xs_.max() + px_, y_b + py_),
+                                                  radius=int(size * 0.18), fill=255)
+        put(blur(np.asarray(box, dtype=np.float32) / 255.0, 0.8) * (0.62 + 0.2 * boost), (0, 0, 0) if not dark else (255, 255, 255))
+        put(m, rgb)
     elif fx == "led":                                    # Digital: Punktmatrix mit leichtem LED-Leuchten
         if not dark:
             if boost > 0.05:
@@ -7567,7 +7697,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         img2 = Image.new("RGBA", img.size, (0, 0, 0, 0))
         img2.paste(z, (int(cx - cx * zoom), int(cy - cy * zoom)))
         img = img2
-    m = int(size * 0.7) + 4                             # Rand fürs Leuchten/Schatten
+    m = int(size * CAP_PROF[look].get("pad", 0.7)) + 4   # Rand fürs Leuchten/Schatten (Kasten braucht mehr)
     x_a, x_b = max(0, xs.min() - m), min(img.width, xs.max() + m + 1)
     y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
@@ -7596,7 +7726,7 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
 _CAPPREV = {}
 
 
-def cap_preview(text, style, pw, dur=2.0, ws=None):
+def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625):
     """Vorschau für die Oberfläche – derselbe Code wie beim Einbrennen (v2.26: die alte CSS-Nachbildung konnte abweichen).
     Gibt Stufen [{at, img (data-URL), x, y, w, h (Anteile der Bildgröße)}] zurück."""
     import base64
@@ -7606,8 +7736,9 @@ def cap_preview(text, style, pw, dur=2.0, ws=None):
         return {"steps": []}
     st = {k: style.get(k) for k in ("look", "size", "pos", "upper", "anim", "color", "custom", "contrast")}
     W = max(180, min(720, int(pw) // 2 * 2))
-    H = int(W * 16 / 9) // 2 * 2
-    key = json.dumps([text, st, W, round(float(dur), 2), ws], sort_keys=True)
+    ar = max(0.4, min(2.5, float(ar or 0.5625)))         # v2.28: Mini-Video 5:4 / 4:5, Reel 9:16
+    H = int(W / ar) // 2 * 2
+    key = json.dumps([text, st, W, H, round(float(dur), 2), ws], sort_keys=True)
     if key in _CAPPREV:
         return _CAPPREV[key]
     col = caption_colors(1, st, random.Random(0))[0][0]
@@ -8397,6 +8528,25 @@ def flicker_offs(a, b, rnd):
     return out
 
 
+CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
+CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
+
+
+def caps_norm(caps):
+    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
+    caps = sorted(caps, key=lambda c: c[1])
+    out = []
+    for i, c in enumerate(caps):
+        t, s_, e = c[0], c[1], c[2]
+        nx = caps[i + 1][1] if i + 1 < len(caps) else None
+        if e - s_ < CAP_MIN_DUR:
+            e = s_ + CAP_MIN_DUR if nx is None else max(e, min(s_ + CAP_MIN_DUR, nx - CAP_GAP))
+        if nx is not None and e > nx - CAP_GAP:
+            e = max(s_ + 0.2, nx - CAP_GAP)
+        out.append((t, s_, e) + tuple(c[3:]))
+    return out
+
+
 def burn_captions(src, dst, caps, style, W, H, seed=0):
     """Text ins Video. caps = [(Text, Start, Ende[, Wort-Anfänge])]. Profile (CAP_PROF) kommen als Kasten-PNG an ihren
     Platz; Anzeige-Muster (Wort für Wort, Tippen, Pop) als Bildfolge je Zeile (ffconcat mit Dauer je Stufe)."""
@@ -8406,6 +8556,8 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
         sh = 0.0
     caps = [(c[0], max(0.0, c[1] + sh), max(0.05, c[2] + sh), [x + sh for x in c[3]] if len(c) > 3 and c[3] else None)
             for c in caps]
+    if str(style.get("look") or "").startswith("film"):  # Nachricht 14.12.: „wie es war, gar nicht schlecht“ → Regeln nur für Untertitel
+        caps = caps_norm(caps)
     rnd = random.Random(seed)
     work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
     os.makedirs(work, exist_ok=True)
@@ -9226,7 +9378,7 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
 .styles3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}.styles3 button{min-height:76px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#0b0c12}
 .styles3 button.on{border-color:var(--acc);background:#1c1a0c}.styles3 small{font:12px -apple-system,sans-serif;color:var(--mut)}.styles3 button.on small{color:var(--acc)}
-.st3{display:flex;align-items:center;justify-content:center;height:50px;width:100%}.st3 img{max-width:100%;max-height:50px}
+.styles3 button[hidden],#txtChips button[hidden]{display:none!important}.st3{display:flex;align-items:center;justify-content:center;height:50px;width:100%}.st3 img{max-width:100%;max-height:50px}
 #capAnimSeg{display:grid;grid-template-columns:repeat(5,1fr)}#capAnimSeg button{padding:6px 0;font-size:12px;min-width:0;min-height:38px}#capPrevI{position:absolute;pointer-events:none;height:auto}.styles3 small{white-space:nowrap}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:6px}.seg button{flex:1;border:0;border-radius:0;min-height:34px;background:transparent}.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--acc)!important;color:#111!important;font-weight:600}.presets button{min-height:32px;padding:0 12px;font-size:13px;border-radius:99px}.presets button.on{border-color:var(--acc);color:var(--acc)}
 .fonts button small{display:block;font:12px -apple-system,sans-serif;color:var(--mut);margin-top:4px}
@@ -9334,7 +9486,7 @@ button.pri{margin-top:14px}
 .ownAdd .hint{margin:0}.ownAdd #ownDir{min-height:36px;font-size:14px;padding:0 12px;flex:none;background:transparent}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
  display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
 .clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
-.clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn{background:#c0392b;color:#fff}
+.clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn,#ownAll.warn{background:#c0392b;color:#fff}
 .clip .f0{position:absolute;left:4px;bottom:4px;min-height:24px;padding:0 6px;font-size:11px;border-radius:7px;background:rgba(0,0,0,.65);border:0;white-space:nowrap}
 .clip .f0.on{background:var(--acc);color:#14121f;font-weight:700}
 .clip .tagIn{position:absolute;left:4px;right:4px;bottom:4px;font-size:13px;min-height:28px;padding:2px 6px;border-radius:6px}
@@ -9404,7 +9556,7 @@ button.pri{margin-top:14px}
 <p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
-<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
 <label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
 <label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
@@ -9425,7 +9577,7 @@ button.pri{margin-top:14px}
 <label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
 <label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
-<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><span class="hint" id="ownMsg"></span></div>
+<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><button type="button" class="ghost" id="ownAll" hidden title="Alle eigenen Clips in den Papierkorb (zurücklegbar)">🗑 Alle entfernen</button><span class="hint" id="ownMsg"></span></div>
 <div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
 <aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
@@ -9674,7 +9826,7 @@ async function ownLoad(quiet){let r;try{r=await api('/api/own')}catch(e){return}
  else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
 setInterval(()=>{if(STEP==='clips'&&!document.hidden)ownLoad(true)},4000);
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
-function ownPool(){if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
+function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
 function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
@@ -9685,6 +9837,7 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
  const del=document.createElement('button');del.className='del';del.textContent='🗑';del.title='Aus deinen Clips entfernen';let t0=0;
  del.onclick=async e=>{e.stopPropagation();if(!del.classList.contains('warn')){del.classList.add('warn');del.textContent='Weg?';clearTimeout(t0);t0=setTimeout(()=>{del.classList.remove('warn');del.textContent='🗑'},3000);return}
   await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
+ ed.ondblclick=del.ondblclick=e=>{e.stopPropagation();e.preventDefault()};   // v2.28: 2× tippen auf 🗑 = Doppelklick → öffnete groß
  d.append(ed,del)}
 async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
  if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0;const added=[];$('ownBtn').classList.add('busy');
@@ -9695,6 +9848,10 @@ async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg'
  $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
  if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
+{let t0=0;$('ownAll').onclick=async()=>{const b=$('ownAll');if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='Wirklich alle '+OWN.length+' weg?';clearTimeout(t0);
+  t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}
+ clearTimeout(t0);b.classList.remove('warn');b.textContent='🗑 Alle entfernen';const r=await api('/api/own_del_all',{});ev('own_del_all',{n:r.n});
+ OWN.forEach(c=>sel.delete(c.id));OWN=[];ownSig='';ownPool();upd();$('ownMsg').textContent='✓ '+(r.n||0)+' Clips im Papierkorb – dort kannst du sie zurücklegen.'}}
 function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)})}else{sel.set(c.id,c);ev('select',{clip:slim(c)})}upd()}
 function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
  $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Clips antippen = auswählen';$('build').disabled=!ids.length;buildLabel();renderTray();
@@ -9771,9 +9928,9 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
- if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
+ if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>/^film/.test(p[1].look)===!!r.mini).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
  curInfo=r;const g=$('looks');g.innerHTML='';
- PRESETS3.map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ PRESETS3.filter(p=>!/^film/.test(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
  r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
@@ -9883,15 +10040,21 @@ let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB
 const REC={fmt:'54',len:'auto',n:'auto',grade:'original'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
 /* ---- v2.27 Mini-Musikvideo: deine Aufnahme wird wie ein Song geladen (Ton → Text), danach schneidet der Server die Clips */
 let RECLIB=[];async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
-async function loadRec(f){stopSong();const w=$('recWait');w.textContent='Lade Video hoch … ('+Math.round(f.size/1e6)+' MB)';let j;
- try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},body:f});j=await r.json()}
+// v2.28: große Dateien (ProRes 4K = mehrere GB) – Fortschritt zeigen, danach wird umgewandelt (dauert je nach Länge ½–2 min)
+function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
+ Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
+ x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
+async function loadRec(f){stopSong();const w=$('recWait'),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+ const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';$('recUI').hidden=true;w.textContent='Lade „'+f.name+'“ ('+sz+') …';
+ try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
+   big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt (Farben + Ton bleiben) … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
  if(j.error){w.textContent=j.error.replace('als Audio','als Video mit Ton');return}await useRec(j,f.name);recLib()}
 async function useRec(j,name){stopSong();const w=$('recWait');w.textContent='Höre mir den Ton an …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:buf.duration,rec:true};CAPS=[];capsFor='';WORDS=[];try{capsUI()}catch(e){}
   $('recUI').hidden=false;$('recVid').src='/song/'+encodeURIComponent(j.id);
-  $('recInfo').textContent=name+' · '+buf.duration.toFixed(1)+' s';w.textContent='Passt? Dann weiter zum Text.';renderStepper();ev('mini_rec',{name,dur:Math.round(buf.duration)})}
+  $('recInfo').textContent=name+' · '+buf.duration.toFixed(1)+' s'+(j.prep?' · umgewandelt: '+j.prep:'');w.textContent='Passt? Dann weiter zum Text.';renderStepper();ev('mini_rec',{name,dur:Math.round(buf.duration)})}
  catch(e){w.textContent='In dem Video finde ich keinen Ton ('+(e&&e.message||e)+').';ev('mini_rec_error',{name,err:String(e&&e.message||e)})}}
 function recSegs(){[['recFmt','fmt'],['recLen','len'],['recN','n'],['recGrade','grade']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
  b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Aufnahme'});recSegs();renderStepper()}}))}
@@ -10217,7 +10380,7 @@ function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.1
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.26: Text-Profile (wie CAP_PROF). Die Vorschau kommt als Bild vom Server – derselbe Code wie beim Einbrennen,
 // damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
-const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
+const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
 const CPV=new Map();let cpvKey='';
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
@@ -10227,14 +10390,18 @@ function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;
  im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%';
  im.style.opacity=(st.anim==='flacker'&&capSrc)?(flickOn(capNow-c.s,i)?1:0.06):1}
-function prevShow3(sp,c,i,st){sp.textContent='';const pw=Math.round(($('capPrev').clientWidth||176)*2);
- const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c)},key=JSON.stringify(body);cpvKey=key;
+function prevAr(){return TAB==='mini'?(REC.fmt==='45'?0.8:1.25):0.5625}
+function prevBox(){const cp=$('capPrev'),m=TAB==='mini';cp.style.aspectRatio=m?(REC.fmt==='45'?'4/5':'5/4'):'';cp.style.width=m&&REC.fmt!=='45'?'100%':''}
+function prevShow3(sp,c,i,st){sp.textContent='';prevBox();const pw=Math.round(($('capPrev').clientWidth||176)*2);
+ const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:prevAr()},key=JSON.stringify(body);cpvKey=key;
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}if(r==='…')return;
  CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,x);if(cpvKey===key)capPrevPaint(x,c,i,st)}).catch(()=>CPV.delete(key));
  document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
-const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well is the best revenge.'],
- ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'The light fades slowly'],
- ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel'},'His worry was / about tomorrow'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],
+const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well.'],
+ ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
+ ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel'},'His worry was / about tomorrow'],
+ ['Kasten',{font:'arimosub',color:'auto',look:'filmbox',upper:false,anim:'aus',pos:'untertitel'},'auf dem Heimweg'],
+ ['Schreibmaschine',{font:'courier',color:'auto',look:'filmmono',upper:false,anim:'aus',pos:'untertitel'},'die Muster'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],
  ['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Sticker',{font:'bagel',color:'auto',look:'sticker',upper:false,anim:'pop'},'wear down'],
  ['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM']];
 const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
@@ -10248,8 +10415,9 @@ const capKey=()=>TAB==='mini'?'capstyle_mini':'capstyle';
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
+ if(TAB==='mini'&&p&&!/^film/.test(p.look))p=null;if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
  if(TAB!=='mini'&&(!p||/^film/.test(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
- document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)&&TAB!=='mini');presetUI()}
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)!==(TAB==='mini'));presetUI();prevBox()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
  document.querySelectorAll('#capAnimSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.anim))}
@@ -10257,7 +10425,7 @@ function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.font&&FONTS[p.font])ca
  if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
- api('/api/capprev',{t:demo,style:Object.assign({},p,{size:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{if(r&&r.steps&&r.steps[0])b.querySelector('img').src=r.steps[0].img}).catch(()=>{});
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{if(r&&r.steps&&r.steps[0])b.querySelector('img').src=r.steps[0].img}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 document.querySelectorAll('#capColSeg button').forEach(b=>b.onclick=()=>{$('capColor').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Farbe',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0])});
@@ -10728,8 +10896,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"clip": own_clip(e), "dup": dup})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > 300 * 1024 * 1024:
-                return self.send_json({"error": "Datei zu groß oder leer."})
+            mini = self.headers.get("X-Mini") == "1"
+            if n <= 0 or n > (40 * 1024 ** 3 if mini else 600 * 1024 ** 2):   # v2.28: Aufnahmen (ProRes 4K) bis 40 GB
+                logline("UPLOAD abgelehnt: %s, %.0f MB" % (urllib.parse.unquote(self.headers.get("X-Filename") or "?"), n / 1e6))
+                return self.send_json({"error": "Datei zu groß oder leer (%.1f GB)." % (n / 1e9)})
             raw = urllib.parse.unquote(self.headers.get("X-Filename") or "song.mp3")
             ext = os.path.splitext(raw)[1].lower()[:6] or ".mp3"
             sid = "%s_%s%s" % (time.strftime("%Y%m%d-%H%M%S"), slug(os.path.splitext(raw)[0]), ext)
@@ -10761,6 +10931,25 @@ class H(BaseHTTPRequestHandler):
                     os.remove(src)
                     logline("SONG geladen: %s (schon bekannt – nehme die gespeicherte Analyse)" % raw)
                     return self.send_json({"id": old_sid, "name": raw, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
+            prep = ""
+            if mini:                                     # v2.28: ProRes/HDR/4K → Arbeitskopie (H.264, SDR, 1440 px kurze Seite)
+                nsid = os.path.splitext(sid)[0] + ".mp4"
+                try:
+                    out, prep = rec_prepare(src, os.path.join(SONGS, nsid + ".tmp.mp4"))
+                    if out != src:
+                        os.replace(out, os.path.join(SONGS, nsid))
+                        if nsid != sid:
+                            os.remove(src)
+                        sid, src = nsid, os.path.join(SONGS, nsid)
+                except Exception as e:
+                    logline("AUFNAHME FEHLER %s: %s" % (raw, str(e)[-400:]))
+                    for f_ in (src, os.path.join(SONGS, nsid + ".tmp.mp4")):
+                        try:
+                            os.remove(f_)
+                        except OSError:
+                            pass
+                    return self.send_json({"error": str(e) if isinstance(e, UserError) else
+                                           "„%s“ ließ sich nicht umwandeln. Schick mir den Bericht." % raw})
             # Vorschau-Kopie, die jeder Browser lesen kann (das Original bleibt für den Ton im Video)
             proxy = sid + ".preview.wav"
             try:
@@ -10772,10 +10961,11 @@ class H(BaseHTTPRequestHandler):
                     os.remove(src)
                 except OSError:
                     pass
-                return self.send_json({"error": "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
-            save_json(src + ".json", {"name": raw, "sha1": digest, "mini": self.headers.get("X-Mini") == "1"})
-            logline("%s geladen: %s" % ("AUFNAHME" if self.headers.get("X-Mini") == "1" else "SONG", raw))
-            return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy)})
+                return self.send_json({"error": "In dem Video finde ich keinen Ton." if mini else
+                                       "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
+            save_json(src + ".json", {"name": raw, "sha1": digest, "mini": mini, "prep": prep})
+            logline("%s geladen: %s%s" % ("AUFNAHME" if mini else "SONG", raw, " · " + prep if prep else ""))
+            return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy), "prep": prep})
         b = self.body()
         if u.path == "/api/squash":
             name = os.path.basename(str(b.get("file") or ""))
@@ -10838,6 +11028,11 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
+        if u.path == "/api/own_del_all":                 # v2.28: „alle auf einmal löschen“
+            ids = [e["id"] for e in own_list()]
+            n = sum(1 for i in ids if own_remove(i))
+            logline("EIGENE CLIPS: alle %d in den Papierkorb" % n)
+            return self.send_json({"ok": True, "n": n})
         if u.path == "/api/config":
             c = load_json(CFG, {})
             for k in ("pixabay", "pexels"):
@@ -10980,7 +11175,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 ws = [float(x) for x in (b.get("ws") or [])][:40] or None
                 self.send_json(cap_preview(str(b.get("t") or "")[:120], b.get("style") or {}, float(b.get("pw") or 352),
-                                           max(0.2, min(30.0, float(b.get("dur") or 2.0))), ws))
+                                           max(0.2, min(30.0, float(b.get("dur") or 2.0))), ws, float(b.get("ar") or 0.5625)))
             except Exception as e:
                 logline("Text-Vorschau: %r" % e)
                 self.send_json({"error": "Vorschau ging nicht: %s" % e})

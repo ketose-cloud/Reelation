@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.28 – erledigt (2026-12-14): Bericht 18:29 – ProRes ging nicht rein, Löschen, Stile durcheinander
+- [x] ProRes/HDR/4K: Upload-Grenze 300 MB (still, ohne Log) → 40 GB für Aufnahmen; `rec_prepare()` macht eine Arbeitskopie (H.264, SDR, 1440 px)
+- [x] Eigene Clips: gleiche Umwandlung inkl. HDR → SDR; „🗑 Alle entfernen“; 2× 🗑 = Doppelklick öffnete groß → gestoppt
+- [x] Stil-Kacheln je Modus (v2.27: `hidden` wurde von `display:flex` überstimmt), Untertitel +Kasten +Schreibmaschine, Kacheln lesbar
+- [x] Vorschau im Mini-Modus 5:4/4:5 statt 9:16
+- [x] Untertitel-Regeln (Netflix): max. 2 Zeilen, 5/6 s Mindestdauer, 2 Bilder Abstand – NUR Untertitel, Reel-Stile unverändert
+- [ ] Am echten ProRes-Material prüfen: Farben nach HLG → SDR (evtl. eigene LUT), Dauer der Umwandlung auf dem Mac (videotoolbox?)
+- [ ] Apple Log (nicht als HDR getaggt) erkennen und mit LUT nach Rec.709 bringen
+- [ ] Nutzer: „schauen, ob es besser oder schlechter ist – ggf. wieder rausnehmen“ → nach dem nächsten Bericht bewerten
+
 ## v2.27 – erledigt (2026-12-12): Mini-Musikvideo aus eigener Aufnahme
 - [x] Dritte Karte „Mini-Musikvideo 5:4“: Format → Aufnahme → Text → Video; Aufnahme läuft durch denselben Text-Weg wie Songs
 - [x] `mini_plan()`: Schnitt nur zwischen Zeilen (Pausen, harte Bildschnitte = neuer Take), Ziel-Länge wechselt (15/18/21/24 s), „nur den besten“

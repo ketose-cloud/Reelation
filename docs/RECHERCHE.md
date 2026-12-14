@@ -49,6 +49,27 @@ genau wie heute schon faster-whisper.
 ## Schnitt & Übergänge
 Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
 
+## Text/Untertitel – wie andere es bauen (Recherche 14.12.2026, Bericht „Cleanness-Standard“)
+- **pycaps** (Franco Zanardi, Python): Untertitel per CSS gestylt, „Templates“ = JSON + CSS bündeln Stil, Animationen und
+  Pipeline-Einstellungen; Wörter/Zeilen bekommen Tags, an denen Stil und Animation hängen. Ein Modus rendert ohne Browser, kann dann
+  aber nur einen Teil von CSS. → Bei uns entspricht das `CAP_PROF` (Profil = Schrift + Satz + Effekt) + `anim` (Anzeige-Muster).
+  Unterschied: unser Renderer ist Pillow + numpy (kein Browser), deshalb sind Vorschau und Video garantiert gleich (`/api/capprev`).
+- **Netflix Timed Text Style Guide** (allgemeine Regeln): höchstens 2 Zeilen, möglichst eine; bei lateinischer Schrift meist 42 Zeichen je
+  Zeile; Mindestdauer 5/6 s je Einblendung; Lesegeschwindigkeit je Sprache (z. B. Portugiesisch 17 Zeichen/s für Erwachsene).
+  → v2.28 nur für die Untertitel-Profile im Mini-Video übernommen (`maxl: 2`, `caps_norm()` mit 5/6 s + 2 Bilder Abstand).
+  Die Reel-Stile bleiben bewusst wie sie sind (Nutzer: „wie es war, gar nicht schlecht“).
+- **libass / ASS-Untertitel** (ffmpeg-Filter `subtitles`/`ass`): Industriestandard für gestylte Untertitel mit Karaoke-Tags (`\k`) und
+  Überblendungen. Nicht übernommen: kein Verschmieren/Raster/Neon wie bei uns, und die Vorschau im Browser sähe anders aus.
+- **Timing:** WhisperX (wav2vec2-Zwangsausrichtung) und stable-ts sind die bekannten Wege zu genaueren Wortzeiten – steht schon oben
+  (stable-ts) und bleibt der nächste Kandidat, wenn das Text-Timing wieder Thema wird.
+
+## Video-Verarbeitung Profi-Material (14.12.2026)
+- Schnittprogramme arbeiten mit „optimierten Medien/Proxys“: einmal beim Import umwandeln, danach alles schnell. v2.28 macht das für
+  ProRes/10 Bit/HDR/4K (`rec_prepare()`): H.264, SDR Rec.709, 1440 px kurze Seite, Ton AAC.
+- HDR → SDR: üblicher Weg ist zscale → tonemap → zscale (linear, tonemap, BT.709). Für iPhone-HLG schreiben manche, dass eigene LUTs
+  besser passen – deshalb **am echten Material prüfen**. Ohne zscale (manche ffmpeg-Builds) nur Farbraum-Umrechnung (HLG ist SDR-verträglich).
+- Apple-Chip: `h264_videotoolbox` (schnell), sonst x264. Apple Log ist nicht getaggt wie HLG → würde flau aussehen (offen).
+
 ## Vorgeschlagene Reihenfolge
 1. `fix:` Wikimedia-User-Agent (5 Minuten, sofort spürbar)
 2. `fix:` Sicherheits-Token für die lokale API (siehe ROADMAP)
@@ -69,3 +90,7 @@ Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
 - mugen: https://github.com/scherroman/mugen · synctest: https://awesome.ecosyste.ms/projects/github.com%2Fleocodeio%2Fsynctest · montage-ai: https://mfahsold.github.io/montage-ai
 - MVAA: https://arxiv.org/abs/2506.18881
 - Wikimedia User-Agent/Rate-Limits: https://www.mediawiki.org/wiki/Wikimedia_APIs/Access_policy · https://meta.wikimedia.org/wiki/API_Policy_Update_2024
+- pycaps (Mirror der README): https://gh.r-mj.com/yehigo/pycaps · Tutorial https://dev.to/francozanardi/how-to-create-content-aware-animated-subtitles-with-python-24dn
+- Netflix Timed Text Style Guide – General Requirements: https://backlothelp.netflix.com/hc/en-us/articles/215758617 · Supplementals: https://backlothelp.netflix.com/hc/en-us/articles/115000239632-Timed-Text-Style-Guide-Supplementals-Marketing-Assets · Portugiesisch: https://backlothelp.netflix.com/hc/en-us/articles/216787938-Portuguese-Timed-Text-Style-Guide
+- HDR → SDR mit ffmpeg: https://dev.to/masonwritescode/ffmpeg-hdr-to-sdr-tone-mapping-that-doesnt-look-washed-out-2026-24ie · iPhone-HLG/LUT: https://lists.cinelerra-gg.org/pipermail/cin/2025-April/009646.html
+
