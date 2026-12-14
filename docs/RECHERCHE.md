@@ -70,6 +70,18 @@ Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
   besser passen – deshalb **am echten Material prüfen**. Ohne zscale (manche ffmpeg-Builds) nur Farbraum-Umrechnung (HLG ist SDR-verträglich).
 - Apple-Chip: `h264_videotoolbox` (schnell), sonst x264. Apple Log ist nicht getaggt wie HLG → würde flau aussehen (offen).
 
+## Rust – hilft uns das? (Recherche 14.12.2026)
+- **Wo die Zeit hingeht:** Rendern = ffmpeg (C, schon optimiert, auf dem Mac videotoolbox); Texterkennung = faster-whisper/CTranslate2 (C++);
+  Takt/Bild-KI = PyTorch. Unser Python-Anteil (Schrift-PNGs mit Pillow/numpy, 0,05–0,3 s je Zeile) ist nicht der Engpass.
+- **Kosten:** Rust heißt kompilierte Programme je Plattform (Apple Silicon/Intel). Das bricht das heutige Modell „eine Datei `reelgen.py`,
+  Update von GitHub“ – jede Version bräuchte fertige Binärdateien und Signierung.
+- **Was es gibt:** ffmpeg-next (Rust-Bindung an FFmpeg, versioniert nach FFmpeg), ez-ffmpeg (u. a. ASS/SRT einbrennen mit eigenem Renderer),
+  video-rs, FilmCraft (Rust-Schnittprogramm mit Text-Engine). Kein fertiges Rust-Untertitel-Werkzeug, das mehr kann als unser Profil-System.
+- **Einziger echter Kandidat:** ntsc-rs (Rust-Port von ntscQT) simuliert NTSC-/VHS-Signal echt statt Filter-Nachbau, multithreaded, als
+  eigenständige App oder Plugin (After Effects/Premiere/OpenFX). Eine Kommandozeile/ffmpeg-Anbindung ist nicht belegt → nur, wenn VHS wieder
+  Thema wird, und dann als optionales externes Werkzeug.
+- **Fazit:** jetzt nicht – kein spürbarer Gewinn, aber Verteilung/Updates würden deutlich komplizierter.
+
 ## Vorgeschlagene Reihenfolge
 1. `fix:` Wikimedia-User-Agent (5 Minuten, sofort spürbar)
 2. `fix:` Sicherheits-Token für die lokale API (siehe ROADMAP)
@@ -93,4 +105,5 @@ Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
 - pycaps (Mirror der README): https://gh.r-mj.com/yehigo/pycaps · Tutorial https://dev.to/francozanardi/how-to-create-content-aware-animated-subtitles-with-python-24dn
 - Netflix Timed Text Style Guide – General Requirements: https://backlothelp.netflix.com/hc/en-us/articles/215758617 · Supplementals: https://backlothelp.netflix.com/hc/en-us/articles/115000239632-Timed-Text-Style-Guide-Supplementals-Marketing-Assets · Portugiesisch: https://backlothelp.netflix.com/hc/en-us/articles/216787938-Portuguese-Timed-Text-Style-Guide
 - HDR → SDR mit ffmpeg: https://dev.to/masonwritescode/ffmpeg-hdr-to-sdr-tone-mapping-that-doesnt-look-washed-out-2026-24ie · iPhone-HLG/LUT: https://lists.cinelerra-gg.org/pipermail/cin/2025-April/009646.html
+- ntsc-rs: https://github.com/ntsc-rs/ntsc-rs · https://ntsc.rs/ · ffmpeg-next: https://docs.rs/ffmpeg-next/7.0.1/ffmpeg_next/codec/subtitle/index.html · ez-ffmpeg: https://docs.rs/crate/ez-ffmpeg/0.18.1 · video-rs: https://github.com/diseptennea/video-rs · FilmCraft: https://github.com/storytold/filmcraft/wiki
 

@@ -67,6 +67,17 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.30 – erledigt (2026-12-14): Bericht 20:10 + Nachricht „Zuschneiden, One-Taker bauen“
+- [x] Mini: Song → Text → Bild; Stelle im Video selbst wählen (Filmstreifen, Fenster = Länge der Song-Stelle), Lippensync als Vorschlag
+- [x] Zuschnitt-Rahmen im ganzen Bild: 5:4, 16:9, 2,39:1, 4:5, 1:1, 9:16, frei; Probe mit Song + Text im Rahmen; Song-Zeile sichtbar
+- [x] Zeilen-Liste läuft beim Abspielen mit (eigene Scroll-Fläche, Seite springt nicht), `focus({preventScroll})`
+- [x] Erste Textzeile als fester Anker (Reel-Stile), Untertitel unten verankert
+- [x] Wort für Wort: Wörter < 0,2 s zusammen, jede Stufe 2 Bilder halb → ganz
+- [x] „Zwei Zeilen zusammen“ (Clean standardmäßig an), zweite Zeile kommt zu ihrer Zeit dazu
+- [x] Rust-Recherche → RECHERCHE.md (jetzt nicht)
+- [ ] Mini: mehrere Stellen hintereinander (eigene Schnitte) für echte One-Taker/Musikvideos mit mehreren Einstellungen
+- [ ] Zuschnitt-Rahmen über die Zeit bewegen (Schwenk) – heute fest
+
 ## v2.29 – erledigt (2026-12-14): Mini-Video richtig verstanden + Layout + mittig
 - [x] Mini: Video stumm, Song + Stelle + Text wie im Reel, Song wird drunter gelegt
 - [x] Lippensync, wenn der Song beim Dreh mitläuft; je Take ein Video
