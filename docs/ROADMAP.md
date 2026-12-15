@@ -67,6 +67,20 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.34 – erledigt (2026-12-15): Text wie von Hand – erst gemessen, dann gebaut
+- [x] Messgrundlage: 18 Erkennungen mit deiner fertigen Fassung aus den Berichten (1030 Wörter): 22 % Wörter falsch, Zeilen-Aufteilung
+      trifft 63 % deiner Umbrüche, Zeitleisten-Korrekturen: Anfänge ±0,4 s ohne Richtung, Enden +0,43 s (38 von 43 länger)
+- [x] Vorlauf-Fehler: Ausschnitt ab 0:00 → alle Wörter 0,3 s zu früh (`asr_audio` füllt jetzt mit Stille auf)
+- [x] Zeilenende +0,45 s (bis 0,03 s vor der nächsten Zeile) – Aufblitzen zwischen Zeilen 27 → 11 von 236
+- [x] Bruchstücke raus (`junk_word`/`drop_junk`, Abschnitte mit > 40 % Bruchstücken verworfen); „ja ja ja ja“ bleibt
+- [x] Selbst-Test im Hintergrund (`tune_loop` → `asr_tune`), nur bei neuen korrigierten Stellen, bricht ab, sobald du etwas startest
+- [x] Live einsprechen entfernt
+- [ ] NICHT eingebaut, weil gemessen ohne Nutzen: Umbrüche feiner abgestimmt (Gegenprobe 67 → 70 % bzw. 58 → 57 %), Umbrüche auf den Takt
+      (Zeilenanfänge 31 % nah am Achtel, andere Wörter 26 %, Zufall 30 %), Reime als Signal (24 % gegen 21 %), Einrasten der Wortanfänge auf
+      Stimm-Einsätze (Test mit Sprachausgabe: Ø 0,126 → 0,129 s; mit Stimm-Trennung Median 0,098 → 0,065 s, Ø gleich) – erst wieder anfassen,
+      wenn die Wortzeiten genauer werden (z. B. erzwungene Ausrichtung mit wav2vec2)
+- [ ] Großes Modell (large-v3, ~3 GB, 4–6× langsamer) als weiterer Kandidat im Selbst-Test
+
 ## v2.33 – erledigt (2026-12-15): Untertitel-Höhe + App-Gerüst
 - [x] `style.yoff` (−35 … +15 % der Bildhöhe) in `cap_image` (relativ zur Position, Untertitel bleiben im Bild); Regler `.capYr` in Text-Inspector,
       Bild-Schritt (`recCapY`, zeigt die erste Zeile im Rahmen) und Ergebnis (`resCapY` → `/api/refinish`)

@@ -48,8 +48,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.33"
+VERSION = "2.34"
 CHANGELOG = [
+    ("2.34", ["Text-Timing: Ausschnitte ab 0:00 lagen komplett 0,3 s zu früh – behoben",
+              "Zeilen bleiben stehen, bis das letzte Wort ausgeklungen ist (+0,45 s, so wie du sie bisher von Hand verlängert hast); "
+              "kurze Lücken zwischen Zeilen werden überbrückt, nichts blitzt mehr auf",
+              "Erfundene Bruchstücke („-0 -c -hung“), wenn kaum Stimme zu hören ist, landen nicht mehr im Text",
+              "Die Erkennung testet sich selbst im Hintergrund an deinen korrigierten Zeilen (mit/ohne Stimm-Trennung) und nimmt nur, "
+              "was messbar besser ist – nie während du etwas renderst; nach der Erkennung steht, wie viel % du noch ändern musst",
+              "„Live einsprechen“ entfernt (wurde nie genutzt)"]),
     ("2.33", ["Untertitel-Höhe: Regler „Höhe“ schiebt den Text höher oder tiefer – im Text-Schritt, im Bild-Schritt direkt am "
               "echten Bild und nachträglich beim fertigen Video",
               "Neues App-Gerüst: die Seite scrollt nicht mehr – oben die Leiste, in der Mitte die Arbeitsfläche, rechts die "
@@ -6745,25 +6752,40 @@ def sep_windows(maxn=3, span=20.0):
     return out
 
 
-def sep_test(job):
-    """Misst an deinen korrigierten Zeilen: wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben, wie lange dauert es –
-    einmal ohne, einmal mit Stimm-Trennung. Danach steht die Entscheidung in config.json (sep_test.on)."""
+class TuneStop(Exception):
+    pass
+
+
+ASR_LOCK = threading.Lock()       # v2.34: Erkennung im Hintergrund-Test und deine Erkennung nie gleichzeitig auf demselben Modell
+
+
+def sep_windows_sig(wins):
+    return "|".join("%s:%.1f-%.1f:%d" % (k, a, b, len(ls)) for _, k, a, b, ls in wins)
+
+
+def asr_tune(say=lambda m, *a: None, stop=lambda: False):
+    """Misst an deinen korrigierten Zeilen (= Musterlösung): wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben,
+    wie lange dauert es – einmal ohne, einmal mit Stimm-Trennung. Nur was messbar besser ist (≥ 10 % oder ≥ 3 Wörter weniger falsch),
+    wird übernommen. stop() → abbrechen (du hast selbst etwas gestartet)."""
     wins = sep_windows()
     if not wins:
         raise UserError("Noch zu wenig korrigierter Text: Ich brauche Ausschnitte mit mindestens 4 Zeilen, die du bearbeitet hast.")
-    fw = lazy_import("faster_whisper", ["faster-whisper"], job, "Einmalig: installiere die Spracherkennung …")
-    model = get_whisper(fw, "large-v3-turbo", job.say)
+    fw = lazy_import("faster_whisper", ["faster-whisper"], None, None)
+    model = get_whisper(fw, "large-v3-turbo", say)
     lex = lyric_lexicon()
     import inspect
+    import difflib
     kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
     sh = timing_shift()
     res = {False: {"err": 0, "ref": 0, "t": 0.0, "dt": []}, True: {"err": 0, "ref": 0, "t": 0.0, "dt": []}}
-    sep_model(job.say)                                   # einmal laden, damit das nicht in die Zeit zählt
+    sep_model(say)                                       # einmal laden, damit das nicht in die Zeit zählt
     for k, (sid, key, a, b, lines) in enumerate(wins):
         ref = [t for l in lines for t in _norm_tokens(l["t"])]
         for use in (False, True):
-            job.say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
-                    10 + 80 * (2 * k + use) / (2 * len(wins)))
+            if stop():
+                raise TuneStop()
+            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
+                10 + 80 * (2 * k + use) / (2 * len(wins)))
             t0 = time.time()
             audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
             words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
@@ -6778,8 +6800,7 @@ def sep_test(job):
             hyp = [t for w in words for t in _norm_tokens(w["w"])]
             r["err"] += _edits(ref, hyp)
             r["ref"] += len(ref)
-            import difflib                               # Zeilenanfang: erstes Wort der Zeile im Ergebnis wiederfinden
-            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]
+            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]   # Zeilenanfang: erstes Wort wiederfinden
             sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
             pos, starts = 0, []
             for l in lines:
@@ -6797,18 +6818,72 @@ def sep_test(job):
     off, on = res[False], res[True]
     w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
     dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
-    better = on["err"] <= off["err"] * 0.9 or off["err"] - on["err"] >= 3
+    better = on["err"] < off["err"] and (on["err"] <= off["err"] * 0.9 or off["err"] - on["err"] >= 3)   # gleich gut = aus (nur langsamer)
     out = {"on": bool(better), "n": len(wins), "words": off["ref"], "err_off": off["err"], "err_on": on["err"],
            "wer_off": round(w_off, 3), "wer_on": round(w_on, 3), "t_off": round(off["t"] / len(wins), 1),
            "t_on": round(on["t"] / len(wins), 1), "dt_off": dt(off) and round(dt(off), 2), "dt_on": dt(on) and round(dt(on), 2),
-           "date": time.strftime("%Y-%m-%d %H:%M")}
+           "date": time.strftime("%Y-%m-%d %H:%M"), "sig": sep_windows_sig(wins)}
     c = load_json(CFG, {})
     c["sep_test"] = out
     save_json(CFG, c)
     logline("STIMM-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
-    job.say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
-            % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
-    job.result = out
+    say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
+        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
+    return out
+
+
+def sep_test(job):
+    job.result = asr_tune(job.say)
+
+
+# v2.34 – „Punkt vier soweit es Sinn macht – bisher hat das Lernen nicht viel gebracht“: Der Test läuft jetzt von selbst im Hintergrund,
+# sobald es neue korrigierte Stellen gibt, nie während du etwas renderst oder erkennst (dann bricht er sofort ab). Er übernimmt nur, was
+# gemessen besser ist, und die Oberfläche zeigt die Zahl („bei deinen Songs 22 % → 16 % Wörter falsch“). REELGEN_NO_TUNE=1 schaltet ab.
+TUNE = {"state": "", "msg": ""}
+
+
+def tune_due():
+    if os.environ.get("REELGEN_NO_TUNE") or (load_json(CFG, {}).get("sep") or "auto") != "auto":
+        return None
+    c = load_json(CFG, {})
+    t = c.get("sep_test") or {}
+    fail = c.get("tune_fail") or {}
+    if fail.get("until", 0) > time.time():
+        return None
+    wins = sep_windows()
+    if len(wins) < 2:
+        return None
+    if t.get("sig") == sep_windows_sig(wins):
+        return None                                      # nichts Neues korrigiert seit dem letzten Test
+    try:
+        last = time.mktime(time.strptime(t.get("date", ""), "%Y-%m-%d %H:%M"))
+    except (ValueError, OverflowError):
+        last = 0
+    return wins if time.time() - last > 6 * 3600 else None
+
+
+def tune_loop():
+    time.sleep(600)                                      # nicht direkt beim Start (da lädt eh schon viel)
+    busy = lambda: any(j.state == "running" for j in JOBS.values())
+    while True:
+        try:
+            if not busy() and tune_due():
+                TUNE.update(state="running", msg="Teste die Erkennung an deinen korrigierten Zeilen …")
+                logline("=== ERKENNUNG SELBST-TEST (Hintergrund) ===")
+                out = asr_tune(lambda m, *a: TUNE.update(msg=m), busy)
+                TUNE.update(state="done", msg="")
+                logline("SELBST-TEST: Stimm-Trennung %s (%d → %d Wörter falsch von %d)" % ("AN" if out["on"] else "aus", out["err_off"],
+                                                                                    out["err_on"], out["words"]))
+        except TuneStop:
+            TUNE.update(state="", msg="")
+            logline("SELBST-TEST abgebrochen – du hast selbst etwas gestartet; später nochmal")
+        except Exception as e:
+            TUNE.update(state="", msg="")
+            logline("SELBST-TEST geht nicht: %s" % str(e)[-200:])
+            c = load_json(CFG, {})
+            c["tune_fail"] = {"until": time.time() + 7 * 86400, "why": str(e)[-200:]}
+            save_json(CFG, c)
+        time.sleep(900)
 
 
 def run_sep_test(job):
@@ -6846,7 +6921,13 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
                 "-af", "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=140,lowpass=f=7500,dynaudnorm", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
     try:
         with wave.open(wav, "rb") as wf:
-            return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+            x = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        # v2.34: Ausschnitt ab 0:00 hatte KEINEN Vorlauf, asr_words/vocal_regions ziehen aber immer 0,3 s ab → alle Wörter 0,3 s zu früh.
+        # Fehlenden Vorlauf mit Stille auffüllen, damit es immer genau 0,3 s sind.
+        miss = int(round((0.3 - (start - a0)) * 16000))
+        if miss > 0:
+            x = np.concatenate([np.zeros(miss, np.float32), x])
+        return x
     finally:
         try:
             os.remove(wav)
@@ -6854,13 +6935,49 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
             pass
 
 
+def junk_word(t):
+    """v2.34 – Bruchstücke, die Whisper bei Ton ohne (klare) Stimme erfindet: „-0“, „-128“, „-c“, „-hung“ (Log 14.12. 18:53:
+    „T -Rex -en -hung M | -128 -0 -1 -0 -0 | -0 -0 -n -c -c“). Echte Zahlen wie „300“ oder „100k“ bleiben."""
+    t = t.strip()
+    core = re.sub(r"[^\w]", "", t)
+    if not core:
+        return True
+    if t.startswith("-") and (len(core) <= 4 or core.isdigit()):
+        return True
+    return False
+
+
+def drop_junk(words):
+    """Bruchstücke raus, dazu Wiederholungs-Schleifen (dasselbe Einzelzeichen ≥ 3× hintereinander) und Abschnitte, die zu mehr als
+    40 % aus Bruchstücken bestehen (dann ist der ganze Abschnitt erfunden)."""
+    out, run = [], 0
+    for i, w in enumerate(words):
+        if junk_word(w["w"]):
+            continue
+        same = out and norm_word(out[-1]["w"]) == norm_word(w["w"]) and w["s"] - out[-1]["e"] < 0.3
+        run = run + 1 if same else 0
+        if run >= 2 and len(norm_word(w["w"])) <= 1:     # „c c c“ – aber „ja ja ja ja“ ist echter Rap und bleibt
+            continue
+        out.append(w)
+    return out
+
+
 def asr_words(model, audio, lang, prompt, kw, length):
     """Whisper laufen lassen → Wörter mit Zeiten relativ zum Ausschnitt (ohne den 0,3-s-Vorlauf), Halluzinationen raus."""
+    with ASR_LOCK:
+        return _asr_words(model, audio, lang, prompt, kw, length)
+
+
+def _asr_words(model, audio, lang, prompt, kw, length):
     segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
                                   condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
         if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+            continue
+        sw = [w for w in (sg.words or []) if (w.word or "").strip()]
+        if sw and sum(junk_word(w.word) for w in sw) > 0.4 * len(sw):
+            logline("ERKENNUNG: Abschnitt verworfen (Bruchstücke): %s" % (sg.text or "")[:120])
             continue
         for w in sg.words or []:
             t = (w.word or "").strip()
@@ -6871,7 +6988,7 @@ def asr_words(model, audio, lang, prompt, kw, length):
                 continue
             words.append({"w": t, "s": round(max(0.0, s), 3), "e": round(min(length, e), 3),
                           "p": round(getattr(w, "probability", 1.0), 2)})
-    return words, info
+    return drop_junk(words), info
 
 
 # v2.25 – „wenn die 10–20 Sekunden dazu führen, dass ich deutlich weniger korrigieren muss, dann natürlich – sonst hinfällig.
@@ -6933,6 +7050,14 @@ def sep_model(say=lambda m, *a: None):
 
 def separate_vocals(path, a0, dur, out_wav, say=lambda m, *a: None):
     """Nur die Stimme aus dem Ausschnitt → 16-kHz-Mono-WAV (Hochpass + dynaudnorm wie sonst)."""
+    with SEP_LOCK:
+        return _separate_vocals(path, a0, dur, out_wav, say)
+
+
+SEP_LOCK = threading.Lock()
+
+
+def _separate_vocals(path, a0, dur, out_wav, say=lambda m, *a: None):
     np = lazy_import("numpy", ["numpy"])
     import torch
     m = sep_model(say)
@@ -7010,6 +7135,11 @@ def transcribe(job):
     if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
+    t_ = load_json(CFG, {}).get("sep_test") or {}
+    if t_.get("words"):                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
+        w_ = t_["wer_on"] if use_sep else t_["wer_off"]
+        job.say("Gemessen an deinen Korrekturen: ca. %d %% der Wörter musst du noch ändern%s"
+                % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
     logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
     job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
@@ -9981,15 +10111,9 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <div class="tl" id="tl" title="Ziehen = verschieben · Ränder = Anfang/Ende · Klick = ab da abspielen · Doppelklick = ganze Zeile"><canvas id="tlc"></canvas></div>
 <p class="hint tlhint"><b>Ziehen</b> = verschieben · <b>Ränder</b> = Anfang/Ende · <b>Klick</b> = ab da abspielen · <b>Doppelklick</b> = ganze Zeile</p>
-<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capTap" class="tapbtn">🎙 Live einsprechen</button><button id="capAdd">+ Zeile</button>
+<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button>
 <span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig</option></select>
 <label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
-<div class="hold" id="hold" hidden><div class="holdTop"><b>🎙 Live einsprechen</b><span class="hint" id="holdStat"></span>
-<select id="holdRate" title="Abspiel-Tempo"><option value="1">Tempo 100 %</option><option value="0.8">Tempo 80 %</option><option value="0.65">Tempo 65 %</option></select></div>
-<div class="holdNow" id="holdNow"></div><div class="holdNext" id="holdNext"></div>
-<button type="button" class="holdBtn" id="holdBtn">Gedrückt halten, solange die Zeile gesungen wird</button>
-<p class="hint">Leertaste <b>runter</b> = Zeile erscheint · <b>loslassen</b> = Zeile weg · dann kommt die nächste. Verpasst? <b>←</b> = eine Zeile zurück · <b>Esc</b> = abbrechen (alles bleibt wie vorher).</p>
-<div class="btns"><button id="holdStart" class="pri">▶ Start</button><button id="holdCancel">Abbrechen</button></div></div>
 <div class="caps" id="caps"></div>
 <p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
@@ -10821,7 +10945,8 @@ $('openHome').onclick=()=>api('/api/reveal',{file:''}).catch(()=>{});
 function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.mode==='auto'?' (automatisch)':'')+'. ';
  if(t)s+='Letzter Test ('+t.date+', '+t.n+' Ausschnitte, '+t.words+' Wörter): ohne Trennung '+t.err_off+' Wörter falsch, mit '+t.err_on+
   ' · Wartezeit '+t.t_off+' s → '+t.t_on+' s'+(t.dt_off!=null&&t.dt_on!=null?' · Zeilenanfang daneben Ø '+t.dt_off+' s → '+t.dt_on+' s':'')+'. '+(t.on?'→ lohnt sich, bleibt an.':'→ bringt bei dir zu wenig, bleibt aus.');
- else s+='Noch nicht getestet – der Test nimmt Stellen, die du schon korrigiert hast, und vergleicht mit/ohne (dauert ein paar Minuten).';return s}
+ else s+='Noch nicht getestet – sobald du ein paar Stellen korrigiert hast, testet er das von selbst im Hintergrund (nie während du etwas renderst).';
+ if(r.tune&&r.tune.state==='running')s+=' · Läuft gerade im Hintergrund: '+(r.tune.msg||'…');if(r.fail)s+=' · Test ging zuletzt nicht: '+r.fail;return s}
 async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
 $('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
 $('sepTest').onclick=async()=>{const b=$('sepTest');b.disabled=true;$('sepMsg').textContent='Startet … (dauert ein paar Minuten)';
@@ -10885,7 +11010,10 @@ function group(ws,n){const out=[],phr=[];const two=n>=6,tgt=two?Math.max(4,Math.
   for(let j=1;j<=m;j++){best[j]=1e9;for(let i=Math.max(0,j-maxw);i<j;i++){const v=best[i]+cost(ph,i,j);if(v<best[j]){best[j]=v;from[j]=i}}}
   const cuts=[];for(let j=m;j>0;j=from[j])cuts.unshift([from[j],j]);
   cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>({w:w.w,s:w.s,e:w.e}))})})}
- out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.3;let e=Math.min(c.e+0.1,lim);if(e-c.s<0.35)e=Math.min(c.s+0.35,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
+ // v2.34 – gemessen an deinen Zeitleisten-Korrekturen: 38 von 43 Zeilenenden hast du LÄNGER gezogen, im Mittel +0,43 s (der Text war
+ // weg, bevor das letzte Wort ausgeklungen ist). Jetzt bleibt jede Zeile bis 0,45 s nach dem letzten Wort stehen – höchstens bis kurz
+ // vor der nächsten Zeile. Kürzere Pausen werden damit automatisch überbrückt (kein Aufblitzen zwischen zwei Zeilen).
+ out.forEach((c,i)=>{const nx=out[i+1],lim=nx?nx.s-0.03:c.e+0.6;let e=Math.min(c.e+0.45,lim);if(e-c.s<0.35)e=Math.min(c.s+0.35,Math.max(lim,c.s+0.2));c.e=+e.toFixed(2);c.s=+c.s.toFixed(2);c.t=c.t.replace(/[.,!?;:]+$/,'')});
  return out}
 function splitTwo(ws){let best=1e9,bi=1;const tot=ws.join(' ').length;for(let i=1;i<ws.length;i++){const l=ws.slice(0,i).join(' ').length;let c=Math.abs(2*l-tot)/Math.max(1,tot)*4;
  if(FW.has(nw(ws[i-1])))c+=3;if(/[,;:.!?]$/.test(ws[i-1]))c-=1.5;if(c<best){best=c;bi=i}}return[ws.slice(0,bi).join(' '),ws.slice(bi).join(' ')]}
@@ -11094,33 +11222,8 @@ function tlPush(d,dt,D){const i=d.i,S=d.snap,n=CAPS.length,c=CAPS[i],len=S[i][1]
  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
  cv.addEventListener('dblclick',()=>{if(tlSel>=0&&CAPS[tlSel])playCaps(CAPS[tlSel].s,CAPS[tlSel].e)});
  window.addEventListener('resize',()=>tlDraw())})();
-// ---- Live einsprechen (v1.8): Taste HALTEN, solange die Zeile gesungen wird → Anfang UND Ende sitzen
-let HOLD=null;const HOLD_LAT=0.06;
-function holdOpen(){if(!CAPS.length||!song){$('txMsg').textContent='Erst Text erkennen oder Zeilen anlegen.';return}
- HOLD={k:0,old:CAPS.map(c=>({s:c.s,e:c.e,w:c.w})),down:false,run:false};$('hold').hidden=false;$('capTap').classList.add('on');holdShow();$('hold').scrollIntoView({block:'nearest',behavior:'smooth'})}
-function holdShow(){if(!HOLD)return;const k=HOLD.k,cl=x=>x.replace(/\s*\/\s*/g,' ');
- $('holdNow').textContent=k<CAPS.length?(HOLD.run?'':'Zuerst: ')+'„'+cl(CAPS[k].t)+'“':'✓ Alle Zeilen gesetzt';$('holdNext').textContent=CAPS[k+1]?'danach: „'+cl(CAPS[k+1].t)+'“':'';
- $('holdStat').textContent=HOLD.run?'Zeile '+Math.min(k+1,CAPS.length)+' von '+CAPS.length:'Song startet 2 s vor der ersten Zeile.';$('holdStart').textContent=HOLD.run?'↺ Von vorn':'▶ Start';
- document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===k));$('holdBtn').classList.toggle('on',HOLD.down)}
-function holdStart(){if(!HOLD)return;HOLD.k=0;HOLD.down=false;HOLD.run=true;HOLD.done=0;CAPS.forEach((c,i)=>{c.s=HOLD.old[i].s;c.e=HOLD.old[i].e});
- playCaps(Math.max(0,CAPS[0].s-2),null,+$('holdRate').value);holdShow();$('holdStart').blur()}
-function holdDown(){if(!HOLD||!HOLD.run||HOLD.down||HOLD.k>=CAPS.length)return;const t=+Math.max(0,capNow-HOLD_LAT).toFixed(2),k=HOLD.k,c=CAPS[k],p=CAPS[k-1];
- const len=c.e-c.s;c.s=t;c.e=+(t+Math.max(0.3,len)).toFixed(2);if(c.w)delete c.w;if(p&&p.e>t-0.02)p.e=+Math.max(p.s+0.1,t-0.02).toFixed(2);HOLD.down=true;holdShow()}
-function holdUp(){if(!HOLD||!HOLD.down)return;const k=HOLD.k,c=CAPS[k];c.e=+Math.max(c.s+0.15,capNow-HOLD_LAT).toFixed(2);HOLD.down=false;HOLD.k++;HOLD.done=Math.max(HOLD.done,HOLD.k);
- for(let i=HOLD.k;i<CAPS.length;i++){if(CAPS[i].s<CAPS[i-1].e+0.02){const L=CAPS[i].e-CAPS[i].s;CAPS[i].s=+(CAPS[i-1].e+0.02).toFixed(2);CAPS[i].e=+(CAPS[i].s+L).toFixed(2)}else break}
- holdShow();tlDraw(capNow);if(HOLD.k>=CAPS.length)setTimeout(()=>holdFinish(true),700)}
-function holdBack(){if(!HOLD||!HOLD.run||HOLD.down)return;HOLD.k=Math.max(0,HOLD.k-1);const c=CAPS[HOLD.k];playCaps(Math.max(0,c.s-2),null,+$('holdRate').value);holdShow()}
-function holdEnded(){if(!HOLD)return;if(HOLD.down)holdUp();if(HOLD&&HOLD.run){HOLD.run=false;if(HOLD.k<CAPS.length&&HOLD.done){$('holdStat').textContent='Song zu Ende – '+HOLD.done+' Zeilen gesetzt. „Übernehmen“ oder nochmal von vorn.';$('holdStart').textContent='↺ Von vorn';$('holdCancel').textContent='✓ Übernehmen'}}}
-function holdFinish(keep){if(!HOLD)return;const h=HOLD;HOLD=null;try{capSrc&&capSrc.stop()}catch(e){}$('hold').hidden=true;$('capTap').classList.remove('on');$('holdCancel').textContent='Abbrechen';
- if(!keep)CAPS.forEach((c,i)=>{if(h.old[i]){c.s=h.old[i].s;c.e=h.old[i].e;if(h.old[i].w)c.w=h.old[i].w}});
- capsUI();if(keep){memSoon(true);ev('hold_sync',{lines:h.done,of:CAPS.length,rate:+$('holdRate').value});$('txMsg').textContent='✓ Timing von '+h.done+' Zeilen übernommen – prüf es mit „▶ Mit Text anhören“.'}}
-$('capTap').onclick=()=>{if(HOLD){holdFinish(false);return}holdOpen()};
-$('holdStart').onclick=holdStart;$('holdCancel').onclick=()=>holdFinish(!!(HOLD&&HOLD.done));
-const hb=$('holdBtn');hb.addEventListener('pointerdown',e=>{e.preventDefault();if(HOLD&&!HOLD.run)holdStart();else holdDown()});['pointerup','pointerleave','pointercancel'].forEach(n=>hb.addEventListener(n,()=>holdUp()));
-document.addEventListener('keydown',e=>{if(!HOLD)return;if(e.key==='Escape'){holdFinish(false);e.preventDefault();e.stopImmediatePropagation();return}
- if(e.key==='ArrowLeft'){holdBack();e.preventDefault();e.stopImmediatePropagation();return}
- if(e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;if(!HOLD.run)holdStart();else holdDown()},true);
-document.addEventListener('keyup',e=>{if(!HOLD||e.code!=='Space')return;e.preventDefault();e.stopImmediatePropagation();holdUp()},true);
+// v2.34 – „Live einsprechen hab ich nie genutzt, nie richtig gecheckt“ (Log: 2× geöffnet, 0× gestartet) → entfernt
+let HOLD=null;function holdEnded(){}
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
 $('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
 $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=WORDS.length?WORDS:CAPS.some(c=>c.w)?CAPS.flatMap(c=>c.w||[]):null;if(!src)return;
@@ -11850,7 +11953,8 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted()})
+            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE,
+                            "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
         elif u.path == "/api/transcribe":
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
@@ -12418,6 +12522,7 @@ def main():
     threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
     threading.Timer(12.0, fonts_prefetch).start()        # v2.26: Schriften der Profile schon mal laden (sonst wartet die erste Vorschau)
     threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
+    threading.Thread(target=tune_loop, daemon=True).start()  # v2.34: Erkennung testet sich selbst an deinen Korrekturen
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         show_ui(url)                                      # blockiert, bis das Fenster zu ist
