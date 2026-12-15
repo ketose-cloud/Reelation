@@ -48,8 +48,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.34"
+VERSION = "2.35"
 CHANGELOG = [
+    ("2.35", ["Rückgängig + Wiederholen: ⌘Z / ⇧⌘Z (oder ↶ ↷ oben rechts) – für Textzeilen, Zeitleiste, Song-Ausschnitt, Clip-Auswahl "
+              "und im Bild-Schritt (Stelle, Zuschnitt, Bereich kürzen, Format). Unten steht kurz, was zurückgenommen wurde",
+              "Text-Schritt: Die Zeilen-Liste scrollt wieder (lange Texte waren unten abgeschnitten)",
+              "Mini-Zoom war kaum zu sehen und lief aus der Ecke statt aus der Mitte – jetzt mittig und sichtbar (6–10 % je nach Länge), "
+              "ruhiger und schneller gerechnet",
+              "Gekürzter Bereich im Bild-Schritt bleibt, wenn du zwischen den Schritten wechselst",
+              "Kopfzeile bleibt in kleinen Fenstern einzeilig, Erkennen-Knopf ragt nicht mehr raus"]),
     ("2.34", ["Text-Timing: Ausschnitte ab 0:00 lagen komplett 0,3 s zu früh – behoben",
               "Zeilen bleiben stehen, bis das letzte Wort ausgeklungen ist (+0,45 s, so wie du sie bisher von Hand verlängert hast); "
               "kurze Lücken zwischen Zeilen werden überbrückt, nichts blitzt mehr auf",
@@ -8582,17 +8589,36 @@ def mini_crop(path, a, L, sw, sh, ratio):
 # v2.32 – Bericht 15.12.: „minimaler Zoom rein oder raus, dass ein Standbild sich minimalst bewegt anfühlt – cinematisch ganz leicht“.
 # 3,5 % über die ganze Stelle, weich ein- und ausklingend (Kosinus). Gerechnet in doppelter Größe und danach verkleinert: so wandert
 # das Bild in halben Pixeln statt in ganzen – kein Ruckeln bei so langsamer Bewegung.
-MINI_MOVES = {"aus": 0.0, "rein": 0.035, "raus": -0.035}
+# v2.35 – Bericht 15.12. 18:54: „man sieht einfach nicht, dass das reinzoomt“. Gemessen: 3,5 % über 19 s = 0,2 % pro Sekunde,
+# und der Kosinus stand am Anfang/Ende fast still → unsichtbar. Jetzt nach Länge: ~0,42 %/s, 6–10 % gesamt (19 s → 8 %), und
+# 60 % linear + 40 % Kosinus – die Bewegung ist ab dem ersten Bild da, klingt nur weich aus. JS-Probe rechnet genauso (zoomAt).
+MINI_MOVES = {"aus": 0.0, "rein": 1.0, "raus": -1.0}
+
+
+def mini_zoom(L):
+    return min(0.10, max(0.06, 0.0042 * L))
 
 
 def mini_move(OW, OH, L, move):
-    A = MINI_MOVES.get(move, 0.0)
+    A = MINI_MOVES.get(move, 0.0) * mini_zoom(L)
     if not A:
         return "scale=%d:%d:flags=lanczos" % (OW, OH)
-    e = "(0.5-0.5*cos(PI*min(1\\,t/%.3f)))" % max(0.5, L)
+    # v2.35: vorher scale(eval=frame)+crop – crop rechnete die Mitte mit der Größe vom Start (iw ändert sich nicht mit), der Zoom
+    # lief also aus der Ecke oben links (gemessen: Kante links der Mitte wanderte nach innen statt nach außen). Jetzt perspective
+    # (pro Bild, Bruchteil-Pixel, kubisch): mittig, Unruhe Ø 0,13 px/Bild (zoompan 0,21 – kennt nur ganze Pixel), schneller als vorher.
+    # Fehlt perspective im ffmpeg → zoompan in 1,5-facher Größe.
+    u = "min(1\\,in/%.3f)" % (max(0.5, L) * 30)
+    e = "(0.6*%s+0.4*(0.5-0.5*cos(PI*%s)))" % (u, u)
     z = "(1+%.4f*%s)" % (A, e) if A > 0 else "(1+%.4f*(1-%s))" % (-A, e)
-    return ("scale=%d:%d:flags=lanczos,scale=w='2*trunc(iw*%s/2)':h=-2:eval=frame:flags=bicubic,"
-            "crop=%d:%d:x='(iw-ow)/2':y='(ih-oh)/2',scale=%d:%d:flags=lanczos") % (2 * OW, 2 * OH, z, 2 * OW, 2 * OH, OW, OH)
+    if ff_has("filters", "perspective"):
+        m = "(0.5-0.5/%s)" % z
+        lo, hi = "%s*" + m, "%s*(1-" + m + ")"
+        pts = [(lo, lo), (hi, lo), (lo, hi), (hi, hi)]
+        corner = ":".join("x%d='%s':y%d='%s'" % (k, px % "W", k, py % "H") for k, (px, py) in enumerate(pts))
+        return "fps=30,scale=%d:%d:flags=lanczos,perspective=%s:interpolation=cubic:sense=source:eval=frame" % (OW, OH, corner)
+    W2, H2 = 2 * int(OW * 0.75), 2 * int(OH * 0.75)
+    return ("fps=30,scale=%d:%d:flags=bicubic,zoompan=z='%s':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=%dx%d:fps=30"
+            % (W2, H2, z, OW, OH))
 
 
 def build_mini(job):
@@ -9856,7 +9882,8 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
 .st i{font-style:normal;width:24px;height:24px;border-radius:50%;background:#20243a;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
 .st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
-.tools{display:flex;gap:8px}.tools button{min-height:38px;font-size:14px;padding:0 12px}
+.tools{display:flex;gap:8px}.undoGrp{display:flex;gap:0;margin-right:6px}.undoGrp button{min-width:42px;font-size:18px!important;padding:0 10px!important}.undoGrp button:first-child{border-radius:10px 0 0 10px}.undoGrp button:last-child{border-radius:0 10px 10px 0;border-left:0}.undoGrp button:disabled{opacity:.35}
+#uToast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(8px);background:#1c1f2e;border:1px solid #3a3f5c;color:var(--ink);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}#uToast.on{opacity:1;transform:translateX(-50%)}.tools button{min-height:38px;font-size:14px;padding:0 12px}
 .pane{min-height:calc(100vh - 170px)}.pane[hidden]{display:none}
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
 .tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
@@ -9900,7 +9927,7 @@ button.pri{margin-top:14px}
 /* Song */
 .card.solo{max-width:none}.card.solo .wave{height:180px}
 /* Text */
-.txtop{display:grid;grid-template-columns:160px 160px minmax(0,1fr);gap:12px;align-items:end}.txtop label{margin-top:0}.txgo .pri{margin:0;min-height:42px}
+.txtop{display:grid;grid-template-columns:160px 160px minmax(0,1fr);gap:12px;align-items:end}.txtop label{margin-top:0}.txgo .pri{margin:0;min-height:42px}.txgo{min-width:0}.txgo button{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:1180px){.txtop{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr)}}
 .tl{position:relative;height:132px;background:var(--field);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;cursor:pointer;touch-action:none}
 .tl canvas{position:absolute;inset:0;width:100%;height:100%}.tlhint{margin-top:8px}
 .caps{max-height:min(44vh,420px);overflow:auto;margin:0;gap:6px;position:relative;padding:2px 4px 2px 2px;overscroll-behavior:contain}
@@ -9984,6 +10011,9 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 #p-rec .side h3:first-child{margin-top:0}
 #recNew[hidden]{display:none}.recDrop .filebtn{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;min-height:44px}
 @media(max-width:1180px){.stepper{flex-wrap:nowrap;gap:4px}.st{padding:0 10px 0 6px;gap:6px;font-size:13px;white-space:nowrap}.st i{width:22px;height:22px}}
+/* v2.35: Kopfzeile bleibt einzeilig (↶ ↷ kamen dazu) – schmaler: Verlauf nur als Symbol, Knöpfe kompakter, Liste bekommt die Höhe */
+@media(max-width:1180px){.top{flex-wrap:nowrap;gap:10px}.tools{gap:6px}.tools button{padding:0 9px}#btnRecent .tx{display:none}.undoGrp{margin-right:2px}.undoGrp button{min-width:36px;padding:0 7px!important}}
+@media(max-width:1060px){.brand .ver{display:none}.st{padding:0 8px 0 5px}}
 @media(max-width:640px){.tabs.big{grid-template-columns:1fr!important}}
 
 /* ===== v2.31 Feinschliff – Bericht 14.12. 21:01: „tight wie von 'nem Graphic Designer“ =====
@@ -10036,7 +10066,9 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
  /* Text: Werkzeuge oben fest, die Zeilen-Liste nimmt den Rest und scrollt allein */
  #p-text .card.main{display:flex;flex-direction:column;overflow:hidden}
  #p-text .card.main>*{flex:none}
- #p-text .caps{flex:1 1 auto;max-height:none;min-height:90px;margin-top:2px}
+ /* v2.35: „#p-text .card.main>*{flex:none}“ ist spezifischer als „#p-text .caps“ → die Liste wuchs auf volle Höhe, die Karte schnitt ab,
+    nichts scrollte (Bericht 18:54). Deshalb hier mit demselben Gewicht + min-height:0. */
+ #p-text .card.main>.caps{flex:1 1 0;max-height:none;min-height:90px;margin-top:2px;overflow-y:auto}
  #p-text .tl{height:clamp(104px,16vh,150px)}
  #p-text .side .capPrev{width:auto;height:min(34vh,320px);max-width:100%;margin:0 auto}
  /* Clips: Suche oben, Reihen scrollen */
@@ -10059,10 +10091,12 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 @media (min-width:981px) and (min-height:600px) and (max-height:820px){
  .top{margin-bottom:10px;padding-bottom:10px}.card{padding:16px 18px}.navrow{padding:8px 0 10px;margin-top:8px}
  #p-text .tlhint{display:none}
+ #p-text #tapHint{display:none}   /* v2.35: kleine Fenster – Platz für die Zeilen */
+ #p-text .txgo button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
-<div class="tools"><button type="button" id="btnRecent" title="Deine letzten Videos">🕘 Verlauf</button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
+<div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled>↶</button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled>↷</button></span><button type="button" id="btnRecent" title="Deine letzten Videos">🕘<span class="tx"> Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2>
@@ -10086,7 +10120,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <button type="button" data-v="45">4:5<small>Feed</small></button><button type="button" data-v="11">1:1<small>Quadrat</small></button><button type="button" data-v="916">9:16<small>Reel</small></button>
 <button type="button" data-v="frei" style="grid-column:1/-1">Frei<small>Rahmen selbst aufziehen</small></button></div>
 <h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
-<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus<small>steht still</small></button><button type="button" data-v="rein">Rein<small>ganz leicht ran</small></button><button type="button" data-v="raus">Raus<small>ganz leicht weg</small></button></div>
+<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus<small>steht still</small></button><button type="button" data-v="rein">Rein<small>langsam ran</small></button><button type="button" data-v="raus">Raus<small>langsam weg</small></button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original<small>wie gedreht</small></button><button type="button" data-v="kino">Kino<small>Film-Farben</small></button></div>
 <p class="hint"><b>Rahmen</b> ziehen = Ausschnitt, Ecke = Größe, Linien = Drittel. <b>Gelbes Fenster</b> ziehen = Stelle, Ränder = kürzer/länger. <b>Song-Leiste</b> antippen = Probe ab da. Der Ton deines Videos wird nicht benutzt.</p>
 </aside></div></section>
@@ -10417,10 +10451,10 @@ $('fOwn').onchange=e=>ownAdd(e.target.files);
   t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}
  clearTimeout(t0);b.classList.remove('warn');b.textContent='🗑 Alle entfernen';const r=await api('/api/own_del_all',{});ev('own_del_all',{n:r.n});
  OWN.forEach(c=>sel.delete(c.id));OWN=[];ownSig='';ownPool();upd();$('ownMsg').textContent='✓ '+(r.n||0)+' Clips im Papierkorb – dort kannst du sie zurücklegen.'}}
-function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)})}else{sel.set(c.id,c);ev('select',{clip:slim(c)})}upd()}
+function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)});UNDO.clips.lab='Clip abgewählt'}else{sel.set(c.id,c);ev('select',{clip:slim(c)});UNDO.clips.lab='Clip ausgewählt'}upd()}
 function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
  $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Clips antippen = auswählen';$('build').disabled=!ids.length;buildLabel();renderTray();
- if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}}
+ if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}try{uSync('clips')}catch(e){}}
 let traySig=null;
 function renderTray(force){const tr=$('tray'),sig=[...sel.keys()].join('|');if(!force&&sig===traySig&&tr.childElementCount){upd2();return}traySig=sig;freeIn(tr);tr.innerHTML='';if(!sel.size)return;
  [...sel.values()].forEach(c=>{const d=card(c,true);const x=document.createElement('button');x.className='rm';x.textContent='×';x.title='Entfernen';
@@ -10428,7 +10462,7 @@ function renderTray(force){const tr=$('tray'),sig=[...sel.keys()].join('|');if(!
   // v2.22: „⏮ ab Anfang“ – der Clip läuft ab seiner ersten Sekunde (wenn am Anfang was Wichtiges passiert)
   const f0=document.createElement('button');f0.className='f0'+(c.from0?' on':'');f0.textContent=c.from0?'⏮ ab Anfang':'⏮';
   f0.title='Ab der ersten Sekunde zeigen (wenn am Anfang was Wichtiges passiert)';
-  f0.onclick=e=>{e.stopPropagation();c.from0=!c.from0;ev('click',{label:'Ab Anfang',id:c.id,on:c.from0});renderTray(true)};
+  f0.onclick=e=>{e.stopPropagation();c.from0=!c.from0;ev('click',{label:'Ab Anfang',id:c.id,on:c.from0});renderTray(true);uSync('clips','Ab Anfang')};
   d.appendChild(f0);d.onclick=null;trayDrag(d,c);tr.appendChild(d)});
  if(sel.size>1){const h=document.createElement('p');h.className='hint trayHint';h.textContent='Ziehen = Reihenfolge · 1 = Anfang · ⏮ = ab erster Sekunde';tr.appendChild(h)}upd2()}
 // v2.15 – Bericht 08.12. 19:15: „warum kann ich die nicht einfach ziehen, dass das andere die 1 wird?“ Zeiger-Ereignisse statt
@@ -10446,7 +10480,7 @@ function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdow
   if(!on){openModal(c);return}ghost&&ghost.remove();d.classList.remove('dragging');
   const t=tr.querySelector('.dropL,.dropR');if(!t)return renderTray();const before=t.classList.contains('dropL'),tid=t.dataset.id;
   const ids=[...sel.keys()].filter(i=>i!==c.id);let k=ids.indexOf(tid)+(before?0:1);ids.splice(k,0,c.id);
-  const m=new Map();ids.forEach(i=>m.set(i,sel.get(i)));sel=m;ev('click',{label:'Reihenfolge',v:ids.join(',')});upd()};
+  const m=new Map();ids.forEach(i=>m.set(i,sel.get(i)));sel=m;ev('click',{label:'Reihenfolge',v:ids.join(',')});UNDO.clips.lab='Reihenfolge';upd()};
  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up)})}
 function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip').forEach(e=>{e.querySelector('.num').textContent=ids.indexOf(e.dataset.id)+1})}
 let modalClip=null;
@@ -10563,7 +10597,7 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(!song||song.id!==id)return;
   if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
    if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
-   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';setRegion(song.start,song.end);ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
   if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
@@ -10649,11 +10683,11 @@ if(window.ResizeObserver)new ResizeObserver(()=>{if(STEP==='rec'&&RECF)recLayout
   if(op.mode==='size'){const va=recVA(),ar=FMT_AR[REC.fmt];let w=Math.max(0.12,Math.min(1-c.x,px-c.x)),h;
    if(ar){h=w*va/ar;if(c.y+h>1){h=1-c.y;w=h*ar/va}}else h=Math.max(0.12,Math.min(1-c.y,py-c.y));RECC=Object.assign({},c,{w,h})}
   else{RECC=Object.assign({},c,{x:Math.max(0,Math.min(1-c.w,c.x+px-op.px)),y:Math.max(0,Math.min(1-c.h,c.y+py-op.py))})}cropDraw()};
- box.onpointerup=box.onpointercancel=()=>{box.classList.remove('drag');if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});prevBox()}}}
+ box.onpointerup=box.onpointercancel=()=>{box.classList.remove('drag');if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});uSync('rec','Zuschnitt');prevBox()}}}
 function recWinDraw(){const d=recDur||1,L=Math.min(recL(),d),w=$('recWin');w.style.left=(recAt/d*100)+'%';w.style.width=(L/d*100)+'%';
  $('recWinT').textContent=fmt(recAt)+'–'+fmt(recAt+L)+(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05?' · 🎯 lippensynchron':'')}
 function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{try{v.currentTime=Math.min(t,(recDur||t)-0.05)}catch(e){}},30)}
-function recSet(t,why){const d=recDur||0,L=Math.min(recL(),d);recAt=Math.max(0,Math.min(d-L,t));recWinDraw();if(!recProbe)recSeek(recAt);if(why)uPush({k:'set',el:'Mini Stelle',v:recAt.toFixed(2)+' ('+why+')',where:'Bild'})}
+function recSet(t,why){const d=recDur||0,L=Math.min(recL(),d);recAt=Math.max(0,Math.min(d-L,t));recWinDraw();if(!recProbe)recSeek(recAt);if(why){uPush({k:'set',el:'Mini Stelle',v:recAt.toFixed(2)+' ('+why+')',where:'Bild'});uSync('rec',why==='lippensynchron'?'Lippensync':'Stelle')}}
 async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('recStage').hidden=!RECF;return}
  if(!recDur)return;recLayout();if(!RECC)cropFit();
  $('recSongT').textContent=song?'♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)':'♪ Noch kein Song gewählt';
@@ -10662,7 +10696,7 @@ async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('
  const k=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
  if(k!==recKey){recKey=k;recSyncAt=null;recPs=0;if(recAt==null)recAt=0;recSet(recAt);recFindSync(true)}else recSet(recAt);recPsDraw();
  $('recMsg').textContent=recDur<recL()?'Dein Video ist kürzer als die Song-Stelle – der Rest wird rückwärts weitergespielt.':'';
- setTimeout(()=>{if(!recProbe)recCapStill()},300)}
+ setTimeout(()=>{if(!recProbe)recCapStill()},300);uEnter()}
 async function recFindSync(auto){const b=$('recSync');b.disabled=true;$('recMsg').textContent='Suche deinen Song im Ton des Videos …';const k=recKey;
  let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}b.disabled=false;if(k!==recKey)return;
  if(r&&r.at!=null){recSyncAt=r.at;recSet(r.at,'lippensynchron');$('recMsg').textContent='🎯 Song im Video gefunden – Stelle lippensynchron gesetzt.';ev('mini_sync',{at:r.at})}
@@ -10678,7 +10712,8 @@ function recTrim(m,x){if(!song)return;const L=recL(),D=song.an&&song.an.dur||son
  else{let d=Math.max(-recAt,-song.start,Math.min(x-recAt,L-REC_MIN));d=+d.toFixed(3);if(!d)return;if(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05)recSyncAt=+(recAt+d).toFixed(3);recAt+=d;song.start=+(song.start+d).toFixed(3);
   const sh=v=>+(v-d).toFixed(3);CAPS.forEach(c=>{c.s=sh(c.s);c.e=sh(c.e);if(c.w)c.w=c.w.map(w=>Object.assign({},w,{s:sh(+w.s),e:sh(+(w.e!=null?w.e:w.s))}))});
   CAPS=CAPS.filter(c=>c.e>0.1);CAPS.forEach(c=>{if(c.s<0)c.s=0});const dr=$('drop');if(dr&&parseFloat(dr.value)>0)dr.value=Math.max(0,parseFloat(dr.value)-d).toFixed(1)}
- capsFor=regKey();try{capsUI()}catch(e){}recPs=Math.min(recPs,recL()-0.5);if(recPs<0)recPs=0;
+ capsFor=regKey();try{capsUI()}catch(e){}recPs=Math.min(recPs,recL()-0.5);if(recPs<0)recPs=0;recKey=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
+ UNDO.rec.key=UDOM.rec.key();uBase('text');
  $('recSongT').textContent='♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)';
  recWinDraw();recWaveDraw();if(!recProbe)recSeek(m==='l'?recAt:recAt+recL()-0.05);try{info();draw()}catch(e){}}
 {let drag=null;const st=$('recStrip');
@@ -10689,7 +10724,7 @@ function recTrim(m,x){if(!song)return;const L=recL(),D=song.an&&song.an.dur||son
  st.onpointermove=e=>{const {x,tol}=pos(e);if(!drag){st.style.cursor=recDur&&edge(x,tol)?'ew-resize':'';return}
   if(drag.m==='move')recSet(x-drag.off);else recTrim(drag.m,x)};
  st.onpointerup=st.onpointercancel=()=>{if(!drag)return;const d=drag;drag=null;st.classList.remove('sizing');
-  if(d.m==='move')recSet(recAt,'gezogen');else uPush({k:'set',el:'Mini Bereich '+(d.m==='l'?'Anfang':'Ende'),v:fmt(recAt)+'–'+fmt(recAt+recL())+' ('+recL().toFixed(1)+' s, vorher '+d.L0.toFixed(1)+' s)',where:'Bild'})}}
+  if(d.m==='move')recSet(recAt,'gezogen');else {uPush({k:'set',el:'Mini Bereich '+(d.m==='l'?'Anfang':'Ende'),v:fmt(recAt)+'–'+fmt(recAt+recL())+' ('+recL().toFixed(1)+' s, vorher '+d.L0.toFixed(1)+' s)',where:'Bild'});uSync('rec','Bereich gekürzt')}}}
 // v2.31 – „in dem Slider immer wieder die Stelle aussuchen, wo ich starten will, damit ich gucken kann, wann es droppt“:
 // Song-Leiste = Welle der Song-Stelle + Textzeilen + Drop; antippen/ziehen setzt den Probe-Start (rastet auf den Takt)
 let recWK='',recWP=null;
@@ -10735,12 +10770,12 @@ $('recPlay').onclick=()=>{if(recProbe){recStop();return}if(!song||!recDur)return
  recProbe={src,raf:0};$('recPlay').textContent='■ Stopp';$('recPh').hidden=false;recPsDraw();ev('mini_probe',{at:recAt,ps});
  const tick=()=>{if(!recProbe)return;const t=ps+Math.max(0,A.currentTime-t0-lat);if(t>=L){recStop();return}
   if(t<L-0.3&&Math.abs(v.currentTime-(recAt+t))>0.25&&recAt+t<recDur)v.currentTime=recAt+t;
-  const zA={rein:0.035,raus:-0.035}[REC.move]||0,ze=0.5-0.5*Math.cos(Math.PI*Math.min(1,t/L)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
+  const zA=({rein:1,raus:-1}[REC.move]||0)*Math.min(0.10,Math.max(0.06,0.0042*L)),zu=Math.min(1,t/L),ze=0.6*zu+0.4*(0.5-0.5*Math.cos(Math.PI*zu)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
   if(RECC){v.style.transformOrigin=((RECC.x+RECC.w/2)*100)+'% '+((RECC.y+RECC.h/2)*100)+'%';v.style.transform=z!==1?'scale('+z.toFixed(5)+')':''}
   $('recPh').style.left=((recAt+Math.min(t,recDur-recAt))/recDur*100)+'%';$('recSongBar').style.width=(t/L*100)+'%';const sh=+$('capShift').value||0;
   recCapPaint(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null,t-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};
 function recSegs(){[['recFmt','fmt'],['recGrade','grade'],['recMove','move']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
- b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Bild'});recSegs();if(k==='fmt'&&RECC)cropFit();renderStepper();prevBox();recSetup()}}))}
+ b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Bild'});recSegs();if(k==='fmt'&&RECC)cropFit();renderStepper();prevBox();recSetup();uSync('rec')}}))}
 $('fRec').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};$('fRec2').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};
 $('recLib').onchange=e=>{const x=RECLIB[+e.target.value];if(x)useRec(x,x.name)};recLib();recSegs();
 try{const r=JSON.parse(localStorage.getItem('recLast')||'null');if(r&&r.id)setTimeout(()=>{if(!RECF&&RECLIB.some(x=>x.id===r.id))useRec(r,r.name)},800)}catch(e){}
@@ -10764,7 +10799,7 @@ $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
 $('sClear').onclick=()=>{stopSong();song=null;$('songUI').hidden=true;$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
-$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});
+$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});$('drop').addEventListener('change',()=>{if(song)uSync('song','Drop')});
 (()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
  cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
   drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
@@ -10777,7 +10812,7 @@ $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)set
   else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
   else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
   else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
- window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+ window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
  window.addEventListener('resize',()=>song&&draw());
  document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();
 // v2.8: Leertaste spielt nur, was im aktuellen Schritt zu sehen ist (vorher immer den Song-Ausschnitt)
@@ -10809,6 +10844,7 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
  const nx=st[i+1];$('navBack').style.visibility=i>0?'visible':'hidden';
  const showNext=nx&&STEP!=='format'&&!(STEP==='rec'&&!(RECF&&song));$('navNext').hidden=!showNext;$('navNext').disabled=false;if(nx)$('navNext').textContent=TAB==='mini'&&STEP==='rec'?'🎬 Video machen':'Weiter: '+nx[1]+' →';
  if(STEP==='clips')navBuild();
+ if(window.UNDO&&UNDO.text)uEnter();
  $('navHint').textContent={format:'Wähl oben eine Art aus.',rec:RECF?'':'Video reinziehen oder wählen.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
@@ -10923,7 +10959,7 @@ function uLabel(el){const tag=el.tagName,inp=tag==='INPUT'||tag==='TEXTAREA',box
  const t=(el.getAttribute('aria-label')||el.title||(inp?el.placeholder||'':box?'':el.textContent||el.value)||'').replace(/\s+/g,' ').trim().slice(0,50);
  return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||tag.toLowerCase())}
 function uWhere(el){const c=el.closest('.card,.sbox,.mbox,section');const h=c&&c.querySelector('h2,h3,b');return h?h.textContent.trim().slice(0,30):''}
-function uPush(e){e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
+function uPush(e){try{const d=e.k==='set'&&({'Text erkennen':'text','Bild':'rec'})[e.where];if(d&&window.UNDO&&UNDO[d])UNDO[d].lab=String(e.el).replace(/^Mini /,'').replace(/^(fmt|grade|move)$/,m=>({fmt:'Format',grade:'Farbe',move:'Bewegung'})[m]).replace(/^Textzeile (\d+)$/,'Text in Zeile $1')}catch(x){}e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
 function uFlush(){if(!UQ.length)return;const items=UQ;UQ=[];fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items})}).catch(()=>{})}
 setInterval(uFlush,8000);window.addEventListener('pagehide',uFlush);
 document.addEventListener('visibilitychange',()=>{uPush({k:document.hidden?'hide':'show'});if(document.hidden)uFlush()});
@@ -11025,12 +11061,12 @@ const regKey=()=>song?song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):
 async function memSave(log,key){key=key||capsFor;if(!key||!song)return;const [id,st,en]=key.split('|');clearTimeout(memTimer);
  if(!memDirty&&!(log&&memLogged!==key&&CAPS.length))return;memDirty=false;if(log)memLogged=key;
  try{await api('/api/lyrics',{song:{id,start:+st,end:+en},lines:capsClean(),pasted:$('lyrics').value,edited:CAPS_EDITED,log:!!log});songLyr()}catch(e){}}
-function memSoon(edited){if(edited)CAPS_EDITED=true;memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500)}
+function memSoon(edited){try{uSync('text')}catch(e){}if(edited)CAPS_EDITED=true;memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500)}
 async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!force&&k===capsFor)return;memBusy=true;
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
-  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();
+  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');
   let m='';$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='🎤 Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % dieses Ausschnitts kennt er schon. „Text erkennen“ ergänzt nur den Rest – deine Zeilen bleiben.';
@@ -11038,22 +11074,70 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
   if(r.dur_mismatch)m+=' ⚠️ Die Songdatei ist anders lang als beim letzten Mal – kurz prüfen, ob die Zeiten passen.';
   $('txMsg').textContent=m;if(r.frac>0)ev('lyrics_mem',{frac:r.frac,lines:CAPS.length})}
  catch(e){}finally{memBusy=false}}
+// v2.35 – Bericht 15.12. 18:54: „es gibt keine Schritt-zurück-Taste – ⌘Z macht nichts. Welche App hat kein Zurück?“
+// Rückgängig/Wiederholen je Schritt (Text, Song-Ausschnitt, Clip-Auswahl, Bild): ⌘Z / ⇧⌘Z (Strg+Z / Strg+Y) und ↶ ↷ oben.
+// Prinzip: je Bereich der zuletzt bestätigte Stand (last). Jede Änderung meldet sich per uSync → der alte Stand kommt auf den Stapel.
+// Getippt, aber noch nicht bestätigt (Feld hat noch den Fokus) → ⌘Z holt den Stand vor dem Tippen. Anderer Song/Ausschnitt (key) = neuer Verlauf.
+var UNDO={},UCL=new Map();
+const UDOM={
+ text:{key:()=>capsFor||'',snap:()=>JSON.stringify(CAPS.map(c=>c.w?{t:c.t,s:c.s,e:c.e,w:c.w}:{t:c.t,s:c.s,e:c.e})),
+  load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS_EDITED=true;capsUI();
+   memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);
+   const ins=$('caps').querySelectorAll('input[type=text]'),el=ins[Math.min(fi,ins.length-1)];if(fi>=0&&el){el.focus({preventScroll:true});el.setSelectionRange(el.value.length,el.value.length);capFollow(Math.min(fi,ins.length-1))}}},
+ song:{key:()=>song?song.id:'',snap:()=>song?JSON.stringify([+song.start.toFixed(3),+song.end.toFixed(3),$('drop').value]):null,
+  load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];$('drop').value=o[2];info();draw()}},
+ clips:{key:()=>TAB,snap:()=>{const a=[...sel.values()];a.forEach(c=>UCL.set(c.id,c));return JSON.stringify(a.map(c=>c.id+(c.from0?'^':'')))},
+  load:s=>{sel.clear();JSON.parse(s).forEach(k=>{const f0=k.endsWith('^'),id=f0?k.slice(0,-1):k,c=UCL.get(id);if(c){c.from0=f0;sel.set(id,c)}});upd();renderTray(true)}},
+ rec:{key:()=>RECF&&song?RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',
+  snap:()=>RECF&&song&&RECC&&recAt!=null?JSON.stringify({c:RECC,at:recAt,s:song.start,e:song.end,d:$('drop').value,y:recSyncAt,f:REC.fmt,m:REC.move,g:REC.grade}):null,
+  extra:()=>UDOM.text.snap(),
+  load:(s,x)=>{const o=JSON.parse(s);recStop();const reg=o.s!==song.start||o.e!==song.end;RECC=o.c;recAt=o.at;recSyncAt=o.y;REC.fmt=o.f;REC.move=o.m;REC.grade=o.g;
+   try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}
+   if(reg){song.start=o.s;song.end=o.e;$('drop').value=o.d;if(x)CAPS=JSON.parse(x);capsFor=regKey();try{capsUI()}catch(e){}}
+   recKey=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);UNDO.rec.key=UDOM.rec.key();
+   recSegs();cropDraw();recWinDraw();recWaveDraw();recPsDraw();recSeek(recAt);prevBox();renderStepper();
+   $('recSongT').textContent='♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)';
+   try{info();draw()}catch(e){}setTimeout(()=>{if(!recProbe)recCapStill()},200)}}};
+Object.keys(UDOM).forEach(d=>UNDO[d]={u:[],r:[],last:null,lx:null,key:null,lab:''});
+const uDom=()=>({text:'text',song:'song',clips:'clips',rec:'rec'})[STEP]||null;
+function uFresh(d){const D=UNDO[d],k=UDOM[d].key();if(D.key!==k){D.key=k;D.u=[];D.r=[];D.last=null;D.lab=''}return D}
+function uSync(d,lab){const U=UDOM[d],D=uFresh(d),s=U.snap();if(s==null)return;
+ if(D.last==null||s===D.last){if(D.last==null||U.extra)D.lx=U.extra?U.extra():null;D.last=s;D.lab='';uBtns();return}
+ D.u.push({s:D.last,x:D.lx,lab:lab||D.lab||'Änderung'});if(D.u.length>150)D.u.shift();D.r=[];D.last=s;D.lx=U.extra?U.extra():null;D.lab='';uBtns()}
+function uBase(d){try{const U=UDOM[d],D=uFresh(d);D.last=U.snap();D.lx=U.extra?U.extra():null;D.lab='';uBtns()}catch(e){}}
+function uEnter(){try{const d=uDom();if(d){const D=uFresh(d);if(D.last==null)uBase(d);else uSync(d)}uBtns()}catch(e){}}
+function uToast(t){let el=$('uToast');if(!el){el=document.createElement('div');el.id='uToast';el.setAttribute('role','status');document.body.appendChild(el)}
+ el.textContent=t;el.classList.add('on');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('on'),1600)}
+function uDo(redo){const d=uDom();if(!d)return;const U=UDOM[d],D=uFresh(d),cur=U.snap();if(cur==null)return;
+ if(!redo&&D.last!=null&&cur!==D.last){D.r.push({s:cur,x:U.extra?U.extra():null,lab:D.lab||'Tippen'});const lab=D.lab||'Tippen';D.lab='';U.load(D.last,D.lx);uToast('↶ Rückgängig: '+lab);uPush({k:'set',el:'Rückgängig',v:lab,where:d});uBtns();return}
+ const A=redo?D.r:D.u,B=redo?D.u:D.r;if(!A.length){uToast(redo?'Nichts zum Wiederholen':'Nichts mehr rückgängig zu machen');return}
+ const e=A.pop();B.push({s:cur,x:U.extra?U.extra():null,lab:e.lab});D.last=e.s;D.lx=e.x;D.lab='';U.load(e.s,e.x);
+ if(d==='rec')D.key=U.key();uToast((redo?'↷ Wiederholt: ':'↶ Rückgängig: ')+e.lab);uPush({k:'set',el:redo?'Wiederholen':'Rückgängig',v:e.lab,where:d});uBtns()}
+function uBtns(){const d=uDom(),ub=$('undoB'),rb=$('redoB');if(!ub)return;if(!d){ub.disabled=rb.disabled=true;return}
+ const D=UNDO[d],k=UDOM[d].key();if(D.key!==k){ub.disabled=rb.disabled=true;return}let s=null;try{s=UDOM[d].snap()}catch(e){}
+ ub.disabled=!(D.u.length||(D.last!=null&&s!=null&&s!==D.last));rb.disabled=!D.r.length}
+$('undoB').onclick=()=>uDo(false);$('redoB').onclick=()=>uDo(true);
+['undoB','redoB'].forEach(id=>$(id).addEventListener('mousedown',e=>e.preventDefault()));   // Fokus bleibt im Textfeld
+document.addEventListener('keydown',e=>{if(!(e.metaKey||e.ctrlKey)||e.altKey)return;const k=(e.key||'').toLowerCase();
+ const redo=(k==='z'&&e.shiftKey)||(k==='y'&&e.ctrlKey&&!e.metaKey);if(k!=='z'&&!redo)return;
+ const a=document.activeElement;if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!a.closest('#caps')&&!/^(range|checkbox|radio|button)$/.test(a.type))return;  // andere Felder: eigenes Rückgängig des Felds
+ if(!$('sheet').hidden||($('modal')&&!$('modal').hidden)||!uDom())return;e.preventDefault();e.stopPropagation();uDo(redo)},true);
 function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
   const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,c.e);
-  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{c.s=+s.value;prevShow();tlDraw();memSoon(true)};
-  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{c.e=+e.value;tlDraw();memSoon(true)};
+  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;prevShow();tlDraw();memSoon(true)};
+  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;tlDraw();memSoon(true)};
   const t=document.createElement('input');t.type='text';t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t;
-  t.oninput=()=>{c.t=t.value;if(c.w&&c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length!==c.w.length)delete c.w;prevShow(c)};t.onfocus=()=>{before=c.t;prevShow(c)};
+  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();if(c.w&&c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length!==c.w.length)delete c.w;prevShow(c)};t.onfocus=()=>{before=c.t;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
-  t.onkeydown=ev2=>{if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();const p=CAPS[i-1],pl=p.t.length;
+  t.onkeydown=ev2=>{if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();uSync('text','Text in Zeile '+(i+1));const p=CAPS[i-1],pl=p.t.length;
     uPush({k:'set',el:'Zeilen verbunden',v:p.t+' + '+c.t,where:'Text erkennen'});
     p.t=(p.t+' '+c.t).trim();p.w=p.w&&c.w?p.w.concat(c.w):undefined;p.e=c.e;CAPS.splice(i,1);capsUI();focusRow(i-1,pl);memSoon(true);return}
    if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart;
-   if(ev2.shiftKey){c.t=(c.t.slice(0,pos).trim()+' / '+c.t.slice(pos).trim()).trim();t.value=c.t;prevShow(c);memSoon(true);return}
-   const a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;
+   if(ev2.shiftKey){uSync('text');UNDO.text.lab='Umbruch';c.t=(c.t.slice(0,pos).trim()+' / '+c.t.slice(pos).trim()).trim();t.value=c.t;prevShow(c);memSoon(true);return}
+   const a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;uSync('text','Text in Zeile '+(i+1));
    const na=a.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;let mid,wa,wb;
    if(c.w&&na<c.w.length){mid=c.w[na].s;wa=c.w.slice(0,na);wb=c.w.slice(na)}else mid=c.s+(c.e-c.s)*a.length/(a.length+b.length);
    mid=+mid.toFixed(2);uPush({k:'set',el:'Zeile geteilt',v:a+' | '+b,where:'Text erkennen'});
@@ -11225,9 +11309,9 @@ function tlPush(d,dt,D){const i=d.i,S=d.snap,n=CAPS.length,c=CAPS[i],len=S[i][1]
 // v2.34 – „Live einsprechen hab ich nie genutzt, nie richtig gecheckt“ (Log: 2× geöffnet, 0× gestartet) → entfernt
 let HOLD=null;function holdEnded(){}
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
-$('capAdd').onclick=()=>{const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
+$('capAdd').onclick=()=>{uSync('text');UNDO.text.lab='Neue Zeile';const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
 $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=WORDS.length?WORDS:CAPS.some(c=>c.w)?CAPS.flatMap(c=>c.w||[]):null;if(!src)return;
- if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? Deine Korrekturen in den Zeilen gehen dabei verloren.'))return;CAPS=group(src,wpcN());capsUI();memSoon(false)};
+ if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? (⌘Z holt deine Zeilen zurück)'))return;uSync('text');UNDO.text.lab='Neu aufgeteilt';CAPS=group(src,wpcN());capsUI();memSoon(false)};
 try{const w=localStorage.getItem('wpc');if(w&&[...$('wpc').options].some(o=>o.value===w))$('wpc').value=w}catch(e){}
 $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
  if(regKey()!==capsFor)await memLoad();
@@ -11240,10 +11324,10 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
-  WORDS=st.result.words||[];VOICE=st.result.voice||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
+  uSync('text');WORDS=st.result.words||[];VOICE=st.result.voice||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}
-  capsFor=key;capsUI();memSoon(false);$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';
+  capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'. Lies kurz drüber und korrigier, was falsch ist – wird automatisch gemerkt.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
 let regSeen='',regAt=0;

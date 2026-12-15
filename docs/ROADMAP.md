@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.35 – erledigt (2026-12-15): Rückgängig, Scrollen, Zoom sichtbar
+- [x] Zeilen-Liste im Text-Schritt scrollte nicht (CSS-Spezifität aus v2.33) – Test jetzt mit 30 Zeilen
+- [x] ⌘Z / ⇧⌘Z + ↶ ↷ für Text, Zeitleiste, Song-Ausschnitt, Clip-Auswahl, Bild-Schritt
+- [x] Mini-Zoom mittig (lief aus der Ecke), sichtbar (6–10 %), perspective statt scale+crop
+- [ ] Rückgängig im Ergebnis-Schritt (Look/Schnitt/Text) – dort gibt es den Verlauf „Fassungen“, ⌘Z greift da noch nicht
+- [ ] Zoom-Stärke selbst wählbar, falls 8 % zu viel/zu wenig ist
+
 ## v2.34 – erledigt (2026-12-15): Text wie von Hand – erst gemessen, dann gebaut
 - [x] Messgrundlage: 18 Erkennungen mit deiner fertigen Fassung aus den Berichten (1030 Wörter): 22 % Wörter falsch, Zeilen-Aufteilung
       trifft 63 % deiner Umbrüche, Zeitleisten-Korrekturen: Anfänge ±0,4 s ohne Richtung, Enden +0,43 s (38 von 43 länger)
