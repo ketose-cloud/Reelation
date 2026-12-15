@@ -67,6 +67,15 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.36 – erledigt (2026-12-15): Effekte variieren, Zooms mittig, Bildfehler
+- [x] Handschrift je Video statt immer Zoom-Punch/Blitz, mit Gedächtnis
+- [x] Hook-Push-in, Zoom-Übergang, Fokus, Punch zoomten aus der Ecke → `zoom_mid`
+- [x] Balken grau/einseitig/rundherum (`bar_scan`), SAR-Ausgleich, Zeilensprung
+- [ ] Filmscans mit sichtbaren (hellen) Perforationslöchern und Nachbarbildern am Rand – `bar_scan` erkennt nur dunkle Ränder
+- [ ] Balken nur in einem Teil des Clips (z. B. 4:3-Intro, dann 16:9) – `bar_scan` verlangt „immer Balken“; je Einstellung prüfen wäre der nächste Schritt
+- [ ] VHS-Kopfumschalt-Störstreifen unten (hell, unruhig) – nicht erkannt
+- [ ] Bewertung der Handschriften aus echten Zahlen (`perf_factor` wie bei Anfängen), sobald genug Videos mit `_fx` gesendet sind
+
 ## v2.35 – erledigt (2026-12-15): Rückgängig, Scrollen, Zoom sichtbar
 - [x] Zeilen-Liste im Text-Schritt scrollte nicht (CSS-Spezifität aus v2.33) – Test jetzt mit 30 Zeilen
 - [x] ⌘Z / ⇧⌘Z + ↶ ↷ für Text, Zeitleiste, Song-Ausschnitt, Clip-Auswahl, Bild-Schritt

@@ -48,8 +48,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.35"
+VERSION = "2.36"
 CHANGELOG = [
+    ("2.36", ["Effekte wie von Hand: Jedes Video bekommt eine eigene Handschrift (Pur, Druck, Fluss, Licht oder Gemischt) – "
+              "nicht mehr überall Zoom-Punch und Blitz. Was in den letzten Videos dran war, kommt seltener; manche Videos sind bewusst nur harte Schnitte",
+              "Zooms (Hook-Push-in, Zoom-Übergang, Punch) zoomten aus der Ecke oben links und das Bild rutschte schräg weg – jetzt aus der Mitte",
+              "Balken im Material (z. B. alte 4:3-Archivfilme) werden jetzt auch erkannt, wenn sie grau, verrauscht, nur auf einer Seite "
+              "oder rundherum sind – vorher schob die Kamerafahrt sie ins Bild",
+              "Archiv-Material mit breiten Pixeln wird entzerrt, Zeilensprung (Kämme bei Bewegung) wird aufgelöst"]),
     ("2.35", ["Rückgängig + Wiederholen: ⌘Z / ⇧⌘Z (oder ↶ ↷ oben rechts) – für Textzeilen, Zeitleiste, Song-Ausschnitt, Clip-Auswahl "
               "und im Bild-Schritt (Stelle, Zuschnitt, Bereich kürzen, Format). Unten steht kurz, was zurückgenommen wurde",
               "Text-Schritt: Die Zeilen-Liste scrollt wieder (lange Texte waren unten abgeschnitten)",
@@ -3309,6 +3315,16 @@ def subj_expr(subj, L, speed, reverse, axis=1):
     return "if(lt(%s\\,%.3f)\\,%.4f\\,%s)" % (T, pts[0][0], pts[0][1], e)
 
 
+def zoom_mid(W, H, z, dx="0", dy="0"):
+    """v2.35: Zoom um die Mitte eines W×H-Bilds. Vorher hinter scale(eval=frame) ein crop mit x='(iw-ow)/2' – crop kennt aber nur
+    die Größe vom Start (iw ändert sich pro Bild nicht mit), also zoomte alles aus der Ecke oben links und das Bild rutschte schräg weg
+    (Hook-Push-in, Zoom-Durchflug, Fokus, Zoom-Punch). Jetzt rechnet crop die Größe pro Bild selbst aus demselben Ausdruck."""
+    sw, sh = "2*trunc(%d*(%s)/2)" % (W, z), "2*trunc(%d*(%s)/2)" % (H, z)
+    return ["scale=w='%s':h='%s':eval=frame:flags=bicubic" % (sw, sh),
+            "crop=%d:%d:x='max(0\\,min(%s-%d\\,(%s-%d)/2+%s))':y='max(0\\,min(%s-%d\\,(%s-%d)/2+%s))'"
+            % (W, H, sw, W, sw, W, dx, sh, H, sh, H, dy)]
+
+
 def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False, edge=None, grade=None, ramp=None, pan=0, subj=None, tight=False):
     """Pro Einstellung: Ausschnitt, Tempo, Kamerabewegung, Look.
     v1.8: „organische“ Kamera statt starrem Ken-Burns – langsamer, weich beschleunigter Schwenk (höchstens ~3 %
@@ -3334,18 +3350,21 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
         f1_, f2_, q1, q2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
         wob_ = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1_, ph, f2_, ph * 1.7)
         cam = (hook if isinstance(hook, str) else "push") if hook else rnd.choice(["push", "hold", "hold"])
+        zpost = None
         if tight:
             cam = "hold"                                               # nah: ruhig auf dem Motiv bleiben
         E_ = "(1-cos(PI*min(t/%.3f\\,1)))/2" % max(0.3, L)
         if cam in ("push", "pull"):
             k = rnd.uniform(0.06, 0.09) if hook else rnd.uniform(0.03, 0.05)
             Z = E_ if cam == "push" else "(1-%s)" % E_
-            p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, Z))
+            zpost = "1+%.3f*%s" % (k, Z)                               # v2.35: nach dem Ausschnitt, um dessen Mitte (= Motiv)
         elif cam == "drift":                                           # vom Rand her aufs Motiv gleiten
             sd = rnd.choice([-1, 1])
             cxe = "iw*(%s)-ow/2+(iw-ow)*%.3f*(1-%s)" % (SX or "0.5", 0.25 * sd, E_)
         p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,%s+%s))':y='max(0\\,min(ih-oh\\,%s+%s))'"
                  % (W, H, cxe, wob_(aw_ * (1.3 if cam == "still" else 1), q1), cye, wob_(ah_ * (1.3 if cam == "still" else 1), q2)))
+        if zpost:
+            p += zoom_mid(W, H, zpost)
         if grade:
             p.append(grade)
         p += edge_filters(W, H, L, edge)
@@ -3360,9 +3379,9 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
     if cam in ("push", "pull"):
         k = rnd.uniform(0.06, 0.09)
         Z = E if cam == "push" else "(1-%s)" % E                     # rein- bzw. rausziehen
-        p.append("scale=w='2*trunc(iw*(1+%.3f*%s)/2)':h=-2:eval=frame" % (k, Z))
         p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
                  % (W, H, wob(aw, ph1), wob(ah, ph2)))
+        p += zoom_mid(W, H, "1+%.3f*%s" % (k, Z))
     elif cam == "still":                                               # ruhig aus der Hand, nur Atmen
         p.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'"
                  % (W, H, wob(aw * 1.3, ph1), wob(ah * 1.3, ph2)))
@@ -3445,8 +3464,7 @@ def edge_filters(W, H, L, edge):
         zs = "(1+%s)" % "+".join(Z) if Z else "1"
         dx = "+".join("(%s)*iw" % x for x in DX) or "0"
         dy = "+".join("(%s)*ih" % x for x in DY) or "0"
-        f.append("scale=w='2*trunc(%d*%s/2)':h='2*trunc(%d*%s/2)':eval=frame:flags=bicubic" % (W, zs, H, zs))
-        f.append("crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+%s))'" % (W, H, dx, dy))
+        f += zoom_mid(W, H, zs, dx.replace("iw", str(W)), dy.replace("ih", str(H)))
     for s0, s1, sx, sy in blur:
         f.append("gblur=sigma=%.2f:sigmaV=%.2f:steps=2:enable='between(t\\,%.4f\\,%.4f)'" % (sx, sy, s0, s1))
     if B:
@@ -3513,7 +3531,116 @@ def window_activity(act, start, length, fps=4):
     return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
 
 
+def bar_scan(path, dur):
+    """v2.35 – Bericht 15.12. 21:03 („ist das so gewollt, dass es angeschnitten ist?“, Pixabay 232 „Rocket“: 4:3-Archivfilm mit
+    eingebrannten Seitenbalken). cropdetect (limit 16) hält graue/verrauschte Balken für Bild, und die Regel „beide Seiten gleich,
+    oben/unten nichts“ ließ einseitige oder gemischte Balken durch → die Kamerafahrt schob den Balken ins Video.
+    Eigene Messung auf 18 Bildern verteilt über den Clip (192×108 grau): eine Spalte/Zeile ist Balken, wenn sie IMMER fast so dunkel
+    ist wie das Dunkelste im Bild (98. Perzentil ≤ Boden + 14) und sich über die Zeit kaum ändert. Dazu muss danach eine echte Kante
+    kommen (Bild ≥ Boden + 28 in den nächsten 3 %). Weltall/Nacht: Sterne, Lichter und Bewegung → keine durchgehend gleiche Fläche."""
+    W, H = 192, 108
+    frames, iw, ih = [], 0, 0
+    for frac in (0.08, 0.22, 0.36, 0.5, 0.64, 0.78):
+        try:
+            ss = max(0.0, min(dur * frac, dur - 1.6))
+            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5", "-vf",
+                                "fps=2,scale=%d:%d:flags=area,format=gray" % (W, H), "-frames:v", "3", "-an", "-f", "rawvideo", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
+            if m:
+                iw, ih = int(m.group(1)), int(m.group(2))
+            raw = r.stdout
+            frames += [raw[i:i + W * H] for i in range(0, len(raw) - W * H + 1, W * H)]
+        except Exception:
+            pass
+    if len(frames) < 6 or not iw:
+        return None
+    def pct(v, q):
+        v = sorted(v)
+        return v[min(len(v) - 1, int(q * len(v)))]
+    rows = range(int(H * 0.2), int(H * 0.8))
+    cols = range(int(W * 0.2), int(W * 0.8))
+    colp = [pct([f[y * W + x] for f in frames for y in rows[::2]], 0.98) for x in range(W)]
+    rowp = [pct([f[y * W + x] for f in frames for x in cols[::2]], 0.98) for y in range(H)]
+    colm = [[sum(f[y * W + x] for y in rows) / len(rows) for f in frames] for x in range(W)]
+    rowm = [[sum(f[y * W + x] for x in cols) / len(cols) for f in frames] for y in range(H)]
+    floor = min(min(colp), min(rowp))
+    def run(prof, means, idx, n):
+        k = 0
+        for i in idx:
+            if prof[i] <= floor + 14 and max(means[i]) - min(means[i]) <= 8:
+                k += 1
+            else:
+                break
+        if k < n * 0.025 or k > n * 0.3:
+            return 0
+        nxt = [prof[i] for i in idx[k:k + max(2, int(n * 0.03))]]
+        return k if nxt and max(nxt) >= floor + 28 else 0
+    L = run(colp, colm, list(range(W)), W)
+    R = run(colp, colm, list(range(W - 1, -1, -1)), W)
+    T = run(rowp, rowm, list(range(H)), H)
+    B = run(rowp, rowm, list(range(H - 1, -1, -1)), H)
+    if not (L or R or T or B):
+        return None
+    pad = lambda k, n, size: 0 if not k else min(size // 2, int(round((k / n + 0.006) * size)))   # +0,6 %: weiche Kante mit weg
+    x0, x1 = (pad(L, W, iw) + 1) // 2 * 2, iw - pad(R, W, iw)          # gerade Anfänge: Halbbilder/Farbebenen bleiben sauber
+    y0, y1 = (pad(T, H, ih) + 1) // 2 * 2, ih - pad(B, H, ih)
+    w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
+    if w < iw * 0.5 or h < ih * 0.5:
+        return None
+    return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
+
+
+def frame_fix(path):
+    """v2.35 – weitere Bildfehler, die das Framing kaputt machen (Nachricht 15.12.: „schau dir weitere Sachen an, die in die Richtung
+    gehen“). Archiv-Material (DV/MPEG-2, 720×480/576) hat oft nicht-quadratische Pixel (SAR 8:9, 32:27 …): ohne Ausgleich wird alles
+    gestaucht/gestreckt, weil die Kette am Ende setsar=1 setzt. Und Zeilensprung (Halbbilder) gibt bei Bewegung Kämme.
+    Gibt (Pixel-Faktor, zeilensprung) aus „ffmpeg -i“ zurück."""
+    try:
+        r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        t = r.stderr.decode("utf-8", "ignore")
+    except Exception:
+        return 1.0, False
+    v = re.search(r"Stream #\S+.*?Video: .*", t)
+    if not v:
+        return 1.0, False
+    line = v.group(0)
+    k = 1.0
+    m = re.search(r"SAR (\d+):(\d+)", line)
+    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+        k = int(m.group(1)) / float(m.group(2))
+        if abs(k - 1) < 0.02 or not 0.5 < k < 2.5:
+            k = 1.0
+    inter = bool(re.search(r"\b(top first|bottom first|top coded first|bottom coded first)\b", line))
+    return k, inter
+
+
+def fix_chain(path, crop):
+    """Zuschnitt + Zeilensprung + Pixel-Ausgleich als eine Kette, die immer mit crop= beginnt (Messungen erwarten das)."""
+    k, inter = frame_fix(path)
+    if k == 1.0 and not inter:
+        return crop, []
+    c, said = crop or "crop=iw:ih:0:0", []
+    if inter:
+        c += ",bwdif=mode=send_frame:deint=interlaced" if ff_has("filters", "bwdif") else ",yadif=mode=send_frame:deint=interlaced"
+        said.append("Zeilensprung entfernt")
+    if k != 1.0:
+        c += ",scale=trunc(iw*%.4f/2)*2:ih,setsar=1" % k
+        said.append("Pixel entzerrt (×%.2f)" % k)
+    return c, said
+
+
 def detect_crop(path, dur):
+    try:
+        c = bar_scan(path, dur)
+        if c:
+            return c
+    except Exception:
+        pass
+    return detect_crop_old(path, dur)
+
+
+def detect_crop_old(path, dur):
     """Findet nur echte eingebaute Balken: an 3 Stellen gemessen, auf beiden Seiten gleich breit
     und mindestens 4 % groß. Dunkle Bildinhalte (Weltall, Nacht) werden so nicht angeschnitten."""
     boxes, iw, ih = [], 0, 0
@@ -3804,13 +3931,17 @@ def build(job):
         raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
     def analyze(s):
         s["crop"] = detect_crop(s["path"], s["dur"])
+        bar = bool(s["crop"])
+        s["crop"], said = fix_chain(s["path"], s["crop"])
+        if said:
+            job.say("  %s: %s" % (s["term"], ", ".join(said)))
         if fmt == "squash":                              # v2.22: hochkant ins Breitbild → in die Breite ziehen statt Streifen
             k = squash_stretch(s["path"], s["crop"])
             if k:
                 s["crop"] = (s["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
                 job.say("  %s: hochkant → in die Breite gezogen (×%.1f), damit alles drauf ist" % (s["term"], k))
-        if s["crop"] and "scale=" not in s["crop"]:
-            job.say("  Schwarzen Rand entfernt (%s)" % s["term"])
+        if bar:
+            job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
@@ -3913,6 +4044,8 @@ def squash_stretch(path, crop=None):
     if m:
         w, h = int(m.group(1)), int(m.group(2))
     a = w / float(h or 1)
+    for f in re.findall(r"scale=trunc\(iw\*([\d.]+)/2\)\*2:ih", crop or ""):   # v2.35: Pixel-Ausgleich mitrechnen
+        a *= float(f)
     if a >= 0.9:
         return None
     return round((16 / 9.0 / a) ** SQUASH_STRETCH, 3)
@@ -5453,7 +5586,26 @@ EDGE_DUR = {"whip": (0.17, 0.20), "zoom": (0.23, 0.30), "focus": (0.30, 0.36), "
             "glitch": (0.10, 0.13), "punch": (0, 0.30)}
 
 
-def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0, avoid=None):
+# v2.35 – Nachricht 15.12.: „die Cuts sind nice, aber hin und wieder zieht er diese Effekte rein – wenn er das bei jedem Video macht,
+# ist es voll auffällig, generated shit. Ein Mensch ist dynamisch, passt es dem Takt an und variiert. Variation ist das Zauberwort.“
+# Gezählt (104 Videos aus den Berichten): Blitz-Schnitt + Zoom-Durchflug = 2/3 aller Übergänge, Zoom-Punch 73 von 105 Akzenten,
+# jedes 4. Video exakt dieselbe Kombination wie das davor. Jetzt bekommt jedes neue Video EINE Handschrift (wie ein Cutter, der sich
+# pro Edit für ein Vokabular entscheidet und es durchzieht), gewählt mit Gedächtnis (intros.json „fx“), Effektarten der letzten zwei
+# Videos werden seltener. Steht im Rezept (`_fx`, `_fxr`) → gleicher Seed = gleiches Video; alte Rezepte ohne `_fx` rendern wie bisher.
+FX_HANDS = {"pur": ("Pur – nur harte Schnitte im Takt", 1.8), "druck": ("Druck – kurze Punches auf den starken Schlägen", 1.5),
+            "fluss": ("Fluss – die Kamera trägt über die Schnitte", 1.5), "licht": ("Licht – Blitze und Lichtlecks", 1.1),
+            "mix": ("Gemischt, sparsam", 1.0)}
+
+
+def pick_hand(rnd, chaos, mem):
+    keys = list(FX_HANDS)
+    w = [fresh_weight(k, FX_HANDS[k][1] * (0.5 if k == "pur" and chaos else 1.0), "fx", mem) for k in keys]
+    hand = rnd.choices(keys, w)[0]
+    recent = sorted({k for x in mem[-2:] for k in (x.get("kinds") or [])})
+    return hand, recent
+
+
+def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", drop=0, avoid=None, hand=None, recent=()):
     """Pro Schnitt: harter Schnitt (meistens) oder ein Kamera-Übergang (EDGE_KINDS) über den Schnitt hinweg.
     Weniger ist mehr: nur an Phrasen-Grenzen (4 Takte), aus dem Hook heraus und auf dem Drop – nie in Salven,
     nie zweimal dieselbe Art hintereinander, mindestens ~2,5 s Abstand. Rückgabe pro Schnitt i (zwischen i-1 und i):
@@ -5465,6 +5617,11 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
     pal = dict(EDGE_BY_LOOK.get(look if look in EDGE_BY_LOOK else "vhs"))
     if chaos:
         pal["glitch"] = 3 if chaos in (True, "on") else 1
+    if hand:                                             # v2.35: Vokabular der Handschrift, Kürzliches seltener
+        pal = {"fluss": {"whip": 3, "focus": 3, "zoom": 1}, "licht": {"flash": 4, "focus": 1}}.get(hand, pal)
+        pal = {k: v * (0.35 if k in recent else 1.0) for k, v in pal.items()}
+    phrase_k = {"pur": 0.0, "druck": 0.0, "fluss": 1.25, "licht": 0.8, "mix": 0.7}.get(hand, 1.0)
+    drop_k = {"pur": 0.0, "druck": 0.15, "fluss": 0.85, "licht": 0.6, "mix": 0.6}.get(hand, 0.85)
     times = cut_times(picks)
     marks = phrase_marks(grid, times)
     last_t, prev = -9.0, None
@@ -5481,7 +5638,7 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
         if min(a, b) < 0.55 or (t - last_t < 2.5 and not at_drop):
             continue
         if at_drop:
-            chance, choices = 0.85, {"zoom": 3, "flash": 3, "whip": 1}
+            chance, choices = drop_k, ({"zoom": 3, "flash": 3, "whip": 1} if not hand or hand in ("druck", "mix") else pal)
         elif i == h + 1 and intro == "hold_move":       # der „Swoosh“ aus dem Hook – aber nie zweimal gleich
             chance, choices = 1.0, {k: v for k, v in pal.items() if k in ("zoom", "whip", "focus", "flash") and k != avoid}
         elif i == h + 1 and intro in ("hold_cut", "build"):
@@ -5489,9 +5646,9 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
         elif i <= h and intro == "cold":
             continue                                     # Kaltstart: schnelle harte Schnitte
         elif on_phrase:
-            chance, choices = (0.65 if level == "viel" else 0.45 if style in ("flow", "calm") else 0.38), pal
-        elif on_bar and level == "viel":
-            chance, choices = 0.2, pal
+            chance, choices = (0.65 if level == "viel" else 0.45 if style in ("flow", "calm") else 0.38) * phrase_k, pal
+        elif on_bar and level == "viel" and phrase_k:
+            chance, choices = 0.2 * min(1.0, phrase_k), pal
         else:
             continue
         if rnd.random() >= chance:
@@ -5499,7 +5656,7 @@ def plan_transitions(picks, style, chaos, level, rnd, grid=None, look="vhs", dro
         cand = [(k, w) for k, w in choices.items() if k != prev] or list(choices.items())
         kind = rnd.choices([k for k, _ in cand], [w for _, w in cand])[0]
         dout, din = EDGE_DUR[kind]
-        j = rnd.uniform(0.9, 1.15)                      # nie zweimal exakt gleich lang
+        j = rnd.uniform(0.9, 1.15) if not hand else rnd.uniform(0.75, 1.3)   # nie zweimal exakt gleich lang
         dr = dirs[i % len(dirs)] if kind == "whip" else ""
         trans[i] = (kind, round(min(dout * j, 0.4 * a), 3), round(min(din * j, 0.4 * b), 3), dr)
         last_t, prev = t, kind
@@ -5552,7 +5709,7 @@ LEAK_COLORS = {"organic": (255, 170, 110), "dusk": (255, 110, 150), "film": (255
                "neonnoir": (255, 40, 200), "sw": (240, 240, 240), "infrarot": (255, 90, 160), "y2k": (180, 220, 255)}
 
 
-def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
+def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand=None, recent=()):
     """Akzente direkt auf dem Schnitt statt Überblendung: kurzer Zoom-Punch, Licht-Leck / Blitz, Wackler.
     Nicht auf jeden Schnitt (das wirkt maschinell) – stark auf dem Drop, deutlich an Phrasen-Anfängen,
     sonst nur ab und zu. Rückgabe: [(Zeit, Art, Stärke)]."""
@@ -5561,6 +5718,8 @@ def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
     k = 1.5 if level == "viel" else 1.0
     times = cut_times(picks)
     marks = phrase_marks(grid, times)
+    if hand:
+        return hand_accents(picks, trans, marks, times, grid, drop, chaos, k, rnd, hand, recent)
     acc, prev_salvo = [], False
     for i, t in enumerate(times, start=1):
         if trans[i]:
@@ -5585,6 +5744,53 @@ def plan_accents(picks, trans, grid, drop, style, chaos, level, rnd):
     return acc
 
 
+def hand_accents(picks, trans, marks, times, grid, drop, chaos, k, rnd, hand, recent):
+    """v2.35: Akzente nach der Handschrift. Nur auf Takt-Akzenten (Drop, Phrasen-Anfang), Stärke jedes Mal anders,
+    nie dieselbe Kombination auf dem Drop. Salven (Mini-Schnitte) bekommen nur bei „Druck“ einen Punch."""
+    acc, used, prev_salvo = [], 0, False
+    vary = lambda a, b: a + (b - a) * rnd.random()
+    rk = lambda kind: 0.5 if kind in recent else 1.0
+    for i, t in enumerate(times, start=1):
+        if trans[i]:
+            continue
+        a, b = picks[i - 1]["L"], picks[i]["L"]
+        on_bar, on_phrase = marks[i - 1]
+        salvo = min(a, b) < 0.6
+        if drop and abs(t - drop) < 0.2:
+            if hand == "pur":
+                if rnd.random() < 0.45:
+                    acc.append((t, "punch", vary(0.03, 0.06) * k))
+            elif hand == "druck":
+                acc.append((t, "punch", vary(0.08, 0.13) * k))
+                if rnd.random() < 0.5:
+                    acc.append((t, "shake", vary(0.6, 1.1)))
+            elif hand == "fluss":
+                if rnd.random() < 0.4:
+                    acc.append((t, "punch", vary(0.04, 0.07) * k))
+            elif hand == "licht":
+                acc.append((t, rnd.choices(["flash", "leak"], [rk("flash"), rk("leak")])[0], vary(0.22, 0.34)))
+            else:
+                opts = [("punch", vary(0.06, 0.11) * k), ("shake", vary(0.6, 1.0)), ("flash", vary(0.2, 0.3))]
+                for kd, sv in rnd.sample(opts, rnd.choice([1, 1, 2])):
+                    acc.append((t, kd, sv))
+        elif hand == "druck" and salvo:
+            if not prev_salvo and rnd.random() < 0.6:
+                acc.append((t, "punch", vary(0.03, 0.055) * k))
+        elif on_phrase and not salvo and used < 4:
+            p = {"pur": 0.0, "druck": 0.6 * rk("punch"), "fluss": 0.0, "licht": 0.55, "mix": 0.3}[hand]
+            if rnd.random() < p:
+                if hand == "druck":
+                    acc.append((t, "punch", vary(0.035, 0.07) * k))
+                elif hand == "licht":
+                    acc.append((t, rnd.choices(["flash", "leak"], [rk("flash"), rk("leak")])[0], vary(0.1, 0.2)))
+                else:
+                    kd = rnd.choices(["punch", "flash"], [rk("punch"), rk("flash") * (2 if chaos else 1)])[0]
+                    acc.append((t, kd, vary(0.03, 0.05) * k if kd == "punch" else vary(0.1, 0.16)))
+                used += 1
+        prev_salvo = salvo
+    return acc
+
+
 def accent_filters(cur, acc, W, H, total, look):
     """ffmpeg-Filter für die Akzente (alles in einem Durchgang, ausgewertet pro Bild)."""
     if not acc:
@@ -5599,9 +5805,7 @@ def accent_filters(cur, acc, W, H, total, look):
         # Punch: springt auf 1+s und federt in ~0,25 s zurück
         P = "+".join("%.3f*exp(-(t-%.3f)*11)*gte(t\\,%.3f)" % (s, t, t) for t, s in pun)
         S = "+".join("%.1f*sin(t*71)*exp(-(t-%.3f)*7)*gte(t\\,%.3f)" % (W * 0.012 * s, t, t) for t, s in shk) or "0"
-        fc.append("%sscale=w='2*trunc(%d*(1+%s)/2)':h=-2:eval=frame:flags=bicubic,"
-                  "crop=%d:%d:x='max(0\\,min(iw-ow\\,(iw-ow)/2+%s))':y='max(0\\,min(ih-oh\\,(ih-oh)/2+0.6*(%s)))',setsar=1[ac1]"
-                  % (out, W, P, W, H, S, S))
+        fc.append("%s%s,setsar=1[ac1]" % (out, ",".join(zoom_mid(W, H, "1+" + P, S, "0.6*(%s)" % S))))
         out = "[ac1]"
     if fl:
         B = "+".join("%.3f*exp(-(t-%.3f)*16)*gte(t\\,%.3f)" % (s, t, t) for t, s in fl)
@@ -5845,7 +6049,12 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                     % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
     if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
         o["_avoid"] = mem[-1].get("trans") if mem else None
-    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"))
+        if o.get("mode") != "eins" and level != "off":   # v2.35: Handschrift (eigener Zufall – rnd bleibt wie vorher)
+            o["_fx"], o["_fxr"] = pick_hand(random.Random(seed ^ 0xF0F0), chaos, mem)
+    hand, recent = o.get("_fx"), tuple(o.get("_fxr") or ())
+    if hand and vi == 0 and not dry:
+        job.say("  Handschrift: %s" % FX_HANDS.get(hand, (hand,))[0])
+    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"), hand=hand, recent=recent)
     for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
         if p.get("punch") and i < len(trans):
             trans[i] = None
@@ -5857,9 +6066,12 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                     trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
     if not seed_given and vi == 0:
         h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
         remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
-                        "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"]})
-    acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd)
+                        "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"],
+                        "fx": hand, "kinds": sorted({t[0] for t in trans if t} | {a[1] for a in acc})})
+    else:
+        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
     ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
     for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
         if rp:
