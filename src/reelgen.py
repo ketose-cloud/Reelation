@@ -48,8 +48,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.31"
+VERSION = "2.32"
 CHANGELOG = [
+    ("2.32", ["Kein Flackern mehr: beim Tippen, Wort für Wort und „2 Zeilen zusammen“ fehlte im Video für ein Bild der Text – behoben, "
+              "die Vorschau wechselt die Bilder erst, wenn sie fertig sind",
+              "Timing passt in jedem Anzeige-Muster: Wortzeiten wandern beim Ziehen in der Zeitleiste mit, „Tippen“ tippt jedes Wort, "
+              "wenn du es sagst",
+              "Zeitleiste: du greifst den Block, in den du tippst – nicht mehr aus Versehen den dahinter",
+              "Mini: „Bewegung“ – ganz leichter Kino-Zoom rein oder raus (3,5 %, weich), auch in der Probe zu sehen",
+              "Mini: gelbes Fenster an den Rändern ziehen = Bereich kürzen oder verlängern, Bild und Song bleiben zusammen"]),
     ("2.31", ["Text springt nicht mehr: eine feste Schriftgröße je Stil, Zeilen auf einem festen Raster – die erste Zeile steht "
               "bei jeder Einblendung exakt an derselben Stelle (auch bei 1 ↔ 2 Zeilen, „ja“ wie „Hoch“)",
               "Untertitel: Platz für zwei Zeilen, die erste steht fest, die zweite kommt darunter; „Clean“ mit fester linker Kante",
@@ -7660,6 +7667,25 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
             last = out[-1][0] if out else 0.0
             out.append((min(dur - 0.05, max(last + 0.067, steps[-1][0])), None))
         return out
+    if anim == "tippen" and ws and len(ws) == len(words) and len(words) > 1:
+        # v2.32 – „jeder Modus hat sein anderes Zeitding, dadurch ist alles versetzt“: Tippen läuft jetzt wie „Wort für Wort“
+        # nach deinen Wortzeiten – jedes Wort wird getippt, wenn du es sagst (Tempo je Buchstabe wie beim Schreiben, ≤ 0,05 s)
+        ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+        ts[0] = 0.0
+        out, off = [], 0
+        for k, w in enumerate(words):
+            nxt = ts[k + 1] if k + 1 < len(ts) else dur
+            span = max(0.0, min(nxt - ts[k] - 0.02, 0.05 * len(w)))
+            for j in range(1, len(w) + 1):
+                t_ = ts[k] + span * (j - 1) / max(1, len(w))
+                cnt = off + j
+                if out and t_ - out[-1][0] < 0.033:         # schneller als ein Bild → zusammen
+                    out[-1] = (out[-1][0], ("c", cnt))
+                else:
+                    out.append((t_, ("c", cnt)))
+            off += len(w) + 1
+        out[-1] = (out[-1][0], None)
+        return out
     if anim == "tippen":
         n = len(" ".join(words))
         steps = max(2, min(12, n))
@@ -8407,6 +8433,22 @@ def mini_crop(path, a, L, sw, sh, ratio):
     return cw, ch, cx, cy
 
 
+# v2.32 – Bericht 15.12.: „minimaler Zoom rein oder raus, dass ein Standbild sich minimalst bewegt anfühlt – cinematisch ganz leicht“.
+# 3,5 % über die ganze Stelle, weich ein- und ausklingend (Kosinus). Gerechnet in doppelter Größe und danach verkleinert: so wandert
+# das Bild in halben Pixeln statt in ganzen – kein Ruckeln bei so langsamer Bewegung.
+MINI_MOVES = {"aus": 0.0, "rein": 0.035, "raus": -0.035}
+
+
+def mini_move(OW, OH, L, move):
+    A = MINI_MOVES.get(move, 0.0)
+    if not A:
+        return "scale=%d:%d:flags=lanczos" % (OW, OH)
+    e = "(0.5-0.5*cos(PI*min(1\\,t/%.3f)))" % max(0.5, L)
+    z = "(1+%.4f*%s)" % (A, e) if A > 0 else "(1+%.4f*(1-%s))" % (-A, e)
+    return ("scale=%d:%d:flags=lanczos,scale=w='2*trunc(iw*%s/2)':h=-2:eval=frame:flags=bicubic,"
+            "crop=%d:%d:x='(iw-ow)/2':y='(ih-oh)/2',scale=%d:%d:flags=lanczos") % (2 * OW, 2 * OH, z, 2 * OW, 2 * OH, OW, OH)
+
+
 def build_mini(job):
     o = job.opts
     rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
@@ -8482,6 +8524,7 @@ def build_mini(job):
     base = slug(re.sub(r"^\d{8}-\d{6}_", "", os.path.splitext(os.path.basename(rec))[0]))
     seed = int(o.get("seed") or random.randint(1, 99999))
     lut = film_lut("kino") if o.get("grade") == "kino" else None
+    move = o.get("move") if o.get("move") in MINI_MOVES else "aus"
     for k, pl in enumerate(plans):
         p0 = 20 + 78 * k / len(plans)
         name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
@@ -8489,7 +8532,7 @@ def build_mini(job):
         segs = pl["segs"]
         job.say("Video %d/%d: Ausschnitt suchen …" % (k + 1, len(plans)), p0)
         cw, ch, cx, cy = crop or mini_crop(rec, segs[0][0], min(L, segs[0][1] - segs[0][0]), sw, sh, OW / OH)
-        vf = "crop=%d:%d:%d:%d,scale=%d:%d:flags=lanczos,setsar=1,fps=30" % (cw, ch, cx, cy, OW, OH)
+        vf = "crop=%d:%d:%d:%d,%s,setsar=1,fps=30" % (cw, ch, cx, cy, mini_move(OW, OH, L, move))
         if lut:                                         # „Kino“: Film-Farben zu 70 % + leichte Vignette
             vf += ",split[g0][g1];[g1]lut3d=file=%s:interp=tetrahedral[g2];[g0][g2]blend=all_mode=normal:all_opacity=0.7,vignette=PI/5" % ff_quote(lut)
         job.say("Video %d/%d: %s%s …" % (k + 1, len(plans), " + ".join("%s–%s%s" % (fmt_t(a), fmt_t(b), " rückwärts" if r else "")
@@ -8506,7 +8549,7 @@ def build_mini(job):
                  "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
-                                  "grade": o.get("grade") or "original"}})
+                                  "grade": o.get("grade") or "original", "move": move}})
         if caps:
             job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
         finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
@@ -8825,6 +8868,7 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     bg = bg_frames(src, W, H) if mode == "auto" or auto_col else None
     boosted, prev_auto = [], None
     inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
+    stepped = set()                                     # Eingaben, die eine Bildfolge sind (Anzeige-Muster)
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
@@ -8867,6 +8911,7 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
                 rows.append("file '%s'" % png.replace("'", "'\\''"))    # letzter Eintrag doppelt (sonst zählt seine Dauer nicht)
                 open(lst, "w").write("\n".join(rows) + "\n")
                 inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+                stepped.add(k)
             else:
                 # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
                 # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
@@ -8876,7 +8921,10 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
                 fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
                           % (k, CAP_FLASH_STEP, i * 3, a, k))
             else:
-                fc.append("[%d:v]format=yuva420p,setpts=PTS+%.3f/TB[h%d]" % (k, a, k))
+                # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
+                # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
+                # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
+                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if k in stepped else "", a, k))
             src_ = "[h%d]" % k
             en = "between(t,%.3f,%.3f)" % (a, b)
             if anim == "flacker":
@@ -9667,7 +9715,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
 .tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
 .tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
-#p-rec .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}
+#p-rec .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
@@ -9783,6 +9831,8 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 .recStrip .win{position:absolute;top:0;bottom:0;border:3px solid var(--acc);border-radius:9px;box-shadow:0 0 0 2000px rgba(5,6,10,.62);cursor:grab}
 .recStrip .win:active{cursor:grabbing}.recStrip .win b{position:absolute;left:6px;bottom:3px;font:600 12px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap}
 .recStrip .ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;z-index:2;pointer-events:none}
+.recStrip .win::before,.recStrip .win::after{content:'';position:absolute;top:50%;width:4px;height:24px;margin-top:-12px;border-radius:2px;background:var(--acc);box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.recStrip .win::before{left:-4px}.recStrip .win::after{right:-4px}.recStrip.sizing .win{border-style:dashed}
 .recCtl{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}.recCtl button{width:auto;padding:0 16px}
 .recBar{display:flex;gap:8px;margin-top:12px}.recBar select{flex:1}.recBar .filebtn{width:auto;padding:0 16px;margin:0}
 #p-rec .side h3:first-child{margin-top:0}
@@ -9837,8 +9887,9 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 <h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4<small>Kino-Look</small></button><button type="button" data-v="169">16:9<small>quer</small></button><button type="button" data-v="239">2,39:1<small>Cinemascope</small></button>
 <button type="button" data-v="45">4:5<small>Feed</small></button><button type="button" data-v="11">1:1<small>Quadrat</small></button><button type="button" data-v="916">9:16<small>Reel</small></button>
 <button type="button" data-v="frei" style="grid-column:1/-1">Frei<small>Rahmen selbst aufziehen</small></button></div>
+<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus<small>steht still</small></button><button type="button" data-v="rein">Rein<small>ganz leicht ran</small></button><button type="button" data-v="raus">Raus<small>ganz leicht weg</small></button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original<small>wie gedreht</small></button><button type="button" data-v="kino">Kino<small>Film-Farben</small></button></div>
-<p class="hint"><b>Rahmen im Bild</b> verschieben = Ausschnitt, Ecke unten rechts = Größe, die Linien teilen in Drittel (Motiv auf eine Linie oder einen Schnittpunkt). <b>Gelbes Fenster</b> im Filmstreifen = welche Sekunden zu deiner Song-Stelle laufen. <b>Song-Leiste</b> antippen = Probe startet dort (z. B. kurz vor dem Drop). Der Ton deines Videos wird nicht benutzt.</p>
+<p class="hint"><b>Rahmen</b> ziehen = Ausschnitt, Ecke = Größe, Linien = Drittel. <b>Gelbes Fenster</b> ziehen = Stelle, Ränder = kürzer/länger. <b>Song-Leiste</b> antippen = Probe ab da. Der Ton deines Videos wird nicht benutzt.</p>
 </aside></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
@@ -10357,7 +10408,7 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
-const REC={fmt:'54',grade:'original'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
+const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
 /* ---- v2.29 Mini-Musikvideo: Aufnahme = nur das Bild. Song + Stelle + Text wie im Reel, der Server legt den Song drunter */
 let RECLIB=[],RECF=null;async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
 // v2.28: große Dateien (ProRes 4K = mehrere GB) – Fortschritt zeigen, danach wird umgewandelt (dauert je nach Länge ½–2 min)
@@ -10417,11 +10468,28 @@ async function recFindSync(auto){const b=$('recSync');b.disabled=true;$('recMsg'
  if(r&&r.at!=null){recSyncAt=r.at;recSet(r.at,'lippensynchron');$('recMsg').textContent='🎯 Song im Video gefunden – Stelle lippensynchron gesetzt.';ev('mini_sync',{at:r.at})}
  else $('recMsg').textContent=auto?'Zieh das Fenster an die Stelle, die du willst.':'Song läuft im Video nicht mit – such dir die Stelle selbst aus.'}
 $('recSync').onclick=()=>recFindSync(false);
+// v2.32 – „den Bereich, nachdem er gesetzt wurde, auch kürzen und verschieben“: Ränder des gelben Fensters ziehen = kürzer/länger.
+// Bild und Song bleiben dabei zusammen: linker Rand schiebt Video- UND Song-Anfang gleich weit (Lippensync bleibt), rechter Rand
+// das Ende. Textzeilen rücken mit (Zeiten zählen ab Anfang der Song-Stelle), das Song-Gedächtnis bleibt unberührt.
+const REC_MIN=2;
+function recTrim(m,x){if(!song)return;const L=recL(),D=song.an&&song.an.dur||song.end;
+ if(m==='r'){const nL=Math.max(REC_MIN,Math.min(x-recAt,recDur-recAt,D-song.start));song.end=+(song.start+nL).toFixed(3);
+  CAPS=CAPS.filter(c=>c.s<nL-0.1);CAPS.forEach(c=>{if(c.e>nL)c.e=+nL.toFixed(2)})}
+ else{let d=Math.max(-recAt,-song.start,Math.min(x-recAt,L-REC_MIN));d=+d.toFixed(3);if(!d)return;if(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05)recSyncAt=+(recAt+d).toFixed(3);recAt+=d;song.start=+(song.start+d).toFixed(3);
+  const sh=v=>+(v-d).toFixed(3);CAPS.forEach(c=>{c.s=sh(c.s);c.e=sh(c.e);if(c.w)c.w=c.w.map(w=>Object.assign({},w,{s:sh(+w.s),e:sh(+(w.e!=null?w.e:w.s))}))});
+  CAPS=CAPS.filter(c=>c.e>0.1);CAPS.forEach(c=>{if(c.s<0)c.s=0});const dr=$('drop');if(dr&&parseFloat(dr.value)>0)dr.value=Math.max(0,parseFloat(dr.value)-d).toFixed(1)}
+ capsFor=regKey();try{capsUI()}catch(e){}recPs=Math.min(recPs,recL()-0.5);if(recPs<0)recPs=0;
+ $('recSongT').textContent='♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)';
+ recWinDraw();recWaveDraw();if(!recProbe)recSeek(m==='l'?recAt:recAt+recL()-0.05);try{info();draw()}catch(e){}}
 {let drag=null;const st=$('recStrip');
- st.onpointerdown=e=>{if(!recDur)return;const r=st.getBoundingClientRect(),d=recDur,L=Math.min(recL(),d),x=(e.clientX-r.left)/r.width*d;
-  drag={off:(x>=recAt&&x<=recAt+L)?x-recAt:L/2,r};st.setPointerCapture(e.pointerId);recSet(x-drag.off)};
- st.onpointermove=e=>{if(!drag)return;const x=(e.clientX-drag.r.left)/drag.r.width*recDur;recSet(x-drag.off)};
- st.onpointerup=st.onpointercancel=()=>{if(drag){drag=null;recSet(recAt,'gezogen')}}}
+ const pos=e=>{const r=st.getBoundingClientRect();return{r,x:(e.clientX-r.left)/r.width*recDur,tol:12/r.width*recDur}};
+ const edge=(x,tol)=>{const L=Math.min(recL(),recDur);return Math.abs(x-recAt)<=tol?'l':Math.abs(x-(recAt+L))<=tol?'r':null};
+ st.onpointerdown=e=>{if(!recDur)return;const {r,x,tol}=pos(e),L=Math.min(recL(),recDur),m=edge(x,tol);if(recProbe)recStop();
+  drag={m:m||'move',off:(x>=recAt&&x<=recAt+L)?x-recAt:L/2,r,L0:L,at0:recAt};st.setPointerCapture(e.pointerId);st.classList.toggle('sizing',!!m);if(!m)recSet(x-drag.off)};
+ st.onpointermove=e=>{const {x,tol}=pos(e);if(!drag){st.style.cursor=recDur&&edge(x,tol)?'ew-resize':'';return}
+  if(drag.m==='move')recSet(x-drag.off);else recTrim(drag.m,x)};
+ st.onpointerup=st.onpointercancel=()=>{if(!drag)return;const d=drag;drag=null;st.classList.remove('sizing');
+  if(d.m==='move')recSet(recAt,'gezogen');else uPush({k:'set',el:'Mini Bereich '+(d.m==='l'?'Anfang':'Ende'),v:fmt(recAt)+'–'+fmt(recAt+recL())+' ('+recL().toFixed(1)+' s, vorher '+d.L0.toFixed(1)+' s)',where:'Bild'})}}
 // v2.31 – „in dem Slider immer wieder die Stelle aussuchen, wo ich starten will, damit ich gucken kann, wann es droppt“:
 // Song-Leiste = Welle der Song-Stelle + Textzeilen + Drop; antippen/ziehen setzt den Probe-Start (rastet auf den Takt)
 let recWK='',recWP=null;
@@ -10457,19 +10525,21 @@ window.addEventListener('resize',()=>{if(STEP==='rec')recWaveDraw()});
 function recCapPaint(c,dt,st){const im=$('recCap');if(!c){im.hidden=true;return}if(st.pair)c=pairGroups(st).map.get(c)||c;
  const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);
  const key=JSON.stringify(body),r=CPV.get(key);
- const paint=r=>{if(!r||!r.steps||!r.steps.length){im.hidden=true;return}const d=dt-(c.s);let s=r.steps[0];for(const x of r.steps){if(x.at<=d)s=x;else break}
+ const paint=r=>{if(!r||!r.steps||!r.steps.length){im.hidden=true;return}const s=capStep(r,dt-c.s);if(!s)return;
   if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'};
- if(r&&r!=='…'){paint(r);return}if(r==='…')return;CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}CPV.set(key,x)}).catch(()=>CPV.delete(key))}
-function recStop(){if(!recProbe)return;try{recProbe.src.stop()}catch(e){}cancelAnimationFrame(recProbe.raf);$('recVid').pause();recProbe=null;$('recPlay').textContent='▶ Probe mit Song + Text';$('recPh').hidden=true;$('recCap').hidden=true;$('recSongBar').style.width='0';recSeek(recAt+recPs);recPsDraw()}
+ if(r&&r!=='…'){paint(r);return}if(r==='…')return;CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}CPV.set(key,capPre(x))}).catch(()=>CPV.delete(key))}
+function recStop(){if(!recProbe)return;try{recProbe.src.stop()}catch(e){}cancelAnimationFrame(recProbe.raf);$('recVid').pause();$('recVid').style.transform='';recProbe=null;$('recPlay').textContent='▶ Probe mit Song + Text';$('recPh').hidden=true;$('recCap').hidden=true;$('recSongBar').style.width='0';recSeek(recAt+recPs);recPsDraw()}
 $('recPlay').onclick=()=>{if(recProbe){recStop();return}if(!song||!recDur)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}
  const A=ac();A.resume();const src=A.createBufferSource();src.buffer=song.buf;src.connect(A.destination);const L=recL(),ps=Math.min(recPs,L-0.5),v=$('recVid');
  v.currentTime=Math.min(recAt+ps,recDur-0.05);v.play().catch(()=>{});src.start(0,song.start+ps,L-ps);const t0=A.currentTime,lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),st=capStyle();
  recProbe={src,raf:0};$('recPlay').textContent='■ Stopp';$('recPh').hidden=false;recPsDraw();ev('mini_probe',{at:recAt,ps});
  const tick=()=>{if(!recProbe)return;const t=ps+Math.max(0,A.currentTime-t0-lat);if(t>=L){recStop();return}
   if(t<L-0.3&&Math.abs(v.currentTime-(recAt+t))>0.25&&recAt+t<recDur)v.currentTime=recAt+t;
+  const zA={rein:0.035,raus:-0.035}[REC.move]||0,ze=0.5-0.5*Math.cos(Math.PI*Math.min(1,t/L)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
+  if(RECC){v.style.transformOrigin=((RECC.x+RECC.w/2)*100)+'% '+((RECC.y+RECC.h/2)*100)+'%';v.style.transform=z!==1?'scale('+z.toFixed(5)+')':''}
   $('recPh').style.left=((recAt+Math.min(t,recDur-recAt))/recDur*100)+'%';$('recSongBar').style.width=(t/L*100)+'%';const sh=+$('capShift').value||0;
   recCapPaint(CAPS.find(c=>t>=c.s+sh&&t<c.e+sh)||null,t-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};
-function recSegs(){[['recFmt','fmt'],['recGrade','grade']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
+function recSegs(){[['recFmt','fmt'],['recGrade','grade'],['recMove','move']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
  b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Bild'});recSegs();if(k==='fmt'&&RECC)cropFit();renderStepper();prevBox();recSetup()}}))}
 $('fRec').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};$('fRec2').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};
 $('recLib').onchange=e=>{const x=RECLIB[+e.target.value];if(x)useRec(x,x.name)};recLib();recSegs();
@@ -10477,7 +10547,7 @@ try{const r=JSON.parse(localStorage.getItem('recLast')||'null');if(r&&r.id)setTi
 async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(regKey()!==capsFor)await memLoad();memSave(true);const c=capsOut();
  if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05;
- const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end,name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,at:recAt||0,sync,crop:RECC});
+ const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end,name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,at:recAt||0,sync,crop:RECC});
  if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
  ev('mini_go',{fmt:REC.fmt,at:recAt,sync,lines:c.length,style:capStyle().look});cur=r.id;poll()}
 window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
@@ -10804,6 +10874,10 @@ function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.1
 // damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
 const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'}};
 const CPV=new Map();let cpvKey='';
+// v2.32 – kein Flackern in der Vorschau: alle Stufen-Bilder vorab dekodieren, gezeigt wird nur, was fertig ist (sonst bleibt das letzte stehen)
+function capPre(x,cb){if(!x||!x.steps)return x;Promise.all(x.steps.map(s=>{const im=new Image();im.src=s.img;s.ok=false;s.el=im;
+ const d=im.decode?im.decode():new Promise(r=>{im.onload=im.onerror=r});return d.then(()=>{s.ok=true},()=>{s.ok=true})})).then(()=>{if(cb)cb()});return x}
+function capStep(r,d){let s=null;for(const x of r.steps){if(x.at<=d||!s){if(x.ok||!s)s=x}else break}return s&&s.ok?s:null}
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
 // v2.30 – „während der Text läuft, sollen unten die Zeilen mitgehen“: aktuelle Zeile bleibt im Blick – nur die Zeilen-Liste rollt,
@@ -10811,8 +10885,7 @@ function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).le
 function capFollow(i){const box=$('caps'),r=box&&box.querySelector('.cap[data-i="'+i+'"]');if(!r||box.scrollHeight<=box.clientHeight+4)return;
  const top=r.offsetTop,want=top-box.clientHeight/2+r.offsetHeight/2;if(top<box.scrollTop+8||top+r.offsetHeight>box.scrollTop+box.clientHeight-8||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight*1.5)box.scrollTo({top:Math.max(0,want),behavior:'smooth'})}
 function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
- const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9;let s=r.steps[r.steps.length-1];
- if(dt<1e8){s=r.steps[0];for(const x of r.steps){if(x.at<=dt)s=x;else break}}
+ const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9,s=capStep(r,dt);if(!s)return;
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;
  im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%';
  im.style.opacity=(st.anim==='flacker'&&capSrc)?(flickOn(capNow-c.s,i)?1:0.06):1}
@@ -10823,7 +10896,7 @@ function prevShow3(sp,c,i,st){sp.textContent='';prevBox();const pw=Math.round(($
  if(st.pair)c=pairGroups(st).map.get(c)||c;
  const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);const key=JSON.stringify(body);cpvKey=key;
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}if(r==='…')return;
- CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,x);if(cpvKey===key)capPrevPaint(x,c,i,st)}).catch(()=>CPV.delete(key));
+ CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,capPre(x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)}))}).catch(()=>CPV.delete(key));
  document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
 const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well.'],
  ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
@@ -10887,25 +10960,35 @@ function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;cons
   g.fillStyle=capColor(i);g.fillRect(x0,y,2,h);
   if(x1-x0>18){g.save();g.beginPath();g.rect(x0+5,y,x1-x0-8,h);g.clip();g.fillStyle=on?'#14121f':'#f3f4fa';g.font='600 12px -apple-system,sans-serif';g.fillText(c.t.replace(/\s*\/\s*/g,' '),x0+6,y+h/2+4);g.restore()}});
  if(t!=null){g.fillStyle='#ffd60a';g.fillRect(X(t),0,2,H)}}
-function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;let best=null;if(y!=null&&y<60)return null;   // obere Hälfte = Welle
- CAPS.forEach((c,i)=>{const x0=(c.s+sh)/D*W,x1=(c.e+sh)/D*W;if(Math.abs(x-x0)<=7)best={i,m:'l'};else if(Math.abs(x-x1)<=7&&(!best||best.m!=='l'))best={i,m:'r'};else if(!best&&x>x0&&x<x1)best={i,m:'m'}});return best}
+// v2.32 – „ich nehme aus Versehen immer das Falsche, die dahinter“: an einer gemeinsamen Grenze gewann immer die linke Kante des
+// NÄCHSTEN Blocks. Jetzt zählt zuerst, in welchem Block du tippst (Ränder = innere 25 %, max. 8 px); nur neben allen Blöcken die nächste Kante.
+function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=+$('capShift').value;if(y!=null&&y<60)return null;   // obere Hälfte = Welle
+ let near=null,nd=8;
+ for(let i=0;i<CAPS.length;i++){const c=CAPS[i],x0=(c.s+sh)/D*W,x1=(c.e+sh)/D*W,ed=Math.min(8,Math.max(3,(x1-x0)*0.25));
+  if(x>=x0&&x<=x1)return{i,m:x-x0<=ed?'l':x1-x<=ed?'r':'m'};
+  if(Math.abs(x-x0)<nd){nd=Math.abs(x-x0);near={i,m:'l'}}if(Math.abs(x-x1)<nd){nd=Math.abs(x-x1);near={i,m:'r'}}}
+ return near}
 // v2.22 – „das Schieben wäre geiler, wenn die Dinger aufeinander reagieren: was man zieht, schiebt das andere weg, das wird
 // in die Richtung kleiner“. Nachbarn werden erst kleiner (bis TL_MIN), dann mitgeschoben – immer vom Stand beim Anfassen aus
 // gerechnet, d. h. zieht man zurück, gehen die Nachbarn wieder in ihre alte Form.
 const TL_MIN=0.25,TL_GAP=0.02;
+// v2.32 – Wortzeiten gingen beim Ziehen verloren (danach „Wort für Wort“/„Tippen“ nur geschätzt → versetzt). Jetzt wandern sie mit:
+// verschieben = alle Wörter mit, Anfang/Ende ziehen = Wörter im Verhältnis gestreckt/gestaucht (immer vom Stand beim Anfassen)
+function tlWords(d,j){const q=CAPS[j],w0=d.sw&&d.sw[j],S=d.snap[j];if(!w0){return}const os=S[0],oe=S[1],ns=q.s,ne=q.e,k=(ne-ns)/Math.max(0.01,oe-os),f=x=>+(ns+(x-os)*k).toFixed(3);
+ q.w=w0.map(x=>Object.assign({},x,{s:f(+x.s),e:f(+(x.e!=null?x.e:x.s))}))}
 function tlPush(d,dt,D){const i=d.i,S=d.snap,n=CAPS.length,c=CAPS[i],len=S[i][1]-S[i][0],r=x=>+x.toFixed(2);
  const roomL=i*(TL_MIN+TL_GAP),roomR=(n-1-i)*(TL_MIN+TL_GAP);let ns=S[i][0],ne=S[i][1];
  if(d.m==='l')ns=Math.min(Math.max(roomL,S[i][0]+dt),ne-0.15);
  else if(d.m==='r')ne=Math.max(Math.min(D-roomR,S[i][1]+dt),ns+0.15);
  else{ns=Math.min(Math.max(roomL,S[i][0]+dt),D-roomR-len);ne=ns+len}
- c.s=r(ns);c.e=r(ne);if(c.w&&(c.s!==S[i][0]||c.e!==S[i][1]))delete c.w;
+ c.s=r(ns);c.e=r(ne);tlWords(d,i);
  let b=ne+TL_GAP;for(let j=i+1;j<n;j++){const q=CAPS[j],s0=Math.max(S[j][0],b),e0=Math.max(S[j][1],s0+TL_MIN);   // rechts: kleiner, dann schieben
-  q.s=r(s0);q.e=r(e0);if(q.w&&(q.s!==S[j][0]||q.e!==S[j][1]))delete q.w;b=e0+TL_GAP}
+  q.s=r(s0);q.e=r(e0);tlWords(d,j);b=e0+TL_GAP}
  b=ns-TL_GAP;for(let j=i-1;j>=0;j--){const q=CAPS[j],e0=Math.min(S[j][1],b),s0=Math.min(S[j][0],e0-TL_MIN);        // links genauso
-  q.e=r(e0);q.s=r(s0);if(q.w&&(q.s!==S[j][0]||q.e!==S[j][1]))delete q.w;b=s0-TL_GAP}}
+  q.e=r(e0);q.s=r(s0);tlWords(d,j);b=s0-TL_GAP}}
 (()=>{const cv=$('tlc');if(!cv)return;const tx=e=>e.clientX-cv.getBoundingClientRect().left,ty=e=>e.clientY-cv.getBoundingClientRect().top;
  cv.addEventListener('pointerdown',e=>{if(!song||HOLD)return;const x=tx(e),h=tlHit(x,ty(e)),W=cv.clientWidth,D=song.end-song.start;
-  if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false,snap:CAPS.map(q=>[q.s,q.e])};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
+  if(!h){tlSel=-1;playCaps(Math.max(0,x/W*D));return}const c=CAPS[h.i];tlSel=h.i;prevShow(c);tlDrag={i:h.i,m:h.m,x0:x,s:c.s,e:c.e,moved:false,snap:CAPS.map(q=>[q.s,q.e]),sw:CAPS.map(q=>q.w?q.w.map(x=>Object.assign({},x)):null)};cv.setPointerCapture(e.pointerId);tlDraw(capSrc?capNow:null)});
  cv.addEventListener('pointermove',e=>{const x=tx(e);if(!tlDrag){const h=song&&tlHit(x,ty(e));cv.style.cursor=h?(h.m==='m'?'grab':'ew-resize'):'pointer';return}
   const W=cv.clientWidth,D=song.end-song.start,dt=(x-tlDrag.x0)/W*D;
   if(Math.abs(x-tlDrag.x0)>2)tlDrag.moved=true;tlPush(tlDrag,dt,D);tlDraw(capSrc?capNow:null)});

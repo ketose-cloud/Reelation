@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.32 – erledigt (2026-12-15): Bericht 01:48 – Flackern, Timing je Modus, Zeitleiste, Zoom, Bereich kürzen
+- [x] Flackern: ffconcat-Bildfolge ohne feste Bildrate → beim Wechsel aufs letzte Bild 1 Frame ohne Text (gemessen: Tippen, Wort, Paar) → `fps=30`
+- [x] Vorschau: Stufen-Bilder vorab dekodiert (`capPre`/`capStep`), Wechsel erst, wenn fertig
+- [x] Wortzeiten bleiben beim Ziehen (`tlWords`), Tippen nach Wortzeiten
+- [x] `tlHit`: Block unter dem Finger zuerst (Ränder = innere 25 %, ≤ 8 px), sonst nächste Kante
+- [x] Mini „Bewegung“ aus/rein/raus (`MINI_MOVES`, `mini_move()`), Probe skaliert das Video (CSS) mit
+- [x] Mini: Fenster-Ränder ziehen (`recTrim`) – Video + Song gemeinsam, Zeilen rücken mit
+- [ ] Zoom-Stärke wählbar machen, falls 3,5 % zu wenig/zu viel sind
+- [ ] Prüfen: Timing zwischen Text-Schritt, Probe und Video auf dem Mac (Bluetooth-Verzögerung) – Nutzer meinte „jeder Modus hat sein Zeitding“
+
 ## v2.31 – erledigt (2026-12-14): Bericht 21:01 „Text springt“, Drittel-Raster, Probe-Start, Design
 - [x] Feste Schriftgröße je Stil (Satzgröße aus `CAP_REF`), Umbruch nach Pixelbreite + Ausgleich (`cap_wrap`), nur in Notfällen kleiner
 - [x] Grundlinien-Raster aus der Schrift (`_cap_vref`), Anker = Mitte der Versalhöhe der ersten Zeile; gemessen: erste Grundlinie
