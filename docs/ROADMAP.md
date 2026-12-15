@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.33 – erledigt (2026-12-15): Untertitel-Höhe + App-Gerüst
+- [x] `style.yoff` (−35 … +15 % der Bildhöhe) in `cap_image` (relativ zur Position, Untertitel bleiben im Bild); Regler `.capYr` in Text-Inspector,
+      Bild-Schritt (`recCapY`, zeigt die erste Zeile im Rahmen) und Ergebnis (`resCapY` → `/api/refinish`)
+- [x] App-Gerüst ab 981×600: `body` ohne Scrollen, `.wrap` = Spalte mit fester Höhe, Panes füllen, Karten scrollen in sich; gemessen alle 7
+      Ansichten bei 1280×760 und 1440×900 ohne Seiten-Scrollen (vorher Text +345 px, Ergebnis +70 px)
+- [x] Ein Hauptknopf je Schritt (Clips: `navBuild()` spiegelt `#build`), `txGo` nur gelb ohne Zeilen
+- [ ] Clip-Seite: viel Leerfläche bei nur einer Suchreihe – Reihen größer/mehr pro Reihe, wenn Platz ist
+- [ ] Ergebnis-Inspector neu ordnen (Text, Look, Schnitt, Finish, Senden) – Senden als fester Knopf unten rechts?
+- [ ] Unter 981 px Breite: gestapeltes Layout scrollt (wie Handy) – bewusst so
+
 ## v2.32 – erledigt (2026-12-15): Bericht 01:48 – Flackern, Timing je Modus, Zeitleiste, Zoom, Bereich kürzen
 - [x] Flackern: ffconcat-Bildfolge ohne feste Bildrate → beim Wechsel aufs letzte Bild 1 Frame ohne Text (gemessen: Tippen, Wort, Paar) → `fps=30`
 - [x] Vorschau: Stufen-Bilder vorab dekodiert (`capPre`/`capStep`), Wechsel erst, wenn fertig
