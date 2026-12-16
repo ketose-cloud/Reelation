@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.36"
+VERSION = "2.37"
 CHANGELOG = [
+    ("2.37", ["Textzeilen: Autokorrektur, Großschreibung und Rechtschreibprüfung sind aus – Slang bleibt, wie du ihn schreibst",
+              "Shift+Enter teilt die Zeile jetzt genauso wie Enter (Umbruch innerhalb einer Einblendung: einfach „/“ tippen)",
+              "Beim Abspielen läuft die Zeilen-Liste nicht mehr mit, sobald du scrollst, klickst oder tippst – erst beim nächsten Start wieder",
+              "Mix: Farbe der Schreibschrift wählbar (Rot, Pink, Gelb, Cyan oder je Zeile wechselnd), kein großer Abstand mehr zur Hauptzeile, "
+              "bündig darunter statt nach rechts versetzt – der ganze Block steht mittig im Bild (Kopierer ebenso)"]),
     ("2.36", ["Effekte wie von Hand: Jedes Video bekommt eine eigene Handschrift (Pur, Druck, Fluss, Licht oder Gemischt) – "
               "nicht mehr überall Zoom-Punch und Blitz. Was in den letzten Videos dran war, kommt seltener; manche Videos sind bewusst nur harte Schnitte",
               "Zooms (Hook-Push-in, Zoom-Übergang, Punch) zoomten aus der Ecke oben links und das Bild rutschte schräg weg – jetzt aus der Mitte",
@@ -6729,6 +6734,8 @@ CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Wei�
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
                  "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
+# v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
+CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
 CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
@@ -7870,6 +7877,11 @@ def cap_masks(text, style, W, H, reveal=None):
         for (l, r), n in zip(lines, nat):
             c = cap if r == 0 else P.get("cap2", 0.2) * W * sz_f
             sizes.append(min(c, 200 * T * (0.92 if r else 1.0) / max(1.0, n)))
+        if P["align"] == "mix":                         # v2.37 „Rechtsdrall – miteinander bündig, insgesamt mittig“: Schreibschrift nie
+            mw = max([n * s_ / 200.0 for (_, r), n, s_ in zip(lines, nat, sizes) if r == 0] or [0])   # breiter als die Hauptzeile
+            for i, ((_, r), n) in enumerate(zip(lines, nat)):                                      # (inkl. 7° Drehung)
+                if r == 1 and mw:
+                    sizes[i] = min(sizes[i], 0.97 * mw / (n / 200.0 * 0.9925 + 0.098))
     else:
         key = P["font"]
         ref = " ".join(cap_case(w, P["case"], upr) for w in CAP_REF.split())[:P["per"][1]].strip()
@@ -7924,7 +7936,12 @@ def cap_masks(text, style, W, H, reveal=None):
         if i == 0:
             base = top * sy
         elif r == 1:                                    # Mix: Schreibschrift greift ins untere Drittel darüber
-            base += -0.3 * rend[i - 1][8][0] * sy + top * sy
+            # v2.37 „manchmal sind die Abstände zu groß“: nach der echten Tinte statt der Oberlänge der Schrift setzen –
+            # Mr Dafoe hat riesige Oberlängen, Wörter ohne hohe Buchstaben („cry“) hingen sonst weit unter der Hauptzeile
+            rot = full.rotate(7, resample=Image.BICUBIC, expand=True)      # gedreht wird später – Tinte gedreht messen
+            ib = rot.getbbox()
+            it = ib[1] - (rot.height - full.height) / 2 if ib else bl - top * sy
+            base += -0.08 * rend[i - 1][8][0] * sy + (bl - it)
         else:                                           # Grundlinien-Raster: Unterlänge davor + Durchschuss + Versalhöhe
             base += rend[i - 1][8][1] * sy + gap_f * s + top * sy
         if P["align"] == "left":
@@ -7932,7 +7949,7 @@ def cap_masks(text, style, W, H, reveal=None):
         elif P["align"] == "justify":                   # v2.29 „Linkstouch“: kurze letzte Zeile unter dem Block mitteln
             px = 0.0 if full.width >= BW - 2 else (BW - full.width) / 2
         elif r == 1:
-            px = (BW - full.width) / 2 + 0.03 * BW
+            px = (BW - full.width) / 2                  # v2.37: bündig mittig unter der Hauptzeile (vorher +3 % nach rechts)
         else:
             px = (BW - full.width) / 2
         pos.append((px, base - bl, base))
@@ -8074,7 +8091,7 @@ def _ink_bands(m, thr=0.1):
     return bands
 
 
-def cap_fx(masks, look, size, color, boost, rnd, rows=None):
+def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None):
     """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageFilter
@@ -8182,7 +8199,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None):
         put(m, rgb)
         if acc is not None:
             put(blur(acc, size * 0.06) * (0.55 + 0.3 * boost), (0, 0, 0))
-            put(blur(acc, max(0.5, size * 0.004)), _hex(CAP_ACCENT))
+            put(blur(acc, max(0.5, size * 0.004)), _hex(accent or CAP_ACCENT))
     elif fx == "sub":                                    # Untertitel: klar, weicher Schatten, nur ein Hauch Kante (dezent)
         edge = (0, 0, 0) if not dark else (255, 255, 255)
         put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
@@ -8225,7 +8242,10 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     full, meta = cap_masks(text, style, W, H)
     size = meta["main"]
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
-    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"))
+    acc = str(style.get("acc") or "rot")
+    if acc == "wechsel":
+        acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT))
     ink = np.maximum.reduce([a for a in full.values()])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
@@ -8244,10 +8264,11 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     img = img.crop((x_a, y_a, x_b, y_b))
     cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
     P = CAP_PROF[look]
-    if P["align"] == "mix" and 0 in full:               # v2.29 „leichter Linkstouch“: Mix nach der Hauptzeile mitteln – die
-        xm = np.nonzero(full[0].max(axis=0) > 0.02)[0]  # Schreibschrift ragt absichtlich nach rechts raus und zog sie nach links
-        if len(xm):
-            cxi = (xm.min() + xm.max()) / 2 - x_a
+    if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
+        al = np.asarray(img)[..., 3]
+        xa = np.nonzero(al.max(axis=0) > 128)[0]
+        if len(xa):
+            cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
     cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
@@ -8298,7 +8319,7 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
     look = style.get("look")
     if look not in CAP_PROF:
         return {"steps": []}
-    st = {k: style.get(k) for k in ("look", "size", "pos", "upper", "anim", "color", "custom", "contrast", "yoff")}
+    st = {k: style.get(k) for k in ("look", "size", "pos", "upper", "anim", "color", "custom", "contrast", "yoff", "acc")}
     W = max(180, min(720, int(pw) // 2 * 2))
     ar = max(0.4, min(2.5, float(ar or 0.5625)))         # v2.28: Mini-Video 5:4 / 4:5, Reel 9:16
     H = int(W / ar) // 2 * 2
@@ -10094,6 +10115,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .stepper{display:flex;gap:6px;flex:1;justify-content:center;flex-wrap:wrap}.st{min-height:38px;padding:0 14px 0 8px;border-radius:999px;font-size:14px;display:flex;gap:8px;align-items:center;background:transparent}
 .st i{font-style:normal;width:24px;height:24px;border-radius:50%;background:#20243a;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
 .st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
+.accSeg button i{display:inline-block;width:18px;height:18px;border-radius:50%;vertical-align:middle;box-shadow:0 0 0 1px #0006}.accSeg button.on i{box-shadow:0 0 0 2px var(--ink)}
 .tools{display:flex;gap:8px}.undoGrp{display:flex;gap:0;margin-right:6px}.undoGrp button{min-width:42px;font-size:18px!important;padding:0 10px!important}.undoGrp button:first-child{border-radius:10px 0 0 10px}.undoGrp button:last-child{border-radius:0 10px 10px 0;border-left:0}.undoGrp button:disabled{opacity:.35}
 #uToast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(8px);background:#1c1f2e;border:1px solid #3a3f5c;color:var(--ink);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}#uToast.on{opacity:1;transform:translateX(-50%)}.tools button{min-height:38px;font-size:14px;padding:0 12px}
 .pane{min-height:calc(100vh - 170px)}.pane[hidden]{display:none}
@@ -10361,13 +10383,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig</option></select>
 <label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="caps" id="caps"></div>
-<p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>Shift+Enter</b> = Umbruch · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
+<p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>/</b> tippen = Umbruch in der Zeile · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
 <div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="digital">Digital</option></select>
 <label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
 <label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
-<label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
+<div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div><label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option><option value="untertitel">Ganz unten (Untertitel)</option></select></div></div>
@@ -11231,7 +11253,8 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{setTab(b.dat
  Object.entries(FONTS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.dataset.f=k;b.style.fontFamily="'rg-"+k+"',Impact,sans-serif";
   b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+Math.round(22*v[4])+'px;font-weight:'+(v[3]||400)+'">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();capSave();prevShow(CAPS[0])};$('fonts').appendChild(b)});fontsUI()})();
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
-function capStyle(){return{font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value,pair:$('capPair').checked,yoff:+(+$('capY').value/100).toFixed(3)}}
+let capAcc='rot';
+function capStyle(){return{acc:capAcc,font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value,pair:$('capPair').checked,yoff:+(+$('capY').value/100).toFixed(3)}}
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;return o})}
 // v2.30 – „ich cutte die Sätze da, wo ich sie sage – im Zweizeiligen muss er dann 1, 2 zusammenfügen“: je zwei deiner Zeilen
 // werden EINE Einblendung (eine Zeile pro Reihe), die zweite kommt dazu, wenn du sie rappst (r2). Gespeichert wird nie gepaart.
@@ -11334,21 +11357,27 @@ document.addEventListener('keydown',e=>{if(!(e.metaKey||e.ctrlKey)||e.altKey)ret
  const redo=(k==='z'&&e.shiftKey)||(k==='y'&&e.ctrlKey&&!e.metaKey);if(k!=='z'&&!redo)return;
  const a=document.activeElement;if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!a.closest('#caps')&&!/^(range|checkbox|radio|button)$/.test(a.type))return;  // andere Felder: eigenes Rückgängig des Felds
  if(!$('sheet').hidden||($('modal')&&!$('modal').hidden)||!uDom())return;e.preventDefault();e.stopPropagation();uDo(redo)},true);
+// v2.37 – „Autocorrection muss unbedingt off sein, der ändert mir Slang-Wörter“: macOS-Autokorrektur, Großschreibung, Rechtschreib-
+// prüfung und „intelligente“ Anführungszeichen aus – in allen Textfeldern, in die du Songtext schreibst.
+function noFix(el){if(!el)return el;el.setAttribute('autocorrect','off');el.setAttribute('autocapitalize','off');el.setAttribute('autocomplete','off');el.spellcheck=false;el.setAttribute('spellcheck','false');return el}
+['lyrics','terms'].forEach(id=>noFix($(id)));
+// v2.37 – „wenn ich während des Laufens eingreife, muss dieses Runterlaufen stoppen, erst wenn ich neu starte, wieder weiter“
+let capFollowOff=false;
+['wheel','pointerdown','keydown','touchstart'].forEach(k=>$('caps').addEventListener(k,()=>{if(capSrc)capFollowOff=true},{passive:true}));
 function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';tlDraw();return}
- const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i);if(pos!=null)el.setSelectionRange(pos,pos)}};
+ const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
   const pl=document.createElement('button');pl.textContent='▶';pl.title='Diese Zeile anhören';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,c.e);
   const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;prevShow();tlDraw();memSoon(true)};
   const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;tlDraw();memSoon(true)};
-  const t=document.createElement('input');t.type='text';t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t;
+  const t=document.createElement('input');t.type='text';noFix(t);t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t;
   t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();if(c.w&&c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length!==c.w.length)delete c.w;prevShow(c)};t.onfocus=()=>{before=c.t;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
   t.onkeydown=ev2=>{if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();uSync('text','Text in Zeile '+(i+1));const p=CAPS[i-1],pl=p.t.length;
     uPush({k:'set',el:'Zeilen verbunden',v:p.t+' + '+c.t,where:'Text erkennen'});
     p.t=(p.t+' '+c.t).trim();p.w=p.w&&c.w?p.w.concat(c.w):undefined;p.e=c.e;CAPS.splice(i,1);capsUI();focusRow(i-1,pl);memSoon(true);return}
    if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart;
-   if(ev2.shiftKey){uSync('text');UNDO.text.lab='Umbruch';c.t=(c.t.slice(0,pos).trim()+' / '+c.t.slice(pos).trim()).trim();t.value=c.t;prevShow(c);memSoon(true);return}
    const a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;uSync('text','Text in Zeile '+(i+1));
    const na=a.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;let mid,wa,wb;
    if(c.w&&na<c.w.length){mid=c.w[na].s;wa=c.w.slice(0,na);wb=c.w.slice(na)}else mid=c.s+(c.e-c.s)*a.length/(a.length+b.length);
@@ -11388,7 +11417,7 @@ function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('im
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
 // v2.30 – „während der Text läuft, sollen unten die Zeilen mitgehen“: aktuelle Zeile bleibt im Blick – nur die Zeilen-Liste rollt,
 // die Seite springt nicht (vorher: Liste ohne eigene Höhe, focus() rollte die ganze Seite)
-function capFollow(i){const box=$('caps'),r=box&&box.querySelector('.cap[data-i="'+i+'"]');if(!r||box.scrollHeight<=box.clientHeight+4)return;
+function capFollow(i,force){if(capSrc&&capFollowOff&&!force)return;const box=$('caps'),r=box&&box.querySelector('.cap[data-i="'+i+'"]');if(!r||box.scrollHeight<=box.clientHeight+4)return;
  const top=r.offsetTop,want=top-box.clientHeight/2+r.offsetHeight/2;if(top<box.scrollTop+8||top+r.offsetHeight>box.scrollTop+box.clientHeight-8||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight*1.5)box.scrollTo({top:Math.max(0,want),behavior:'smooth'})}
 function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
  const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9,s=capStep(r,dt);if(!s)return;
@@ -11441,20 +11470,22 @@ function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'
  document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)!==(TAB==='mini'));presetUI();prevBox()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
+ $('capAccBox').hidden=st.look!=='mix';document.querySelectorAll('#capAccSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.acc));
  document.querySelectorAll('#capAnimSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.anim))}
 function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
- if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
+ if(p.acc)capAcc=p.acc;if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
  api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{if(r&&r.steps&&r.steps[0])b.querySelector('img').src=r.steps[0].img}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({pair:false},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
+document.querySelectorAll('#capAccSeg button').forEach(b=>b.onclick=()=>{capAcc=b.dataset.v;capSave();uPush({k:'set',el:'Mix-Farbe',v:capAcc,where:'Schrift'});prevShow(CAPS[0])});
 document.querySelectorAll('#capColSeg button').forEach(b=>b.onclick=()=>{$('capColor').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Farbe',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0])});
 capApply(PRESETS[0][1]);capLoad();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift','capPair'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
-function playCaps(a,b,rate){if(!song)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
+function playCaps(a,b,rate){if(!song)return;capFollowOff=false;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
  rate=rate||1;capSrc.playbackRate.value=rate;const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten

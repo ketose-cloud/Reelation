@@ -67,6 +67,13 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.37 – erledigt (2026-12-15): Text-Editor + Mix
+- [x] Autokorrektur/Rechtschreibung aus, Shift+Enter teilt, Mitlaufen stoppt beim Eingreifen
+- [x] Mix: 4 Farben + Wechsel, Abstand nach Tinte, bündig + mittig; Kopierer optisch mittig
+- [ ] Mini „Selbst schneiden“: Stelle in der Song-Spur teilen, Stück aus anderer Stelle/anderem Take einsetzen (Take-Wechsel mit Lippensync per audio_sync)
+- [ ] Kinetischer Text („Plakat“-Szene: Wörter füllen das Bild in verschiedenen Größen) + Text hinter dem Motiv (Apple Vision Personen-/Vordergrund-Maske)
+- [ ] Kopierer „viel geiler“, Gotik/Sticker mit Animation, Digital/Röhre kaum genutzt – überarbeiten oder ausblenden
+
 ## v2.36 – erledigt (2026-12-15): Effekte variieren, Zooms mittig, Bildfehler
 - [x] Handschrift je Video statt immer Zoom-Punch/Blitz, mit Gedächtnis
 - [x] Hook-Push-in, Zoom-Übergang, Fokus, Punch zoomten aus der Ecke → `zoom_mid`
