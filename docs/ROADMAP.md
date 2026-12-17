@@ -67,6 +67,16 @@
 - [x] Flash per `hue`-Drehung auf einer geloopten PNG-Eingabe pro Zeile (statt vieler PNGs), Wechsel alle 0,34 s
       (< 3/s wegen Lichtempfindlichkeit). Kostet ~4 s mehr bei 15 Zeilen in 1080×1920
 
+## v2.38 – erledigt (2026-12-17): Vollschreiben, Formate, Mini-Schnitt, Ton aus Video
+- [x] Vollschreiben (Seite füllt sich Wort für Wort, Blocksatz, wechselnde Größe)
+- [x] Formate 9:16/4:5/1:1/5:4/16:9/4:3/21:9 für Video + Text
+- [x] Mini: Ton aus dem Video, ✂ Schnitt (Ripple), kein Autostart
+- [x] Zeitleiste: gemeinsamer Griff, Auswahl hat Vorrang; ▶ ab Zeile, Tippen hält an
+- [x] Kopierer kocht, Gotik schwebt, Sticker raus, „Anpassen“ eingeklappt
+- [ ] „Hänger“ im Text-Modus – im Log nicht sichtbar; beobachten (Vorschau-Anfragen beim Abspielen?)
+- [ ] Kinetischer Text mit Masken (Text hinter Person, Apple Vision Personen-Segmentierung) – nur auf dem Mac testbar
+- [ ] Vollschreiben: Seiten über den ganzen Song in der Vorschau zeigen (Vorschau zeigt nur die aktuelle Zeile als Seite)
+
 ## v2.37 – erledigt (2026-12-15): Text-Editor + Mix
 - [x] Autokorrektur/Rechtschreibung aus, Shift+Enter teilt, Mitlaufen stoppt beim Eingreifen
 - [x] Mix: 4 Farben + Wechsel, Abstand nach Tinte, bündig + mittig; Kopierer optisch mittig
