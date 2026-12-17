@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.38"
+VERSION = "2.39"
 CHANGELOG = [
+    ("2.39", ["Startseite: Formate als kleine Bilder in echter Form (Reel, Feed, Quadrat, Quer, Breit, Retro, Kino) – drüberfahren zeigt es groß",
+              "Squash hat ein klares Icon statt des Balkens drunter",
+              "Mini-Musikvideo kann jetzt alle Text-Stile, nicht nur Untertitel",
+              "Viel weniger Erklärtexte – kurz und knapp"]),
     ("2.38", ["Neuer Text-Stil „Vollschreiben“: riesige Schrift, oben links beginnend, Wort für Wort schreibt sich die Seite voll – volle Zeilen "
               "springen in den Blocksatz, die Größe wechselt von Seite zu Seite",
               "Video + Text in jeder gängigen Größe: 9:16, 4:5, 1:1, 5:4, 16:9, 4:3, 21:9 (direkt in der Kachel wählen) – Squash bleibt",
@@ -10445,7 +10449,6 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
 .accSeg button i{display:inline-block;width:18px;height:18px;border-radius:50%;vertical-align:middle;box-shadow:0 0 0 1px #0006}.accSeg button.on i{box-shadow:0 0 0 2px var(--ink)}
 details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}details.more>summary{cursor:pointer;font-weight:600;font-size:14px;list-style:none;display:flex;gap:8px;align-items:baseline}details.more>summary::before{content:'▸';transition:transform .15s}details.more[open]>summary::before{transform:rotate(90deg)}details.more>summary small{color:var(--mut);font-weight:400;font-size:12px}
-.vfmts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:10px}.vfmts .vf{padding:5px 10px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--mut)}.vfmts .vf:hover{color:var(--ink);border-color:var(--ink)}.vfmts .vf.on{background:var(--acc);color:#14121f;border-color:var(--acc);font-weight:600}
 .recPick{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.ownSnd{margin:12px 0 4px;padding:12px 14px;border:1px dashed var(--line);border-radius:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ownSnd button,.ownSnd .filebtn{width:auto;margin:0}
 .recStrip .rx{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,rgba(255,60,80,.55) 0 6px,rgba(255,60,80,.25) 6px 12px);border-left:2px solid #ff3c50;border-right:2px solid #ff3c50;pointer-events:none;z-index:3}.recStrip .cin{position:absolute;top:-4px;bottom:-4px;width:3px;background:#ff3c50;pointer-events:none;z-index:4}#recCutB.on{border-color:#ff3c50;color:#ff3c50}
 .tools{display:flex;gap:8px}.undoGrp{display:flex;gap:0;margin-right:6px}.undoGrp button{min-width:42px;font-size:18px!important;padding:0 10px!important}.undoGrp button:first-child{border-radius:10px 0 0 10px}.undoGrp button:last-child{border-radius:0 10px 10px 0;border-left:0}.undoGrp button:disabled{opacity:.35}
@@ -10598,6 +10601,22 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 .tabs.big em.fr u.sub{bottom:12%;left:26%;right:26%}
 .tabs.big b{font-size:24px;letter-spacing:-.01em}.tabs.big span{font-size:15px;line-height:1.45;color:var(--mut);max-width:34ch;min-height:4.35em}
 .tabs.big small{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#6f7694;font-weight:600;margin-top:4px}
+.tabs.big em.fr{position:static;flex:1;min-height:110px;align-self:stretch}.tabs.big span{min-height:0}
+.tabs.big em.fr i{transition:width .22s ease,height .22s ease}
+.st3 img.fillT{object-fit:cover;object-position:0 0;width:100%;height:50px;max-height:50px}
+.styles3 .psep{grid-column:1/-1;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:8px 0 0}
+.tabs.big em.fr u.l2{bottom:calc(22% + 9px);left:28%;right:28%;opacity:.45}
+.tabs.big em.fr s{text-decoration:none;font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);opacity:.85;margin-top:6px}
+.tabs.big .vfmts{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:none;width:100%;min-height:0;margin-top:4px;color:inherit}
+.tabs.big .vfmts .vf{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;min-height:0;max-width:none;padding:10px 2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);line-height:1;transition:border-color .15s,background .15s}
+.tabs.big .vfmts .vf i{display:block;border:1.5px solid #8a90ad;border-radius:3px;margin-bottom:3px;transition:border-color .15s}
+.tabs.big .vfmts .vf b{font-size:12px;font-weight:600;color:var(--ink);letter-spacing:0}
+.tabs.big .vfmts .vf small{font-size:11px;margin:0;letter-spacing:0;text-transform:none;font-weight:500;color:var(--mut)}
+.tabs.big .vfmts .vf:hover{border-color:#6a7090;background:rgba(255,255,255,.05)}.tabs.big .vfmts .vf:hover i{border-color:var(--ink)}
+.tabs.big .vfmts .vf.on{border-color:var(--acc);background:rgba(255,214,0,.08)}.tabs.big .vfmts .vf.on i{border-color:var(--acc);background:rgba(255,214,0,.15)}
+.tabs.big .vfmts .vf.on b{color:var(--acc)}
+@media(max-width:1180px){.tabs.big .vfmts{gap:4px}.tabs.big .vfmts .vf{padding:8px 0 7px}.tabs.big .vfmts .vf b{display:none}}
+@media(max-height:820px){.tabs.big em.fr{min-height:0}.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{margin-top:-8px}}
 @media(max-width:900px){.tabs.big{grid-template-columns:1fr!important}.tabs.big button{min-height:200px}}
 /* Bild-Schritt: eine Reihe, eine Höhe */
 .recCtl{gap:8px;align-items:center}.recCtl button,.recCtl .chip{min-height:var(--h-btn);height:var(--h-btn);margin:0;width:auto;flex:none;font-size:14px;font-weight:600;padding:0 14px;border-radius:10px;display:inline-flex;align-items:center;gap:6px}
@@ -10667,13 +10686,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2>
 <div class="tabs big" id="tabs">
-<button type="button" data-t="squash"><em class="fr"><i style="--w:96px;--h:54px"></i><i class="sq" style="--w:96px;--h:20px"></i></em><b>Squash</b><span>Stock-Clips im Takt deines Songs, 16:9 ohne Text – am Ende schmal gestaucht.</span><small>16:9 · Stock-Clips · ohne Text</small></button>
-<button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:44px;--h:78px"><u></u></i></em><b>Video + Text</b><span>Stock-Clips im Takt – dein Text läuft mit. Größe wählen:</span><span class="vfmts" id="vfmts"></span></button>
-<button type="button" data-t="mini"><em class="fr"><i style="--w:90px;--h:72px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein eigenes Video, stumm, mit deinem Song drunter. Stelle und Zuschnitt wählst du selbst, Untertitel wie im Film.</span><small>5:4 · 16:9 · Kino · eigenes Video</small></button></div></div></section>
+<button type="button" data-t="squash"><em class="fr"><i style="--w:150px;--h:32px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span></button>
+<button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:56px;--h:100px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
+<button type="button" data-t="mini"><em class="fr"><i style="--w:90px;--h:72px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span></button></div></div></section>
 
 <section class="pane" id="p-rec" hidden><div class="lay">
 <div class="card main"><div class="chead"><h2>Dein Video</h2><span class="hint" id="recInfo"></span><div class="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><label class="filebtn" id="recNew" hidden>Anderes Video<input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
-<div class="recDrop" id="recDrop"><em>🎬</em><b>Video hier reinziehen</b><span id="recWait">ProRes, 4K, iPhone – alles geht. Danach ziehst du das Fenster an die Stelle, die du willst.</span>
+<div class="recDrop" id="recDrop"><em>🎬</em><b>Video hier reinziehen</b><span id="recWait">ProRes, 4K, iPhone</span>
 <div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video>
 <div class="crop" id="recCrop"><img id="recCap" alt="" hidden><i class="hdl" id="recHdl" title="Größe ändern"></i></div></div>
@@ -10682,42 +10701,41 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="recCtl"><button type="button" class="pri" id="recPlay" title="Bild, Song und Text zusammen abspielen">▶ Probe</button><button type="button" class="chip" id="recPs0" title="Probe wieder vom Anfang der Song-Stelle">⏮ Anfang</button><button type="button" class="chip" id="recPsDrop" title="Probe kurz vor dem Drop starten" hidden>⏭ Drop</button><button type="button" class="chip" id="recGrid" title="Drittel-Raster im Rahmen an/aus">▦ Raster</button><button type="button" class="chip" id="recCutB" title="Stelle rausschneiden: einmal am Anfang drücken, einmal am Ende – der Rest rückt nach (⌘Z holt es zurück)">✂ Schnitt</button><button type="button" id="recSync" title="Läuft der Song beim Dreh mit, findet er die passende Stelle">🎯 Lippensync</button><span class="hint" id="recMsg"></span></div></div>
 </div>
 <aside class="card side">
-<h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4<small>Kino-Look</small></button><button type="button" data-v="169">16:9<small>quer</small></button><button type="button" data-v="239">2,39:1<small>Cinemascope</small></button>
-<button type="button" data-v="45">4:5<small>Feed</small></button><button type="button" data-v="11">1:1<small>Quadrat</small></button><button type="button" data-v="916">9:16<small>Reel</small></button>
-<button type="button" data-v="frei" style="grid-column:1/-1">Frei<small>Rahmen selbst aufziehen</small></button></div>
+<h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4</button><button type="button" data-v="169">16:9</button><button type="button" data-v="239">2,39:1</button>
+<button type="button" data-v="45">4:5</button><button type="button" data-v="11">1:1</button><button type="button" data-v="916">9:16</button>
+<button type="button" data-v="frei" style="grid-column:1/-1">Frei</button></div>
 <h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
-<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus<small>steht still</small></button><button type="button" data-v="rein">Rein<small>langsam ran</small></button><button type="button" data-v="raus">Raus<small>langsam weg</small></button></div>
-<h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original<small>wie gedreht</small></button><button type="button" data-v="kino">Kino<small>Film-Farben</small></button></div>
-<p class="hint"><b>Rahmen</b> ziehen = Ausschnitt, Ecke = Größe, Linien = Drittel. <b>Gelbes Fenster</b> ziehen = Stelle, Ränder = kürzer/länger. <b>Song-Leiste</b> antippen = Probe ab da. Der Ton deines Videos wird nicht benutzt.</p>
+<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
+<h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
+
 </aside></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
 <div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
 <div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
-<div class="ownSnd" id="ownSnd" hidden><b>Video hat schon Ton?</b> <span class="hint">z. B. Bildschirmaufnahme mit Facecam – dann nur noch Text drauf.</span>
-<button type="button" id="ownSndB">🎥 Ton aus deinem Video</button><label class="filebtn">Video mit Ton wählen<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
-<p class="hint" id="songWait">Oder einfach eine Audiodatei ins Fenster ziehen.</p>
+<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">🎥 Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
 <div class="wave"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
 <div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
-<p class="hint">Ziehen = Ausschnitt · Ränder = länger/kürzer · Shift = ohne Takt-Raster · Leertaste = abspielen</p></div></div></section>
+</div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
 <div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
 <div class="txtop"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
 <div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div>
 <div class="txgo"><button class="pri" id="txGo">🎤 Text aus dem Ausschnitt erkennen</button></div></div>
-<details class="help"><summary>Songtext einfügen (optional – macht's deutlich genauer)</summary>
+<details class="help"><summary>Songtext einfügen (optional)</summary>
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <div class="tl" id="tl" title="Ziehen = verschieben · Ränder = Anfang/Ende · Klick = ab da abspielen · Doppelklick = ganze Zeile"><canvas id="tlc"></canvas></div>
-<p class="hint tlhint"><b>Ziehen</b> = verschieben · <b>Ränder</b> = Anfang/Ende · <b>Klick</b> = ab da abspielen · <b>Doppelklick</b> = ganze Zeile</p>
+
 <div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button>
 <span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6" selected>Zweizeilig</option></select>
 <label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="caps" id="caps"></div>
-<p class="hint" id="tapHint"><b>Enter</b> = neue Einblendung · <b>/</b> tippen = Umbruch in der Zeile · <b>Rücktaste</b> am Anfang = mit Zeile davor verbinden · wird pro Song gemerkt</p></div>
+</div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
 <div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="digital">Digital</option></select>
@@ -10730,7 +10748,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
 <div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option><option value="untertitel">Ganz unten (Untertitel)</option></select></div></div>
 <label for="capY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="capY" class="capYr" min="-15" max="15" step="0.5" value="0">
-<label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto – Schatten nur wo nötig</option><option value="stark">Immer Schatten</option><option value="aus">Aus – Text pur</option></select>
+<label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto</option><option value="stark">Schatten</option><option value="aus">Aus</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
 <select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
 <label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
@@ -10747,7 +10765,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><button type="button" class="ghost" id="ownAll" hidden title="Alle eigenen Clips in den Papierkorb (zurücklegbar)">🗑 Alle entfernen</button><span class="hint" id="ownMsg"></span></div>
 <div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
-<aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo">Tippe links Clips an.</p><div class="strip tray" id="tray"></div>
+<aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo"></p><div class="strip tray" id="tray"></div>
 <button class="pri" id="build" disabled>🎬 Video bauen</button>
 <div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></aside>
 </div></section>
@@ -10759,7 +10777,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <aside class="card side" id="post" hidden>
 <div id="txtBox" hidden><h3>1 · Text</h3><div class="presets" id="txtChips"></div>
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
-<div id="lookBox" hidden><h3 id="lookH">Look</h3><p class="hint">Antippen = Vorschau · nochmal tippen = nehmen</p><div class="looks" id="looks"></div></div>
+<div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
 <div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
@@ -10783,13 +10801,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="sheet" id="sheet" hidden><div class="sbox">
 <div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
 <div id="sheetRecent"><div class="recent" id="recent"></div>
-<p class="hint">☁️ = schon gesendet. Antippen zum Ansehen – mit neuem Look kannst du es nochmal senden.</p></div>
+<p class="hint">☁️ = gesendet</p></div>
 <div id="sheetLearn"><div class="btns"><button id="lReport" class="pri">📄 Bericht für Claude speichern</button><button id="lRefresh">↻ Neu auswerten</button></div>
-<p class="hint" id="lMsg">Alles bleibt auf deinem Mac (~/ReelGenerator/events.jsonl). Den Bericht kannst du Claude in den Chat ziehen.</p><div id="learnBody" class="learn"></div></div>
+<p class="hint" id="lMsg">Bleibt auf deinem Mac.</p><div id="learnBody" class="learn"></div></div>
 <div id="sheetStats"><div id="shotDrop" class="drop"><b>📸 Screenshots reinziehen</b>
-<p class="hint">Instagram-Insights, Dashboard-Liste, TikTok-Videoanalyse – mehrere auf einmal, auch durchgescrollt. Ich lese die Zahlen und die Zuschauer-Kurve und erkenne am Vorschaubild, welches Video es ist.</p>
+<p class="hint">Insights-Screenshots von Instagram oder TikTok.</p>
 <div class="btns"><button type="button" id="shotPick" class="pri">Bilder wählen …</button><button type="button" id="shotInbox">☁️ Aus iCloud holen</button></div>
-<p class="hint" id="shotHint">Vom iPhone: Screenshots markieren → Teilen → „In Dateien sichern“ → iCloud Drive › <b id="shotInboxName">clip transfer/Zahlen</b>. Einfügen (⌘V) geht auch.</p>
+<p class="hint" id="shotHint">iCloud: <b id="shotInboxName">clip transfer/Zahlen</b> · ⌘V geht auch</p>
 <input type="file" id="shotFile" accept="image/*,.heic" multiple hidden></div>
 <div id="shotReview" hidden></div>
 <div id="statsMd" class="learn"></div><div id="statsList"></div></div>
@@ -10805,9 +10823,9 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
 <div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
-<label class="chk"><input type="checkbox" id="match" checked> Farben angleichen (alle Clips wie aus einem Guss)</label>
+<label class="chk"><input type="checkbox" id="match" checked> Farben angleichen</label>
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
-<h3>Updates</h3><p class="hint" id="updInfo">Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.</p>
+<h3>Updates</h3><p class="hint" id="updInfo">Kommen automatisch.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
 <h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
 <div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
@@ -10870,7 +10888,7 @@ async function go(){$('go').disabled=true;$('log').textContent='';$('barI').styl
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}cur=r.id;poll()}
 async function poll(){const s=await api('/api/status?id='+cur);$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
  if(s.state==='running'){setTimeout(poll,600);return}$('go').disabled=false;$('build').disabled=!sel.size;
- if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt – Grund steht unten.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
+ if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
  $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
 function variantBar(files,hint){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
  h.textContent=hint||'A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
@@ -10927,7 +10945,7 @@ function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
  const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
- freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips – probier einen anderen Begriff.</p>'}
+ freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
  const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
  if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
  const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
@@ -10980,7 +10998,7 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
 // v2.21: Der Ordner Downloads › Reel-Clips IST die Sammlung – von Pexels direkt dort speichern, taucht hier von selbst auf
 // (alle 4 s nachsehen, solange die Clips offen sind). Was neu dazukommt, während die App offen ist, wird gleich ausgewählt.
 const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];
-const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern – taucht hier von selbst auf. Oder ins Fenster ziehen.';
+const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet){let r;try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
  const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=r.clips.map(c=>c.id+':'+c.term).join('|');
@@ -11022,7 +11040,7 @@ $('fOwn').onchange=e=>ownAdd(e.target.files);
  OWN.forEach(c=>sel.delete(c.id));OWN=[];ownSig='';ownPool();upd();$('ownMsg').textContent='✓ '+(r.n||0)+' Clips im Papierkorb – dort kannst du sie zurücklegen.'}}
 function toggle(c){if(sel.has(c.id)){sel.delete(c.id);ev('deselect',{clip:slim(c)});UNDO.clips.lab='Clip abgewählt'}else{sel.set(c.id,c);ev('select',{clip:slim(c)});UNDO.clips.lab='Clip ausgewählt'}upd()}
 function upd(){const ids=[...sel.keys()];document.querySelectorAll('.clip').forEach(e=>{const i=ids.indexOf(e.dataset.id);e.classList.toggle('on',i>=0);e.querySelector('.num').textContent=i+1});
- $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'Clips antippen = auswählen';$('build').disabled=!ids.length;buildLabel();renderTray();
+ $('selInfo').textContent=ids.length?ids.length+' ausgewählt':'';$('build').disabled=!ids.length;buildLabel();renderTray();
  if(modalClip){$('mSel').textContent=sel.has(modalClip.id)?'✓ Ausgewählt (abwählen)':'Auswählen'}try{uSync('clips')}catch(e){}}
 let traySig=null;
 function renderTray(force){const tr=$('tray'),sig=[...sel.keys()].join('|');if(!force&&sig===traySig&&tr.childElementCount){upd2();return}traySig=sig;freeIn(tr);tr.innerHTML='';if(!sel.size)return;
@@ -11093,11 +11111,11 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=true);$('txtMsg').textContent='Setzt Text „'+n+'“ …';
  const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video ist
  document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
- if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n+'. Antippen = anderer Stil.';if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
+ if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n;if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
- if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>/^film/.test(p[1].look)===!!r.mini).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
+ if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!/^film/.test(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
  curInfo=r;const g=$('looks');g.innerHTML='';
  PRESETS3.filter(p=>!/^film/.test(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('lookH').textContent=r.caps?'2 · Look':'Look';
@@ -11264,12 +11282,12 @@ async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('
  if(!song){$('recMsg').textContent='Erst im Schritt „Song“ die Stelle im Song wählen.';return}
  const k=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
  if(k!==recKey){recKey=k;recSyncAt=null;recPs=0;RECX=[];recCutIn=null;setTimeout(recCutDraw,0);if(recAt==null)recAt=0;if(ownSound()){recSyncAt=song.start;recSet(song.start);$('recMsg').textContent='🎥 Ton aus deinem Video – Bild und Ton laufen synchron.'}else{recSet(recAt);recFindSync(true)}}else recSet(recAt);recPsDraw();
- $('recMsg').textContent=recDur<recL()?'Dein Video ist kürzer als die Song-Stelle – der Rest wird rückwärts weitergespielt.':ownSound()?'🎥 Ton aus deinem Video – Bild und Ton laufen synchron. Mit ✂ Schnitt kannst du Stellen rausnehmen.':'';
+ $('recMsg').textContent=recDur<recL()?'Video kürzer als die Stelle – läuft am Ende rückwärts.':'';
  setTimeout(()=>{if(!recProbe)recCapStill()},300);uEnter()}
 async function recFindSync(auto){const b=$('recSync');b.disabled=true;$('recMsg').textContent='Suche deinen Song im Ton des Videos …';const k=recKey;
  let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}b.disabled=false;if(k!==recKey)return;
  if(r&&r.at!=null){recSyncAt=r.at;recSet(r.at,'lippensynchron');$('recMsg').textContent='🎯 Song im Video gefunden – Stelle lippensynchron gesetzt.';ev('mini_sync',{at:r.at})}
- else $('recMsg').textContent=auto?'Zieh das Fenster an die Stelle, die du willst.':'Song läuft im Video nicht mit – such dir die Stelle selbst aus.'}
+ else $('recMsg').textContent=auto?'':'Song nicht im Video gefunden.'}
 $('recSync').onclick=()=>recFindSync(false);
 // v2.32 – „den Bereich, nachdem er gesetzt wurde, auch kürzen und verschieben“: Ränder des gelben Fensters ziehen = kürzer/länger.
 // Bild und Song bleiben dabei zusammen: linker Rand schiebt Video- UND Song-Anfang gleich weit (Lippensync bleibt), rechter Rand
@@ -11310,7 +11328,7 @@ function recCutDraw(){const st=$('recStrip');if(!st)return;st.querySelectorAll('
  if(recCutIn!=null){const e=document.createElement('i');e.className='cin';e.style.left=(recCutIn/d*100)+'%';st.appendChild(e)}
  const b=$('recCutB');if(b){b.classList.toggle('on',recCutIn!=null);b.textContent=recCutIn!=null?'✂ Ende setzen':'✂ Schnitt'}}
 $('recCutB').onclick=()=>{const v=$('recVid');if(!recDur)return;const t=+v.currentTime.toFixed(2);
- if(recCutIn==null){recCutIn=t;recCutDraw();$('recMsg').textContent='Anfang gesetzt bei '+fmt(t)+' – jetzt zum Ende der Stelle und nochmal ✂ (Esc = abbrechen).';return}
+ if(recCutIn==null){recCutIn=t;recCutDraw();$('recMsg').textContent='Anfang gesetzt bei '+fmt(t)+' – nochmal ✂ fürs Ende';return}
  let a=Math.min(recCutIn,t),b=Math.max(recCutIn,t);recCutIn=null;if(b-a<0.08){recCutDraw();$('recMsg').textContent='Zu kurz – nichts rausgeschnitten.';return}
  RECX.push([a,b]);RECX.sort((x,y)=>x[0]-y[0]);const m=[];RECX.forEach(c=>{if(m.length&&c[0]<=m[m.length-1][1])m[m.length-1][1]=Math.max(m[m.length-1][1],c[1]);else m.push(c.slice())});RECX=m;
  uPush({k:'set',el:'Mini Schnitt',v:fmt(a)+'–'+fmt(b),where:'Bild'});uSync('rec','Rausgeschnitten');recCutDraw();recWinDraw();
@@ -11454,7 +11472,7 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
  const showNext=nx&&STEP!=='format'&&!(STEP==='rec'&&!(RECF&&song));$('navNext').hidden=!showNext;$('navNext').disabled=false;if(nx)$('navNext').textContent=TAB==='mini'&&STEP==='rec'?'🎬 Video machen':'Weiter: '+nx[1]+' →';
  if(STEP==='clips')navBuild();
  if(window.UNDO&&UNDO.text)uEnter();
- $('navHint').textContent={format:'Wähl oben eine Art aus.',rec:RECF?'':'Video reinziehen oder wählen.',song:(typeof song!=='undefined'&&song)?'':'Song wählen und Ausschnitt ziehen (optional).',text:'',clips:'',result:''}[STEP]||''}
+ $('navHint').textContent={format:'',rec:'',song:'',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
@@ -11546,7 +11564,7 @@ function drawReview(errs){const R=$('shotReview');R.innerHTML='';const h=documen
  const n=()=>REVIEW.filter(x=>x.file).length;sv.textContent='✓ Speichern';sv.onclick=async()=>{const items=REVIEW.filter(x=>x.file).map(x=>({file:x.file,plat:x.plat,m:x.m,ret:x.ret,t:x.t,shots:x.shots}));
   if(!items.length){R.hidden=true;return}sv.disabled=true;sv.textContent='Speichere …';const r=await api('/api/shots/save',{items});
   ev('shots_save',{n:items.length,auto:REVIEW.filter(x=>x.file&&x.sure&&x.file===x.pick).length,changed:REVIEW.filter(x=>x.file&&x.file!==x.pick).length});
-  R.innerHTML='<h3>✓ '+(r.saved||0)+' gespeichert</h3><p class="hint">Die Auswertung unten ist aktualisiert. Je mehr Videos Zahlen haben, desto genauer lerne ich, was bei deinem Publikum zieht.</p>';REVIEW=null;if(!r.error)statsDraw(r)};
+  R.innerHTML='<h3>✓ '+(r.saved||0)+' gespeichert</h3><p class="hint">Auswertung aktualisiert.</p>';REVIEW=null;if(!r.error)statsDraw(r)};
  no.onclick=()=>{R.hidden=true;REVIEW=null};ft.append(sv,no);R.appendChild(ft)}
 $('shotPick').onclick=()=>$('shotFile').click();$('shotFile').onchange=e=>{shotUpload(e.target.files);e.target.value=''};
 $('shotInbox').onclick=async()=>{const R=$('shotReview');R.hidden=false;R.innerHTML='<h3>Schaue im iCloud-Ordner nach …</h3>';const r=await api('/api/shots/inbox',{});
@@ -11560,7 +11578,7 @@ function mdHtml(t){const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;');ret
  return l.startsWith('# ')?'':l.startsWith('## ')?'<h3>'+l.slice(3)+'</h3>':l.startsWith('- ')?'<div class="li">'+l.slice(2)+'</div>':l?'<p class="hint">'+l+'</p>':''}).join('')}
 async function learn(){$('learnBody').innerHTML='<p class="hint">Werte aus …</p>';try{const r=await api('/api/insights');$('learnBody').innerHTML=mdHtml(r.md||'')}catch(e){$('learnBody').textContent='Auswertung ging nicht.'}}
 $('btnLearn').onclick=()=>openSheet('learn');$('btnStats').onclick=()=>openSheet('stats');$('lRefresh').onclick=learn;
-$('lReport').onclick=async()=>{uFlush();$('lMsg').textContent='Schreibe Bericht …';const r=await api('/api/report',{});$('lMsg').textContent=r.error||('Gespeichert: '+r.path+' – im Finder markiert. Zieh die Datei einfach zu Claude in den Chat.')};
+$('lReport').onclick=async()=>{uFlush();$('lMsg').textContent='Schreibe Bericht …';const r=await api('/api/report',{});$('lMsg').textContent=r.error||('Gespeichert – liegt markiert im Finder.')};
 // ---- Lern-Log: jeder Klick, jede Einstellung, was du dir wie lange ansiehst (bleibt lokal)
 const SID=Math.random().toString(36).slice(2,10);let UQ=[],uTab0=Date.now();
 function uLabel(el){const tag=el.tagName,inp=tag==='INPUT'||tag==='TEXTAREA',box=!inp&&tag!=='BUTTON'&&tag!=='SELECT'&&el.children.length>2;
@@ -11590,7 +11608,7 @@ $('openHome').onclick=()=>api('/api/reveal',{file:''}).catch(()=>{});
 function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.mode==='auto'?' (automatisch)':'')+'. ';
  if(t)s+='Letzter Test ('+t.date+', '+t.n+' Ausschnitte, '+t.words+' Wörter): ohne Trennung '+t.err_off+' Wörter falsch, mit '+t.err_on+
   ' · Wartezeit '+t.t_off+' s → '+t.t_on+' s'+(t.dt_off!=null&&t.dt_on!=null?' · Zeilenanfang daneben Ø '+t.dt_off+' s → '+t.dt_on+' s':'')+'. '+(t.on?'→ lohnt sich, bleibt an.':'→ bringt bei dir zu wenig, bleibt aus.');
- else s+='Noch nicht getestet – sobald du ein paar Stellen korrigiert hast, testet er das von selbst im Hintergrund (nie während du etwas renderst).';
+ else s+='Noch nicht getestet – passiert von selbst.';
  if(r.tune&&r.tune.state==='running')s+=' · Läuft gerade im Hintergrund: '+(r.tune.msg||'…');if(r.fail)s+=' · Test ging zuletzt nicht: '+r.fail;return s}
 async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
 $('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
@@ -11599,7 +11617,7 @@ $('sepTest').onclick=async()=>{const b=$('sepTest');b.disabled=true;$('sepMsg').
  const tp=async()=>{const st=await api('/api/status?id='+r.id);$('sepMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
   if(st.state==='running')return setTimeout(tp,1500);b.disabled=false;if(st.state==='error')$('sepMsg').textContent='⚠ '+st.error;sepInfo()};tp()};
 async function appInfo(){storeInfo();sepInfo();let r={};try{r=await api('/api/appinfo')}catch(e){return}
- $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert. Danach startest du alles mit einem Klick aus „Programme“ – ohne Terminal.';
+ $('appInfo').textContent=r.installed?('Installiert: '+r.path+(r.running_as_app?' · läuft gerade als App':'')+(r.app_version&&r.app_version!==r.version?' · App-Version '+r.app_version:'')):'Noch nicht installiert.';
  $('appInstall').textContent=r.installed?'🖥 App neu installieren / aktualisieren':'🖥 Als Mac-App installieren';
  $('changelog').innerHTML='';(r.changelog||[]).forEach(([v,items])=>{const b=document.createElement('b');b.textContent='v'+v;const ul=document.createElement('ul');items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});$('changelog').append(b,ul)})}
 $('appInstall').onclick=async()=>{$('appInstall').disabled=true;$('appInfo').textContent='Installiere …';const r=await api('/api/install',{});$('appInstall').disabled=false;
@@ -11609,10 +11627,10 @@ let UPD={};
 function updUI(r){if(r)UPD=r;const ready=UPD.state==='ready'&&UPD.version;$('updBtn').hidden=!ready;$('updGo').hidden=!ready;
  if(ready)$('updBtn').textContent='⬆ Update '+UPD.version;
  const when=UPD.checked?' · zuletzt geschaut '+new Date(UPD.checked*1000).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):'';
- $('updInfo').textContent=ready?('Version '+UPD.version+' ist geladen. Sie startet beim nächsten Öffnen von selbst – oder gleich mit „Jetzt neu starten“.')
+ $('updInfo').textContent=ready?('Version '+UPD.version+' ist bereit.')
   :UPD.state==='checking'?'Schaue auf GitHub nach …':UPD.state==='current'?('Du hast die neueste Version (v'+(UPD.current||'__VERSION__')+')'+when+'.')
   :UPD.state==='error'?('Konnte gerade nicht nachschauen ('+UPD.error+'). Ich probier es beim nächsten Start wieder.')
-  :(UPD.auto===false?'Im Terminal-Modus holt sich das Programm keine Updates von selbst – die App schon.':'Neue Versionen kommen automatisch von GitHub – du musst nichts mehr herunterladen.');
+  :(UPD.auto===false?'Im Terminal keine Auto-Updates.':'Kommen automatisch.');
  const ul=$('updNews');ul.innerHTML='';(ready?UPD.news||[]:[]).forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)})}
 async function updLoad(){try{updUI(await api('/api/update'))}catch(e){}}
 $('updBtn').onclick=()=>{openSheet('settings');updLoad()};
@@ -11624,13 +11642,16 @@ function ping(){fetch('/api/ping').then(r=>r.json()).then(d=>{if((d.update||'')!
 setInterval(ping,20000);setTimeout(ping,8000);updLoad();
 $('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>openSheet('settings');$('sheetClose').onclick=closeSheet;$('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
 // v2.38 – Größen für „Video + Text“ (wie bei CharlieScreen): Chip in der Kachel wählt die Größe und startet
-const VFMTS=[['reel','9:16',9/16],['p45','4:5',0.8],['square','1:1',1],['l54','5:4',1.25],['landscape','16:9',16/9],['l43','4:3',4/3],['w219','21:9',21/9]];
+const VFMTS=[['reel','9:16',9/16,'Reel'],['p45','4:5',0.8,'Feed'],['square','1:1',1,'Quadrat'],['l54','5:4',1.25,'Quer'],['landscape','16:9',16/9,'Breit'],['l43','4:3',4/3,'Retro'],['w219','21:9',21/9,'Kino']];
 let VFMT='reel';try{const v=localStorage.getItem('vfmt');if(VFMTS.some(x=>x[0]===v))VFMT=v}catch(e){}
 const vfAr=()=>(VFMTS.find(x=>x[0]===VFMT)||VFMTS[0])[2],vfName=()=>(VFMTS.find(x=>x[0]===VFMT)||VFMTS[0])[1];
-function vfUI(){const box=$('vfmts');if(!box)return;box.innerHTML='';VFMTS.forEach(([k,l])=>{const c=document.createElement('span');c.className='vf'+(k===VFMT?' on':'');c.dataset.f=k;c.textContent=l;box.appendChild(c)});
- const ar=vfAr(),ic=$('vfIcon');if(ic){const w=ar>=1?96:Math.round(78*ar),h=ar>=1?Math.round(96/ar):78;ic.style.setProperty('--w',w+'px');ic.style.setProperty('--h',h+'px')}}
+function vfIcon(k){const x=VFMTS.find(v=>v[0]===k)||VFMTS[0],ar=x[2],ic=$('vfIcon'),cap=$('vfCap');if(!ic)return;
+ const M=112,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;ic.style.setProperty('--w',w+'px');ic.style.setProperty('--h',h+'px');if(cap)cap.textContent=x[3]+' · '+x[1]}
+function vfUI(){const box=$('vfmts');if(!box)return;box.innerHTML='';VFMTS.forEach(([k,l,ar,n])=>{const c=document.createElement('span');c.className='vf'+(k===VFMT?' on':'');c.dataset.f=k;c.title=n+' '+l;
+  const M=26,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;c.innerHTML='<i style="width:'+w+'px;height:'+h+'px"></i><b>'+n+'</b><small>'+l+'</small>';
+  c.onmouseenter=()=>vfIcon(k);c.onmouseleave=()=>vfIcon(VFMT);box.appendChild(c)});vfIcon(VFMT)}
 vfUI();
-document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const f=e.target&&e.target.dataset&&e.target.dataset.f;
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const vc=e.target&&e.target.closest&&e.target.closest('.vf'),f=vc&&vc.dataset.f;
  if(f){VFMT=f;try{localStorage.setItem('vfmt',f)}catch(x){}vfUI();uPush({k:'set',el:'Format',v:f,where:'Start'})}
  setTab(b.dataset.t);ev('tab',{tab:b.dataset.t,fmt:b.dataset.t==='text'?VFMT:undefined});goStep('song')});
 (()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
@@ -11688,9 +11709,9 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
   capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>({t:l.t,s:l.s,e:l.e}));CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');
   let m='';$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='🎤 Trotzdem neu erkennen'}
-  else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % dieses Ausschnitts kennt er schon. „Text erkennen“ ergänzt nur den Rest – deine Zeilen bleiben.';
+  else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % schon da – Erkennen ergänzt den Rest.';
   else if(r.total_lines)m='📚 Von „'+r.name+'“ sind schon '+r.total_lines+' Zeilen gespeichert (andere Stellen). Dieser Teil ist neu.';
-  if(r.dur_mismatch)m+=' ⚠️ Die Songdatei ist anders lang als beim letzten Mal – kurz prüfen, ob die Zeiten passen.';
+  if(r.dur_mismatch)m+=' ⚠️ Songdatei anders lang – Zeiten prüfen.';
   $('txMsg').textContent=m;if(r.frac>0)ev('lyrics_mem',{frac:r.frac,lines:CAPS.length})}
  catch(e){}finally{memBusy=false}}
 // v2.35 – Bericht 15.12. 18:54: „es gibt keine Schritt-zurück-Taste – ⌘Z macht nichts. Welche App hat kein Zurück?“
@@ -11751,7 +11772,7 @@ let capFollowOff=false;
 // v2.38 – „ich unterbreche, und an der Stelle, wo ich schreibe, soll es stehen bleiben“: Tippen oder Klicken in eine Zeile hält an
 ['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
 function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
- if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text. Erkennen lassen oder mit „+ Zeile“ selbst schreiben.</p>';tlDraw();return}
+ if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
   const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s);
@@ -11849,18 +11870,17 @@ function recCapStill(){const st=capStyle(),c=CAPS.find(x=>x.e>x.s);if(!c||!RECC)
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
- if(TAB==='mini'&&p&&!/^film/.test(p.look))p=null;if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
  if(TAB!=='mini'&&(!p||/^film/.test(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
- document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)!==(TAB==='mini'));presetUI();prevBox()}
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)&&TAB!=='mini');const ps=$('presets').querySelector('.psep');if(ps)ps.hidden=TAB!=='mini';presetUI();prevBox()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
  $('capAccBox').hidden=st.look!=='mix';document.querySelectorAll('#capAccSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.acc));
  document.querySelectorAll('#capAnimSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.anim))}
-function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
+function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.look&&!/^film/.test(p.look)&&!p.pos&&$('capPos').value==='untertitel')p=Object.assign({},p,{pos:'mitte'});if(p.font&&FONTS[p.font])capFont=p.font;['color','look','pos','contrast','anim'].forEach(k=>{const el=$('cap'+k[0].toUpperCase()+k.slice(1));if(p[k]&&[...el.options].some(o=>o.value===p[k]))el.value=p[k]});
  if(p.acc)capAcc=p.acc;if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
-PRESETS.forEach(([n,p,demo])=>{const b=document.createElement('button');b.type='button';
+PRESETS.forEach(([n,p,demo],i)=>{if(i&&/^film/.test(PRESETS[i-1][1].look)&&!/^film/.test(p.look)){const d=document.createElement('div');d.className='psep';d.textContent='Text-Stile';d.hidden=true;$('presets').appendChild(d)}const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
- api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{if(r&&r.steps&&r.steps[0])b.querySelector('img').src=r.steps[0].img}).catch(()=>{});
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img');im.src=q[p.look==='fill'?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({pair:false},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 try{$('capMore').open=localStorage.getItem('capMore')==='1'}catch(e){}$('capMore').addEventListener('toggle',()=>{try{localStorage.setItem('capMore',$('capMore').open?'1':'0')}catch(e){}});
@@ -11957,7 +11977,7 @@ $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}
 try{const w=localStorage.getItem('wpc');if(w&&[...$('wpc').options].some(o=>o.value===w))$('wpc').value=w}catch(e){}
 $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
  if(regKey()!==capsFor)await memLoad();
- const full=MEM&&MEM.frac>=0.9;if(full&&!confirm('Diesen Teil hast du schon fertig. Alles neu erkennen? Deine gespeicherten Zeilen hier werden ersetzt.'))return;
+ const full=MEM&&MEM.frac>=0.9;if(full&&!confirm('Schon fertig. Neu erkennen und deine Zeilen ersetzen?'))return;
  if(!full&&CAPS_EDITED&&!(MEM&&MEM.frac>0)&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
  $('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
  const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value});
@@ -11970,7 +11990,7 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}
   capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='🎤 Text aus dem Ausschnitt erkennen';
-  $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'. Lies kurz drüber und korrigier, was falsch ist – wird automatisch gemerkt.':'Kein Gesang erkannt. Du kannst Zeilen mit „+ Zeile“ selbst schreiben.';
+  $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
 let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}

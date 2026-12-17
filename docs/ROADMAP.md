@@ -493,3 +493,11 @@
 - [ ] Song-Gedächtnis: Zeitversatz erkennen, wenn eine neue Songversion anders beginnt (heute nur Warnung)
 - [ ] Aus den echten Nutzerdaten (Stand 05.12.): nur 19 % der Videos werden gesendet, Kommentare
       „zu stock-footage-mäßig“ → mehr Look/Material-Varianz, kürzere Clips (< 8 s werden 5,6× lieber gewählt)
+
+## v2.39 (2026-12-17)
+- [x] Startseite: Formate als Bilder in echter Form, großes Icon zeigt beim Drüberfahren das Format
+- [x] Squash-Icon ohne rätselhaften Balken
+- [x] Erklärtexte überall gekürzt
+- [x] Mini-Musikvideo mit allen Text-Stilen
+- [ ] Auf dem Mac prüfen: Startseite in kleinem Fenster, Mini mit Vollschreiben/Plakat
+
