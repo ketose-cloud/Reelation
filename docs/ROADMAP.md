@@ -501,3 +501,8 @@
 - [x] Mini-Musikvideo mit allen Text-Stilen
 - [ ] Auf dem Mac prüfen: Startseite in kleinem Fenster, Mini mit Vollschreiben/Plakat
 
+## v2.40 (2026-12-17)
+- [x] Vollschreiben mittig, riesige kurze Zeilen, stärkere Größen-Schwankung
+- [x] Text-Vorschau beim Abspielen lädt vorab (hing)
+- [ ] Auf dem Mac prüfen: Vorschau beim Abspielen in WebKit, Vollschreiben 9:16 mit riesigen Zeilen
+

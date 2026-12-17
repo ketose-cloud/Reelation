@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.39"
+VERSION = "2.40"
 CHANGELOG = [
+    ("2.40", ["Vollschreiben: die Seite steht jetzt mittig statt oben angeklebt",
+              "Vollschreiben: ab und zu kommt eine kurze Zeile riesig – 3, 4 Wörter füllen das Bild; die Größen schwanken stärker",
+              "Stil antippen setzt die Größe auf 100 % zurück",
+              "Text-Vorschau beim Abspielen hängt nicht mehr: die Bilder der nächsten Zeilen werden vorab geladen"]),
     ("2.39", ["Startseite: Formate als kleine Bilder in echter Form (Reel, Feed, Quadrat, Quer, Breit, Retro, Kino) – drüberfahren zeigt es groß",
               "Squash hat ein klares Icon statt des Balkens drunter",
               "Mini-Musikvideo kann jetzt alle Text-Stile, nicht nur Untertitel",
@@ -9349,7 +9353,9 @@ def caps_norm(caps):
 # jede Stufe NEU: fertige Zeilen im Blocksatz über die volle Breite, die gerade wachsende Zeile linksbündig – wird sie voll, springt sie in den
 # Blocksatz (das „Verschieben“ aus dem Beispiel). Größe je Seite aus FILL_SIZES (Anteil der Bildbreite bei 9:16), gewählt nach Füllgrad
 # (~90 %), nie dieselbe wie die Seite davor. Schrift + Effekt wie „Blocksatz“ (Arimo, leicht weich), die Lieblings-Schrift.
-FILL_SIZES = (0.235, 0.205, 0.178, 0.155)
+FILL_SIZES = (0.28, 0.22, 0.18, 0.15)
+FILL_BIG = (0.62, 0.55, 0.48, 0.42, 0.36, 0.31)   # v2.40: ab und zu eine kurze Zeile riesig (3–4 Wörter füllen das Bild)
+FILL_BIG_P = 0.4
 FILL_FONT = "arimosub"
 FILL_GAP = 2.5
 
@@ -9412,6 +9418,12 @@ def fill_pages(caps, W, H, style, seed=0):
     rnd = random.Random(seed or 7)
     pages, i, prev = [], 0, None
     while i < len(items):
+        big = fill_big(items[i], g, width) if prev != "big" and rnd.random() < FILL_BIG_P else None
+        if big:
+            pw = list(zip(items[i][0], items[i][1]))
+            pages.append({"S": big, "words": pw, "a": pw[0][1], "end": items[i][3], "big": True})
+            prev, i = "big", i + 1
+            continue
         cands = []
         for sf in FILL_SIZES:
             S = sf * g["ref"]
@@ -9454,10 +9466,36 @@ def fill_pages(caps, W, H, style, seed=0):
     for j, p in enumerate(pages):                       # stehen lassen bis zur nächsten Seite (höchstens 0,8 s nach dem Gesang)
         nxt = pages[j + 1]["a"] if j + 1 < len(pages) else 1e9
         p["b"] = max(p["a"] + 0.2, min(nxt - 0.02, p["end"] + 0.8))
+        p["y"] = fill_top(p, g, width)
     return pages
 
 
-def fill_image(words, S, W, H, style, color, boost=0.0, rnd=None):
+def fill_big(item, g, width):
+    """Kurze Zeile (≤ 4 Wörter, ≥ 0,6 s) riesig: größte Größe, bei der jedes Wort passt und die Zeilen ins Bild gehen."""
+    words = item[0]
+    if len(words) > 5 or item[3] - item[2] < 0.6:
+        return None
+    for sf in FILL_BIG:
+        S = sf * g["ref"]
+        f, capH, lh = fill_metrics(S)
+        maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
+        if any(f.getlength(w) > width for w in words):
+            continue
+        if len(fill_lines(words, f, width)) <= min(maxl, 4):
+            return S
+    return None
+
+
+def fill_top(p, g, width):
+    """v2.40 (Bericht 17.12.: „leicht nach oben versetzt“): die FERTIGE Seite steht senkrecht mittig in der Fläche –
+    vorher klebte sie oben. Aus der fertigen Seite gerechnet, damit beim Wachsen nichts springt."""
+    f, capH, lh = fill_metrics(p["S"])
+    nl = len(fill_lines([w for w, _ in p["words"]], f, width))
+    h = capH + (nl - 1) * lh
+    return g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)
+
+
+def fill_image(words, S, W, H, style, color, boost=0.0, rnd=None, top=None):
     """Eine Stufe: die ersten Wörter der Seite, neu gesetzt. Vollbild-RGBA."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageDraw
@@ -9469,7 +9507,7 @@ def fill_image(words, S, W, H, style, color, boost=0.0, rnd=None):
     d = ImageDraw.Draw(im)
     sp = f.getlength(" ")
     for li, ln in enumerate(lines):
-        y = g["top"] + capH + li * lh
+        y = (g["top"] if top is None else top) + capH + li * lh
         wl = [f.getlength(w) for w in ln]
         last = li == len(lines) - 1
         gap = sp if last or len(ln) < 2 else (width - sum(wl)) / (len(ln) - 1)
@@ -9509,12 +9547,12 @@ def burn_fill(src, dst, caps, style, W, H, seed=0):
             if col0 == "auto":                               # Weiß oder Schwarz – was auf dieser Seite besser lesbar ist
                 score = {}
                 for c2 in CAP_AUTO:
-                    fill_image(allw, p["S"], W, H, style, c2, 0.0, rs).save(full)
+                    fill_image(allw, p["S"], W, H, style, c2, 0.0, rs, p["y"]).save(full)
                     score[c2] = legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], c2, "soft", W, H)
                 col = min(CAP_AUTO, key=lambda c2: score[c2])
             else:
                 col = CAP_FLASH_BASE if col0 == "flash" else col0
-            fill_image(allw, p["S"], W, H, style, col, 0.0, rs).save(full)
+            fill_image(allw, p["S"], W, H, style, col, 0.0, rs, p["y"]).save(full)
             bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], col, "soft", W, H)
             if bst > 0.05:
                 boosted.append(bst)
@@ -9524,7 +9562,7 @@ def burn_fill(src, dst, caps, style, W, H, seed=0):
             last = None
             for j, (t0, n) in enumerate(steps):
                 f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-                fill_image(allw[:n], p["S"], W, H, style, col, bst, rs).save(f_, compress_level=1)
+                fill_image(allw[:n], p["S"], W, H, style, col, bst, rs, p["y"]).save(f_, compress_level=1)
                 d_ = (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)
                 rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
                 last = f_
@@ -9557,7 +9595,7 @@ def fill_preview(text, style, W, H, dur, ws=None):
     for p in pages[:1]:
         allw = [w for w, _ in p["words"]]
         for t0, n in fill_steps(p):
-            out.append((t0 - t_base, fill_image(allw[:n], p["S"], W, H, style, col, 0.9 if style.get("contrast") == "stark" else 0.0)))
+            out.append((t0 - t_base, fill_image(allw[:n], p["S"], W, H, style, col, 0.9 if style.get("contrast") == "stark" else 0.0, None, p["y"])))
     return out
 
 
@@ -11828,17 +11866,27 @@ function capFollow(i,force){if(capSrc&&capFollowOff&&!force)return;const box=$('
  const top=r.offsetTop,want=top-box.clientHeight/2+r.offsetHeight/2;if(top<box.scrollTop+8||top+r.offsetHeight>box.scrollTop+box.clientHeight-8||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight*1.5)box.scrollTo({top:Math.max(0,want),behavior:'smooth'})}
 function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
  const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9,s=capStep(r,dt);if(!s)return;
- if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;
+ if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=cpvKey;im.hidden=false;
  im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%';
  im.style.opacity=(st.anim==='flacker'&&capSrc)?(flickOn(capNow-c.s,i)?1:0.06):1}
 function prevAr(){return TAB==='mini'?recArOut():TAB==='text'?vfAr():0.5625}
 function prevBox(){const cp=$('capPrev'),m=TAB==='mini'||(TAB==='text'&&typeof VFMT!=='undefined'&&VFMT!=='reel'),ar=TAB==='mini'?recArOut():m?vfAr():0;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
  cp.style.background=TAB==='mini'&&RECF?'#000 url("/song/'+encodeURIComponent(RECF.id)+'.thumb.jpg") center/cover no-repeat':''}
-function prevShow3(sp,c,i,st){sp.textContent='';prevBox();const pw=Math.round(($('capPrev').clientWidth||176)*2);capFollow(i);
- if(st.pair)c=pairGroups(st).map.get(c)||c;
- const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);const key=JSON.stringify(body);cpvKey=key;
- const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}if(r==='…')return;
- CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}if(CPV.size>200)CPV.clear();CPV.set(key,capPre(x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)}))}).catch(()=>CPV.delete(key));
+function capBody(c,st,pairs){const pw=Math.round(($('capPrev').clientWidth||176)*2);if(st.pair)c=(pairs||pairGroups(st)).map.get(c)||c;
+ const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
+function cpvPut(key,x,cb){while(CPV.size>400)CPV.delete(CPV.keys().next().value);CPV.set(key,capPre(x,cb))}
+// v2.40 – Bericht 17.12.: „Text hängt beim Abspielen, läuft nur hin und wieder mit“: jede Zeile holte ihr Bild erst, wenn sie dran war
+// (0,2–1 s Rechnen + Laden) → die Vorschau kam zu spät oder gar nicht. Jetzt werden die Bilder ab der aktuellen Zeile vorab geholt (2 parallel).
+let cpqGen=0,cpqT=0;
+function capPrefetch(from){const st=capStyle();if(!NEW3[st.look]||!CAPS.length)return;const gen=++cpqGen,pairs=st.pair?pairGroups(st):null,q=[],seen=new Set();
+ const i0=Math.max(0,Math.min(CAPS.length-1,from||0));for(let k=0;k<CAPS.length;k++){const c=CAPS[(i0+k)%CAPS.length];if(!c||!(c.e>c.s)||!c.t.trim())continue;const [,b]=capBody(c,st,pairs),key=JSON.stringify(b);if(!seen.has(key)&&!CPV.has(key)){seen.add(key);q.push([key,b])}}
+ const next=()=>{if(gen!==cpqGen)return;const it=q.shift();if(!it)return;const [key,b]=it;if(CPV.has(key)){next();return}CPV.set(key,'…');
+  api('/api/capprev',b).then(x=>{if(!x||x.error)CPV.delete(key);else cpvPut(key,x)}).catch(()=>CPV.delete(key)).finally(next)};next();next()}
+function capPrefetchSoon(i){clearTimeout(cpqT);cpqT=setTimeout(()=>capPrefetch(i),500)}
+function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);
+ const cb_=capBody(c,st);c=cb_[0];const body=cb_[1],key=JSON.stringify(body);if(cpvKey!==key&&!capSrc)capPrefetchSoon(i);cpvKey=key;
+ const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}const im0=capPrevImg();if(im0.dataset.key!==key)im0.hidden=true;if(r==='…')return;
+ CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)})}).catch(()=>CPV.delete(key));
  document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
 const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well.'],
  ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
@@ -11881,7 +11929,7 @@ function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.look&&!/^film/.test(p.
 PRESETS.forEach(([n,p,demo],i)=>{if(i&&/^film/.test(PRESETS[i-1][1].look)&&!/^film/.test(p.look)){const d=document.createElement('div');d.className='psep';d.textContent='Text-Stile';d.hidden=true;$('presets').appendChild(d)}const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
  api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'}),pw:220,dur:2}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img');im.src=q[p.look==='fill'?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
- b.onclick=()=>{capApply(Object.assign({pair:false},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
+ b.onclick=()=>{capApply(Object.assign({pair:false,size:1},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 try{$('capMore').open=localStorage.getItem('capMore')==='1'}catch(e){}$('capMore').addEventListener('toggle',()=>{try{localStorage.setItem('capMore',$('capMore').open?'1':'0')}catch(e){}});
 document.querySelectorAll('#capAccSeg button').forEach(b=>b.onclick=()=>{capAcc=b.dataset.v;capSave();uPush({k:'set',el:'Mix-Farbe',v:capAcc,where:'Schrift'});prevShow(CAPS[0])});
@@ -11891,7 +11939,7 @@ capApply(PRESETS[0][1]);capLoad();
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
 function playCaps(a,b,rate){if(!song)return;capFollowOff=false;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
- rate=rate||1;capSrc.playbackRate.value=rate;const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
+ rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
  const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));
