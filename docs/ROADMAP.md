@@ -514,3 +514,10 @@
 - [ ] Effekte: Farbe wählbar, Vorschau als kurzes Video statt Standbild, Apple Vision als genauere Maske (Haare, Finger)
 - [ ] „zwischen drin ein komischer Cut“ (bridge_20261218-183603) noch nicht angeschaut
 
+## v2.42 (2026-12-18)
+- [x] Effekte je Stück (mehrere Stellen), Farben, weicher/harter Übergang, Maske genauer
+- [x] Rahmen neigen, Spielkopf greifen/Mausrad spult
+- [x] Zurück während des Bauens bricht ab
+- [ ] Neigung: Rahmen automatisch so klein halten, dass keine schwarzen Ecken entstehen (Option)
+- [ ] Maske noch feiner (Finger): Apple Vision `VNGeneratePersonSegmentationRequest` auf dem Mac ausprobieren
+
