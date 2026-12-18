@@ -506,3 +506,11 @@
 - [x] Text-Vorschau beim Abspielen lädt vorab (hing)
 - [ ] Auf dem Mac prüfen: Vorschau beim Abspielen in WebKit, Vollschreiben 9:16 mit riesigen Zeilen
 
+## v2.41 (2026-12-18)
+- [x] Mini: Schnittplatz mit Quelle + Timeline (picken, reinziehen, teilen, umordnen, trimmen, löschen), Klick = Spulen
+- [x] Zuschnitt an allen Ecken und Kanten
+- [x] Effekte mit Personen-Maske (5 Modi, ganz oder nur ein Stück, Standbild-Vorschau)
+- [ ] Auf dem Mac prüfen: Tempo der Effekte (MPS), Personen-Erkennung bei Bildschirmaufnahme/Facecam, Ziehen in WebKit
+- [ ] Effekte: Farbe wählbar, Vorschau als kurzes Video statt Standbild, Apple Vision als genauere Maske (Haare, Finger)
+- [ ] „zwischen drin ein komischer Cut“ (bridge_20261218-183603) noch nicht angeschaut
+

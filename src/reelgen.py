@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.40"
+VERSION = "2.41"
 CHANGELOG = [
+    ("2.41", ["Mini-Musikvideo: neuer Schnittplatz – oben das ganze Video (klicken = hinspringen, ziehen = Stelle markieren), darunter eine Timeline "
+              "wie in Premiere: Stellen reinziehen, Doppelklick = teilen, Stück ziehen = umordnen, Ränder ziehen = kürzer, ⌫ = löschen",
+              "Zuschnitt an allen vier Ecken und Kanten anfassen",
+              "Neu: Effekte mit Personen-Erkennung – Leuchten, Lichtpunkte, Wärmebild, Schattenriss, Doppelbelichtung, fürs ganze Video oder nur ein Stück",
+              "Drop-, Anfang- und Lippensync-Knöpfe sind weg – Lippensync passiert von selbst (🎯)"]),
     ("2.40", ["Vollschreiben: die Seite steht jetzt mittig statt oben angeklebt",
               "Vollschreiben: ab und zu kommt eine kurze Zeile riesig – 3, 4 Wörter füllen das Bild; die Größen schwanken stärker",
               "Stil antippen setzt die Größe auf 100 % zurück",
@@ -8927,6 +8932,47 @@ def mini_keep(at, L, cuts, dur, own=False):
     return [(a, b, False) for a, b in segs if b - a > 0.04]
 
 
+def mini_edl(raw, dur):
+    """v2.41: Timeline vom Schnittplatz = [[von, bis], …] (Zeit im Video), höchstens 80 Stücke, jedes ≥ 0,1 s."""
+    out = []
+    for c_ in (raw or [])[:80]:
+        try:
+            a_, b_ = max(0.0, float(c_[0])), min(float(dur), float(c_[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b_ - a_ >= 0.1:
+            out.append((round(a_, 3), round(b_, 3)))
+    return out
+
+
+def mini_fill(edl, L, dur, own):
+    """Mit Song: Timeline genau L lang – zu lang wird hinten gekappt, zu kurz läuft das letzte Stück weiter (wie die Vorschau zeigt),
+    reicht das Video nicht, kommt die Timeline nochmal von vorn. Mit Ton aus dem Video: so lang wie die Stücke zusammen."""
+    if own:
+        return [(a, b, False) for a, b in edl], round(sum(b - a for a, b in edl), 3)
+    segs, t = [], 0.0
+    for a, b in edl:
+        if t >= L - 1e-3:
+            break
+        take = min(b - a, L - t)
+        segs.append((a, a + take))
+        t += take
+    if t < L - 1e-3:
+        a, b = segs[-1]
+        ext = min(dur, b + (L - t)) - b
+        if ext > 0.02:
+            segs[-1] = (a, b + ext)
+            t += ext
+        k = 0
+        while t < L - 1e-3 and k < 400:
+            a, b = edl[k % len(edl)]
+            take = min(b - a, L - t)
+            segs.append((a, a + take))
+            t += take
+            k += 1
+    return [(a, b, False) for a, b in segs if b - a > 0.02], L
+
+
 def build_mini(job):
     o = job.opts
     rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
@@ -8972,7 +9018,14 @@ def build_mini(job):
             % (sw, sh, dur, s0, s1, L, len(caps), fname), 5)
     at = o.get("at")
     own = os.path.basename(rec) == os.path.basename(sp)  # v2.38: Ton aus dem Video selbst
-    if at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
+    edl = mini_edl(o.get("edl"), dur)
+    if edl:                                             # v2.41: Timeline aus dem Schnittplatz – Stücke in deiner Reihenfolge
+        segs_, L = mini_fill(edl, L, dur, own)
+        plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
+        at = segs_[0][0]
+        job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
+                                               ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b in edl[:8])), 15)
+    elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
         at = max(0.0, min(float(at), max(0.0, dur - L)))
         plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
             [{"segs": [(at, at + L, False)], "sync": bool(o.get("sync")), "take": 0}]
@@ -9037,7 +9090,7 @@ def build_mini(job):
             fc.append("[0:v]trim=start=%.3f:end=%.3f,setpts=PTS-STARTPTS%s[s%d]" % (a, b, ",reverse" if r else "", j))
         fc.append("%sconcat=n=%d:v=1:a=0[cat];[cat]%s,format=yuv420p[v]" % ("".join("[s%d]" % j for j in range(len(segs))), len(segs), vf))
         fade = "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
-        if own and len(segs) > 1:                       # v2.38: Ton aus dem Video mit denselben Lücken wie das Bild
+        if own and (len(segs) > 1 or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
             for j, (a, b, r) in enumerate(segs):
                 fc.append("[1:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (a, b, j))
             fc.append("%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(segs))), len(segs), fade))
@@ -9051,7 +9104,18 @@ def build_mini(job):
                     ["-c:a", "aac", "-b:a", "256k", "-af", fade, "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
-                                  "grade": o.get("grade") or "original", "move": move}})
+                                  "grade": o.get("grade") or "original", "move": move, "fx": o.get("fx")}})
+        fx = o.get("fx") if isinstance(o.get("fx"), dict) else None
+        if fx and fx.get("mode") in FX_MODES:          # v2.41: Effekt mit Personen-Maske (ganz oder nur ein Stück)
+            try:
+                fa, fb = fx.get("a"), fx.get("b")
+                fa = None if fa is None else float(fa)
+                fb = None if fb is None else float(fb)
+            except (TypeError, ValueError):
+                fa = fb = None
+            job.say("Video %d/%d: Effekt „%s“%s …" % (k + 1, len(plans), FX_MODES[fx["mode"]],
+                                                      " %s–%s" % (fmt_t(fa), fmt_t(fb)) if fa is not None and fb is not None else ""), p0 + 30 / len(plans))
+            fx_video(out, out, fx["mode"], fa, fb, job.say, p0 + 30 / len(plans), p0 + 55 / len(plans))
         if caps:
             job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
         finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
@@ -9061,6 +9125,373 @@ def build_mini(job):
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": fmt,
                   "at": at, "synced": sum(1 for p_ in plans if p_["sync"]), "videos": len(job.files), "capstyle": style.get("look")})
     job.say("Fertig: %d Video%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)
+
+
+# ---------- v2.41 Effekte mit Personen-Maske (Bericht 18.12. + 11 Beispielbilder: leuchtende Gestalten, Wärmebild,
+# Schattenriss, Person als Fenster in ein anderes Bild, Personen aus Lichtpunkten) ----------
+# Personen-Erkennung: DeepLabV3 + MobileNetV3-Large (torchvision, BSD-3, Klasse 15 = Person) in reinem PyTorch nachgebaut –
+# torchvision gibt es nicht passend zu jeder torch-Version (Mac/Python 3.14), die Gewichte (42 MB) lädt download() selbst.
+# Gegen torchvision geprüft (v241/segcheck.py): gleiche Ausgabe bis auf Rundung.
+SEG_URL = "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth"
+_SEG = []
+SEG_LOCK = threading.Lock()
+FX_MODES = {"leuchten": "Leuchten", "partikel": "Lichtpunkte", "waerme": "Wärmebild", "schatten": "Schattenriss", "fenster": "Doppelbelichtung"}
+
+
+def _seg_build(torch):
+    nn = torch.nn
+
+    def cna(i, o, k=3, s=1, g=1, d=1, act="hs", eps=0.001):
+        L = [nn.Conv2d(i, o, k, s, (k - 1) // 2 * d, dilation=d, groups=g, bias=False), nn.BatchNorm2d(o, eps=eps)]
+        if act == "hs":
+            L.append(nn.Hardswish())
+        elif act == "re":
+            L.append(nn.ReLU())
+        return nn.Sequential(*L)
+
+    def mkdiv(v, d=8):
+        n = max(d, int(v + d / 2) // d * d)
+        return n + d if n < 0.9 * v else n
+
+    class SE(nn.Module):
+        def __init__(self, c):
+            super().__init__()
+            sq = mkdiv(c // 4)
+            self.fc1, self.fc2 = nn.Conv2d(c, sq, 1), nn.Conv2d(sq, c, 1)
+
+        def forward(self, x):
+            s = torch.nn.functional.adaptive_avg_pool2d(x, 1)
+            s = torch.nn.functional.hardsigmoid(self.fc2(torch.relu(self.fc1(s))))
+            return x * s
+
+    class IR(nn.Module):
+        def __init__(self, i, k, e, o, se, act, s, d):
+            super().__init__()
+            L = []
+            if e != i:
+                L.append(cna(i, e, 1, act=act))
+            L.append(cna(e, e, k, 1 if d > 1 else s, g=e, d=d, act=act))
+            if se:
+                L.append(SE(e))
+            L.append(cna(e, o, 1, act=None))
+            self.block = nn.Sequential(*L)
+            self.res = s == 1 and i == o
+
+        def forward(self, x):
+            y = self.block(x)
+            return x + y if self.res else y
+
+    cfg = [(16, 3, 16, 16, 0, "re", 1, 1), (16, 3, 64, 24, 0, "re", 2, 1), (24, 3, 72, 24, 0, "re", 1, 1),
+           (24, 5, 72, 40, 1, "re", 2, 1), (40, 5, 120, 40, 1, "re", 1, 1), (40, 5, 120, 40, 1, "re", 1, 1),
+           (40, 3, 240, 80, 0, "hs", 2, 1), (80, 3, 200, 80, 0, "hs", 1, 1), (80, 3, 184, 80, 0, "hs", 1, 1),
+           (80, 3, 184, 80, 0, "hs", 1, 1), (80, 3, 480, 112, 1, "hs", 1, 1), (112, 3, 672, 112, 1, "hs", 1, 1),
+           (112, 5, 672, 160, 1, "hs", 2, 2), (160, 5, 960, 160, 1, "hs", 1, 2), (160, 5, 960, 160, 1, "hs", 1, 2)]
+
+    class ASPP(nn.Module):
+        def __init__(self, i=960, o=256, rates=(12, 24, 36)):
+            super().__init__()
+            m = [nn.Sequential(nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU())]
+            for r in rates:
+                m.append(nn.Sequential(nn.Conv2d(i, o, 3, padding=r, dilation=r, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
+            m.append(nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
+            self.convs = nn.ModuleList(m)
+            self.project = nn.Sequential(nn.Conv2d(5 * o, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU(), nn.Dropout(0.5))
+
+        def forward(self, x):
+            r = [c(x) for c in self.convs[:-1]]
+            p = self.convs[-1](x)
+            r.append(torch.nn.functional.interpolate(p, size=x.shape[-2:], mode="bilinear", align_corners=False))
+            return self.project(torch.cat(r, 1))
+
+    class Net(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.backbone = nn.Sequential(cna(3, 16, 3, 2), *[IR(*c) for c in cfg], cna(160, 960, 1))
+            self.classifier = nn.Sequential(ASPP(), nn.Conv2d(256, 256, 3, padding=1, bias=False), nn.BatchNorm2d(256), nn.ReLU(),
+                                            nn.Conv2d(256, 21, 1))
+
+        def forward(self, x):
+            y = self.classifier(self.backbone(x))
+            return torch.nn.functional.interpolate(y, size=x.shape[-2:], mode="bilinear", align_corners=False)
+
+    return Net()
+
+
+def seg_model(say=lambda m, *a: None):
+    """(torch, Netz, Gerät) – lädt beim ersten Mal die Gewichte (42 MB)."""
+    if _SEG:
+        return _SEG[0]
+    import importlib
+    try:
+        importlib.import_module("torch")
+    except ImportError:
+        say("Einmalig: installiere PyTorch (ca. 140 MB) …")
+        if not pip_install(["torch", "numpy"]):
+            raise UserError("PyTorch ließ sich nicht installieren – Effekte gehen ohne nicht")
+        _user_site_refresh()
+    import torch
+    os.makedirs(MODELS, exist_ok=True)
+    ck = os.path.join(MODELS, "deeplabv3_mbv3l-fc3c493d.pth")
+    if not os.path.isfile(ck) or os.path.getsize(ck) < 1000000:
+        say("Einmalig: lade die Personen-Erkennung (ca. 42 MB) …")
+        download(SEG_URL, ck)
+    net = _seg_build(torch)
+    sd = torch.load(ck, map_location="cpu", weights_only=True)
+    net.load_state_dict({k: v for k, v in sd.items() if not k.startswith("aux_classifier")})
+    net.eval()
+    dev = "cpu"
+    try:
+        if torch.backends.mps.is_available():
+            dev = "mps"
+    except Exception:
+        pass
+    net.to(dev)
+    _SEG.append((torch, net, dev))
+    return _SEG[0]
+
+
+def seg_person(rgb, short=384):
+    """rgb uint8 H×W×3 → Personen-Wahrscheinlichkeit float32 H'×W' (kleiner gerechnet, kurze Seite `short`)."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    torch, net, dev = seg_model()
+    H, W = rgb.shape[:2]
+    k = short / float(min(H, W))
+    w, h = max(32, int(round(W * k))), max(32, int(round(H * k)))
+    x = np.asarray(Image.fromarray(rgb).resize((w, h), Image.BILINEAR), np.float32) / 255.0
+    x = (x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
+    t = torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)))[None].to(dev)
+    with SEG_LOCK, torch.no_grad():
+        o = net(t)
+        p = torch.softmax(o, 1)[0, 15]
+    return p.float().cpu().numpy()
+
+
+# ---- Bildbausteine (numpy, float32 0..1)
+def _fx_resize(a, w, h):
+    from PIL import Image
+    np = lazy_import("numpy", ["numpy"])
+    if a.ndim == 2:
+        return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((w, h), Image.BILINEAR), np.float32)
+    return np.stack([_fx_resize(a[..., c], w, h) for c in range(a.shape[2])], -1)
+
+
+def _fx_box(x, r):
+    """Kastenfilter Radius r in beide Richtungen (Summen, Rand wiederholt)."""
+    np = lazy_import("numpy", ["numpy"])
+    for ax in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[ax] = (r + 1, r)
+        c = np.cumsum(np.pad(x, pad, mode="edge"), ax)
+        n = x.shape[ax]
+        x = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), ax) - np.take(c, range(0, n), ax)) / float(2 * r + 1)
+    return x
+
+
+def _fx_blur(a, r):
+    """Weichzeichnen mit Radius r (px): klein rechnen, dreimal Kastenfilter (≈ Gauß), wieder groß – schnell auch für große Radien."""
+    np = lazy_import("numpy", ["numpy"])
+    if r < 0.5:
+        return a
+    H, W = a.shape[:2]
+    f = max(1, int(r // 4))
+    w, h = max(8, W // f), max(8, H // f)
+
+    def one(x):
+        y = _fx_resize(x, w, h) if f > 1 else x
+        rr = max(1, int(round(r / f * 0.58)))
+        for _ in range(3):
+            y = _fx_box(y, rr)
+        return _fx_resize(y, W, H) if f > 1 else y
+    if a.ndim == 2:
+        return one(a).astype(np.float32)
+    return np.stack([one(a[..., c]) for c in range(a.shape[2])], -1).astype(np.float32)
+
+
+def _fx_guided(I, p, r, eps=2e-3):
+    """Guided Filter (He et al. 2010) – zieht die grobe Maske an die Kanten im Bild. I, p: H×W float."""
+    np = lazy_import("numpy", ["numpy"])
+
+    def box(x):
+        c = np.cumsum(np.cumsum(np.pad(x, ((r + 1, r), (r + 1, r)), mode="edge"), 0), 1)
+        s = c[2 * r + 1:, 2 * r + 1:] - c[:-2 * r - 1, 2 * r + 1:] - c[2 * r + 1:, :-2 * r - 1] + c[:-2 * r - 1, :-2 * r - 1]
+        return s / float((2 * r + 1) ** 2)
+    mI, mp = box(I), box(p)
+    a = (box(I * p) - mI * mp) / (box(I * I) - mI * mI + eps)
+    b = mp - a * mI
+    return box(a) * I + box(b)
+
+
+def _fx_turbo(x):
+    """Google-Turbo-Farbskala (Polynom-Näherung, Mikhailov 2019): 0 = dunkelblau … 1 = dunkelrot."""
+    np = lazy_import("numpy", ["numpy"])
+    x = np.clip(x, 0, 1)
+    r = 0.13572138 + x * (4.61539260 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943))))
+    g = 0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604))))
+    b = 0.10667330 + x * (12.64194608 + x * (-60.58204836 + x * (110.36276771 + x * (-89.90310912 + x * 27.34824973))))
+    return np.clip(np.stack([r, g, b], -1), 0, 1)
+
+
+def _fx_luma(img):
+    return img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
+
+
+def fx_frame(img, m, mode, rng, k=0, other=None):
+    """Ein Bild: img H×W×3 (0..1), m Maske H×W (0..1, 1 = Person). Gibt das fertige Bild zurück."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = m.shape
+    S = float(min(W, H))
+    Y = _fx_luma(img)
+    grain = rng.standard_normal((H, W)).astype(np.float32)
+    M = m[..., None]
+    if mode == "leuchten":                               # weiß glühende Gestalt mit blauem Schein, Umgebung dunkel (Bilder 2, 3, 10, 11)
+        col = np.array([0.35, 0.62, 1.0], np.float32)
+        core = np.clip(0.82 + 0.25 * Y, 0, 1)[..., None] * np.ones(3, np.float32)
+        g1, g2, g3 = _fx_blur(m, S * 0.012), _fx_blur(m, S * 0.04), _fx_blur(m, S * 0.11)
+        bg = img * 0.3 * np.array([0.7, 0.8, 1.1], np.float32)
+        out = bg * (1 - M) + core * M
+        halo = (0.55 * g1 + 0.65 * g2 + 0.5 * g3)[..., None] * col
+        out = 1 - (1 - out) * (1 - np.clip(halo, 0, 1))
+        out += grain[..., None] * 0.035
+    elif mode == "partikel":                             # Gestalt aus blauen Lichtpunkten, Umgebung grau und dunkel (Bilder 9, 12)
+        col = np.array([0.25, 0.5, 1.0], np.float32)
+        dots = (rng.random((H, W)) < 0.16).astype(np.float32) * m
+        dots = np.maximum(dots, _fx_blur(dots, 1.2) * 1.8)
+        glow = _fx_blur(m * 0.55 + dots * 0.6, S * 0.02)
+        bg = (Y * 0.26)[..., None] * np.array([0.85, 0.9, 1.0], np.float32)
+        out = bg * (1 - 0.6 * M) + (dots[..., None] * (0.55 + 0.45 * col)) + glow[..., None] * col * 0.75
+        out += grain[..., None] * 0.03
+    elif mode == "waerme":                               # Wärmebild: Person in Regenbogen-Farben (innen heiß), Raum kühl blau (Reel „treads“)
+        inner = _fx_blur(m, S * 0.05)
+        yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+        ys = np.nonzero(m.max(1) > 0.5)[0]                 # Kopf kühler (grün/gelb), unten heißer (rot) – wie im Beispiel
+        y0, y1 = (ys[0] / float(H), ys[-1] / float(H)) if len(ys) else (0.0, 1.0)
+        yp = np.clip((yy - y0) / max(0.05, y1 - y0), 0, 1)
+        heat = np.clip(0.38 + 0.25 * inner + 0.35 * yp + 0.22 * (_fx_blur(Y, S * 0.01) - 0.5), 0.3, 1)
+        person = _fx_turbo(heat)
+        cool = _fx_turbo(np.clip(0.04 + 0.16 * (1 - yy) * 0.6 + 0.12 * _fx_blur(Y, S * 0.04), 0.02, 0.27))
+        edge = _fx_blur(m, S * 0.006)[..., None]
+        out = cool * (1 - edge) + person * edge
+    elif mode == "schatten":                             # schwarzer Schattenriss mit rotem Rand, Rest weich und bunt (Bild 4)
+        soft = _fx_blur(img, S * 0.06)
+        mx = soft.max(-1, keepdims=True)
+        soft = np.clip(mx + (soft - mx) * 1.8, 0, 1) * 1.05     # Farben kräftiger
+        rim = np.clip((_fx_blur(m, S * 0.02) - m) * 2.2, 0, 1)[..., None]
+        out = soft * (1 - M) + np.array([0.015, 0.012, 0.02], np.float32) * M
+        out = out * (1 - rim * 0.4) + rim * np.array([1.0, 0.28, 0.12], np.float32) * 0.85
+        out += grain[..., None] * 0.06
+    elif mode == "fenster":                              # Doppelbelichtung: in der Person läuft eine andere Stelle des Videos (Bilder 5, 8)
+        o = other if other is not None else img[::-1, ::-1]
+        o = np.clip((o - 0.5) * 1.1 + 0.6, 0, 1)
+        edge = np.clip(_fx_blur(m, S * 0.004) * 1.4 - 0.2, 0, 1)[..., None]
+        rim = np.clip((_fx_blur(m, S * 0.008) - m) * 3, 0, 1)[..., None]
+        out = img * (1 - edge) + o * edge
+        out = 1 - (1 - out) * (1 - rim * 0.55)
+    else:
+        out = img
+    return np.clip(out, 0, 1)
+
+
+def fx_mask(rgb, prev=None):
+    """Maske eines Bilds: Netz (kurze Seite 384) → hochrechnen → an die Bildkanten ziehen (Guided Filter) → weiche Schwelle.
+    prev = Maske des Bilds davor (gegen Flackern 35 % mitnehmen)."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = rgb.shape[:2]
+    p = seg_person(rgb)
+    small = 360.0 / max(H, W)                           # Kanten-Anpassung auf ~360 px, dann groß
+    w, h = max(16, int(W * small)), max(16, int(H * small))
+    I = _fx_luma(_fx_resize(rgb.astype(np.float32) / 255.0, w, h))
+    q = _fx_guided(I, _fx_resize(p, w, h), max(2, int(w / 90)))
+    q = np.clip((q - 0.3) / 0.35, 0, 1)
+    m = _fx_resize(q, W, H)
+    if prev is not None:
+        m = 0.65 * m + 0.35 * prev
+    return m.astype(np.float32)
+
+
+def fx_video(src, dst, mode, a=None, b=None, say=lambda m, p=None: None, p0=0, p1=100):
+    """Effekt aufs fertige Video (vor dem Text): ffmpeg liest Bilder → Maske je Bild → Effekt → ffmpeg schreibt (Ton bleibt).
+    a/b = nur dieser Teil (Sekunden im Video), sonst alles."""
+    np = lazy_import("numpy", ["numpy"])
+    pr = media_probe(src)
+    W, H, dur = pr[0], pr[1], pr[2]
+    a = 0.0 if a is None else max(0.0, float(a))
+    b = dur if b is None else min(dur, float(b))
+    seg_model(say)
+    fps = 30.0
+    n_all = int(round(dur * fps))
+    other = None
+    if mode == "fenster":                               # die andere Stelle: halbe Länge weiter, gespiegelt
+        sh = dur / 2.0
+        other = subprocess.Popen([FFMPEG, "-v", "error", "-ss", "%.3f" % sh, "-i", src, "-vf", "hflip,fps=30", "-f", "rawvideo",
+                                  "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-vf", "fps=30", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    tmp = dst + ".fx.mp4"
+    wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", "30", "-i", "-",
+                           "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
+                           "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", tmp], stdin=subprocess.PIPE)
+    rng = np.random.default_rng(7)
+    prev, k, t0 = None, 0, time.time()
+    fsz = W * H * 3
+    ofr = None
+    try:
+        while True:
+            buf = rd.stdout.read(fsz)
+            if len(buf) < fsz:
+                break
+            if other is not None:
+                ob = other.stdout.read(fsz)
+                if len(ob) == fsz:
+                    ofr = np.frombuffer(ob, np.uint8).reshape(H, W, 3).astype(np.float32) / 255.0
+                elif ofr is None:
+                    ofr = None
+            t = k / fps
+            fr = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+            if a - 0.25 <= t <= b + 0.25:
+                if prev is None or k % 2 == 0:             # 15 Masken je Sekunde reichen, dazwischen die letzte
+                    m = fx_mask(fr, prev)
+                    prev = m
+                else:
+                    m = prev
+                img = fr.astype(np.float32) / 255.0
+                out = fx_frame(img, m, mode, rng, k, ofr)
+                w8 = 1.0 if a <= t <= b else max(0.0, 1 - min(abs(t - a), abs(t - b)) / 0.25)   # 0,25 s weich rein/raus
+                if w8 < 1:
+                    out = img * (1 - w8) + out * w8
+                wr.stdin.write((out * 255 + 0.5).astype(np.uint8).tobytes())
+            else:
+                prev = None
+                wr.stdin.write(buf)
+            k += 1
+            if k % 15 == 0:
+                say("Effekt „%s“: %d %% …" % (FX_MODES.get(mode, mode), min(99, int(100 * k / max(1, n_all)))),
+                    p0 + (p1 - p0) * min(1.0, k / max(1, n_all)))
+        wr.stdin.close()
+        if wr.wait() != 0:
+            raise UserError("Effekt ließ sich nicht schreiben")
+    finally:
+        for pp in (rd, other):
+            if pp is not None:
+                try:
+                    pp.kill()
+                except Exception:
+                    pass
+    os.replace(tmp, dst)
+    logline("Effekt %s auf %s: %d Bilder in %.1f s" % (mode, os.path.basename(dst), k, time.time() - t0))
+    return k
+
+
+def fx_preview(rgb, mode, other=None):
+    """Standbild-Vorschau (JPEG-Bytes) für den Bild-Schritt."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    import io
+    m = fx_mask(rgb)
+    o = None if other is None else other.astype(np.float32) / 255.0
+    out = fx_frame(rgb.astype(np.float32) / 255.0, m, mode, np.random.default_rng(3), 0, o)
+    bio = io.BytesIO()
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(bio, "JPEG", quality=85)
+    return bio.getvalue()
 
 
 def fmt_t(t):
@@ -10641,6 +11072,43 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 .tabs.big small{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#6f7694;font-weight:600;margin-top:4px}
 .tabs.big em.fr{position:static;flex:1;min-height:110px;align-self:stretch}.tabs.big span{min-height:0}
 .tabs.big em.fr i{transition:width .22s ease,height .22s ease}
+/* v2.41 Schnittplatz: Quelle + Timeline */
+.recBox .crop .h{position:absolute;width:14px;height:14px;background:var(--acc);border-radius:3px;z-index:3;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.recBox .crop .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.recBox .crop .h.ne{right:-7px;top:-7px;cursor:nesw-resize}.recBox .crop .h.se{right:-7px;bottom:-7px;cursor:nwse-resize}.recBox .crop .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}
+.recBox .crop .h.n,.recBox .crop .h.s{left:50%;margin-left:-14px;width:28px;height:8px;cursor:ns-resize}.recBox .crop .h.n{top:-4px}.recBox .crop .h.s{bottom:-4px}
+.recBox .crop .h.e,.recBox .crop .h.w{top:50%;margin-top:-14px;width:8px;height:28px;cursor:ew-resize}.recBox .crop .h.e{right:-4px}.recBox .crop .h.w{left:-4px}
+.recBox.src .crop{border-color:rgba(255,255,255,.55);box-shadow:0 0 0 2000px rgba(5,6,10,.35)}.recBox.src .crop .h{opacity:.4}
+.recTag{position:absolute;left:10px;top:10px;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.6);color:#fff;font:600 12px/1.2 system-ui,sans-serif;pointer-events:none;z-index:4}.recTag:empty{display:none}
+.recGridB{position:absolute;right:8px;top:8px;z-index:4;width:30px!important;height:30px!important;min-height:0!important;padding:0!important;border-radius:8px;background:rgba(0,0,0,.55);color:#fff;font-size:15px;border:1px solid rgba(255,255,255,.2)}.recGridB.on{color:var(--acc);border-color:var(--acc)}
+.recLbl{font:600 11px/1 system-ui,sans-serif;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);margin:12px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recSrc{position:relative;height:48px;border-radius:8px;background:#05060a center/100% 100% no-repeat;touch-action:none;user-select:none;cursor:crosshair}
+.recSrc .used{position:absolute;left:0;right:0;bottom:0;height:4px;pointer-events:none}.recSrc .used i{position:absolute;top:0;bottom:0;background:#7ee787;border-radius:2px;opacity:.85}.recSrc .used i.on{background:var(--acc)}
+.recSrc .sel{position:absolute;top:-3px;bottom:-3px;border:2px solid var(--acc);border-radius:6px;background:rgba(255,214,0,.16);box-shadow:0 0 0 1px rgba(0,0,0,.5);cursor:grab}
+.recSrc .sel b{position:absolute;left:6px;bottom:4px;font:700 11px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none;white-space:nowrap}
+.recSrc .sel::before,.recSrc .sel::after{content:'';position:absolute;top:50%;width:5px;height:22px;margin-top:-11px;border-radius:3px;background:var(--acc)}.recSrc .sel::before{left:-4px}.recSrc .sel::after{right:-4px}
+.recSrc #recAdd{position:absolute;right:-1px;top:-30px;width:28px!important;height:24px!important;min-height:0!important;padding:0!important;border-radius:6px;background:var(--acc);color:#111;font-weight:800;font-size:16px;line-height:1;border:none;cursor:pointer}
+.recSrc .ph,.recTl .ph{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none;z-index:5}
+.recTl .ph::before{content:'';position:absolute;top:-2px;left:-5px;border:6px solid transparent;border-top-color:#fff}
+.recSrc .tip{position:absolute;top:-22px;transform:translateX(-50%);padding:2px 5px;border-radius:4px;background:#000;color:#fff;font:600 10px/1.2 system-ui,sans-serif;pointer-events:none;white-space:nowrap;z-index:6}
+.recTl{position:relative;height:84px;border-radius:8px;background:#0b0d18;touch-action:none;user-select:none;cursor:pointer}
+.recTl canvas{position:absolute;left:0;right:0;top:0;height:24px;width:100%;display:block;pointer-events:none}
+.recTl .blks{position:absolute;left:0;right:0;top:26px;bottom:4px}
+.recTl .blk{position:absolute;top:0;bottom:0;border-radius:6px;background:#1c2134 0 0/auto 100% repeat-x;border:2px solid #3a4160;box-sizing:border-box;overflow:hidden;cursor:grab}
+.recTl .blk+.blk{}.recTl .blk::before,.recTl .blk::after{content:'';position:absolute;top:0;bottom:0;width:6px;background:rgba(255,255,255,.0);cursor:ew-resize}.recTl .blk::before{left:0}.recTl .blk::after{right:0}
+.recTl .blk:hover::before,.recTl .blk:hover::after{background:rgba(255,255,255,.35)}
+.recTl .blk.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.recTl .blk b{position:absolute;left:5px;bottom:3px;font:700 10px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap;pointer-events:none}
+.recTl .ext{position:absolute;top:0;bottom:0;border-radius:6px;background:repeating-linear-gradient(45deg,rgba(255,255,255,.08) 0 6px,rgba(255,255,255,.02) 6px 12px);border:1px dashed rgba(255,255,255,.2);box-sizing:border-box;pointer-events:none}
+.recTl .end{position:absolute;right:-3px;top:22px;bottom:0;width:8px;border-radius:3px;background:var(--acc);cursor:ew-resize;z-index:4}
+.recTl .ins{position:absolute;top:20px;bottom:-2px;width:3px;margin-left:-1.5px;background:#7ee787;box-shadow:0 0 8px #7ee787;pointer-events:none;z-index:6}
+.recTl.moving{cursor:grabbing}
+#recGhost{position:fixed;z-index:9999;padding:5px 9px;border-radius:7px;background:var(--acc);color:#111;font:700 12px/1.2 system-ui,sans-serif;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.5)}
+.recCtl .rtime{font:600 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:96px}
+#recPlay{min-width:52px;font-size:16px}
+.recBox .crop #recFxImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;pointer-events:none}
+.recBox .crop #recCap{z-index:2}
+.recTl .fxbar{position:absolute;top:-2px;height:14px;border-radius:4px;background:linear-gradient(90deg,#7b5cff,#ff5ad1);color:#fff;font:700 9px/14px system-ui,sans-serif;padding-left:5px;white-space:nowrap;overflow:hidden;pointer-events:none;z-index:3;opacity:.92}
+#recFxSeg{grid-template-columns:repeat(3,1fr)}#recFxSeg button{font-size:13px;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .st3 img.fillT{object-fit:cover;object-position:0 0;width:100%;height:50px;max-height:50px}
 .styles3 .psep{grid-column:1/-1;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:8px 0 0}
 .tabs.big em.fr u.l2{bottom:calc(22% + 9px);left:28%;right:28%;opacity:.45}
@@ -10733,10 +11201,14 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="recDrop" id="recDrop"><em>🎬</em><b>Video hier reinziehen</b><span id="recWait">ProRes, 4K, iPhone</span>
 <div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video>
-<div class="crop" id="recCrop"><img id="recCap" alt="" hidden><i class="hdl" id="recHdl" title="Größe ändern"></i></div></div>
-<div class="recSong" id="recSong" title="Antippen: Probe startet an dieser Stelle"><canvas id="recWave"></canvas><i id="recSongBar"></i><i class="ps" id="recPsM"><b id="recPsT"></b></i><span id="recSongT"></span></div>
-<div class="recStrip" id="recStrip"><i class="ph" id="recPh" hidden></i><div class="win" id="recWin"><b id="recWinT"></b></div></div>
-<div class="recCtl"><button type="button" class="pri" id="recPlay" title="Bild, Song und Text zusammen abspielen">▶ Probe</button><button type="button" class="chip" id="recPs0" title="Probe wieder vom Anfang der Song-Stelle">⏮ Anfang</button><button type="button" class="chip" id="recPsDrop" title="Probe kurz vor dem Drop starten" hidden>⏭ Drop</button><button type="button" class="chip" id="recGrid" title="Drittel-Raster im Rahmen an/aus">▦ Raster</button><button type="button" class="chip" id="recCutB" title="Stelle rausschneiden: einmal am Anfang drücken, einmal am Ende – der Rest rückt nach (⌘Z holt es zurück)">✂ Schnitt</button><button type="button" id="recSync" title="Läuft der Song beim Dreh mit, findet er die passende Stelle">🎯 Lippensync</button><span class="hint" id="recMsg"></span></div></div>
+<div class="crop" id="recCrop"><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
+<span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus">▦</button></div>
+<div class="recLbl" id="recSrcL">Quelle</div>
+<div class="recSrc" id="recSrc" title="Klicken = hinspringen · ziehen = Stelle markieren · Markierung in die Timeline ziehen"><div class="used" id="recUsed"></div><div class="sel" id="recSel" hidden><b id="recSelT"></b><button type="button" id="recAdd" title="An der Spielkopf-Stelle in die Timeline (Enter)">＋</button></div><i class="ph" id="recSrcPh"></i><span class="tip" id="recTip" hidden></span></div>
+<div class="recLbl" id="recTlL">Timeline</div>
+<div class="recTl" id="recTl" title="Klicken = Spielkopf · Doppelklick = teilen · Stück ziehen = umordnen · Ränder ziehen = kürzer/länger · ⌫ = löschen"><canvas id="recWave"></canvas><div class="blks" id="recBlks"></div><i class="ph" id="recTlPh"></i><i class="end" id="recEnd" title="Ziehen = Video kürzer/länger"></i><i class="ins" id="recIns" hidden></i></div>
+<div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)">▶</button><span class="rtime" id="recTime"></span>
+<button type="button" class="chip" id="recSplit" title="Am Spielkopf teilen (S) – oder Doppelklick in die Timeline">✂</button><button type="button" class="chip" id="recDel" title="Ausgewähltes Stück löschen (⌫) – der Rest rückt nach">🗑</button><button type="button" class="chip" id="recReset" title="Timeline neu: ein Stück ab der passenden Stelle">↺</button><span class="hint" id="recMsg"></span></div></div>
 </div>
 <aside class="card side">
 <h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4</button><button type="button" data-v="169">16:9</button><button type="button" data-v="239">2,39:1</button>
@@ -10745,6 +11217,8 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
 <h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
+<h3>Effekt</h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Lichtpunkte</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="schatten">Schattenriss</button><button type="button" data-v="fenster">Doppelbelichtung</button></div>
+<div class="seg seg2" id="recFxWo" hidden><button type="button" data-v="ganz">Ganzes Video</button><button type="button" data-v="stueck" title="Erst ein Stück in der Timeline antippen">Nur dieses Stück</button></div>
 
 </aside></div></section>
 
@@ -11275,13 +11749,20 @@ async function loadRec(f){const w=$('recWait'),mb=f.size/1e6,big=mb>400||/\.mov$
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
  if(j.error){w.textContent=j.error;return}useRec(j,f.name);recLib();return j}
-// v2.30: Stelle im Video selbst wählen – Filmstreifen + gelbes Fenster (so lang wie die Song-Stelle), Probe mit Song + Text
-let recAt=null,recSyncAt=null,recKey='',recDur=0,recProbe=null,recSeekT=0,recPs=0;
-function useRec(j,name){RECF={id:j.id,name,prep:j.prep||''};recAt=null;recSyncAt=null;recKey='';RECC=null;$('recDrop').hidden=true;$('recStage').hidden=false;
+// v2.41 – Schnittplatz (Bericht 18.12.: „Cutting-Bereich total Schaden – ich will selber Stellen aus dem Video picken, eine kleine Timeline
+// wie Premiere, reinklicken und dort cutten, Stücke rausnehmen und löschen, nicht alles über Knöpfe“).
+// Oben die QUELLE (ganzes Video): klicken = dorthin springen, ziehen = Stelle markieren, Markierung in die Timeline ziehen (oder ＋ / Enter).
+// Darunter die TIMELINE (so lang wie die Song-Stelle, mit eigenem Ton so lang wie die Stücke): klicken = Spielkopf, Doppelklick = teilen,
+// Stück ziehen = umordnen, Ränder ziehen = kürzer/länger, ⌫ = löschen (der Rest rückt nach). RECE = Stücke in Video-Zeit.
+let recAt=null,recSyncAt=null,recKey='',recDur=0,recProbe=null,recSeekT=0,recEdited=false;
+let RECE=[],recSelB=-1,recT=0,recSrcSel=null,recSrcT=0,recView='tl';
+function useRec(j,name){RECF={id:j.id,name,prep:j.prep||''};recAt=null;recSyncAt=null;recKey='';RECC=null;RECE=[];recSelB=-1;recT=0;recSrcSel=null;recSrcT=0;
+ $('recDrop').hidden=true;$('recStage').hidden=false;
  const v=$('recVid');v.src='/song/'+encodeURIComponent(j.id);
  v.onloadedmetadata=()=>{RECF.dur=recDur=v.duration;$('recInfo').textContent=name+' · '+v.duration.toFixed(1)+' s'+(RECF.prep?' · umgewandelt':'');recSetup()};
  $('recInfo').textContent=name;$('recNew').hidden=false;try{localStorage.setItem('recLast',JSON.stringify(RECF))}catch(e){}
- api('/api/recstrip?id='+encodeURIComponent(j.id)).then(r=>{if(r&&r.img)$('recStrip').style.backgroundImage='url("'+r.img+'")'}).catch(()=>{});
+ $('recSrc').style.backgroundImage='';
+ api('/api/recstrip?id='+encodeURIComponent(j.id)).then(r=>{if(r&&r.img){$('recSrc').style.backgroundImage='url("'+r.img+'")';recTlDraw()}}).catch(()=>{});
  renderStepper();prevBox();ev('mini_rec',{name})}
 const recL=()=>song?Math.max(0.5,song.end-song.start):8;
 // v2.30 Zuschnitt: Rahmen im ganzen Bild (Anteile), Seitenverhältnis je Format, „Frei“ = selbst aufziehen
@@ -11293,137 +11774,180 @@ function cropFit(){const va=recVA(),ar=FMT_AR[REC.fmt]||(RECC?RECC.w*va/RECC.h:v
  RECC={w,h,x:Math.max(0,Math.min(1-w,cx-w/2)),y:Math.max(0,Math.min(1-h,cy-h/2))};cropDraw()}
 function recAvail(){const box=$('recBox'),st=$('recStage'),card=st.closest('.card');if(!matchMedia('(min-width:981px) and (min-height:600px)').matches||!card)return Math.min(innerHeight*0.4,420);
  const cs=getComputedStyle(card);let used=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom)+(st.offsetHeight-box.offsetHeight);
- for(const ch of card.children){if(ch!==st&&!ch.hidden&&ch.offsetParent)used+=ch.offsetHeight+12}return Math.max(170,Math.min(640,card.clientHeight-used-6))}
+ for(const ch of card.children){if(ch!==st&&!ch.hidden&&ch.offsetParent)used+=ch.offsetHeight+12}return Math.max(150,Math.min(640,card.clientHeight-used-6))}
 function recLayout(){const box=$('recBox'),st=$('recStage');if(!st.clientWidth)return;const va=recVA(),maxH=recAvail();
- const w=Math.min(st.clientWidth,maxH*va);box.style.width=w+'px';box.style.height=(w/va)+'px';cropDraw()}
+ const w=Math.min(st.clientWidth,maxH*va);box.style.width=w+'px';box.style.height=(w/va)+'px';cropDraw();recTlDraw()}
 function cropDraw(){const c=RECC,el=$('recCrop');if(!c)return;el.style.left=(c.x*100)+'%';el.style.top=(c.y*100)+'%';el.style.width=(c.w*100)+'%';el.style.height=(c.h*100)+'%'}
 window.addEventListener('resize',()=>{if(STEP==='rec')recLayout()});
 if(window.ResizeObserver)new ResizeObserver(()=>{if(STEP==='rec'&&RECF)recLayout()}).observe($('recStage').closest('.card'));
+// v2.41 – „dämlich, dass man das nicht von jeder Seite packen kann“: 4 Ecken + 4 Kanten. Festes Format: Ecke = Größe (gegenüber bleibt
+// stehen), Kante = Größe um die Mitte der anderen Achse; Frei: jede Seite einzeln.
 {let op=null;const box=$('recBox');
- box.onpointerdown=e=>{if(!RECC)return;const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
-  const mode=e.target.id==='recHdl'?'size':(px>=RECC.x&&px<=RECC.x+RECC.w&&py>=RECC.y&&py<=RECC.y+RECC.h)?'move':'jump';
+ box.onpointerdown=e=>{if(!RECC||e.button>0||e.target.id==='recGrid')return;const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
+  const h=e.target.dataset&&e.target.dataset.h,inside=px>=RECC.x&&px<=RECC.x+RECC.w&&py>=RECC.y&&py<=RECC.y+RECC.h,mode=h||(inside?'move':'jump');
   if(mode==='jump'){RECC.x=Math.max(0,Math.min(1-RECC.w,px-RECC.w/2));RECC.y=Math.max(0,Math.min(1-RECC.h,py-RECC.h/2));cropDraw()}
   op={mode,r,px,py,c:Object.assign({},RECC)};box.classList.add('drag');box.setPointerCapture(e.pointerId);e.preventDefault()};
- box.onpointermove=e=>{if(!op)return;const px=(e.clientX-op.r.left)/op.r.width,py=(e.clientY-op.r.top)/op.r.height,c=op.c;
-  if(op.mode==='size'){const va=recVA(),ar=FMT_AR[REC.fmt];let w=Math.max(0.12,Math.min(1-c.x,px-c.x)),h;
-   if(ar){h=w*va/ar;if(c.y+h>1){h=1-c.y;w=h*ar/va}}else h=Math.max(0.12,Math.min(1-c.y,py-c.y));RECC=Object.assign({},c,{w,h})}
-  else{RECC=Object.assign({},c,{x:Math.max(0,Math.min(1-c.w,c.x+px-op.px)),y:Math.max(0,Math.min(1-c.h,c.y+py-op.py))})}cropDraw()};
- box.onpointerup=box.onpointercancel=()=>{box.classList.remove('drag');if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});uSync('rec','Zuschnitt');prevBox()}}}
-function recWinDraw(){const d=recDur||1,ks=RECX.length&&recAt!=null?recKeep():null,L=ks&&ks.length?ks[ks.length-1][1]-recAt:Math.min(recL(),d),w=$('recWin');w.style.left=(recAt/d*100)+'%';w.style.width=(L/d*100)+'%';
- $('recWinT').textContent=fmt(recAt)+'–'+fmt(recAt+L)+(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05?' · 🎯 lippensynchron':'')}
-function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{try{v.currentTime=Math.min(t,(recDur||t)-0.05)}catch(e){}},30)}
-function recSet(t,why){const d=recDur||0,L=Math.min(recL(),d);if(ownSound())t=song.start;recAt=Math.max(0,Math.min(d-L,t));recWinDraw();if(!recProbe)recSeek(recAt);if(why){uPush({k:'set',el:'Mini Stelle',v:recAt.toFixed(2)+' ('+why+')',where:'Bild'});uSync('rec',why==='lippensynchron'?'Lippensync':'Stelle')}}
+ box.onpointermove=e=>{if(!op)return;const px=Math.max(0,Math.min(1,(e.clientX-op.r.left)/op.r.width)),py=Math.max(0,Math.min(1,(e.clientY-op.r.top)/op.r.height)),c=op.c;
+  if(op.mode==='move'||op.mode==='jump'){RECC=Object.assign({},c,{x:Math.max(0,Math.min(1-c.w,c.x+px-op.px)),y:Math.max(0,Math.min(1-c.h,c.y+py-op.py))});cropDraw();return}
+  const va=recVA(),ar=FMT_AR[REC.fmt],m=op.mode,MIN=0.1;let x0=c.x,y0=c.y,x1=c.x+c.w,y1=c.y+c.h;
+  if(m.includes('w'))x0=Math.min(px,x1-MIN);if(m.includes('e'))x1=Math.max(px,x0+MIN);if(m.includes('n'))y0=Math.min(py,y1-MIN);if(m.includes('s'))y1=Math.max(py,y0+MIN);
+  if(ar){const k=va/ar;let w=x1-x0,hh=y1-y0;                    // h = w·va/ar (Anteile)
+   if(m.length===2){if(w*k>hh)hh=w*k;else w=hh/k;const ax=m.includes('w')?c.x+c.w:c.x,ay=m.includes('n')?c.y+c.h:c.y;
+    const lim=Math.min(m.includes('w')?ax:1-ax,(m.includes('n')?ay:1-ay)/k);w=Math.min(w,lim);hh=w*k;x0=m.includes('w')?ax-w:ax;y0=m.includes('n')?ay-hh:ay}
+   else{const cx=c.x+c.w/2,cy=c.y+c.h/2;if(m==='n'||m==='s'){w=hh/k}else{hh=w*k}
+    const ay=m==='n'?c.y+c.h:c.y,ax=m==='w'?c.x+c.w:c.x;
+    if(m==='n'||m==='s'){w=Math.min(w,2*Math.min(cx,1-cx),(m==='n'?ay:1-ay)/k);hh=w*k;x0=cx-w/2;y0=m==='n'?ay-hh:ay}
+    else{hh=Math.min(hh,2*Math.min(cy,1-cy),(m==='w'?ax:1-ax)*k);w=hh/k;y0=cy-hh/2;x0=m==='w'?ax-w:ax}}
+   x1=x0+w;y1=y0+hh}
+  RECC={x:Math.max(0,x0),y:Math.max(0,y0),w:Math.min(1,x1)-Math.max(0,x0),h:Math.min(1,y1)-Math.max(0,y0)};cropDraw()};
+ box.onpointerup=box.onpointercancel=()=>{box.classList.remove('drag');if(op){op=null;uPush({k:'set',el:'Mini Zuschnitt',v:REC.fmt+' '+['x','y','w','h'].map(k=>RECC[k].toFixed(2)).join(','),where:'Bild'});uSync('rec','Zuschnitt');prevBox();recCapStill();fxPrevSoon()}}}
+// ---- Timeline-Rechnung
+const recOwn=()=>ownSound();
+function recSeqL(){return RECE.reduce((s,x)=>s+x.b-x.a,0)}
+function recTotal(){return recOwn()?Math.max(0.1,recSeqL()):recL()}
+function recStarts(){const o=[];let acc=0;RECE.forEach(x=>{o.push(acc);acc+=x.b-x.a});return o}
+// Timeline-Zeit → Stück + Video-Zeit. Hinter dem letzten Stück (nur mit Song) läuft das letzte Stück weiter – genau so baut es der Server.
+function recMap(t){let acc=0;for(let i=0;i<RECE.length;i++){const x=RECE[i],l=x.b-x.a;if(t<acc+l)return{i,s:x.a+Math.max(0,t-acc)};acc+=l}
+ if(!RECE.length)return{i:-1,s:0};const x=RECE[RECE.length-1];return recOwn()?{i:RECE.length-1,s:x.b}:{i:RECE.length-1,s:Math.min((recDur||x.b)-0.04,x.b+(t-acc)),ext:true}}
+const recInSync=(x,t0)=>!recOwn()&&recSyncAt!=null&&Math.abs((x.a-t0)-recSyncAt)<0.06;
+function recDefault(){const L=recL(),d=recDur;if(recOwn())RECE=[{a:song.start,b:Math.min(d,song.end)}];
+ else{const a=Math.max(0,Math.min(Math.max(0,d-L),recSyncAt!=null?recSyncAt:0));RECE=[{a,b:Math.min(d,a+L)}]}recSelB=-1;recT=0;recEdited=false;recAt=RECE[0].a}
+function recChanged(lab,v){recEdited=true;recAt=RECE.length?RECE[0].a:0;recT=Math.min(recT,recTotal());uPush({k:'set',el:'Mini '+lab,v:v||RECE.map(x=>fmt(x.a)+'–'+fmt(x.b)).join(' | '),where:'Bild'});uSync('rec',lab);recDraw()}
+// ---- Zeichnen
+function recDraw(){recSrcDraw();recTlDraw()}
+function recSrcDraw(){const d=recDur||1;$('recSrcPh').style.left=(recSrcT/d*100)+'%';
+ const s=$('recSel');if(recSrcSel){s.hidden=false;s.style.left=(recSrcSel.a/d*100)+'%';s.style.width=((recSrcSel.b-recSrcSel.a)/d*100)+'%';$('recSelT').textContent=(recSrcSel.b-recSrcSel.a).toFixed(1)+' s'}else s.hidden=true;
+ const u=$('recUsed');u.innerHTML='';RECE.forEach((x,i)=>{const e=document.createElement('i');e.style.left=(x.a/d*100)+'%';e.style.width=((x.b-x.a)/d*100)+'%';if(i===recSelB)e.className='on';u.appendChild(e)});
+ $('recSrcL').textContent=recView==='src'?'Quelle · '+fmt(recSrcT):'Quelle'}
+function recTlDraw(){const box=$('recBlks');if(!box||!recDur)return;const T=recTotal(),st=recStarts(),d=recDur,img=$('recSrc').style.backgroundImage;box.innerHTML='';
+ RECE.forEach((x,i)=>{const t0=st[i];if(t0>=T-1e-3)return;const vis=Math.min(x.b-x.a,T-t0),e=document.createElement('div');e.className='blk'+(i===recSelB?' on':'');e.dataset.i=i;
+  e.style.left=(t0/T*100)+'%';e.style.width=(vis/T*100)+'%';
+  if(img){e.style.backgroundImage=img;e.style.backgroundSize=(d/vis*100)+'% 100%';e.style.backgroundPosition=(vis>=d?0:Math.max(0,Math.min(100,x.a/(d-vis)*100)))+'% 0'}
+  const b=document.createElement('b');b.textContent=fmt(x.a)+(recInSync(x,t0)?' · 🎯':'');e.appendChild(b);box.appendChild(e)});
+ const sq=recSeqL();if(!recOwn()&&RECE.length&&sq<T-0.05){const e=document.createElement('div');e.className='ext';e.style.left=(sq/T*100)+'%';e.style.width=((T-sq)/T*100)+'%';e.title='Hier läuft das letzte Stück weiter';box.appendChild(e)}
+ if(typeof recFx==='function'&&recFx()){const e=document.createElement('div'),a=RECFX.a!=null?RECFX.a:0,b=RECFX.b!=null?Math.min(RECFX.b,T):T;e.className='fxbar';e.style.left=(a/T*100)+'%';e.style.width=(Math.max(0,b-a)/T*100)+'%';e.textContent='✨ '+FXN[RECFX.mode];box.appendChild(e)}
+ $('recEnd').hidden=recOwn();recPhDraw();recWaveDraw();
+ $('recTlL').textContent=(recOwn()?'Timeline · Ton aus dem Video':'Timeline · ♪ '+(song&&song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' '+fmt(song?song.start:0)+'–'+fmt(song?song.end:0))+' · '+RECE.length+' Stück'+(RECE.length===1?'':'e')}
+function recPhDraw(){const T=recTotal();$('recTlPh').style.left=(Math.min(recT,T)/T*100)+'%';$('recTime').textContent=fmt(recT)+' / '+fmt(T);$('recSrcPh').style.left=(recSrcT/(recDur||1)*100)+'%'}
+let recWK='',recWP=null;
+function recWaveDraw(){const cv=$('recWave');if(!cv)return;const W=cv.clientWidth||600,H=cv.clientHeight||26,dpr=devicePixelRatio||1;
+ cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);if(!song||!song.buf)return;
+ const T=recTotal(),n=Math.max(40,Math.floor(W/3)),dd=song.buf.getChannelData(0),sr=song.buf.sampleRate;
+ // Welle: mit Song die Song-Stelle, mit eigenem Ton der Ton der Stücke in Timeline-Reihenfolge
+ const k=song.id+'|'+n+'|'+(recOwn()?JSON.stringify(RECE):song.start+'|'+song.end);
+ if(k!==recWK){recWP=new Float32Array(n);let mx=1e-6;for(let i=0;i<n;i++){const t=(i/n)*T,s=recOwn()?recMap(t).s:song.start+t,a=Math.floor(s*sr),b=Math.min(dd.length,a+Math.floor(T/n*sr));let m=0;for(let j=a;j<b;j+=4){const v=Math.abs(dd[j]);if(v>m)m=v}recWP[i]=m;if(m>mx)mx=m}
+  for(let i=0;i<n;i++)recWP[i]/=mx;recWK=k}
+ const bw=W/n;c.fillStyle='rgba(255,255,255,.3)';for(let i=0;i<n;i++){const h=Math.max(1,recWP[i]*(H-6));c.fillRect(i*bw+0.5,(H-h)/2,Math.max(1,bw-1),h)}
+ const sh=+(($('capShift')||{}).value)||0;c.fillStyle='rgba(126,231,135,.55)';
+ for(const x of capsEdl(typeof CAPS!=='undefined'?CAPS:[])){const a=Math.max(0,(x.s+sh)/T),b=Math.min(1,(x.e+sh)/T);if(b>a)c.fillRect(a*W+1,H-3,Math.max(2,(b-a)*W-2),3)}}
+// ---- Vorschau: Quelle oder Timeline zeigen
+function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{try{v.currentTime=Math.max(0,Math.min(t,(recDur||t)-0.05))}catch(e){}},16)}
+function recShowSrc(t){if(typeof fxPrevSoon==='function')fxPrevSoon();recView='src';recSrcT=Math.max(0,Math.min(recDur,t));recSeek(recSrcT);$('recTag').textContent='Quelle '+fmt(recSrcT);$('recCap').hidden=true;$('recBox').classList.add('src');recSrcDraw();recPhDraw()}
+function recShowTl(t){if(typeof fxPrevSoon==='function')fxPrevSoon();recView='tl';recT=Math.max(0,Math.min(recTotal(),t));const m=recMap(recT);recSeek(m.s);$('recTag').textContent='';$('recBox').classList.remove('src');recPhDraw();recSrcDraw();recCapStill()}
+// ---- Bearbeiten
+function recInsert(a,b,t){a=Math.max(0,a);b=Math.min(recDur,b);if(b-a<0.15)return;if(t==null)t=recT;const st=recStarts();let idx=RECE.length;
+ for(let i=0;i<RECE.length;i++){const l=RECE[i].b-RECE[i].a;if(t<=st[i]+0.04){idx=i;break}if(t<st[i]+l-0.04){const x=RECE[i],s=x.a+(t-st[i]);RECE.splice(i,1,{a:x.a,b:s},{a:s,b:x.b});idx=i+1;break}}
+ RECE.splice(idx,0,{a,b});recSelB=idx;recSrcSel=null;const t0=recStarts()[idx];recChanged('Stück rein',fmt(a)+'–'+fmt(b)+' an '+fmt(t0));recShowTl(t0);
+ $('recMsg').textContent='＋ '+fmt(a)+'–'+fmt(b)+' eingefügt'}
+function recSplit(t){if(t==null)t=recT;const m=recMap(t);if(m.i<0||m.ext)return;const x=RECE[m.i];if(m.s-x.a<0.12||x.b-m.s<0.12)return;
+ RECE.splice(m.i,1,{a:x.a,b:m.s},{a:m.s,b:x.b});recSelB=m.i+1;recChanged('Geteilt',fmt(m.s));$('recMsg').textContent='✂ Geteilt bei '+fmt(t)}
+function recDelete(i){if(i==null)i=recSelB;if(i<0||i>=RECE.length)return;if(RECE.length===1){$('recMsg').textContent='Das letzte Stück bleibt – sonst wäre nichts mehr zu sehen.';return}
+ const x=RECE.splice(i,1)[0];recSelB=-1;recChanged('Gelöscht',fmt(x.a)+'–'+fmt(x.b));recShowTl(Math.min(recT,recTotal()));$('recMsg').textContent='🗑 '+fmt(x.a)+'–'+fmt(x.b)+' raus – der Rest rückt nach'}
+function recTrimEnd(t){if(!song||recOwn())return;const D=song.an&&song.an.dur||song.end,nL=+Math.max(2,Math.min(t,D-song.start)).toFixed(2);if(Math.abs(nL-recL())<0.01)return;
+ song.end=+(song.start+nL).toFixed(3);CAPS=CAPS.filter(c=>c.s<nL-0.1);CAPS.forEach(c=>{if(c.e>nL)c.e=+nL.toFixed(2)});capsFor=regKey();try{capsUI()}catch(e){}
+ recKey=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);UNDO.rec.key=UDOM.rec.key();uBase('text');recT=Math.min(recT,nL);try{info();draw()}catch(e){}recTlDraw()}
+// Geist beim Ziehen (Stelle aus der Quelle oder Stück in der Timeline) + Einfüge-Strich
+function recGhost(on,x,y,txt){let g=$('recGhost');if(!g){g=document.createElement('div');g.id='recGhost';document.body.appendChild(g)}g.hidden=!on;if(!on)return;g.textContent=txt||g.textContent;g.style.left=(x+12)+'px';g.style.top=(y-14)+'px'}
+function recInsAt(e,skip){const tl=$('recTl'),r=tl.getBoundingClientRect(),ins=$('recIns');if(e.clientY<r.top-30||e.clientY>r.bottom+30||e.clientX<r.left-20||e.clientX>r.right+20){ins.hidden=true;return null}
+ const T=recTotal();let t=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*T;const st=recStarts(),tol=10/r.width*T;
+ for(let i=0;i<=RECE.length;i++){const b=i<RECE.length?st[i]:recSeqL();if(Math.abs(b-t)<=tol){t=b;break}}if(skip)t=Math.min(t,recSeqL());
+ ins.hidden=false;ins.style.left=(Math.min(t,T)/T*100)+'%';return t}
+{const el=$('recSrc');let dn=null;
+ const X=e=>{const r=el.getBoundingClientRect();return{r,t:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*recDur}};
+ el.onpointerdown=e=>{if(!recDur||e.button>0||e.target.id==='recAdd')return;recStop();const p=X(e),tol=9/p.r.width*recDur;let m='new';
+  if(recSrcSel){if(Math.abs(p.t-recSrcSel.a)<=tol)m='a';else if(Math.abs(p.t-recSrcSel.b)<=tol)m='b';else if(p.t>recSrcSel.a&&p.t<recSrcSel.b)m='hold'}
+  dn={m,t0:p.t,x0:e.clientX,y0:e.clientY,moved:false};el.setPointerCapture(e.pointerId);e.preventDefault()};
+ el.onpointermove=e=>{const p=X(e);if(!dn){const tip=$('recTip');if(!recDur)return;tip.hidden=false;tip.textContent=fmt(p.t);tip.style.left=((p.t/recDur)*100)+'%';
+   el.style.cursor=recSrcSel&&(Math.abs(p.t-recSrcSel.a)<=9/p.r.width*recDur||Math.abs(p.t-recSrcSel.b)<=9/p.r.width*recDur)?'ew-resize':recSrcSel&&p.t>recSrcSel.a&&p.t<recSrcSel.b?'grab':'crosshair';return}
+  if(!dn.moved&&Math.abs(e.clientX-dn.x0)<4&&Math.abs(e.clientY-dn.y0)<4)return;dn.moved=true;
+  if(dn.m==='hold'||dn.m==='drag'){dn.m='drag';recGhost(true,e.clientX,e.clientY,'🎞 '+fmt(recSrcSel.a)+'–'+fmt(recSrcSel.b));dn.ins=recInsAt(e,true);return}
+  if(dn.m==='new')recSrcSel={a:Math.min(dn.t0,p.t),b:Math.max(dn.t0,p.t)};else if(dn.m==='a')recSrcSel.a=Math.min(p.t,recSrcSel.b-0.2);else recSrcSel.b=Math.max(p.t,recSrcSel.a+0.2);
+  recShowSrc(p.t)};
+ el.onpointerleave=()=>{$('recTip').hidden=true};
+ el.onpointerup=el.onpointercancel=e=>{if(!dn)return;const d=dn;dn=null;recGhost(false);$('recIns').hidden=true;
+  if(d.m==='drag'){if(d.ins!=null&&recSrcSel)recInsert(recSrcSel.a,recSrcSel.b,d.ins);return}
+  if(!d.moved){if(d.m!=='hold')recSrcSel=null;recShowSrc(X(e).t);return}
+  if(recSrcSel&&recSrcSel.b-recSrcSel.a<0.2)recSrcSel=null;if(recSrcSel)$('recMsg').textContent='Stelle markiert – in die Timeline ziehen oder ＋';recSrcDraw()}}
+$('recAdd').onclick=e=>{e.stopPropagation();if(recSrcSel)recInsert(recSrcSel.a,recSrcSel.b)};
+{const el=$('recTl');let dn=null;
+ const P=e=>{const r=el.getBoundingClientRect();return{r,t:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*recTotal(),y:e.clientY-r.top}};
+ const hit=p=>{const T=recTotal(),st=recStarts(),tol=8/p.r.width*T;if(p.y<24)return{m:'scrub'};
+  if(!recOwn()&&Math.abs(p.t-T)<=tol&&p.t>recSeqL()-tol)return{m:'end'};
+  for(let i=0;i<RECE.length;i++){const a=st[i],b=a+RECE[i].b-RECE[i].a;if(a>=T)break;
+   if(Math.abs(p.t-b)<=tol&&p.t<=b)return{m:'r',i};if(Math.abs(p.t-a)<=tol&&p.t>=a)return{m:'l',i};if(p.t>a&&p.t<b)return{m:'body',i}}return{m:'scrub'}};
+ let last=null;
+ el.onpointerdown=e=>{if(!recDur||e.button>0)return;recStop();const p=P(e),h=hit(p),now=performance.now();
+  // Doppelklick selbst erkennen: die Blöcke werden beim ersten Klick neu gezeichnet, ein echtes dblclick kommt dann nicht an
+  if(last&&now-last.t<380&&Math.abs(e.clientX-last.x)<6&&h.m==='body'){last=null;dn=null;recSplit(p.t);e.preventDefault();return}last={t:now,x:e.clientX};
+  dn=Object.assign({x0:e.clientX,y0:e.clientY,moved:false,t0:p.t},h,h.i!=null?{a0:RECE[h.i].a,b0:RECE[h.i].b}:{});
+  if(h.m==='body'){recSelB=h.i;recTlDraw();recSrcDraw()}if(h.m==='scrub'||h.m==='body')recShowTl(p.t);el.setPointerCapture(e.pointerId);e.preventDefault()};
+ el.onpointermove=e=>{const p=P(e);if(!dn){const h=hit(p);el.style.cursor=h.m==='l'||h.m==='r'||h.m==='end'?'ew-resize':h.m==='body'?'grab':'pointer';return}
+  if(!dn.moved&&Math.abs(e.clientX-dn.x0)<5&&Math.abs(e.clientY-dn.y0)<5)return;dn.moved=true;const dt=p.t-dn.t0,x=RECE[dn.i];
+  if(dn.m==='scrub')recShowTl(p.t);
+  else if(dn.m==='l'){x.a=Math.max(0,Math.min(x.b-0.2,dn.a0+dt));recSrcT=x.a;recSeek(x.a);recTlDraw();recSrcDraw()}
+  else if(dn.m==='r'){x.b=Math.min(recDur,Math.max(x.a+0.2,dn.b0+dt));recSrcT=x.b;recSeek(x.b-0.04);recTlDraw();recSrcDraw()}
+  else if(dn.m==='end'){recTrimEnd(p.t)}
+  else if(dn.m==='body'||dn.m==='move'){dn.m='move';el.classList.add('moving');recGhost(true,e.clientX,e.clientY,'🎞 '+fmt(x.a)+'–'+fmt(x.b));dn.ins=recInsAt(e,true)}};
+ el.onpointerup=el.onpointercancel=e=>{if(!dn)return;const d=dn;dn=null;recGhost(false);$('recIns').hidden=true;el.classList.remove('moving');if(!d.moved)return;
+  if(d.m==='l'||d.m==='r')recChanged(d.m==='l'?'Anfang gekürzt':'Ende gekürzt',fmt(RECE[d.i].a)+'–'+fmt(RECE[d.i].b));
+  else if(d.m==='end'){uPush({k:'set',el:'Mini Länge',v:recL().toFixed(1)+' s',where:'Bild'});uSync('rec','Länge');recDraw()}
+  else if(d.m==='move'&&d.ins!=null){const st=recStarts();let k=RECE.length;for(let i=0;i<RECE.length;i++)if(d.ins<=st[i]+0.04){k=i;break}
+   const x=RECE.splice(d.i,1)[0];if(k>d.i)k--;RECE.splice(k,0,x);recSelB=k;if(k!==d.i)recChanged('Verschoben',fmt(x.a)+'–'+fmt(x.b)+' → Platz '+(k+1));else recDraw()}};
+}
+$('recSplit').onclick=()=>recSplit();$('recDel').onclick=()=>recDelete();
+$('recReset').onclick=()=>{recDefault();recEdited=false;uPush({k:'set',el:'Mini Timeline',v:'neu',where:'Bild'});uSync('rec','Timeline neu');recDraw();recShowTl(0)};
+document.addEventListener('keydown',e=>{if(STEP!=='rec'||TAB!=='mini'||!RECF||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;
+ if(e.key==='Delete'||e.key==='Backspace'){if(recSelB>=0){e.preventDefault();recDelete()}}
+ else if(e.key==='s'||e.key==='S'){e.preventDefault();recSplit()}
+ else if(e.key==='Enter'){if(recSrcSel){e.preventDefault();recInsert(recSrcSel.a,recSrcSel.b)}}
+ else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();const d=(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:1/30);if(recView==='src')recShowSrc(recSrcT+d);else recShowTl(recT+d)}
+ else if(e.key==='Escape'){recSrcSel=null;recSelB=-1;recDraw()}});
 async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('recStage').hidden=!RECF;return}
  if(!recDur)return;recLayout();if(!RECC)cropFit();
- $('recSongT').textContent=song?'♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)':'♪ Noch kein Song gewählt';
- recWaveDraw();
- if(!song){$('recMsg').textContent='Erst im Schritt „Song“ die Stelle im Song wählen.';return}
+ if(!song){$('recMsg').textContent='Erst im Schritt „Song“ die Stelle im Song wählen.';recTlDraw();return}
  const k=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
- if(k!==recKey){recKey=k;recSyncAt=null;recPs=0;RECX=[];recCutIn=null;setTimeout(recCutDraw,0);if(recAt==null)recAt=0;if(ownSound()){recSyncAt=song.start;recSet(song.start);$('recMsg').textContent='🎥 Ton aus deinem Video – Bild und Ton laufen synchron.'}else{recSet(recAt);recFindSync(true)}}else recSet(recAt);recPsDraw();
- $('recMsg').textContent=recDur<recL()?'Video kürzer als die Stelle – läuft am Ende rückwärts.':'';
- setTimeout(()=>{if(!recProbe)recCapStill()},300);uEnter()}
-async function recFindSync(auto){const b=$('recSync');b.disabled=true;$('recMsg').textContent='Suche deinen Song im Ton des Videos …';const k=recKey;
- let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}b.disabled=false;if(k!==recKey)return;
- if(r&&r.at!=null){recSyncAt=r.at;recSet(r.at,'lippensynchron');$('recMsg').textContent='🎯 Song im Video gefunden – Stelle lippensynchron gesetzt.';ev('mini_sync',{at:r.at})}
- else $('recMsg').textContent=auto?'':'Song nicht im Video gefunden.'}
-$('recSync').onclick=()=>recFindSync(false);
-// v2.32 – „den Bereich, nachdem er gesetzt wurde, auch kürzen und verschieben“: Ränder des gelben Fensters ziehen = kürzer/länger.
-// Bild und Song bleiben dabei zusammen: linker Rand schiebt Video- UND Song-Anfang gleich weit (Lippensync bleibt), rechter Rand
-// das Ende. Textzeilen rücken mit (Zeiten zählen ab Anfang der Song-Stelle), das Song-Gedächtnis bleibt unberührt.
-const REC_MIN=2;
-function recTrim(m,x){if(!song)return;const L=recL(),D=song.an&&song.an.dur||song.end;
- if(m==='r'){const nL=Math.max(REC_MIN,Math.min(x-recAt,recDur-recAt,D-song.start));song.end=+(song.start+nL).toFixed(3);
-  CAPS=CAPS.filter(c=>c.s<nL-0.1);CAPS.forEach(c=>{if(c.e>nL)c.e=+nL.toFixed(2)})}
- else{let d=Math.max(-recAt,-song.start,Math.min(x-recAt,L-REC_MIN));d=+d.toFixed(3);if(!d)return;if(recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05)recSyncAt=+(recAt+d).toFixed(3);recAt+=d;song.start=+(song.start+d).toFixed(3);
-  const sh=v=>+(v-d).toFixed(3);CAPS.forEach(c=>{c.s=sh(c.s);c.e=sh(c.e);if(c.w)c.w=c.w.map(w=>Object.assign({},w,{s:sh(+w.s),e:sh(+(w.e!=null?w.e:w.s))}))});
-  CAPS=CAPS.filter(c=>c.e>0.1);CAPS.forEach(c=>{if(c.s<0)c.s=0});const dr=$('drop');if(dr&&parseFloat(dr.value)>0)dr.value=Math.max(0,parseFloat(dr.value)-d).toFixed(1)}
- capsFor=regKey();try{capsUI()}catch(e){}recPs=Math.min(recPs,recL()-0.5);if(recPs<0)recPs=0;recKey=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);
- UNDO.rec.key=UDOM.rec.key();uBase('text');
- $('recSongT').textContent='♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)';
- recWinDraw();recWaveDraw();if(!recProbe)recSeek(m==='l'?recAt:recAt+recL()-0.05);try{info();draw()}catch(e){}}
-{let drag=null;const st=$('recStrip');
- const pos=e=>{const r=st.getBoundingClientRect();return{r,x:(e.clientX-r.left)/r.width*recDur,tol:12/r.width*recDur}};
- const edge=(x,tol)=>{const L=Math.min(recL(),recDur);return Math.abs(x-recAt)<=tol?'l':Math.abs(x-(recAt+L))<=tol?'r':null};
- st.onpointerdown=e=>{if(!recDur)return;const {r,x,tol}=pos(e),L=Math.min(recL(),recDur),m=edge(x,tol);if(recProbe)recStop();
-  drag={m:m||'move',off:(x>=recAt&&x<=recAt+L)?x-recAt:L/2,r,L0:L,at0:recAt};st.setPointerCapture(e.pointerId);st.classList.toggle('sizing',!!m);if(!m)recSet(x-drag.off)};
- st.onpointermove=e=>{const {x,tol}=pos(e);if(!drag){st.style.cursor=recDur&&edge(x,tol)?'ew-resize':'';return}
-  if(drag.m==='move')recSet(x-drag.off);else recTrim(drag.m,x)};
- st.onpointerup=st.onpointercancel=()=>{if(!drag)return;const d=drag;drag=null;st.classList.remove('sizing');
-  if(d.m==='move')recSet(recAt,'gezogen');else {uPush({k:'set',el:'Mini Bereich '+(d.m==='l'?'Anfang':'Ende'),v:fmt(recAt)+'–'+fmt(recAt+recL())+' ('+recL().toFixed(1)+' s, vorher '+d.L0.toFixed(1)+' s)',where:'Bild'});uSync('rec','Bereich gekürzt')}}}
-
-// v2.38 – „Video läuft, ab hier kommt eine Stelle – Cut setzen, nochmal Cut, rauslöschen, dann klippt es nach vorne. Kein Editing-Tool.“
-// RECX = rausgeschnittene Bereiche (Zeit im Video). Mit Song: das Video läuft länger weiter, bis die Song-Stelle voll ist.
-// Mit Ton aus dem Video: Ton fehlt an denselben Stellen, das Video wird kürzer (Text rückt mit).
-let RECX=[],recCutIn=null;
-function recKeep(){const own=ownSound(),L=recL(),d=recDur||0,cs=RECX.map(c=>[Math.max(recAt,c[0]),c[1]]).filter(c=>c[1]-c[0]>0.04).sort((a,b)=>a[0]-b[0]);
- const out=[];let t=recAt,need=L;const stop=own?recAt+L:d;
- for(const [a,b] of cs){if(a>=stop||(!own&&need<=1e-3))break;if(a>t){const tk=own?a-t:Math.min(a-t,need);out.push([t,t+tk]);need-=tk}t=Math.max(t,b)}
- if(own&&t<recAt+L)out.push([t,recAt+L]);else if(!own&&need>1e-3&&t<d)out.push([t,Math.min(d,t+need)]);return out.filter(x=>x[1]-x[0]>0.04)}
-function recVmap(tau){const ks=recKeep();let acc=0;for(const [a,b] of ks){if(tau<acc+(b-a))return a+(tau-acc);acc+=b-a}return ks.length?ks[ks.length-1][1]:recAt+tau}
-function recKeptL(){return recKeep().reduce((s,[a,b])=>s+b-a,0)}
-function recCutDraw(){const st=$('recStrip');if(!st)return;st.querySelectorAll('.rx,.cin').forEach(x=>x.remove());const d=recDur||1;
- RECX.forEach(([a,b])=>{const e=document.createElement('i');e.className='rx';e.style.left=(a/d*100)+'%';e.style.width=((b-a)/d*100)+'%';st.appendChild(e)});
- if(recCutIn!=null){const e=document.createElement('i');e.className='cin';e.style.left=(recCutIn/d*100)+'%';st.appendChild(e)}
- const b=$('recCutB');if(b){b.classList.toggle('on',recCutIn!=null);b.textContent=recCutIn!=null?'✂ Ende setzen':'✂ Schnitt'}}
-$('recCutB').onclick=()=>{const v=$('recVid');if(!recDur)return;const t=+v.currentTime.toFixed(2);
- if(recCutIn==null){recCutIn=t;recCutDraw();$('recMsg').textContent='Anfang gesetzt bei '+fmt(t)+' – nochmal ✂ fürs Ende';return}
- let a=Math.min(recCutIn,t),b=Math.max(recCutIn,t);recCutIn=null;if(b-a<0.08){recCutDraw();$('recMsg').textContent='Zu kurz – nichts rausgeschnitten.';return}
- RECX.push([a,b]);RECX.sort((x,y)=>x[0]-y[0]);const m=[];RECX.forEach(c=>{if(m.length&&c[0]<=m[m.length-1][1])m[m.length-1][1]=Math.max(m[m.length-1][1],c[1]);else m.push(c.slice())});RECX=m;
- uPush({k:'set',el:'Mini Schnitt',v:fmt(a)+'–'+fmt(b),where:'Bild'});uSync('rec','Rausgeschnitten');recCutDraw();recWinDraw();
- $('recMsg').textContent='✂ '+fmt(a)+'–'+fmt(b)+' rausgeschnitten – der Rest rückt nach. ⌘Z holt es zurück.'};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&recCutIn!=null){recCutIn=null;recCutDraw()}});
-// v2.31 – „in dem Slider immer wieder die Stelle aussuchen, wo ich starten will, damit ich gucken kann, wann es droppt“:
-// Song-Leiste = Welle der Song-Stelle + Textzeilen + Drop; antippen/ziehen setzt den Probe-Start (rastet auf den Takt)
-let recWK='',recWP=null;
-const recDrop=()=>{const d=parseFloat(($('drop')||{}).value);return d>0&&song&&d<song.end-song.start?d:0};
-function recWaveDraw(){const cv=$('recWave');if(!cv)return;const W=cv.clientWidth||600,H=cv.clientHeight||64,dpr=devicePixelRatio||1;
- cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);
- $('recPsDrop').hidden=!recDrop();if(!song||!song.buf){$('recPsM').hidden=true;return}
- const L=recL(),n=Math.max(40,Math.floor(W/3)),k=song.id+'|'+song.start+'|'+song.end+'|'+n;
- if(k!==recWK){const d=song.buf.getChannelData(0),sr=song.buf.sampleRate,a=Math.floor(song.start*sr),b=Math.min(d.length,Math.floor(song.end*sr)),st=Math.max(1,Math.floor((b-a)/n));
-  recWP=new Float32Array(n);let mx=1e-6;for(let i=0;i<n;i++){let m=0;const i0=a+i*st,i1=Math.min(b,i0+st);for(let j=i0;j<i1;j+=4){const v=Math.abs(d[j]);if(v>m)m=v}recWP[i]=m;if(m>mx)mx=m}
-  for(let i=0;i<n;i++)recWP[i]/=mx;recWK=k}
- const sh=+(($('capShift')||{}).value)||0;c.fillStyle='rgba(126,231,135,.22)';
- for(const x of (typeof CAPS!=='undefined'?CAPS:[])){const a=Math.max(0,(x.s+sh)/L),b=Math.min(1,(x.e+sh)/L);if(b>a)c.fillRect(a*W+1,H-7,Math.max(2,(b-a)*W-2),4)}
- const bw=W/n;c.fillStyle='rgba(255,255,255,.34)';for(let i=0;i<n;i++){const h=Math.max(1,recWP[i]*(H-30));c.fillRect(i*bw+0.5,H-10-h,Math.max(1,bw-1),h)}
- const dr=recDrop();if(dr){c.fillStyle='#ff5a8f';c.fillRect(dr/L*W-1,0,2,H);c.font='600 11px system-ui,sans-serif';c.textAlign=dr/L>0.85?'right':'left';c.fillText('Drop',dr/L*W+(dr/L>0.85?-5:5),H-14)}
- recPsDraw()}
-function recPsDraw(){const L=recL(),m=$('recPsM');m.hidden=!song||(!recPs&&!recProbe);m.style.left=(recPs/L*100)+'%';m.classList.toggle('r',recPs/L>0.8);$('recPsT').textContent='▶ ab '+fmt(recPs)}
-function recPsSet(t,why){if(!song)return;const L=recL();t=Math.max(0,Math.min(L-0.5,t));
- if(song.an&&song.an.downs){let best=null;for(const d of song.an.downs){const x=d-song.start;if(Math.abs(x-t)<0.25&&(best==null||Math.abs(x-t)<Math.abs(best-t)))best=x}if(best!=null&&best>=0)t=best}
- recPs=t<0.15?0:t;recPsDraw();if(why)uPush({k:'set',el:'Mini Probe ab',v:recPs.toFixed(2)+' ('+why+')',where:'Bild'})}
-{let dn=null;const sg=$('recSong');
- const at=e=>{const r=sg.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*recL()};
- sg.onpointerdown=e=>{if(!song)return;dn=1;sg.setPointerCapture(e.pointerId);recPsSet(at(e))};
- sg.onpointermove=e=>{if(dn)recPsSet(at(e))};
- sg.onpointerup=sg.onpointercancel=()=>{if(!dn)return;dn=null;recPsSet(recPs,'getippt');if(recProbe){recStop();$('recPlay').click()}}}
-$('recPs0').onclick=()=>{recPsSet(0,'Anfang');if(recProbe){recStop();$('recPlay').click()}};
-$('recPsDrop').onclick=()=>{const d=recDrop();if(!d)return;const bar=song&&song.an&&song.an.downs&&song.an.downs.length>1?60/Math.max(40,curBpm())*4:2;
- recPsSet(Math.max(0,d-bar),'vor dem Drop');if(recProbe){recStop()}$('recPlay').click()};
-$('recGrid').onclick=()=>{const b=$('recBox').classList.toggle('nogrid');$('recGrid').classList.toggle('on',!b);try{localStorage.setItem('recGrid',b?'0':'1')}catch(e){}};
-try{if(localStorage.getItem('recGrid')==='0')$('recBox').classList.add('nogrid')}catch(e){}$('recGrid').classList.toggle('on',!$('recBox').classList.contains('nogrid'));
-window.addEventListener('resize',()=>{if(STEP==='rec')recWaveDraw()});
-// Probe: Bild ab der Stelle (stumm) + deine Song-Stelle + Text drüber
+ if(k!==recKey||!RECE.length){recKey=k;recSyncAt=recOwn()?song.start:null;recDefault();$('recMsg').textContent='';if(!recOwn())recFindSync()}
+ recDraw();recShowTl(recT);if(recDur<recL()&&!recOwn())$('recMsg').textContent='Video kürzer als die Song-Stelle – es läuft am Ende weiter von vorn.';uEnter()}
+// Lippensync läuft still im Hintergrund: passt der Song ins Video, steht das erste Stück gleich an der passenden Stelle (🎯)
+async function recFindSync(){const k=recKey;let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}if(k!==recKey)return;
+ if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited){recDefault();uBase('rec')}recDraw();if(!recProbe)recShowTl(recT);$('recMsg').textContent='🎯 Song im Video gefunden – das Stück läuft lippensynchron';ev('mini_sync',{at:r.at})}}
+// Probe: Bild + Text drüber, Ton = Song-Stelle (oder der Ton der Stücke)
 function recCapPaint(c,dt,st){const im=$('recCap');if(!c){im.hidden=true;return}if(st.pair)c=pairGroups(st).map.get(c)||c;
  const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWs(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);
  const key=JSON.stringify(body),r=CPV.get(key);
  const paint=r=>{if(!r||!r.steps||!r.steps.length){im.hidden=true;return}const s=capStep(r,dt-c.s);if(!s)return;
   if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'};
- if(r&&r!=='…'){paint(r);return}if(r==='…')return;CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}CPV.set(key,capPre(x))}).catch(()=>CPV.delete(key))}
-function recStop(){if(!recProbe)return;try{recProbe.src.stop()}catch(e){}cancelAnimationFrame(recProbe.raf);$('recVid').pause();$('recVid').style.transform='';recProbe=null;$('recPlay').textContent='▶ Probe';$('recPh').hidden=true;$('recCap').hidden=true;$('recSongBar').style.width='0';recSeek(recAt+recPs);recPsDraw()}
-$('recPlay').onclick=()=>{if(recProbe){recStop();return}if(!song||!recDur)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}
- const A=ac();A.resume();const src=A.createBufferSource();src.buffer=song.buf;src.connect(A.destination);const own=ownSound(),cut=RECX.length>0,L=cut&&own?recKeptL():recL(),ps=Math.min(recPs,L-0.5),v=$('recVid');
- const vm=t=>cut?recVmap(t):recAt+t;v.currentTime=Math.min(vm(ps),recDur-0.05);v.play().catch(()=>{});if(own&&cut)src.start(0,vm(ps));else src.start(0,song.start+ps,L-ps);const t0=A.currentTime,lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),st=capStyle();
- recProbe={src,raf:0,seg:-1};$('recPlay').textContent='■ Stopp';$('recPh').hidden=false;recPsDraw();ev('mini_probe',{at:recAt,ps});
- const tick=()=>{if(!recProbe)return;const t=ps+Math.max(0,A.currentTime-t0-lat);if(t>=L){recStop();return}
-  const vt=vm(t);if(t<L-0.3&&Math.abs(v.currentTime-vt)>(cut?0.12:0.25)&&vt<recDur){v.currentTime=vt;
-   if(own&&cut){try{recProbe.src.stop()}catch(e){}const s2=A.createBufferSource();s2.buffer=song.buf;s2.connect(A.destination);s2.start(0,vt);recProbe.src=s2}}   // v2.38: Ton springt mit
-  const zA=({rein:1,raus:-1}[REC.move]||0)*Math.min(0.10,Math.max(0.06,0.0042*L)),zu=Math.min(1,t/L),ze=0.6*zu+0.4*(0.5-0.5*Math.cos(Math.PI*zu)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
+ if(r&&r!=='…'){paint(r);return}if(r==='…')return;CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,capPre(x,()=>{if(!recProbe)recCapStill()}))}).catch(()=>CPV.delete(key))}
+// Text an der Timeline-Stelle t (mit eigenem Ton: der Text gehört zur Video-Zeit, Stücke ohne Text zeigen nichts)
+function recCapAt(t){const sh=+$('capShift').value||0,cs=capsEdl(CAPS);return cs.find(c=>t>=c.s+sh&&t<c.e+sh)||null}
+function recStop(){if(!recProbe)return;(recProbe.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(recProbe.raf);$('recVid').pause();$('recVid').style.transform='';recProbe=null;$('recPlay').textContent='▶';recPhDraw();recCapStill()}
+$('recPlay').onclick=()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}
+ const A=ac();A.resume();const own=recOwn(),T=recTotal(),p0=recT>=T-0.05?0:recT,v=$('recVid'),st=capStyle(),tA=A.currentTime+0.05,srcs=[];
+ const mk=(when,off,dur)=>{const s=A.createBufferSource();s.buffer=song.buf;s.connect(A.destination);s.start(when,Math.max(0,off),Math.max(0.01,dur));srcs.push(s)};
+ if(own){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+x.b-x.a;if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,x.b-x.a-sk)})}
+ else mk(tA,song.start+p0,T-p0);
+ let m=recMap(p0);recView='tl';$('recBox').classList.remove('src');$('recTag').textContent='';v.currentTime=Math.min(m.s,recDur-0.05);v.play().catch(()=>{});
+ const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));recProbe={srcs,raf:0,i:m.i,ext:!!m.ext};$('recFxImg').hidden=true;$('recPlay').textContent='■';ev('mini_probe',{t:p0,n:RECE.length});
+ const tick=()=>{if(!recProbe)return;const t=p0+Math.max(0,A.currentTime-tA-lat);if(t>=T){recT=0;recStop();return}
+  const mm=recMap(t);if(mm.i!==recProbe.i||!!mm.ext!==recProbe.ext){recProbe.i=mm.i;recProbe.ext=!!mm.ext;if(!mm.ext)v.currentTime=mm.s}
+  else if(Math.abs(v.currentTime-mm.s)>0.2&&mm.s<recDur-0.1)v.currentTime=mm.s;
+  const zA=({rein:1,raus:-1}[REC.move]||0)*Math.min(0.10,Math.max(0.06,0.0042*T)),zu=Math.min(1,t/T),ze=0.6*zu+0.4*(0.5-0.5*Math.cos(Math.PI*zu)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
   if(RECC){v.style.transformOrigin=((RECC.x+RECC.w/2)*100)+'% '+((RECC.y+RECC.h/2)*100)+'%';v.style.transform=z!==1?'scale('+z.toFixed(5)+')':''}
-  $('recPh').style.left=(Math.min(vt,recDur)/recDur*100)+'%';$('recSongBar').style.width=(t/L*100)+'%';const sh=+$('capShift').value||0,tc=own&&cut?vt-song.start:t;
-  recCapPaint(CAPS.find(c=>tc>=c.s+sh&&tc<c.e+sh)||null,tc-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};
+  recT=t;recSrcT=mm.s;recPhDraw();const sh=+$('capShift').value||0;recCapPaint(recCapAt(t),t-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};
 function recSegs(){[['recFmt','fmt'],['recGrade','grade'],['recMove','move']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
  b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Bild'});recSegs();if(k==='fmt'&&RECC)cropFit();renderStepper();prevBox();recSetup();uSync('rec')}}))}
+$('recGrid').onclick=e=>{e.stopPropagation();const b=$('recBox').classList.toggle('nogrid');$('recGrid').classList.toggle('on',!b);try{localStorage.setItem('recGrid',b?'0':'1')}catch(x){}};
+try{if(localStorage.getItem('recGrid')==='0')$('recBox').classList.add('nogrid')}catch(e){}$('recGrid').classList.toggle('on',!$('recBox').classList.contains('nogrid'));
 $('fRec').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};$('fRec2').onchange=e=>{const f=e.target.files[0];if(f)loadRec(f)};
 $('recLib').onchange=e=>{const x=RECLIB[+e.target.value];if(x)useRec(x,x.name)};recLib();recSegs();
 // v2.38 – „immer läuft direkt das letzte Video, das erschreckt mich“: nicht mehr von selbst laden – Knopf „Letztes Video“ statt dessen
@@ -11440,16 +11964,39 @@ async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den T
 $('ownSndB').onclick=()=>{if(RECF){recAsSong(RECF,RECF.name);return}let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}
  if(r&&r.id&&RECLIB.some(x=>x.id===r.id)){recAsSong(r,r.name);return}$('fRecA').click()};
 $('fRecA').onchange=async e=>{const f=e.target.files[0];if(!f)return;const j=await loadRec(f);if(j&&j.id)recAsSong(j,f.name)};
-// v2.38: mit Ton aus dem Video UND rausgeschnittenen Stellen rückt der Text mit (Zeilen in einem Schnitt fallen weg)
-function capsCut(c){if(!(ownSound()&&RECX.length))return c;const rb=x=>{const a=song.start+x;return RECX.reduce((s,[p,q])=>s+Math.max(0,Math.min(a,q)-Math.max(p,song.start)),0)},
- inCut=x=>{const a=song.start+x;return RECX.some(([p,q])=>a>p&&a<q)},f=x=>+(x-rb(x)).toFixed(2);
- return c.filter(o=>!inCut((o.s+o.e)/2)).map(o=>Object.assign({},o,{s:f(o.s),e:f(o.e)},o.w?{w:o.w.map(x=>typeof x==='number'?f(x):Object.assign({},x,{s:f(+x.s)}))}:{},o.r2!=null?{r2:f(o.r2)}:{}))}
-async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(regKey()!==capsFor)await memLoad();memSave(true);const c=capsCut(capsOut());
- if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
- $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=recSyncAt!=null&&Math.abs(recAt-recSyncAt)<0.05;
- const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end,name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,at:recAt||0,sync:sync||ownSound(),crop:RECC,cut:RECX.length?RECX:undefined});
+// Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
+// (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
+function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();
+ const map=x=>{const a=song.start+x;for(let i=0;i<RECE.length;i++){const b=RECE[i];if(a>=b.a-1e-3&&a<=b.b+1e-3)return st[i]+(a-b.a)}return null};
+ const out=[];for(const o of cs){const mid=(o.s+o.e)/2,m=map(mid);if(m==null)continue;const d=m-mid,f=x=>+(x+d).toFixed(2);
+  out.push(Object.assign({},o,{s:Math.max(0,f(o.s)),e:f(o.e)},o.w?{w:o.w.map(x=>typeof x==='number'?f(x):Object.assign({},x,{s:f(+x.s)},x.e!=null?{e:f(+x.e)}:{}))}:{},o.r2!=null?{r2:f(o.r2)}:{}))}
+ return out.sort((a,b)=>a.s-b.s)}
+async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(regKey()!==capsFor)await memLoad();memSave(true);if(!RECE.length)recDefault();
+ const c=capsEdl(capsOut());if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
+ $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const st=recStarts(),sync=!recOwn()&&RECE.every((x,i)=>recInSync(x,st[i]));
+ const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end,name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:RECE[0].a,sync:sync||recOwn(),crop:RECC,edl:RECE.map(x=>[+x.a.toFixed(3),+x.b.toFixed(3)]),fx:recFx()});
  if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
- ev('mini_go',{fmt:REC.fmt,at:recAt,sync,lines:c.length,style:capStyle().look});cur=r.id;poll()}
+ ev('mini_go',{fmt:REC.fmt,n:RECE.length,sync,lines:c.length,style:capStyle().look,fx:recFx()&&recFx().mode});cur=r.id;poll()}
+let RECFX=null;function recFx(){return RECFX&&RECFX.mode&&RECFX.mode!=='aus'?RECFX:null}
+// v2.41 – Effekte mit Personen-Maske (Bericht 18.12.: „die Person ausschneiden/maskieren und so aussehen lassen wie in den Beispielen,
+// ein paar Modi, ganz oder nur ein Stück“). Vorschau = ein Standbild aus derselben Rechnung wie das fertige Video.
+const FXN={leuchten:'Leuchten',partikel:'Lichtpunkte',waerme:'Wärmebild',schatten:'Schattenriss',fenster:'Doppelbelichtung'};
+function fxUI(){const m=(RECFX&&RECFX.mode)||'aus';document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
+ const w=$('recFxWo');w.hidden=!recFx();if(recFx())w.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===(RECFX.a!=null?'stueck':'ganz')));if(!recFx())$('recFxImg').hidden=true;recTlDraw()}
+let fxSeq=0,fxT=0;
+async function fxPrev(){const im=$('recFxImg');clearTimeout(fxT);if(!recFx()||!RECF||recProbe){im.hidden=true;return}const n=++fxSeq,t=recView==='src'?recSrcT:recMap(recT).s;
+ $('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Personen-Erkennung, ca. 42 MB)';let r={};
+ try{r=await api('/api/fxprev',{rec:RECF.id,t:+t.toFixed(3),mode:RECFX.mode,crop:RECC})}catch(e){r={error:String(e)}}if(n!==fxSeq||!recFx())return;
+ if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;
+ $('recMsg').textContent='✨ '+FXN[RECFX.mode]+' – so sieht dieses Bild aus · fertig gerechnet wird beim „Video machen“'}
+const fxPrevSoon=()=>{clearTimeout(fxT);$('recFxImg').hidden=true;if(recFx())fxT=setTimeout(fxPrev,450)};
+document.querySelectorAll('#recFxSeg button').forEach(b=>b.onclick=()=>{const m=b.dataset.v;RECFX=m==='aus'?null:Object.assign({a:null,b:null},RECFX||{},{mode:m});
+ uPush({k:'set',el:'Mini Effekt',v:m,where:'Bild'});uSync('rec','Effekt');fxUI();if(recFx())fxPrev();else $('recMsg').textContent=''});
+document.querySelectorAll('#recFxWo button').forEach(b=>b.onclick=()=>{if(!recFx())return;if(b.dataset.v==='ganz'){RECFX.a=RECFX.b=null}
+ else{if(recSelB<0){$('recMsg').textContent='Erst ein Stück in der Timeline antippen – dann „Nur dieses Stück“.';return}const st=recStarts();RECFX.a=+st[recSelB].toFixed(3);RECFX.b=+(st[recSelB]+RECE[recSelB].b-RECE[recSelB].a).toFixed(3)}
+ uPush({k:'set',el:'Mini Effekt wo',v:RECFX.a!=null?fmt(RECFX.a)+'–'+fmt(RECFX.b):'ganz',where:'Bild'});uSync('rec','Effekt');fxUI()});
+fxUI();
 window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
 window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
@@ -11487,6 +12034,7 @@ function spaceKey(){
  if(STEP==='text'){if(srcNode)stopSong();if(song)$('capPlay').click();return}
  if(STEP==='result'){const lp=$('lkPrev');toggleVid((lp&&lp.querySelector('video'))||$('stage').querySelector('video'));return}
  if(STEP==='clips')return;
+ if(STEP==='rec'&&TAB==='mini'&&RECF){$('recPlay').click();return}
  if(song)playSong()}
 
 /* ---------- Abteile: Squash / Reel + Text ---------- */
@@ -11767,15 +12315,14 @@ const UDOM={
  clips:{key:()=>TAB,snap:()=>{const a=[...sel.values()];a.forEach(c=>UCL.set(c.id,c));return JSON.stringify(a.map(c=>c.id+(c.from0?'^':'')))},
   load:s=>{sel.clear();JSON.parse(s).forEach(k=>{const f0=k.endsWith('^'),id=f0?k.slice(0,-1):k,c=UCL.get(id);if(c){c.from0=f0;sel.set(id,c)}});upd();renderTray(true)}},
  rec:{key:()=>RECF&&song?RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',
-  snap:()=>RECF&&song&&RECC&&recAt!=null?JSON.stringify({x:RECX,c:RECC,at:recAt,s:song.start,e:song.end,d:$('drop').value,y:recSyncAt,f:REC.fmt,m:REC.move,g:REC.grade}):null,
+  snap:()=>RECF&&song&&RECC&&RECE.length?JSON.stringify({E:RECE,c:RECC,s:song.start,e:song.end,d:$('drop').value,y:recSyncAt,f:REC.fmt,m:REC.move,g:REC.grade,fx:RECFX}):null,
   extra:()=>UDOM.text.snap(),
-  load:(s,x)=>{const o=JSON.parse(s);recStop();const reg=o.s!==song.start||o.e!==song.end;RECX=o.x||[];recCutIn=null;RECC=o.c;recAt=o.at;recSyncAt=o.y;REC.fmt=o.f;REC.move=o.m;REC.grade=o.g;
-   try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}
+  load:(s,x)=>{const o=JSON.parse(s);recStop();const reg=o.s!==song.start||o.e!==song.end;RECE=(o.E||[]).map(b=>({a:b.a,b:b.b}));recSelB=-1;RECC=o.c;recSyncAt=o.y;REC.fmt=o.f;REC.move=o.m;REC.grade=o.g;RECFX=o.fx||null;
+   recAt=RECE.length?RECE[0].a:0;recEdited=true;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}
    if(reg){song.start=o.s;song.end=o.e;$('drop').value=o.d;if(x)CAPS=JSON.parse(x);capsFor=regKey();try{capsUI()}catch(e){}}
    recKey=RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2);UNDO.rec.key=UDOM.rec.key();
-   recSegs();cropDraw();recWinDraw();recCutDraw();recWaveDraw();recPsDraw();recSeek(recAt);prevBox();renderStepper();
-   $('recSongT').textContent='♪ '+(song.name||'Song').replace(/\.[a-z0-9]+$/i,'')+' · '+fmt(song.start)+'–'+fmt(song.end)+' ('+(song.end-song.start).toFixed(1)+' s)';
-   try{info();draw()}catch(e){}setTimeout(()=>{if(!recProbe)recCapStill()},200)}}};
+   recSegs();cropDraw();recT=Math.min(recT,recTotal());recDraw();prevBox();renderStepper();try{fxUI()}catch(e){}
+   try{info();draw()}catch(e){}recShowTl(recT)}}};
 Object.keys(UDOM).forEach(d=>UNDO[d]={u:[],r:[],last:null,lx:null,key:null,lab:''});
 const uDom=()=>({text:'text',song:'song',clips:'clips',rec:'rec'})[STEP]||null;
 function uFresh(d){const D=UNDO[d],k=UDOM[d].key();if(D.key!==k){D.key=k;D.u=[];D.r=[];D.last=null;D.lab=''}return D}
@@ -11914,7 +12461,7 @@ async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
  const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
-function recCapStill(){const st=capStyle(),c=CAPS.find(x=>x.e>x.s);if(!c||!RECC)return;const i=CAPS.indexOf(c);recCapPaint(c,c.s+Math.max(0.05,(c.e-c.s)-0.05),st);setTimeout(()=>{if(!recProbe)recCapPaint(c,c.e-0.01,st)},250)}
+function recCapStill(){if(recProbe||!RECC)return;if(recView==='src'){$('recCap').hidden=true;return}const st=capStyle(),c=recCapAt(recT)||capsEdl(CAPS).find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
@@ -12511,6 +13058,46 @@ class H(BaseHTTPRequestHandler):
             logline("%s geladen: %s%s" % ("AUFNAHME" if mini else "SONG", raw, " · " + prep if prep else ""))
             return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy), "prep": prep})
         b = self.body()
+        if u.path == "/api/fxprev":                       # v2.41: Effekt-Vorschau (ein Bild an der Stelle, mit deinem Zuschnitt)
+            sid = os.path.basename(str(b.get("rec") or ""))
+            rec = os.path.join(SONGS, sid)
+            mode = b.get("mode")
+            pr = media_probe(rec) if os.path.isfile(rec) else None
+            if not pr or mode not in FX_MODES:
+                return self.send_json({"error": "Video nicht gefunden."})
+            sw, sh, dur, _, rot = pr
+            if rot in (90, 270):
+                sw, sh = sh, sw
+            try:
+                t = max(0.0, min(dur - 0.05, float(b.get("t") or 0)))
+                c_ = b.get("crop") or {}
+                x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_.get(k, d)))) for k, d in (("x", 0), ("y", 0), ("w", 1), ("h", 1))]
+            except (TypeError, ValueError, AttributeError):
+                return self.send_json({"error": "Falsche Angaben."})
+            cw, ch = max(16, int(min(w_, 1 - x_) * sw)) // 2 * 2, max(16, int(min(h_, 1 - y_) * sh)) // 2 * 2
+            k_ = min(1.0, 720.0 / max(cw, ch))
+            ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
+            np_ = lazy_import("numpy", ["numpy"])
+
+            def grab(tt):
+                r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % tt, "-i", rec, "-frames:v", "1", "-vf",
+                                     "crop=%d:%d:%d:%d,scale=%d:%d" % (cw, ch, int(x_ * sw), int(y_ * sh), ow, oh),
+                                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
+                if len(r_.stdout) < ow * oh * 3:
+                    return None
+                return np_.frombuffer(r_.stdout[:ow * oh * 3], np_.uint8).reshape(oh, ow, 3)
+            fr = grab(t)
+            if fr is None:
+                return self.send_json({"error": "Kein Bild an der Stelle."})
+            oth = grab((t + dur / 2.0) % max(0.1, dur - 0.1)) if mode == "fenster" else None
+            try:
+                jpg = fx_preview(fr, mode, oth)
+            except UserError as e:
+                return self.send_json({"error": str(e)})
+            except Exception as e:  # noqa
+                logline("Effekt-Vorschau: %r" % e)
+                return self.send_json({"error": "Effekt-Vorschau ging nicht: %s" % e})
+            return self.send_json({"img": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()})
         if u.path == "/api/recaudio":                   # v2.38: Ton der eigenen Aufnahme als Song (Bildschirmaufnahme + Facecam)
             sid = os.path.basename(str(b.get("id") or ""))
             src = os.path.join(SONGS, sid)
