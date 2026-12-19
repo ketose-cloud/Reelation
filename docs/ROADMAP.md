@@ -529,3 +529,8 @@
 - [ ] Weitere freie Quellen für Autos/Luxus prüfen (Mixkit, Coverr – nur mit offizieller API/Lizenz, kein Scrapen)
 - [ ] Auf dem Mac prüfen: Mitlaufen in WKWebView (weiches Scrollen), Neu laden mit Safari-Downloads (.download-Bundle)
 
+## v2.44 (2026-12-19)
+- [x] Text-Stil Collage (verstreut, dunkelrot, weich, jedes 2.–3. Wort anders animiert)
+- [ ] Collage: Rendern dauert länger als andere Stile (Vollbild je Animationsbild) – auf dem Mac messen
+- [ ] Collage: Wörter nicht über Gesichter legen (Personen-Maske aus den Effekten nutzen)
+
