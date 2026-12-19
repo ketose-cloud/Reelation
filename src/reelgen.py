@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.42"
+VERSION = "2.43"
 CHANGELOG = [
+    ("2.43", ["Text: Beim Abspielen ist die laufende Zeile in der Liste markiert und die Liste läuft mit",
+              "Eigene Clips: Knopf „↻ Neu laden“ liest den Ordner sofort ein",
+              "Auto-Look nimmt seltener Schwarzweiß – dunkles Material zählt nicht mehr als „ohne Farbe“, knapp = nie S/W, "
+              "und was du gleich wieder wegmachst, kommt seltener",
+              "Suche: Wenig gefunden (z. B. „cullinan“) → sucht allgemeiner mit (Rolls-Royce → Luxusauto)"]),
     ("2.42", ["Effekte je Stück: Stück in der Timeline antippen und Effekt wählen – mehrere Stellen mit verschiedenen Effekten",
               "Jeder Effekt mit Farben zur Wahl und weichem oder hartem Übergang",
               "Personen-Maske genauer (Hände, Kanten)",
@@ -1918,6 +1923,7 @@ def record_event(e):
         logline("NEU RENDERN gewünscht: %s → Look %s, Schnitt %s (vorher %s / %s)" % (e.get("video"), e.get("look"), e.get("cut"),
                                                                                  e.get("from_look"), e.get("from_cut")))
         learn_video(e.get("video") or "", -1, "Look/Schnitt ersetzt")
+        auto_fix_note(e)
     elif typ == "generate":
         pass                                   # steht schon als „=== NEUES VIDEO ===“ im Log
     else:
@@ -2402,6 +2408,7 @@ OWN_LOCK = threading.Lock()
 OWN_INBOX_DEFAULT = os.path.expanduser("~/Downloads/Reel-Clips")
 VID_EXT = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
 OWN_BUSY, OWN_SKIP = set(), set()
+OWN_WAKE = threading.Event()      # v2.43: „↻ Neu laden“ weckt den Ordner-Abgleich sofort
 OWN_STOP = set("""pexels pixabay mixkit coverr videvo stock video videos clip clips footage free uhd fhd hd sd qhd fps mp4 mov m4v
 webm final copy kopie img mvi dsc vid pxl export edit edited new neu und and the der die das ein eine of in on at by from
 production productions studio""".split())
@@ -2680,8 +2687,9 @@ def own_remove(cid):
     return True
 
 
-def own_scan():
-    """Ordner Reel-Clips abgleichen: neue Videos vorbereiten, im Finder gelöschte vergessen. Läuft alle 3 s im Hintergrund."""
+def own_scan(settle=3):
+    """Ordner Reel-Clips abgleichen: neue Videos vorbereiten, im Finder gelöschte vergessen. Läuft alle 3 s im Hintergrund.
+    settle = so lange muss die Datei unverändert sein (Neu laden: 1 s)."""
     d = own_inbox()
     files = {}
     for f in os.listdir(d):
@@ -2691,7 +2699,7 @@ def own_scan():
             st = os.stat(os.path.join(d, f))
         except OSError:
             continue
-        if st.st_size >= 50000 and time.time() - st.st_mtime >= 3:   # erst, wenn die Datei fertig geschrieben ist
+        if st.st_size >= 50000 and time.time() - st.st_mtime >= settle:   # erst, wenn die Datei fertig geschrieben ist
             files[f] = st
     lst = own_list()
     for e in lst:
@@ -2746,11 +2754,13 @@ def own_unique(d, name):
 
 def own_watch():
     while True:
+        quick = OWN_WAKE.is_set()
+        OWN_WAKE.clear()
         try:
-            own_scan()
+            own_scan(1 if quick else 3)
         except Exception as e:
             logline("Ordner Reel-Clips: %r" % e)
-        time.sleep(3)
+        OWN_WAKE.wait(3)
 
 
 # ---------------------------------------------------------------- Schnitt
@@ -3810,6 +3820,45 @@ def search_term(job, t, o, cfg, W, H, page=1):
     return [x for x in c if x["dur"] >= 2], more
 
 
+# v2.43 – Bericht 19.12.: „zu manchen Themen einfach keine coolen Videos, z. B. Rolls-Royce Cullinan – kaum was“. Freie Archive haben
+# selten ein bestimmtes Modell (Markenrecht, kaum jemand lädt so was hoch). Kommt zu wenig, sucht er automatisch eine Stufe allgemeiner
+# mit (Modell → Marke → Kategorie) und zeigt das als eigene Reihe darunter.
+BROADER = {
+    "cullinan": "rolls royce", "phantom": "rolls royce", "wraith": "rolls royce", "spectre": "rolls royce", "ghost rolls": "rolls royce",
+    "rolls royce": "luxury car", "rolls": "luxury car", "rr": "luxury car",
+    "maybach": "mercedes", "s klasse": "mercedes", "s-klasse": "mercedes", "s class": "mercedes", "amg": "mercedes", "g63": "g class",
+    "g wagon": "g class", "g-wagon": "g class", "g klasse": "g class", "g-klasse": "g class", "g class": "suv", "mercedes": "luxury car",
+    "benz": "luxury car", "bentayga": "bentley", "continental gt": "bentley", "bentley": "luxury car",
+    "urus": "lamborghini", "huracan": "lamborghini", "aventador": "lamborghini", "lambo": "lamborghini", "lamborghini": "sports car",
+    "sf90": "ferrari", "f40": "ferrari", "ferrari": "sports car", "911": "porsche", "gt3": "porsche", "cayenne": "porsche",
+    "taycan": "porsche", "porsche": "sports car", "m3": "bmw", "m4": "bmw", "m5": "bmw", "bmw": "car", "rs6": "audi", "r8": "audi",
+    "audi": "car", "tesla": "electric car", "mclaren": "sports car", "bugatti": "sports car", "koenigsegg": "sports car",
+    "aston martin": "sports car", "range rover": "suv", "escalade": "suv", "luxury car": "car", "sports car": "car", "supercar": "sports car",
+    "rolex": "luxury watch", "audemars": "luxury watch", "patek": "luxury watch", "richard mille": "luxury watch", "ap": "luxury watch",
+    "tag heuer": "watch", "luxury watch": "watch", "cartier": "jewelry", "vvs": "diamonds", "cuban link": "gold chain",
+    "louis vuitton": "luxury fashion", "gucci": "luxury fashion", "prada": "luxury fashion", "balenciaga": "fashion",
+    "lv": "luxury fashion", "luxury fashion": "fashion", "jordans": "sneakers", "jordan": "sneakers", "nike": "sneakers",
+    "yeezy": "sneakers", "dior": "luxury fashion", "hennessy": "cognac", "dom perignon": "champagne", "moet": "champagne",
+    "ace of spades": "champagne", "yacht": "boat", "jet": "airplane", "privatjet": "private jet", "private jet": "airplane",
+}
+SEARCH_FEW = 8
+
+
+def broader_term(t):
+    """Eine Stufe allgemeiner: bekanntes Modell/Marke → nächste Stufe, sonst bei mehreren Wörtern das letzte weglassen."""
+    k = re.sub(r"[-_]+", " ", t.lower()).strip()
+    k = re.sub(r"\s+", " ", k)
+    if k in BROADER:
+        return BROADER[k]
+    ws = k.split()
+    for n in range(len(ws) - 1, 0, -1):              # „schwarzer urus nachts“ → „urus“ (bekanntes Stück im Begriff, hinten zuerst)
+        for i in range(len(ws) - n, -1, -1):
+            sub = " ".join(ws[i:i + n])
+            if sub in BROADER:
+                return sub
+    return ""
+
+
 def search_all(job, terms, o, cfg, W, H):
     use_pb = o.get("pixabay", True) and cfg.get("pixabay")
     use_px = o.get("pexels", True) and cfg.get("pexels")
@@ -3824,12 +3873,27 @@ def search_all(job, terms, o, cfg, W, H):
         pools[t], job.more[t] = search_term(job, t, o, cfg, W, H, 1)
         job.say("  %d Clips gefunden" % len(pools[t]))
         if not pools[t]:                                 # Tippfehler/Zusammengeschrieben („Streetrace“): nächstbester Begriff
-            for alt in related_terms(t, [], 3):
+            b1 = broader_term(t)                         # v2.43: erst allgemeiner (Cullinan → Rolls-Royce), dann ähnliche Begriffe
+            for alt in [x for x in (b1, b1 and broader_term(b1)) if x] + related_terms(t, [], 3):
                 got, more = search_term(job, alt, o, cfg, W, H, 1)
                 if got:
                     job.say("  Nichts zu „%s“ – ich zeige stattdessen „%s“ (%d Clips)" % (t, alt, len(got)))
                     del pools[t], job.more[t]
                     pools[alt], job.more[alt] = got, more
+                    break
+    for t in list(pools):                                # v2.43: wenig gefunden → eine Stufe allgemeiner dazu (höchstens 2 Stufen)
+        if len(pools[t]) >= SEARCH_FEW:
+            continue
+        alt, n_have = t, len(pools[t])
+        for _ in range(2):
+            alt = broader_term(alt)
+            if not alt or alt in pools or alt.lower() in (x.lower() for x in terms):
+                break
+            got, more = search_term(job, alt, o, cfg, W, H, 1)
+            if got:
+                job.say("  Wenig zu „%s“ (%d) – dazu allgemeiner: „%s“ (%d Clips)" % (t, n_have, alt, len(got)))
+                pools[alt], job.more[alt] = got, more
+                if len(got) >= SEARCH_FEW:
                     break
     active = [t for t in pools if pools[t]]
     if not active:
@@ -4076,6 +4140,7 @@ def build(job):
                 big = sorted(plans[vstyle], key=lambda q: -q["L"])[:6]
                 alook, why = auto_look(sources, W, H, pts=[(q["c"], q["start"] + q["L"] * q.get("speed", 1.0) * 0.5) for q in big])
                 job.say("Look automatisch: %s (%s)" % (LOOK_NAMES.get(alook, alook), why))
+                o["_autolook"] = alook                   # v2.43: steht im Rezept → „gleich wieder weggemacht“ zählt gegen den Look
             vlook = alook
         render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
                        vlook, vstyle, vname)
@@ -6529,6 +6594,28 @@ def _skin_ok(a, m):
     return float(ok.mean())
 
 
+def auto_fix_note(e):
+    """v2.43: Look eines Videos, das „auto“ bekommen hat, gleich ersetzt → merken (je Video einmal, die letzten 40)."""
+    try:
+        v, lk, fr = rec_name(os.path.basename(str(e.get("video") or ""))), e.get("look"), e.get("from_look")
+        if not v or not lk or lk == fr:
+            return
+        rec = load_json(recipe_path(v), None) or {}
+        al = (rec.get("o") or {}).get("_autolook")
+        if not al or al != fr:
+            return
+        c = load_json(CFG, {})
+        fx = c.get("autoFix") or {}
+        if v in fx:
+            return
+        fx[v] = [al, lk]
+        c["autoFix"] = dict(list(fx.items())[-40:])
+        save_json(CFG, c)
+        logline("AUTO-LOOK ersetzt: %s → %s (%s)" % (al, lk, v))
+    except Exception as ex:
+        logline("Auto-Look merken: %r" % ex)
+
+
 def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
     """Wählt den Look, der zu deinem Material passt (v2.17). Jeder der vier Looks wird auf ein paar Bilder aus deinen Clips
     gerendert und bekommt Punkte für:
@@ -6575,13 +6662,20 @@ def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
     if ok_raw:
         st = np.stack(ok_raw).astype("float32")
         Y = float((0.299 * st[..., 0] + 0.587 * st[..., 1] + 0.114 * st[..., 2]).mean())
-        S = float((st.max(-1) - st.min(-1)).mean())
-        if S < 14:
+        # v2.43 – Bericht 19.12.: „wählt super oft den Schwarz-Weiß-Modus“. Vorher zählte die mittlere Farbigkeit (< 14 = „fast ohne
+        # Farbe“) – dunkles Material (schwarzer Maybach bei Nacht) hat aber automatisch wenig Farbe. Jetzt: Anteil der farbigen Pixel unter
+        # den hellen. Gemessen an 61 Clips: echte S/W-Filme 0,0 %, die falsch erkannten Farb-Clips 13–83 %.
+        mx = st.max(-1)
+        ch = mx - st.min(-1)
+        S = float(ch.mean())
+        br = mx > 50
+        colf = float(((ch > 14) & (ch > 0.18 * mx))[br].mean()) if br.any() else 1.0
+        if colf < 0.03:
             score["sw"] += 1.2
             score["y2k"] -= 0.5
             score["dusk"] -= 0.2
-            why.append("Material fast ohne Farbe")
-        elif S < 28:
+            why.append("Material ohne Farbe")
+        elif colf < 0.08:
             score["sw"] += 0.3
         if Y < 70:
             score["y2k"] -= 0.8
@@ -6609,6 +6703,10 @@ def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
             pen = 2.0 * max(0.0, blown - 0.04) + 0.8 * max(0.0, crushed - 0.15)
             if use_skin and lk != "sw":
                 pen += 1.2 * max(0.0, _skin_ok(a, m) - _skin_ok(g, m) - 0.1)
+            elif use_skin:
+                # v2.43: S/W war hier ausgenommen – und gewann deshalb immer, sobald Haut im Bild war (alle 6 S/W-Wahlen im Bericht 19.12.).
+                # Haut ganz ohne Farbe ist auch nicht „normal“, nur weniger schlimm als lila Haut. Echtes S/W-Material hat keine Haut-Pixel.
+                pen += 0.7 * max(0.0, _skin_ok(a, m) - 0.1)
             score[lk] -= pen / len(ok_raw)
     if skin_n:
         why.append("Haut im Bild")
@@ -6642,19 +6740,31 @@ def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
     for lk in PICK_LOOKS:
         if lk in P:
             score[lk] += 0.5 * (_rate(P[lk]) - 0.6)
-    hist = (load_json(CFG, {}).get("last") or {}).get("autoLooks") or []
+    cfg = load_json(CFG, {})
+    hist = (cfg.get("last") or {}).get("autoLooks") or []
     for i, lk in enumerate(hist[-3:][::-1]):
         if lk in score:
             score[lk] -= (0.25, 0.12, 0.06)[i]
+    # v2.43: was du nach der Auto-Wahl gleich wieder wegmachst, kommt seltener (Quote der letzten 30 Auto-Wahlen)
+    ah = cfg.get("autoHist") or []
+    fix = [v[0] for v in (cfg.get("autoFix") or {}).values() if isinstance(v, list) and v]
+    for lk in PICK_LOOKS:
+        n_fix = fix.count(lk)
+        if n_fix:
+            score[lk] -= min(0.9, 1.2 * n_fix / (ah.count(lk) + 2))
     order = sorted(PICK_LOOKS, key=lambda k: -score[k])
     close = [k for k in order if score[order[0]] - score[k] < 0.15]
-    look = rnd.choice(close) if len(close) > 1 else order[0]
+    if len(close) > 1 and "sw" in close:
+        close.remove("sw")                       # v2.43: knapp → nie S/W würfeln (der krasseste Look braucht einen klaren Grund)
+    look = rnd.choice(close) if len(close) > 1 else close[0]
     if seen and seen[0] == look:
         why.append("Bild-KI sieht: „%s“" % seen[1])
-    logline("Auto-Look: " + ", ".join("%s %.2f" % (k, score[k]) for k in order) + (" → knapp, gewürfelt: %s" % look if len(close) > 1 else ""))
+    logline("Auto-Look: " + ", ".join("%s %.2f" % (k, score[k]) for k in order) + (" → knapp, gewürfelt: %s" % look if len(close) > 1 else
+                                                                                   " → knapp, %s statt S/W" % look if look != order[0] else ""))
     try:
         c = load_json(CFG, {})
         c.setdefault("last", {})["autoLooks"] = (hist + [look])[-6:]
+        c["autoHist"] = ((c.get("autoHist") or []) + [look])[-30:]
         save_json(CFG, c)
     except Exception:
         pass
@@ -10987,7 +11097,7 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 18px}.tabs button{min-height:64px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 16px}
 .tabs button b{font-size:17px}.tabs button span{font-size:13px;color:var(--mut);font-weight:400}.tabs button.on{border-color:var(--acc);background:#2a2610}
 .caps{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:340px;overflow:auto}
-.cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);border-radius:8px}
+.cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);outline-offset:-1px;border-radius:8px;background:color-mix(in srgb,var(--acc) 14%,transparent)}
 .cap button{min-height:36px;padding:0;font-size:14px}.cap input{padding:6px 8px;font-size:15px}.cap input[type=number]{font-size:13px;padding:6px 4px}
 .fonts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fonts button{min-height:70px;font-size:22px;font-weight:400;line-height:1;overflow:hidden;white-space:nowrap;padding:6px 4px}.fonts button.on{border-color:var(--acc);background:#2a2610}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
@@ -11102,7 +11212,7 @@ button.pri{margin-top:14px}
 .rpos{font:500 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:92px;text-align:center}
 .strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
 .strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
-.ownAdd{display:flex;align-items:center;gap:12px;margin:10px 0 0}.ownAdd .filebtn{margin:0;min-height:36px;padding:0 14px;font-size:14px;flex:none}
+.ownAdd{display:flex;align-items:center;gap:12px;margin:10px 0 0}.ownAdd .filebtn{margin:0;min-height:36px;padding:0 14px;font-size:14px;flex:none}.ownAdd button{white-space:nowrap;flex:none}
 .ownAdd .hint{margin:0}.ownAdd #ownDir{min-height:36px;font-size:14px;padding:0 12px;flex:none;background:transparent}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
  display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
 .clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
@@ -11393,7 +11503,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
 <label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
 <label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
-<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><button type="button" class="ghost" id="ownAll" hidden title="Alle eigenen Clips in den Papierkorb (zurücklegbar)">🗑 Alle entfernen</button><span class="hint" id="ownMsg"></span></div>
+<div class="ownAdd"><label class="filebtn" id="ownBtn">📁 Eigene Videos hinzufügen<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownRe" title="Ordner jetzt neu einlesen">↻ Neu laden</button><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><button type="button" class="ghost" id="ownAll" hidden title="Alle eigenen Clips in den Papierkorb (zurücklegbar)">🗑 Alle entfernen</button><span class="hint" id="ownMsg"></span></div>
 <div id="pickEmpty" class="empty">Such oben nach Clips.</div>
 <div id="pickBody" hidden><div id="rows"></div></div></div>
 <aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo"></p><div class="strip tray" id="tray"></div>
@@ -11559,7 +11669,7 @@ async function findNow(){const o=opts();if(!o.terms.trim()){$('terms').focus();r
  // v2.15: alte Suchen bleiben stehen (neue oben, ✕ entfernt eine Reihe) – vorher war alles weg und man musste neu suchen
  const fresh=Object.keys(r.pools),old=Object.keys(pools).filter(t=>!fresh.includes(t));
  const P2={};fresh.forEach(t=>{P2[t]=r.pools[t];pg[t]=1;pos[t]=0;allMode[t]=false;loading[t]=null;more[t]=!!(r.more||{})[t];IDEAS[t]=(r.ideas||{})[t]||[]});
- (r.log||[]).forEach(l=>{const m=/Nichts zu „(.+?)“ – ich zeige stattdessen „(.+?)“/.exec(l);if(m)NOTE[m[2]]='„'+m[1]+'“ fand nichts – ähnlicher Begriff'});
+ (r.log||[]).forEach(l=>{const m=/Nichts zu „(.+?)“ – ich zeige stattdessen „(.+?)“/.exec(l);if(m)NOTE[m[2]]='„'+m[1]+'“ fand nichts – allgemeiner';const w=/Wenig zu „(.+?)“ \(\d+\) – dazu allgemeiner: „(.+?)“/.exec(l);if(w)NOTE[w[2]]='wenig zu „'+w[1]+'“ – allgemeiner'});
  old.forEach(t=>P2[t]=pools[t]);pools=P2;drawRows()}
 let NOTE={};
 let IDEAS={};
@@ -11636,7 +11746,7 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
 const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
-async function ownLoad(quiet){let r;try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
+async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
  const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=r.clips.map(c=>c.id+':'+c.term).join('|');
  const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
  if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));
@@ -11647,6 +11757,12 @@ async function ownLoad(quiet){let r;try{r=await api('/api/own')}catch(e){return}
  else if(ownBusy.length&&!busy.length&&!fresh.length)msg.textContent=ownHint();
  else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
 setInterval(()=>{if(STEP==='clips'&&!document.hidden)ownLoad(true)},4000);
+// v2.43 – „Knopf, um selber die Clips zu reloaden“: Ordner sofort einlesen, danach 20 s lang jede Sekunde nachsehen
+let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.textContent='↻ …';let r;try{r=await api('/api/own_rescan',{})}catch(e){}
+ b.disabled=false;b.textContent='↻ Neu laden';if(!r||!r.clips)return;const n0=OWN.length;await ownLoad(true,r);const msg=$('ownMsg');
+ if(r.loading&&r.loading.length)msg.textContent='Lädt noch: „'+r.loading[0].replace(/\.(crdownload|download|part)$/i,'')+'“';
+ else if(!(r.busy||[]).length&&OWN.length===n0)msg.textContent='✓ Alles da ('+OWN.length+')';
+ clearInterval(ownReT);let k=0;ownReT=setInterval(()=>{if(++k>20||document.hidden)clearInterval(ownReT);else ownLoad(true)},1000)};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
@@ -12202,7 +12318,7 @@ const MINI_STEPS=[['format','Format'],['song','Song'],['text','Text'],['rec','Bi
 function steps(){return TAB==='mini'?MINI_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
- if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='text'&&TAB==='mini')setTimeout(()=>{try{prevBox();prevShow(CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}},120);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
+ if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='text'&&TAB==='mini')setTimeout(()=>{try{prevBox();prevShow(CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}},120);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
  st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(k==='format'&&STEP!=='format'?fmtName():l);if(k==='format')b.title='Format wechseln';
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
@@ -12508,7 +12624,7 @@ let capFollowOff=false;
 ['wheel','pointerdown','keydown','touchstart'].forEach(k=>$('caps').addEventListener(k,()=>{if(capSrc)capFollowOff=true},{passive:true}));
 // v2.38 – „ich unterbreche, und an der Stelle, wo ich schreibe, soll es stehen bleiben“: Tippen oder Klicken in eine Zeile hält an
 ['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
-function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;
+function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFolI=-1;
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
@@ -12533,7 +12649,7 @@ const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neo
 function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
  if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3,neo=['neon','glow'].includes($('capLook').value);return'hsl('+Math.round((330+k*137.5)%360)+',100%,'+(neo?56:68)+'%)'}
  if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
-function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';capPrevImg().hidden=true;return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];
+function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';capPrevImg().hidden=true;return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];capMark(i);
  if(NEW3[st.look])return prevShow3(sp,c,i,st);capPrevImg().hidden=true;sp.style.width='';sp.style.left='';sp.style.right='';
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
@@ -12545,7 +12661,12 @@ function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';c
  sp.style.color=st.look==='outline'?'transparent':core;sp.style.webkitTextStroke=st.look==='outline'?Math.max(1,fs/22)+'px '+col:'0';
  sp.style.textShadow=neo?[.03,.1,.25,.6].map(r=>'0 0 '+(fs*r).toFixed(1)+'px '+col).join(','):st.look==='vhs'?(o=>'-'+o+'px 0 rgba(255,30,50,.75),'+o+'px 0 rgba(30,110,255,.75),'+[[1.6,.22],[3.2,.13],[5.5,.07]].map(q=>(o*q[0]).toFixed(1)+'px 0 color-mix(in srgb,'+col+' '+Math.round(q[1]*100)+'%,transparent)').join(','))(Math.max(1,pw*0.0065).toFixed(1)):st.look==='glow'?'0 0 '+fs*0.15+'px '+col+',0 0 '+fs*0.5+'px '+col:st.look==='outline'?'none':st.look==='raster'?'0 0 '+(fs*0.12).toFixed(1)+'px '+col:dark?'0 2px 4px rgba(255,255,255,.4)':'0 2px 4px rgba(0,0,0,.6)';
  if(st.contrast!=='aus'&&st.look!=='glow'&&!neo){const hc=dark?'255,255,255':'0,0,0',a=st.contrast==='stark'?.85:.55;sp.style.textShadow+=(sp.style.textShadow&&sp.style.textShadow!=='none'?',':'')+'0 0 '+(fs*.12).toFixed(1)+'px rgba('+hc+','+a+'),0 0 '+(fs*.3).toFixed(1)+'px rgba('+hc+','+(a*.6).toFixed(2)+')';if(st.look==='outline')sp.style.textShadow=sp.style.textShadow.replace(/^none,/,'')}
- document.querySelectorAll('.cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
+}
+// v2.43 – Bericht 19.12.: „das Mitlaufen beim Text funktioniert einfach nicht … der Brick wird angezeigt, aber unten der Rahmen dazu nicht“.
+// Ursache: prevShow3 kehrte bei schon geladenem Vorschaubild (seit v2.40 fast immer) VOR der Markierung zurück, und capFollow startete
+// das weiche Scrollen in jedem Bild neu (WebKit kam so nie an). Jetzt: Markierung immer zuerst, Scrollen nur beim Zeilenwechsel.
+let capNowI=-1,capFolI=-1;
+function capMark(i){if(i===capNowI&&document.querySelector('#caps .cap.now'))return;capNowI=i;document.querySelectorAll('#caps .cap').forEach(r=>r.classList.toggle('now',+r.dataset.i===i))}
 // Flackern wie burn_captions/flicker_offs: zweimal aus beim Einschalten, danach ab und zu ein Aussetzer
 function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.133)||(dt>=0.2&&dt<0.27));if(dt<1)return true;
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
@@ -12561,8 +12682,9 @@ function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('im
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
 // v2.30 – „während der Text läuft, sollen unten die Zeilen mitgehen“: aktuelle Zeile bleibt im Blick – nur die Zeilen-Liste rollt,
 // die Seite springt nicht (vorher: Liste ohne eigene Höhe, focus() rollte die ganze Seite)
-function capFollow(i,force){if(capSrc&&capFollowOff&&!force)return;const box=$('caps'),r=box&&box.querySelector('.cap[data-i="'+i+'"]');if(!r||box.scrollHeight<=box.clientHeight+4)return;
- const top=r.offsetTop,want=top-box.clientHeight/2+r.offsetHeight/2;if(top<box.scrollTop+8||top+r.offsetHeight>box.scrollTop+box.clientHeight-8||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight*1.5)box.scrollTo({top:Math.max(0,want),behavior:'smooth'})}
+function capFollow(i,force){if(capSrc&&capFollowOff&&!force)return;if(!force&&i===capFolI)return;const box=$('caps'),r=box&&box.querySelector('.cap[data-i="'+i+'"]');if(!r)return;capFolI=i;if(box.scrollHeight<=box.clientHeight+4)return;
+ const top=r.offsetTop,want=Math.max(0,Math.min(box.scrollHeight-box.clientHeight,top-box.clientHeight*0.4+r.offsetHeight/2)),out=top<box.scrollTop+8||top+r.offsetHeight>box.scrollTop+box.clientHeight-8;
+ if(out||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight)box.scrollTo({top:want,behavior:capSrc?'smooth':'auto'})}
 function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
  const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9,s=capStep(r,dt);if(!s)return;
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=cpvKey;im.hidden=false;
@@ -12582,11 +12704,10 @@ function capPrefetch(from){const st=capStyle();if(!NEW3[st.look]||!CAPS.length)r
  const next=()=>{if(gen!==cpqGen)return;const it=q.shift();if(!it)return;const [key,b]=it;if(CPV.has(key)){next();return}CPV.set(key,'…');
   api('/api/capprev',b).then(x=>{if(!x||x.error)CPV.delete(key);else cpvPut(key,x)}).catch(()=>CPV.delete(key)).finally(next)};next();next()}
 function capPrefetchSoon(i){clearTimeout(cpqT);cpqT=setTimeout(()=>capPrefetch(i),500)}
-function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);
+function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);capMark(i);
  const cb_=capBody(c,st);c=cb_[0];const body=cb_[1],key=JSON.stringify(body);if(cpvKey!==key&&!capSrc)capPrefetchSoon(i);cpvKey=key;
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}const im0=capPrevImg();if(im0.dataset.key!==key)im0.hidden=true;if(r==='…')return;
- CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)})}).catch(()=>CPV.delete(key));
- document.querySelectorAll('.cap').forEach(r2=>r2.classList.toggle('now',+r2.dataset.i===i))}
+ CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)})}).catch(()=>CPV.delete(key))}
 const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well.'],
  ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
  ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel',pair:true},'His worry was / about tomorrow'],
@@ -12637,7 +12758,7 @@ capApply(PRESETS[0][1]);capLoad();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift','capPair'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
-function playCaps(a,b,rate){if(!song)return;capFollowOff=false;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
+function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
  rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
@@ -13331,6 +13452,23 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
+        if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“
+            OWN_SKIP.clear()                             # fehlgeschlagene nochmal versuchen
+            OWN_WAKE.set()
+            d = own_inbox()
+            try:
+                waiting = sorted(f for f in os.listdir(d) if not f.startswith(".")
+                                 and f.lower().endswith((".crdownload", ".download", ".part")))
+            except OSError:
+                waiting = []
+            for _ in range(15):                          # kurz warten, bis der Abgleich die neuen Dateien gesehen hat
+                time.sleep(0.1)
+                if not OWN_WAKE.is_set():
+                    break
+            time.sleep(0.2)
+            logline("EIGENE CLIPS: neu laden (%d bisher%s)" % (len(own_list()), ", lädt noch: %s" % ", ".join(waiting[:3]) if waiting else ""))
+            return self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY), "loading": waiting,
+                                   "folder": d.replace(os.path.expanduser("~"), "~", 1)})
         if u.path == "/api/own_del_all":                 # v2.28: „alle auf einmal löschen“
             ids = [e["id"] for e in own_list()]
             n = sum(1 for i in ids if own_remove(i))

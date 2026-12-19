@@ -521,3 +521,11 @@
 - [ ] Neigung: Rahmen automatisch so klein halten, dass keine schwarzen Ecken entstehen (Option)
 - [ ] Maske noch feiner (Finger): Apple Vision `VNGeneratePersonSegmentationRequest` auf dem Mac ausprobieren
 
+## v2.43 (2026-12-19)
+- [x] Text: laufende Zeile in der Liste markiert + Liste läuft mit (war seit v2.40 kaputt)
+- [x] Eigene Clips: „↻ Neu laden“
+- [x] Auto-Look: S/W nur noch bei wirklich farblosem Material, knapp nie S/W, gleich ersetzte Looks seltener
+- [x] Suche: wenig Treffer → automatisch allgemeiner (Modell → Marke → Kategorie)
+- [ ] Weitere freie Quellen für Autos/Luxus prüfen (Mixkit, Coverr – nur mit offizieller API/Lizenz, kein Scrapen)
+- [ ] Auf dem Mac prüfen: Mitlaufen in WKWebView (weiches Scrollen), Neu laden mit Safari-Downloads (.download-Bundle)
+
