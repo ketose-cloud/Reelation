@@ -48,8 +48,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.44"
+VERSION = "2.45"
 CHANGELOG = [
+    ("2.45", ["Text füllt Querformate besser: breitere Zeilen, mehr Wörter pro Zeile und etwas größere Schrift in 5:4, 4:3, 16:9 und 21:9 – "
+              "statt eines schmalen Stapels in der Mitte. Hochformat und Quadrat bleiben wie gehabt",
+              "Plakat & Co.: Ü/Ä/Ö in Großbuchstaben haben wieder sichtbare Punkte (lagen vorher in der Zeile darüber)"]),
     ("2.44", ["Neuer Text-Stil „Collage“: dunkelrot und weich, die Wörter verstreut übers Bild – schmal und hoch gestreckt, "
               "einzelne riesig (jaja, yaya), gedehnte breit (waaaater) oder senkrecht",
               "Jedes 2.–3. Wort kommt animiert rein, jedes Mal anders: von der Seite, von oben, Buchstabe für Buchstabe, "
@@ -7929,10 +7932,31 @@ def cap_wrap(ws, wl, sp, T, per0):
     return out
 
 
-def cap_lines(text, look, upper=False, fit=None):
+# v2.45 – Bericht 20.12.: „bei allen Texten ist die Ausfüllung des Bildschirms in den verschiedenen Formaten nicht immer optimal“.
+# Gemessen (v245/fillm.py, 11 Stile × 8 Formate): Satz und Umbruch richteten sich nach der KURZEN Bildseite – im Querformat stand
+# deshalb ein schmaler, hoher Block wie im Hochformat in der Mitte (Blocksatz 16:9: 22 % der Breite, 21:9: 16 %; Plakat 24–32 %).
+# Jetzt wächst mit der Breite des Formats: Blockbreite (bis zur echten Bildbreite), Wörter/Zeichen je Zeile und etwas die Schrift.
+# Hochformat und Quadrat bleiben genau wie bisher (dort hast du Größe und Umbruch eingestellt), Untertitel (minref) auch.
+def cap_wide(P, W, H):
+    """0 bei Hoch/Quadrat, wächst mit dem Seitenverhältnis (16:9 ≈ 0,78, 21:9 ≈ 1,37 – gedeckelt bei 1,4)."""
+    if P.get("minref") or W <= H:
+        return 0.0
+    return min(1.4, W / float(H) - 1.0)
+
+
+def cap_per(P, W, H):
+    """Wörter/Zeichen je Zeile fürs Format: quer mehr in eine Zeile statt hoher Stapel."""
+    k = cap_wide(P, W, H)
+    p0, p1 = P["per"]
+    return (p0 + int(round(2.4 * k)), int(round(p1 * (1 + 0.35 * k))))
+
+
+def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
-    fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen)."""
+    fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
+    per = (Wörter, Zeichen) je Zeile fürs Format (v2.45, cap_per), sonst das Profil."""
     P = CAP_PROF[look]
+    per = per or P["per"]
     text = re.sub(r"\s+", " ", str(text).replace("'", "’")).strip()
     forced = [x.strip() for x in text.split("/") if x.strip()]
     words = " ".join(forced).split() or ["…"]
@@ -7955,7 +7979,7 @@ def cap_lines(text, look, upper=False, fit=None):
             ls = [(words, 0)]
         else:
             ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
-            ls = [(l, 0) for l in brk(words[:-ns], P["per"])] + [(words[-ns:], 1)]
+            ls = [(l, 0) for l in brk(words[:-ns], per)] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
@@ -7967,11 +7991,11 @@ def cap_lines(text, look, upper=False, fit=None):
         for seg in segs:
             sw = cw[k:k + len(seg)]
             k += len(seg)
-            ls += cap_wrap(sw, [f.getlength(w) for w in sw], sp, T, P["per"][0] if not P.get("maxl") and len(segs) == 1 else 99)
+            ls += cap_wrap(sw, [f.getlength(w) for w in sw], sp, T, per[0] if not P.get("maxl") and len(segs) == 1 else 99)
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
-    ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, P["per"])
+    ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, per)
     maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
     if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
         cpl = int(math.ceil(len(" ".join(words)) / float(maxl)))
@@ -7983,11 +8007,14 @@ def cap_lines(text, look, upper=False, fit=None):
     return [([cap_case(w, case, upper) for w in l], 0) for l in ls]
 
 
-def _cap_vref(f, upper):
+def _cap_vref(f, upper, text=""):
     """Feste Höhen der Schrift über/unter der Grundlinie (Versalhöhe bzw. Oberlänge, Unterlänge) – NICHT nach dem Text,
-    sonst steht „ja“ anders als „Hoch“."""
+    sonst steht „ja“ anders als „Hoch“. v2.45: Versalien mit Umlaut-Punkten (ÄÖÜ) bekommen Platz dafür – bei Plakat
+    (eng gestapelt) lagen die Punkte sonst in der Zeile darüber („FLÜSSIG“ las sich als „FLUSSIG“ + Punkt zwischen den Wörtern)."""
     top = -f.getbbox("H", anchor="ls")[1]
     if upper:
+        if any(ch in "ÄÖÜ" for ch in text):
+            top = max(top, -f.getbbox("Ü", anchor="ls")[1] + 0.04 * f.size)
         return float(top), 0.0
     return float(max(top, -f.getbbox("dhklb", anchor="ls")[1])), float(max(0, f.getbbox("gjpqy", anchor="ls")[3]))
 
@@ -8036,19 +8063,21 @@ def cap_masks(text, style, W, H, reveal=None):
     P = CAP_PROF[look]
     sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
     upr = bool(style.get("upper"))
-    BW_ = W if (P.get("minref") or W <= H) else min(W, H * 1.15)     # v2.38 Querformate: Text nach der kurzen Seite, nicht riesig
-    T = P["maxw"] * BW_ * min(1.3, sz_f)                # Zielbreite des Blocks
-    cap = P["cap"] * (min(W, H) if P.get("minref") or W > H else W) * sz_f    # größte Schrift
+    kw = cap_wide(P, W, H)                              # v2.45: Querformat füllt die Breite (vorher Block nach der kurzen Seite)
+    per = cap_per(P, W, H)
+    BW_ = W if (P.get("minref") or W <= H) else min(W, H * (1.15 + 1.2 * kw))
+    T = min(P["maxw"] * BW_ * min(1.3, sz_f), 0.94 * W)  # Zielbreite des Blocks
+    cap = P["cap"] * (min(W, H) if P.get("minref") or W > H else W) * sz_f * (1 + 0.3 * kw)    # größte Schrift
     sy = P.get("sy", 1.0)
     wsf = P.get("ws", 1.0)
     tref = None
     if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
-        lines = cap_lines(text, look, upr)
+        lines = cap_lines(text, look, upr, per=per)
         keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
         nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
         sizes = []
         for (l, r), n in zip(lines, nat):
-            c = cap if r == 0 else P.get("cap2", 0.2) * (min(W, H) if W > H else W) * sz_f
+            c = cap if r == 0 else P.get("cap2", 0.2) * (min(W, H) if W > H else W) * sz_f * (1 + 0.3 * kw)
             sizes.append(min(c, 200 * T * (0.92 if r else 1.0) / max(1.0, n)))
         if P["align"] == "mix":                         # v2.37 „Rechtsdrall – miteinander bündig, insgesamt mittig“: Schreibschrift nie
             mw = max([n * s_ / 200.0 for (_, r), n, s_ in zip(lines, nat, sizes) if r == 0] or [0])   # breiter als die Hauptzeile
@@ -8057,7 +8086,7 @@ def cap_masks(text, style, W, H, reveal=None):
                     sizes[i] = min(sizes[i], 0.97 * mw / (n / 200.0 * 0.9925 + 0.098))
     else:
         key = P["font"]
-        ref = " ".join(cap_case(w, P["case"], upr) for w in CAP_REF.split())[:P["per"][1]].strip()
+        ref = " ".join(cap_case(w, P["case"], upr) for w in (CAP_REF + " " + CAP_REF).split())[:per[1]].strip()
         f200 = font_load(key, 200)
         s = min(cap, 200 * T / max(1.0, f200.getlength(ref)))   # Satzgröße: eine volle Zeile (per[1] Zeichen) füllt die Breite
         tref = min(T, f200.getlength(ref) * s / 200.0)
@@ -8065,7 +8094,7 @@ def cap_masks(text, style, W, H, reveal=None):
         s0 = s
         for _ in range(10):
             f = font_load(key, s)
-            lines = cap_lines(text, look, upr, (f, wsf, T))
+            lines = cap_lines(text, look, upr, (f, wsf, T), per)
             sp = f.getlength(" ") * wsf
             wmax = max(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) for l, _ in lines)
             if wmax > T * 1.001:                        # ein Wort allein ist zu breit → nur dann kleiner
@@ -8075,7 +8104,7 @@ def cap_masks(text, style, W, H, reveal=None):
                 s *= 0.9
                 continue
             break
-        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T))
+        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T), per)
         keys = [key] * len(lines)
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
@@ -8084,12 +8113,12 @@ def cap_masks(text, style, W, H, reveal=None):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
     rend, cnt = [], (0, 0)
-    for (l, r), k, s in zip(lines, keys, sizes):
+    for i_, ((l, r), k, s) in enumerate(zip(lines, keys, sizes)):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
         up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr))
-        rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up)])
+        rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up, " ".join(l) if i_ > 0 else "")])
         cnt = nxt
     BW = max(x[5].width for x in rend)
     if P["align"] == "justify":                         # Blocksatz nur, wenn die Lücken dabei klein bleiben

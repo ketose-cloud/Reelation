@@ -534,3 +534,8 @@
 - [ ] Collage: Rendern dauert länger als andere Stile (Vollbild je Animationsbild) – auf dem Mac messen
 - [ ] Collage: Wörter nicht über Gesichter legen (Personen-Maske aus den Effekten nutzen)
 
+## v2.45 (2026-12-20)
+- [x] Text füllt Querformate (Blockbreite, Wörter je Zeile, Größe nach Seitenverhältnis)
+- [x] Plakat: Umlaut-Punkte bei Versalien sichtbar
+- [ ] Hochformat: Text-Größe je Stil nach deinen Einstellungen lernen (du stellst Blocksatz/Marker oft auf 60–75 %)
+
