@@ -48,8 +48,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.45"
+VERSION = "2.46"
 CHANGELOG = [
+    ("2.46", ["Text-Ränder wie von Hand gesetzt: links und rechts immer Abstand (für die Knöpfe von Instagram/TikTok), "
+              "oben und unten dafür nur knapp – in jedem Format",
+              "Vollschreiben und Collage gehen nicht mehr bis an den Seitenrand, eine volle Seite nutzt dafür fast die ganze Höhe",
+              "Vollschreiben: weniger riesige Lücken im Blocksatz"]),
     ("2.45", ["Text füllt Querformate besser: breitere Zeilen, mehr Wörter pro Zeile und etwas größere Schrift in 5:4, 4:3, 16:9 und 21:9 – "
               "statt eines schmalen Stapels in der Mitte. Hochformat und Quadrat bleiben wie gehabt",
               "Plakat & Co.: Ü/Ä/Ö in Großbuchstaben haben wieder sichtbare Punkte (lagen vorher in der Zeile darüber)"]),
@@ -7813,15 +7817,27 @@ def split_two(words):
     return [" ".join(words[:bi]), " ".join(words[bi:])]
 
 
-SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # Hochformat: oben Kopfzeile, unten Beschreibung + Leiste von TikTok/Reels
+SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # (bis v2.45) Hochformat: oben Kopfzeile, unten Beschreibung – jetzt TEXT_FRAME
+
+# v2.46 – Nachricht 20.12.: „auf Instagram und TikTok darf man nicht zu krass in die Breite gehen, weil da diese Optionen sind –
+# man muss links und rechts Abstand lassen. Oben und unten darf man deutlich näher dran, natürlich nicht auf Anschlag, so wie
+# es ein Mensch im Programm gesetzt hätte.“ Satzspiegel (Anteile: Rand links/rechts von W, oben, unten von H) je Format-Art.
+# Vorher genau andersrum: Vollschreiben/Collage bis 3,5 % an die Seiten, oben 11 % und unten 21 % frei.
+TEXT_FRAME = {"hoch": (0.1, 0.075, 0.09), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
+
+
+def text_frame(W, H):
+    """Fläche für Text (x0, x1, oben, unten) in Pixeln – seitlich Abstand für die Knöpfe der Apps, oben/unten knapp."""
+    a = W / float(H)
+    side, top, bot = TEXT_FRAME["hoch" if a < 0.7 else "quer" if a > 1.05 else "fast"]
+    return W * side, W * (1 - side), H * top, H * (1 - bot)
 
 
 def safe_y(y0, bh, W, H, pad=0):
-    """v2.17: Text im Hochformat in der sicheren Zone halten (oben 11 %, unten 22 % frei). pad = leerer Rand des
+    """Text innerhalb des Satzspiegels halten (v2.46: oben/unten knapp, in jedem Format). pad = leerer Rand des
     PNG-Kastens für Schein/Schatten, der darf drüber."""
-    if H <= W:
-        return y0
-    return int(max(H * SAFE_TOP - pad, min(y0, H * SAFE_BOTTOM - bh + pad)))
+    _, _, top, bot = text_frame(W, H)
+    return int(max(top - pad, min(y0, bot - bh + pad)))
 
 
 # v2.26 – Bericht 11.12. 22:29: Blocksatz „doch du bist / ein profi“ mit riesigen Lücken, zweite Zeile klebte links.
@@ -8066,7 +8082,8 @@ def cap_masks(text, style, W, H, reveal=None):
     kw = cap_wide(P, W, H)                              # v2.45: Querformat füllt die Breite (vorher Block nach der kurzen Seite)
     per = cap_per(P, W, H)
     BW_ = W if (P.get("minref") or W <= H) else min(W, H * (1.15 + 1.2 * kw))
-    T = min(P["maxw"] * BW_ * min(1.3, sz_f), 0.94 * W)  # Zielbreite des Blocks
+    fx0, fx1, _, _ = text_frame(W, H)
+    T = min(P["maxw"] * BW_ * min(1.3, sz_f), fx1 - fx0)  # Zielbreite des Blocks – nie über den Satzspiegel (v2.46)
     cap = P["cap"] * (min(W, H) if P.get("minref") or W > H else W) * sz_f * (1 + 0.3 * kw)    # größte Schrift
     sy = P.get("sy", 1.0)
     wsf = P.get("ws", 1.0)
@@ -10039,7 +10056,7 @@ def caps_norm(caps):
 # jede Stufe NEU: fertige Zeilen im Blocksatz über die volle Breite, die gerade wachsende Zeile linksbündig – wird sie voll, springt sie in den
 # Blocksatz (das „Verschieben“ aus dem Beispiel). Größe je Seite aus FILL_SIZES (Anteil der Bildbreite bei 9:16), gewählt nach Füllgrad
 # (~90 %), nie dieselbe wie die Seite davor. Schrift + Effekt wie „Blocksatz“ (Arimo, leicht weich), die Lieblings-Schrift.
-FILL_SIZES = (0.28, 0.22, 0.18, 0.15)
+FILL_SIZES = (0.28, 0.22, 0.18, 0.15, 0.125)
 FILL_BIG = (0.62, 0.55, 0.48, 0.42, 0.36, 0.31)   # v2.40: ab und zu eine kurze Zeile riesig (3–4 Wörter füllen das Bild)
 FILL_BIG_P = 0.4
 FILL_FONT = "arimosub"
@@ -10047,9 +10064,7 @@ FILL_GAP = 2.5
 
 
 def fill_geo(W, H, style):
-    portrait = H > W * 1.2
-    top = H * (0.11 if portrait else 0.07)
-    bot = H * (1 - (0.21 if portrait else 0.07))
+    x0, x1, top, bot = text_frame(W, H)                 # v2.46: seitlich Abstand, oben/unten knapp
     try:
         yoff = max(-0.1, min(0.1, float(style.get("yoff") or 0)))
     except (TypeError, ValueError):
@@ -10059,7 +10074,8 @@ def fill_geo(W, H, style):
         k = max(0.6, min(1.5, float(style.get("size") or 1)))
     except (TypeError, ValueError):
         k = 1.0
-    return {"x0": W * 0.035, "x1": W * 0.965, "top": max(0, top), "bot": min(H, bot), "ref": min(W, H * 0.75) * k}
+    col = (x1 - x0) / (0.93 * W)                         # Schrift mit der schmaleren Spalte mitskalieren (Wörter je Zeile wie bisher)
+    return {"x0": x0, "x1": x1, "top": max(0, top), "bot": min(H, bot), "ref": min(W, H * 0.75) * k * col}
 
 
 def fill_lines(words, f, width):
@@ -10127,10 +10143,14 @@ def fill_pages(caps, W, H, style, seed=0):
                 words, k = trial, k + 1
             if k == i:
                 continue
-            nl = len(fill_lines(words, f, width))
+            lns = fill_lines(words, f, width)
+            nl = len(lns)
             wpl = len(words) / float(nl)                  # wie im Beispiel: 2–3 Wörter je Zeile, groß
-            score = -1.5 * abs(nl / float(maxl) - 0.85) - 0.3 * max(0.0, wpl - 3.0) + 0.05 * min(k - i, 2) \
-                + rnd.uniform(0, 0.2) - (0.3 if sf == prev else 0)
+            # v2.46: Blocksatz-Lücken wie ein Grafiker klein halten (schmalerer Satzspiegel → sonst „frag      ich“)
+            gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
+            gpen = sum(max(0.0, g / S - 1.1) for g in gaps) / max(1, len(gaps)) + (0.4 if any(len(ln) == 1 for ln in lns[:-1]) else 0)
+            score = -2.5 * abs(nl / float(maxl) - 0.92) - 0.3 * max(0.0, wpl - 3.0) + 0.05 * min(k - i, 2) \
+                + rnd.uniform(0, 0.2) - (0.3 if sf == prev else 0) - 0.5 * gpen
             cands.append((score, sf, k))
         if not cands:                                    # eine Zeile allein ist zu lang → bei kleinster Größe teilen
             sf = FILL_SIZES[-1]
@@ -10167,7 +10187,11 @@ def fill_big(item, g, width):
         maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
         if any(f.getlength(w) > width for w in words):
             continue
-        if len(fill_lines(words, f, width)) <= min(maxl, 4):
+        lns = fill_lines(words, f, width)
+        gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
+        if gaps and max(gaps) > 1.3 * S:                 # v2.46: kein „girl,      I“ – lieber eine Stufe kleiner
+            continue
+        if len(lns) <= min(maxl, 4):
             return S
     return None
 

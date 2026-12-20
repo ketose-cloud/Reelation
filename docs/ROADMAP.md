@@ -539,3 +539,7 @@
 - [x] Plakat: Umlaut-Punkte bei Versalien sichtbar
 - [ ] Hochformat: Text-Größe je Stil nach deinen Einstellungen lernen (du stellst Blocksatz/Marker oft auf 60–75 %)
 
+## v2.46 (2026-12-20)
+- [x] Satzspiegel für alle Text-Stile: seitlich Abstand (App-Knöpfe), oben/unten knapp
+- [ ] Auf dem Handy prüfen: rechte Knopfleiste bei Reels/TikTok gegen 10 % Rand
+
