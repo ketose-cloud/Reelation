@@ -558,3 +558,14 @@
 - [x] Oberfläche: Mitte nachgemessen, leere Kachel „Vollschreiben“, Fehler-Log ohne ResizeObserver
 - [ ] Auf dem Mac prüfen: onnxruntime mit Python 3.14, Renderzeit der Effekte (Container ~0,6 s je Bild)
 - [ ] Erkennung: helles Hemd vor heller Wand, mehrere Personen im Bild
+
+## v2.49 – erledigt (2026-12-22), aus der Nachricht vom 22.12. („mehr Übergänge“, „Cuts springen“, „Text hängt“, „ein Wort zu früh oder zu spät“)
+- [x] Übergänge Flackern, Scan, Glitch mit kurzer Vorschau
+- [x] Mini-Schnitte bildgenau, Bildrate der Aufnahme bleibt; Farben + letztes Bild nach dem Effekt-Durchlauf richtig
+- [x] Text-Hänger in der Vorschau (Wortzeiten relativ zur Zeile), Textbilder im Bild-Schritt vorab geladen
+- [x] „Timing neu“ (Forced Alignment mit Whisper), Wortzeiten im Song-Gedächtnis, Wort in Nachbarzeile schieben, ⇧-Ziehen
+- [x] „Wie ich schreibe“: Zeilenlänge + Flow-Raster
+- [x] Durchgang durch alle Seiten: Icons, Abstände, falsch sichtbare Knöpfe
+- [ ] Am echten Rap prüfen: trifft „Timing neu“ auch bei schnellen Stellen? (bisher nur mit künstlicher Stimme gemessen)
+- [ ] Auf dem Mac: Dauer von „Timing neu“, Übergangs-Vorschau (animiertes WebP) im App-Fenster
+- [ ] Video aus dem Verlauf öffnen: Schrittleiste zeigt noch den zuletzt benutzten Modus statt den des Videos
