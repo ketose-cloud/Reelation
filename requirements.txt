@@ -5,6 +5,7 @@ certifi
 pillow            # Untertitel als Bild
 numpy             # Spracherkennung (Audio-Array)
 faster-whisper    # Spracherkennung (lädt beim ersten Mal ~1,6 GB Modell)
+onnxruntime       # Personen-Erkennung für die Effekte (kommt sonst mit faster-whisper)
 imageio-ffmpeg    # nur nötig, wenn kein ffmpeg im PATH ist
 
 # Optional: KI-Takterkennung (macOS 14+ auf Apple Silicon). beat-this OHNE Abhängigkeiten installieren,

@@ -551,3 +551,10 @@
 - [ ] Auf dem Mac prüfen: Umschalten der zwei Video-Ebenen in WebKit, Zoom mit zwei Fingern, ⌘X/⌘C/⌘V im App-Fenster
 - [ ] Mehrere Stücke auf einmal auswählen (⇧-Klick), Schnittkante zwischen zwei Stücken rollen
 - [ ] Mehrere Aufnahmen auf einer Timeline (bisher genau ein Video)
+
+## v2.48 – erledigt (2026-12-22), aus dem Bericht vom 22.12. 19:57 + Bildern aus deinem Clip
+- [x] Personen-Erkennung neu (Robust Video Matting), Ersatzweg DeepLab
+- [x] Glitzer als Galaxie, Nachzieher in den Farben der Szene, Strahlen; Schattenriss + Doppelbild raus
+- [x] Oberfläche: Mitte nachgemessen, leere Kachel „Vollschreiben“, Fehler-Log ohne ResizeObserver
+- [ ] Auf dem Mac prüfen: onnxruntime mit Python 3.14, Renderzeit der Effekte (Container ~0,6 s je Bild)
+- [ ] Erkennung: helles Hemd vor heller Wand, mehrere Personen im Bild

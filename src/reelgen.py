@@ -48,8 +48,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.47"
+VERSION = "2.48"
 CHANGELOG = [
+    ("2.48", ["Effekte erkennen dich jetzt richtig: Finger, Haare, Brille, Kragen – auch bei dunkler Hose vor heller Wand",
+              "Neu: Nachzieher (Echos hinter dir, in den Farben aus deinem Video) und Strahlen. Schattenriss und Doppelbild sind raus",
+              "Aus Lichtpunkte wird Glitzer: eine Galaxie in dir, Sterne schweben und leuchten sanft. Leuchten ist voll deckend, Wärmebild glatter",
+              "Kachel „Vollschreiben“ war leer – zeigt jetzt wieder den Stil",
+              "Aufgeräumt: Schritte oben genau in der Mitte, gleich breite Felder, Startseite auf einer Linie"]),
     ("2.47", ["Mini-Musikvideo: Schneiden wie in Premiere – dein ganzes Video liegt auf der Timeline, Stelle raus und der Rest rückt nach und läuft weiter. "
               "Kein graues Feld mehr",
               "Zweite Spur (V2), Klinge, Ränder ziehen, Zoom, ⌘X/⌘C/⌘V, Q/W – alle Tasten unter ⌨",
@@ -9351,19 +9356,20 @@ def build_mini(job):
 
 # ---------- v2.41 Effekte mit Personen-Maske (Bericht 18.12. + 11 Beispielbilder: leuchtende Gestalten, Wärmebild,
 # Schattenriss, Person als Fenster in ein anderes Bild, Personen aus Lichtpunkten) ----------
+# v2.48: Schattenriss + Doppelbild raus („trash“ – im Doppelbild lag die Person auf sich selbst), dafür Nachzieher und Strahlen.
 # Personen-Erkennung: DeepLabV3 + MobileNetV3-Large (torchvision, BSD-3, Klasse 15 = Person) in reinem PyTorch nachgebaut –
 # torchvision gibt es nicht passend zu jeder torch-Version (Mac/Python 3.14), die Gewichte (42 MB) lädt download() selbst.
 # Gegen torchvision geprüft (v241/segcheck.py): gleiche Ausgabe bis auf Rundung.
 SEG_URL = "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth"
 _SEG = []
 SEG_LOCK = threading.Lock()
-FX_MODES = {"leuchten": "Leuchten", "partikel": "Lichtpunkte", "waerme": "Wärmebild", "schatten": "Schattenriss", "fenster": "Doppelbelichtung"}
+FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen"}
 # v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
 FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
            "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],
            "waerme": [("regenbogen", None), ("glut", None), ("nacht", None)],
-           "schatten": [("rot", (1.0, 0.28, 0.12)), ("blau", (0.25, 0.55, 1.0)), ("gold", (1.0, 0.78, 0.3)), ("pink", (1.0, 0.3, 0.75))],
-           "fenster": [("weiss", (1.0, 1.0, 1.0)), ("blau", (0.3, 0.55, 1.0)), ("pink", (1.0, 0.35, 0.8)), ("aus", None)]}
+           "echo": [("szene", None), ("bunt", None), ("blau", (0.25, 0.55, 1.0)), ("rot", (1.0, 0.25, 0.2)), ("weiss", (1.0, 0.95, 0.88)), ("gruen", (0.3, 1.0, 0.5))],
+           "strahlen": [("lila", (0.68, 0.36, 1.0)), ("blau", (0.32, 0.6, 1.0)), ("gold", (1.0, 0.74, 0.3)), ("rot", (1.0, 0.28, 0.2)), ("weiss", (1.0, 0.95, 0.88))]}
 
 
 def fx_col(mode, key):
@@ -9581,7 +9587,142 @@ def _fx_luma(img):
     return img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
 
 
-def fx_frame(img, m, mode, rng, k=0, other=None, col=None):
+def _fx_relief(Y, m, S):
+    """Innenzeichnung der Person, −1 … 1: Helligkeit gegen die Umgebung IN der Person – Arme, Falten, Gesicht, egal wie dunkel gefilmt."""
+    np = lazy_import("numpy", ["numpy"])
+    a = _fx_blur(m, S * 0.05) + 1e-3
+    lo = _fx_blur(Y * m, S * 0.05) / a
+    y = _fx_blur(Y, S * 0.0025)
+    return np.clip((y - lo) / (0.35 * lo + 0.05), -1, 1)
+
+
+_FXF = {}
+
+
+def _fx_field(H, W):
+    """Feste Zufallsfelder je Größe (Punkt ja/nein, Tempo, Takt) – bleiben über die Bilder gleich, damit es funkelt statt rauscht."""
+    np = lazy_import("numpy", ["numpy"])
+    if (H, W) not in _FXF:
+        if len(_FXF) > 6:
+            _FXF.clear()
+        g = np.random.default_rng(48)
+        c = 2 if min(H, W) > 700 else 1                     # Punkte 2×2 px im fertigen Video, sonst frisst die Kompression sie
+        h, w = -(-H // c), -(-W // c)
+        up = (lambda a: np.repeat(np.repeat(a, c, 0), c, 1)[:H, :W])
+        _FXF[(H, W)] = tuple(up(x) for x in (g.random((h, w), np.float32), g.random((h, w), np.float32), g.random((h, w), np.float32) * 6.2832))
+    return _FXF[(H, W)]
+
+
+def _fx_nebula(H, W, k):
+    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+    np = lazy_import("numpy", ["numpy"])
+    key = ("neb", H, W)
+    if key not in _FXF:
+        g = np.random.default_rng(5)
+        n = 256
+
+        def cloud():
+            a = np.zeros((n, n), np.float32)
+            for o, w in ((4, 1.0), (8, 0.6), (16, 0.35), (32, 0.2), (64, 0.1)):
+                q = g.random((o, o), np.float32)
+                q = np.pad(q, ((0, 1), (0, 1)), mode="wrap")                     # nahtlos, damit das Wandern nicht springt
+                t = np.arange(n) * o / float(n)
+                i, f = t.astype(int), (t - t.astype(int)).astype(np.float32)
+                f = f * f * (3 - 2 * f)
+                r = q[i][:, i] * (1 - f) + q[i][:, i + 1] * f
+                r2 = q[i + 1][:, i] * (1 - f) + q[i + 1][:, i + 1] * f
+                a += w * (r * (1 - f[:, None]) + r2 * f[:, None])
+            a = (a - a.min()) / (a.max() - a.min())
+            return a
+        _FXF[key] = (cloud(), cloud(), cloud())
+    A, B, D = _FXF[key]
+    n = A.shape[0]
+    L = float(max(H, W))
+    sh = lambda a, vx, vy: _fx_shift(a, k * vx, k * vy)
+    a = np.clip((sh(A, 0.10, 0.04) + sh(B, -0.07, 0.05) - 0.62) * 1.7, 0, 1)
+    h, w = max(2, int(n * H / L)), max(2, int(n * W / L))
+    return np.clip(_fx_resize(a[:h, :w], W, H), 0, 1), np.clip(_fx_resize((np.clip((sh(D, 0.05, -0.06) - 0.35) * 2.2, 0, 1))[:h, :w], W, H), 0, 1)
+
+
+def _fx_shift(a, dx, dy):
+    """a um dx/dy Pixel (auch Bruchteile) im Kreis verschieben."""
+    np = lazy_import("numpy", ["numpy"])
+    ix, iy = int(np.floor(dx)), int(np.floor(dy))
+    fx, fy = float(dx - ix), float(dy - iy)
+    r = lambda x, y: np.roll(a, (iy + y, ix + x), (0, 1))
+    return (r(0, 0) * (1 - fx) + r(1, 0) * fx) * (1 - fy) + (r(0, 1) * (1 - fx) + r(1, 1) * fx) * fy
+
+
+def fx_palette(img, m):
+    """Zwei Farben aus der Szene: die stärkste an der Person, dazu die stärkste andere im Bild (sonst ein Nachbarton). RGB 0..1, 2×3."""
+    np = lazy_import("numpy", ["numpy"])
+    st = max(1, min(img.shape[:2]) // 180)
+    a, w = img[::st, ::st].reshape(-1, 3), m[::st, ::st].reshape(-1)
+    mx, mn = a.max(1), a.min(1)
+    ch = mx - mn
+    sat = ch / (mx + 1e-4)
+    r, g, b = a[:, 0], a[:, 1], a[:, 2]
+    d = np.where(ch < 1e-4, 1, ch)
+    hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60.0
+    wt = ch * np.clip((mx - 0.06) / 0.2, 0, 1)
+
+    def hist(ww):
+        h = np.bincount((hue / 10).astype(int) % 36, ww, 36)
+        return sum(np.roll(h, q) * v for q, v in ((-2, 0.4), (-1, 0.8), (0, 1.0), (1, 0.8), (2, 0.4)))
+    hp, hb = hist(wt * w), hist(wt * (1 - w))
+    h1 = int(np.argmax(hp / (hp.sum() + 1e-6) + 0.35 * hb / (hb.sum() + 1e-6)))
+    al = hp / (hp.sum() + 1e-6) + 0.9 * hb / (hb.sum() + 1e-6)
+    far = np.array([min(abs(q - h1), 36 - abs(q - h1)) >= 5 for q in range(36)])
+    h2 = int(np.argmax(al * far))
+    if al[h2] < 0.18 * al[h1]:
+        h2 = (h1 + (3 if h1 < 18 else -3)) % 36
+
+    def rgb(hh):
+        sel = np.abs((hue / 10 - hh - 0.5 + 18) % 36 - 18) < 2.5
+        s_ = float((sat * wt * sel).sum() / ((wt * sel).sum() + 1e-6))
+        s_ = min(0.8, max(0.3, s_ * 1.35))                 # etwas kräftiger als gefilmt, aber nie knallig
+        x = ((hh + 0.5) * 10 / 60.0) % 6
+        c_ = [abs(x - 3) - 1, 2 - abs(x - 2), 2 - abs(x - 4)]
+        return [1 - s_ + s_ * min(1.0, max(0.0, v)) for v in c_]
+    return np.array([rgb(h1), rgb(h2)], np.float32)
+
+
+def _fx_stars(H, W, m, k, S):
+    """Einzelne große Glitzer-Sterne (vier Zacken), die kurz aufblitzen."""
+    np = lazy_import("numpy", ["numpy"])
+    out = np.zeros((H, W), np.float32)
+    L0 = max(5, int(S * 0.045))
+    ks = []
+    for L in (L0, int(L0 * 0.62), int(L0 * 0.4)):           # drei Größen
+        ax = np.arange(-L, L + 1, dtype=np.float32)
+        arm = (1 - np.abs(ax) / L) ** 3
+        thin = np.exp(-(ax / max(0.8, S * 0.0014 * (0.5 + 0.5 * L / L0))) ** 2)
+        ks.append((L, np.maximum(arm[:, None] * thin[None, :], thin[:, None] * arm[None, :])))
+    g = np.random.default_rng(99)
+    R = g.random((1100, 5))
+    for q, (a, b, p, v, f) in enumerate(R):
+        L, kern = ks[0 if q % 7 == 0 else 1 if q % 3 == 0 else 2]
+        t = np.sin(p * 6.2832 + k * (0.1 + 0.14 * v))
+        y, x = int(L + a * (H - 2 * L - 2)), int(L + b * (W - 2 * L - 2))
+        if t < 0.75 or y < L or x < L or m[y, x] < 0.6:
+            continue
+        out[y - L:y + L + 1, x - L:x + L + 1] += kern * float((t - 0.75) / 0.25 * (0.5 + 0.6 * f))
+    return np.clip(out, 0, 1.3)
+
+
+def _fx_zoom(a, z, cx, cy):
+    """a um den Punkt (cx, cy) um z vergrößern, gleiche Größe."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    H, W = a.shape
+    return np.asarray(Image.fromarray(a.astype(np.float32)).transform((W, H), Image.AFFINE, (1 / z, 0, cx - cx / z, 0, 1 / z, cy - cy / z), Image.BILINEAR), np.float32)
+
+
+FX_ECHO = [(0.2, 0.95, 1.0), (0.2, 0.55, 1.0), (0.45, 0.3, 1.0), (0.85, 0.25, 0.95), (1.0, 0.25, 0.55), (1.0, 0.45, 0.2)]   # Farben der Nachzieher, neu → alt
+FX_EGAP = 4                                                 # alle 4 Bilder ein Echo (0,13 s)
+
+
+def fx_frame(img, m, mode, rng, k=0, echo=None, col=None, pal2=None):
     """Ein Bild: img H×W×3 (0..1), m Maske H×W (0..1, 1 = Person). Gibt das fertige Bild zurück."""
     np = lazy_import("numpy", ["numpy"])
     H, W = m.shape
@@ -9591,54 +9732,105 @@ def fx_frame(img, m, mode, rng, k=0, other=None, col=None):
     M = m[..., None]
     ck, cv = fx_col(mode, col)
     C = np.array(cv, np.float32) if cv is not None else None
-    if mode == "leuchten":                               # weiß glühende Gestalt mit blauem Schein, Umgebung dunkel (Bilder 2, 3, 10, 11)
-        col = C
-        core = np.clip(0.82 + 0.25 * Y, 0, 1)[..., None] * (0.85 + 0.15 * col)
-        g1, g2, g3 = _fx_blur(m, S * 0.012), _fx_blur(m, S * 0.04), _fx_blur(m, S * 0.11)
-        bg = img * 0.3 * (0.75 + 0.35 * col)
-        out = bg * (1 - M) + core * M
-        halo = (0.55 * g1 + 0.65 * g2 + 0.5 * g3)[..., None] * col
-        out = 1 - (1 - out) * (1 - np.clip(halo, 0, 1))
-        out += grain[..., None] * 0.035
-    elif mode == "partikel":                             # Gestalt aus blauen Lichtpunkten, Umgebung grau und dunkel (Bilder 9, 12)
-        col = C
-        dots = (rng.random((H, W)) < 0.16).astype(np.float32) * m
-        dots = np.maximum(dots, _fx_blur(dots, 1.2) * 1.8)
-        glow = _fx_blur(m * 0.55 + dots * 0.6, S * 0.02)
-        bg = (Y * 0.26)[..., None] * np.array([0.85, 0.9, 1.0], np.float32)
-        out = bg * (1 - 0.6 * M) + (dots[..., None] * (0.55 + 0.45 * col)) + glow[..., None] * col * 0.75
-        out += grain[..., None] * 0.03
-    elif mode == "waerme":                               # Wärmebild: Person in Regenbogen-Farben (innen heiß), Raum kühl blau (Reel „treads“)
+    if mode == "leuchten":                               # deckend weiße Gestalt, satter Farbrand, Umgebung dunkel und eingefärbt (Bilder 24, 32, 33)
+        # v2.48: „man sieht mich da noch ordentlich durch“ – Körper ist zu 100 % deckend, innen nur ein Hauch der tiefsten Falten
+        fold = np.clip(-_fx_blur(_fx_relief(Y, m, S), S * 0.007) - 0.4, 0, 0.6)[..., None]
+        core = 1.0 - fold * (1.0 - C) * 0.18
+        g1, g2, g3 = _fx_blur(m, S * 0.008), _fx_blur(m, S * 0.028), _fx_blur(m, S * 0.1)
+        sat = np.clip(C ** 1.8, 0, 1)                      # Rand kräftiger als die Farbe selbst
+        bg = (0.45 * img + 0.55 * Y[..., None] * (0.25 + 1.0 * sat)) * 0.42
+        halo = np.clip(1.0 * g1[..., None] * (0.5 * C + 0.5 * sat) + 0.95 * g2[..., None] * sat + 0.55 * g3[..., None] * sat, 0, 1)
+        out = 1 - (1 - bg) * (1 - halo)
+        out = out * (1 - M) + core * M
+        out += grain[..., None] * (0.05 - 0.03 * M)
+    elif mode == "partikel":                             # Galaxie: Nebel und schwebende Sterne im Körper, sanftes Leuchten (Bilder 31, 33)
+        sat = np.clip(C ** 1.8, 0, 1)
+        f1, f2, ph = _fx_field(H, W)
+        rel = _fx_blur(_fx_relief(Y, m, S), S * 0.006)
+        rim = np.clip((m - _fx_blur(m, S * 0.02)) * 2.0, 0, 1)
+        neb, neb2 = _fx_nebula(H, W, k)
+        neb = np.clip(neb * (0.85 + 0.3 * rel), 0, 1)
+        c2 = np.clip(sat * 0.55 + np.array([0.45, 0.12, 0.5], np.float32) * float(sat.max()), 0, 1)     # zweite Nebelfarbe Richtung Violett
+        mix = neb2[..., None]
+        body = (sat * 0.10 + (sat * (1 - mix) + c2 * mix) * (0.62 * neb ** 1.5)[..., None] + C * (0.30 * neb ** 4)[..., None])
+        body = body + (0.42 * rim)[..., None] * (0.5 * sat + 0.5 * C)                  # Kante leuchtet, damit die Gestalt klar bleibt
+        light = np.zeros((H, W), np.float32)
+        for q, (th, sp, pw, gain) in enumerate(((0.030, 0.10, 2, 0.75), (0.010, 0.22, 3, 1.0), (0.0035, 0.42, 4, 1.3))):     # drei Tiefen: hinten klein + langsam
+            dx, dy = int(k * sp * S / 1080.0), int(-k * sp * 0.6 * S / 1080.0)          # sie schweben
+            f, p = np.roll(f1, (dy + 131 * q, dx + 257 * q), (0, 1)), np.roll(ph, (dy + 131 * q, dx + 257 * q), (0, 1))
+            tw = 0.35 + 0.65 * np.clip(np.sin(p + k * (0.05 + 0.03 * q)), 0, 1) ** pw   # ruhiges Funkeln
+            d = ((f < th) * tw * gain).astype(np.float32)
+            light += np.clip(_fx_blur(d, 1.2 + 0.7 * q) * (4 + 7 * q), 0, 1.5) if q else d
+        light = np.clip(light * (0.55 + 0.75 * neb) + _fx_stars(H, W, m, k, S), 0, 1.6) * m
+        glow = _fx_blur(light, S * 0.005) * 0.9 + _fx_blur(light, S * 0.02) * 0.9
+        aura = _fx_blur(m, S * 0.012) * 0.38 + _fx_blur(m, S * 0.05) * 0.34             # leuchtet, aber nicht so stark wie „Leuchten“
+        bg = (0.25 * img + 0.75 * Y[..., None] * (0.5 + 0.6 * sat)) * 0.3
+        out = 1 - (1 - bg) * (1 - np.clip(aura[..., None] * (0.7 * sat + 0.3 * C), 0, 1))
+        out = out * (1 - M) + (body + light[..., None] * (0.72 + 0.28 * C)) * M
+        out = 1 - (1 - np.clip(out, 0, 1)) * (1 - np.clip(glow[..., None] * (0.55 * sat + 0.45 * C) * 0.75, 0, 1))
+        out += grain[..., None] * 0.025
+    elif mode == "waerme":                               # Wärmebild: glatter Verlauf über die Person, Raum kühl blau (Reel „treads“, Bilder 28, 29)
         inner = _fx_blur(m, S * 0.05)
         yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
         ys = np.nonzero(m.max(1) > 0.5)[0]                 # Kopf kühler (grün/gelb), unten heißer (rot) – wie im Beispiel
         y0, y1 = (ys[0] / float(H), ys[-1] / float(H)) if len(ys) else (0.0, 1.0)
         yp = np.clip((yy - y0) / max(0.05, y1 - y0), 0, 1)
-        heat = np.clip(0.38 + 0.25 * inner + 0.35 * yp + 0.22 * (_fx_blur(Y, S * 0.01) - 0.5), 0.3, 1)
+        soft = _fx_blur(_fx_relief(Y, m, S), S * 0.018)    # nur große Formen (Arm, Kapuze), kein Hemdmuster
+        heat = np.clip(0.36 + 0.24 * inner + 0.36 * yp + 0.05 * soft, 0.3, 1)
         person = _fx_glut(heat) if ck == "glut" else (np.array([0.1, 1.0, 0.25], np.float32) * (0.35 + 0.75 * heat[..., None])) if ck == "nacht" else _fx_turbo(heat)
-        cv_ = np.clip(0.04 + 0.16 * (1 - yy) * 0.6 + 0.12 * _fx_blur(Y, S * 0.04), 0.02, 0.27)
+        cv_ = np.clip(0.05 + 0.1 * (1 - yy) + 0.16 * _fx_blur(Y, S * 0.05), 0.02, 0.27)
         cool = (_fx_glut(cv_ * 0.9) if ck == "glut" else (np.array([0.05, 0.4, 0.1], np.float32) * (0.25 + 1.2 * cv_[..., None])) if ck == "nacht"
                 else _fx_turbo(cv_))
-        edge = _fx_blur(m, S * 0.006)[..., None]
+        edge = np.clip(_fx_blur(m, S * 0.003) * 1.3 - 0.15, 0, 1)[..., None]
         out = cool * (1 - edge) + person * edge
         if ck == "nacht":
             out = out + grain[..., None] * np.array([0.02, 0.06, 0.02], np.float32)
-    elif mode == "schatten":                             # schwarzer Schattenriss mit rotem Rand, Rest weich und bunt (Bild 4)
-        soft = _fx_blur(img, S * 0.06)
-        mx = soft.max(-1, keepdims=True)
-        soft = np.clip(mx + (soft - mx) * 1.8, 0, 1) * 1.05     # Farben kräftiger
-        rim = np.clip((_fx_blur(m, S * 0.02) - m) * 2.2, 0, 1)[..., None]
-        out = soft * (1 - M) + np.array([0.015, 0.012, 0.02], np.float32) * M
-        out = out * (1 - rim * 0.4) + rim * C * 0.85
-        out += grain[..., None] * 0.06
-    elif mode == "fenster":                              # Doppelbelichtung: in der Person läuft eine andere Stelle des Videos (Bilder 5, 8)
-        o = other if other is not None else img[::-1, ::-1]
-        o = np.clip((o - 0.5) * 1.1 + 0.6, 0, 1)
-        edge = np.clip(_fx_blur(m, S * 0.004) * 1.4 - 0.2, 0, 1)[..., None]
-        rim = np.clip((_fx_blur(m, S * 0.008) - m) * 3, 0, 1)[..., None]
-        out = img * (1 - edge) + o * edge
-        if C is not None:
-            out = 1 - (1 - out) * (1 - rim * 0.55 * C)
+    elif mode == "echo":                                 # Nachzieher: farbige Echos der letzten Bewegungen hinter dir, du selbst normal
+        h, w = H // 2, W // 2                                # Echos sind weich: halbe Größe reicht und ist viel schneller
+        out = np.stack([_fx_resize(img[..., c], w, h) for c in range(3)], -1)
+        out = (0.55 * out + 0.45 * _fx_luma(out)[..., None]) * 0.36
+        S2 = S / 2
+        es = list(echo or [])
+        ys, xs = np.nonzero(m[::8, ::8] > 0.5)
+        cx, cy = (xs.mean() * 4, ys.mean() * 4) if len(xs) else (w / 2.0, h / 2.0)
+        n = 6
+        pal = None
+        if ck == "szene":
+            pal = fx_palette(img, m) if pal2 is None else pal2
+        for q in range(n, 0, -1):                          # ältestes zuerst, neuere liegen drüber
+            e = es[min(q, len(es)) - 1] if es else m
+            e = _fx_zoom(_fx_resize(e, w, h), 1 + 0.035 * q, cx, cy)         # wächst nach außen – auch wer stillsteht, bekommt Ringe
+            t_ = (q - 1) / float(n - 1)
+            c_ = ((pal[0] * (1 - t_) + pal[1] * t_) * (1.05 - 0.3 * t_)) if pal is not None else np.array(FX_ECHO[q - 1], np.float32) if C is None else np.clip(C * (1.05 - 0.1 * q) + 0.12 * (n - q) / n, 0, 1)
+            a = 0.92 - 0.1 * q
+            soft = _fx_blur(e, S2 * 0.004)
+            line = np.clip((soft - _fx_blur(e, S2 * 0.022)) * 2.6, 0, 1)
+            out = out * (1 - (soft * a * 0.8)[..., None]) + (soft * a * 0.62 + line * a * 0.55)[..., None] * c_
+        out = np.stack([_fx_resize(out[..., c], W, H) for c in range(3)], -1) + grain[..., None] * 0.035
+        shade = np.clip((_fx_blur(m, S * 0.02) - m) * 1.2, 0, 1)[..., None]
+        out = out * (1 - 0.55 * shade)
+        out = out * (1 - M) + np.clip((img - 0.5) * 1.12 + 0.54, 0, 1) * M
+    elif mode == "strahlen":                             # Lichtstrahlen schießen aus der Gestalt (Bild 33 unten rechts)
+        sat = np.clip(C ** 1.8, 0, 1)
+        q = 3
+        h, w = H // q, W // q
+        ms = _fx_resize(m, w, h)
+        ys, xs = np.nonzero(ms > 0.5)
+        cx, cy = (xs.mean(), ys.min() + 0.42 * (ys.max() - ys.min())) if len(xs) else (w / 2.0, h / 2.0)
+        f1, f2, ph = _fx_field(h, w)
+        tw = 0.35 + 0.65 * np.clip(np.sin(ph + k * (0.07 + 0.1 * f2)), 0, 1)
+        r = ((f1 < 0.035) * tw * ms * 3.2 + 0.05 * ms).astype(np.float32)             # Funken in der Gestalt …
+        for z in (0.02, 0.04, 0.08, 0.16, 0.32, 0.6):                                # … zu Strahlen nach außen gezogen
+            r = 0.55 * r + 0.55 * _fx_zoom(r, 1 + z, cx, cy)
+        r = _fx_resize(np.clip(r, 0, 3), W, H)
+        rays = 1 - np.exp(-2.4 * r)
+        bg = (0.35 * img + 0.65 * Y[..., None] * (0.3 + 0.9 * sat)) * 0.3
+        halo = _fx_blur(m, S * 0.012)[..., None] * C * 0.7 + _fx_blur(m, S * 0.06)[..., None] * sat * 0.5
+        out = 1 - (1 - bg) * (1 - np.clip(rays[..., None] * (0.35 * C + 0.75 * sat) + halo, 0, 1))
+        rel = _fx_relief(Y, m, S)[..., None]
+        body = 1 - (1 - C) * (0.2 + 0.14 * np.clip(-_fx_blur(rel[..., 0], S * 0.007) - 0.2, 0, 0.8)[..., None])      # Gestalt fast weiß, deckend
+        out = out * (1 - M) + body * M
+        out += grain[..., None] * 0.045
     else:
         out = img
     return np.clip(out, 0, 1)
@@ -9668,6 +9860,84 @@ def fx_mask(rgb, prev=None):
     return m.astype(np.float32)
 
 
+# v2.48 – Bericht 22.12. 19:57: „der erkennt die immer noch nicht gut genug“ + 3 Bilder aus dem eigenen Clip. DeepLab kennt nur
+# grobe Klötze (Schrittweite 16): Finger, Brille, Haare, Kragen weg. Jetzt „Robust Video Matting“ (Lin u. a. 2021, MobileNetV3,
+# 15 MB ONNX, GPL-3.0 – die App lädt es selbst): gibt echte Deckkraft je Pixel und merkt sich die Bilder davor (halb so viel Flackern).
+# Zwei Maßstäbe, der gröbere hell gezogen, davon das Maximum – einzeln fehlte die dunkle Hose vor heller Wand oder das Shirt vor
+# der Wand. Läuft über onnxruntime (kommt mit faster-whisper), ohne PyTorch. Geht das nicht, bleibt DeepLab als Rückfall.
+RVM_URL = "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+RVM_MIN = 14000000
+RVM_LONG = (338, 506)       # lange Seite, auf der das Netz die Person sucht (danach verfeinert es in voller Größe)
+_RVM = []
+
+
+def rvm_model(say=lambda m, *a: None):
+    """onnxruntime-Sitzung oder None (dann DeepLab)."""
+    if _RVM:
+        return _RVM[0]
+    ses = None
+    try:
+        ort = lazy_import("onnxruntime", ["onnxruntime"])
+        os.makedirs(MODELS, exist_ok=True)
+        ck = os.path.join(MODELS, "rvm_mobilenetv3_fp32.onnx")
+        if not os.path.isfile(ck) or os.path.getsize(ck) < RVM_MIN:
+            say("Einmalig: lade die Personen-Erkennung (15 MB) …")
+            if os.path.exists(ck):
+                os.remove(ck)
+            download(RVM_URL, ck)
+        ses = ort.InferenceSession(ck, providers=["CPUExecutionProvider"])
+    except Exception as e:  # noqa
+        logline("Feine Personen-Erkennung geht nicht (%s) – nehme die alte" % str(e)[:160])
+        return None                                      # nicht merken: beim nächsten Mal nochmal versuchen
+    _RVM.append(ses)
+    return ses
+
+
+class Matte:
+    """Personen-Maske Bild für Bild: m = Matte(); m(rgb) → H×W float32 0..1. Merkt sich die Bilder davor."""
+
+    def __init__(self, say=lambda m, *a: None):
+        self.ses = rvm_model(say)
+        if self.ses is None:
+            seg_model(say)
+        self.reset()
+
+    def reset(self):
+        self.rec, self.prev, self.g, self.th = None, None, None, None
+
+    def _run(self, k, x, ds):
+        np = lazy_import("numpy", ["numpy"])
+        r = self.rec[k]
+        o = self.ses.run(None, {"src": x, "r1i": r[0], "r2i": r[1], "r3i": r[2], "r4i": r[3], "downsample_ratio": np.array([ds], np.float32)})
+        self.rec[k] = o[2:]
+        return o[1][0, 0]
+
+    def __call__(self, rgb):
+        np = lazy_import("numpy", ["numpy"])
+        self.cut = False
+        if self.ses is None:
+            self.prev = fx_mask(rgb, self.prev)
+            return self.prev
+        H, W = rgb.shape[:2]
+        x = rgb.astype(np.float32) / 255.0
+        th = _fx_luma(x[::24, ::24])                      # harter Schnitt → Gedächtnis leeren, sonst hängt die alte Gestalt nach
+        if self.th is not None and (th.shape != self.th.shape or float(np.abs(th - self.th).mean()) > 0.1):
+            self.reset()
+        self.cut = self.th is None
+        self.th = th
+        med = max(0.02, float(np.median(_fx_luma(x[::4, ::4]))))
+        g = min(1.0, max(0.45, float(np.log(0.42) / np.log(min(0.9, med)))))    # dunkles Bild → aufhellen, helles bleibt
+        self.g = g if self.g is None else 0.9 * self.g + 0.1 * g
+        n = 1
+        if self.rec is None:                             # erstes Bild: dreimal zeigen, damit das Gedächtnis eingeschwungen ist
+            self.rec, n = [[np.zeros((1, 1, 1, 1), np.float32)] * 4 for _ in RVM_LONG], 3
+        a = np.ascontiguousarray(x.transpose(2, 0, 1))[None]
+        b = a if self.g > 0.98 else a ** np.float32(self.g)
+        for _ in range(n):
+            m = np.maximum(self._run(0, a, min(1.0, RVM_LONG[0] / float(max(H, W)))), self._run(1, b, min(1.0, RVM_LONG[1] / float(max(H, W)))))
+        return np.clip((m - 0.06) / 0.86, 0, 1).astype(np.float32)
+
+
 FX_SOFT = 0.35   # weicher Übergang: so lange blendet der Effekt rein/raus
 
 
@@ -9684,22 +9954,21 @@ def fx_video(src, dst, ranges, say=lambda m, p=None: None, p0=0, p1=100):
             rs.append((a, b, mode, r[3] if len(r) > 3 else None, bool(r[4]) if len(r) > 4 else False))
     if not rs:
         return 0
-    seg_model(say)
+    matte = Matte(say)
     fps = 30.0
     n_all = int(round(dur * fps))
-    other = None
-    if any(r[2] == "fenster" for r in rs):              # die andere Stelle: halbe Länge weiter, gespiegelt
-        other = subprocess.Popen([FFMPEG, "-v", "error", "-ss", "%.3f" % (dur / 2.0), "-stream_loop", "-1", "-i", src, "-vf", "hflip,fps=30",
-                                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-vf", "fps=30", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     tmp = dst + ".fx.mp4"
     wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", "30", "-i", "-",
                            "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
                            "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", tmp], stdin=subprocess.PIPE)
-    rng = np.random.default_rng(7)
-    prev, k, t0, last = None, 0, time.time(), -1
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    pool, todo = ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) - 1))), deque()   # v2.48: Masken der Reihe nach, Effekte nebeneinander
+    k, t0, last = 0, time.time(), -1
     fsz = W * H * 3
-    ofr = None
+    pal = None
+    hist = deque(maxlen=6 * FX_EGAP)                      # Masken der letzten 0,8 s für den Nachzieher
 
     def pick(t):                                          # welcher Effekt wie stark an Zeit t
         best = (0.0, None)
@@ -9714,58 +9983,73 @@ def fx_video(src, dst, ranges, say=lambda m, p=None: None, p0=0, p1=100):
             if w > best[0]:
                 best = (w, (mode, col))
         return best
+
+    def paint(buf, m, fx, w8, k, es, pal):
+        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32) / 255.0
+        out = fx_frame(img, m, fx[0], np.random.default_rng(7000 + k), k, es, fx[1], pal)
+        if w8 < 1:
+            out = img * (1 - w8) + out * w8
+        return (out * 255 + 0.5).astype(np.uint8).tobytes()
+
+    def flush(n):
+        while len(todo) > n:
+            x = todo.popleft()
+            wr.stdin.write(x if isinstance(x, bytes) else x.result())
     try:
         while True:
             buf = rd.stdout.read(fsz)
             if len(buf) < fsz:
                 break
-            if other is not None:
-                ob = other.stdout.read(fsz)
-                if len(ob) == fsz:
-                    ofr = np.frombuffer(ob, np.uint8).reshape(H, W, 3).astype(np.float32) / 255.0
             t = k / fps
             w8, fx = pick(t)
             if fx:
                 fr = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
-                m = fx_mask(fr, prev)
-                prev = m
-                img = fr.astype(np.float32) / 255.0
-                out = fx_frame(img, m, fx[0], rng, k, ofr, fx[1])
-                if w8 < 1:
-                    out = img * (1 - w8) + out * w8
-                wr.stdin.write((out * 255 + 0.5).astype(np.uint8).tobytes())
+                m = matte(fr)
+                if matte.cut:
+                    hist.clear()
+                    pal = None
+                hist.append(m)
+                es = [hist[-1 - FX_EGAP * q] for q in range(1, 7) if FX_EGAP * q < len(hist)] if fx[0] == "echo" else None
+                if fx[0] == "echo" and (pal is None or k % 3 == 0):
+                    np_ = fx_palette(fr[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
+                    pal = np_ if pal is None else 0.85 * pal + 0.15 * np_
+                todo.append(pool.submit(paint, buf, m, fx, w8, k, es, pal))
             else:
-                prev = None
-                wr.stdin.write(buf)
+                matte.reset()
+                hist.clear()
+                todo.append(buf)
+            flush(6)
             k += 1
             pc = int(100 * k / max(1, n_all)) // 10 * 10        # v2.42: nur alle 10 % melden (Log war voll davon)
             if pc != last:
                 last = pc
                 say("Effekte: %d %% …" % min(99, pc), p0 + (p1 - p0) * min(1.0, k / max(1, n_all)))
+        flush(0)
         wr.stdin.close()
         if wr.wait() != 0:
             raise UserError("Effekt ließ sich nicht schreiben")
     finally:
-        for pp in (rd, other):
-            if pp is not None:
-                try:
-                    pp.kill()
-                except Exception:
-                    pass
+        pool.shutdown(wait=False, cancel_futures=True)
+        try:
+            rd.kill()
+        except Exception:
+            pass
     os.replace(tmp, dst)
     logline("Effekte %s auf %s: %d Bilder in %.1f s" % (", ".join("%s %s–%s" % (r[2], fmt_t(r[0]), fmt_t(r[1])) for r in rs),
                                                          os.path.basename(dst), k, time.time() - t0))
     return k
 
 
-def fx_preview(rgb, mode, other=None, col=None):
-    """Standbild-Vorschau (JPEG-Bytes) für den Bild-Schritt."""
+def fx_preview(frames, mode, col=None):
+    """Standbild-Vorschau (JPEG-Bytes) für den Bild-Schritt. frames = Bilder bis zur Stelle (0,13 s Abstand), das letzte wird gezeigt."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     import io
-    m = fx_mask(rgb)
-    o = None if other is None else other.astype(np.float32) / 255.0
-    out = fx_frame(rgb.astype(np.float32) / 255.0, m, mode, np.random.default_rng(3), 0, o, col)
+    matte, ms = Matte(), []
+    for f in frames:
+        m = matte(f)
+        ms = [m] if matte.cut else ms + [m]
+    out = fx_frame(frames[-1].astype(np.float32) / 255.0, m, mode, np.random.default_rng(3), 7, ms[-2::-1], col)
     bio = io.BytesIO()
     Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(bio, "JPEG", quality=85)
     return bio.getvalue()
@@ -11796,7 +12080,7 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 .fxcols .fxc.on{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
 #recFxHard{margin-top:8px}.fxall{margin-top:8px;width:100%}
 #recFxSeg button{font-size:13px;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.st3 img.fillT{object-fit:cover;object-position:0 0;width:100%;height:50px;max-height:50px}
+.st3 img.fillT{object-fit:cover;object-position:50% 50%;width:100%;height:56px;max-height:56px}
 .styles3 .psep{grid-column:1/-1;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:8px 0 0}
 .tabs.big em.fr u.l2{bottom:calc(22% + 9px);left:28%;right:28%;opacity:.45}
 .tabs.big em.fr s{text-decoration:none;font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);opacity:.85;margin-top:6px}
@@ -11872,6 +12156,25 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
  #p-text #tapHint{display:none}   /* v2.35: kleine Fenster – Platz für die Zeilen */
  #p-text .txgo button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+/* v2.48 Mittig: gemessen mit v248/ctr.py (Tinte im Knopf gegen Knopf-Mitte) */
+@media(min-width:981px){.top{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr)}.top .tools{justify-self:end}}
+.st,.st.done{padding:0 11px 0 9px}.st i{flex:none;line-height:1}
+.seg{gap:4px;padding:4px;border-radius:12px;background:#0f1220;overflow:visible}
+.seg button,.seg button+button{border:0;border-radius:8px;min-height:44px;min-width:0;width:100%;margin:0;padding:4px 6px;color:var(--ink);transition:background .12s}
+.seg button:hover:not(.on){background:rgba(255,255,255,.05)}
+.fxseg button{font-size:14px;white-space:nowrap}
+#recFmt button:last-child{grid-column:1/-1;min-height:36px}
+.recSvg{display:block;margin:0 auto}
+.recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
+#p-song .row{align-items:center}#p-song .row .filebtn{margin:0;min-height:44px}#p-song .row select{min-height:44px;margin:0}
+#p-song .ownSnd{padding:0;border:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}#p-song .ownSnd button,#p-song .ownSnd .filebtn{width:100%;min-height:44px;font-size:15px}
+.tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
+.tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
+.tabs.big .vfmts .vf{padding:0;gap:0;justify-content:center}.tabs.big .vfmts .vf .bx{display:flex;align-items:center;justify-content:center;height:30px;margin-bottom:5px}.tabs.big .vfmts .vf i{margin:0}.tabs.big .vfmts .vf small{margin-top:4px}
+.tabs.big em.fr{position:relative}.tabs.big em.fr s{position:absolute;left:0;right:0;text-align:center;top:calc(50% + 66px);margin:0}
+.styles3 .st3{flex:1;height:auto;min-height:50px}.styles3 button{gap:4px;padding:8px 4px 9px}
+@media(max-width:900px){.tabs.big .vfgap{display:none}}
+@media(max-width:1300px){.recCtl .hint:not(:empty){position:absolute;left:0;bottom:calc(100% + 6px);flex:none;max-width:100%;padding:4px 10px;border-radius:8px;background:rgba(11,12,18,.88);z-index:5;pointer-events:none}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled>↶</button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled>↷</button></span><button type="button" id="btnRecent" title="Deine letzten Videos">🕘<span class="tx"> Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)">📊</button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe">🧠</button><button type="button" id="btnSettings" title="Einstellungen">⚙️</button></div></header>
@@ -11879,9 +12182,9 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <section class="pane" id="p-format"><div class="hero">
 <h2>Was für ein Video machst du?</h2>
 <div class="tabs big" id="tabs">
-<button type="button" data-t="squash"><em class="fr"><i style="--w:150px;--h:32px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span></button>
+<button type="button" data-t="squash"><em class="fr"><i style="--w:150px;--h:32px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
 <button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:56px;--h:100px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
-<button type="button" data-t="mini"><em class="fr"><i style="--w:90px;--h:72px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span></button></div></div></section>
+<button type="button" data-t="mini"><em class="fr"><i style="--w:90px;--h:72px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span><span class="vfgap"></span></button></div></div></section>
 
 <section class="pane" id="p-rec" hidden><div class="lay">
 <div class="card main"><div class="chead"><h2>Dein Video</h2><span class="hint" id="recInfo"></span><div class="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><label class="filebtn" id="recNew" hidden>Anderes Video<input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
@@ -11889,8 +12192,8 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video><video id="recVid2" muted playsinline preload="auto"></video>
 <div class="crop" id="recCrop"><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
-<span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus">▦</button></div>
-<div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)">▶</button><span class="rtime" id="recTime"></span>
+<span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus"><svg class="recSvg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="14" height="14" rx="2"/><path d="M5.7 1v14M10.3 1v14M1 5.7h14M1 10.3h14"/></svg></button></div>
+<div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)"><svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg></button><span class="rtime" id="recTime"></span>
 <span class="recTools"><button type="button" class="chip on" id="recToolV" title="Auswählen + ziehen (V)" aria-label="Auswahl"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 1.5v12l3-3 2 4.3 1.9-.9-2-4.1h4.1z" fill="currentColor"/></svg></button><button type="button" class="chip" id="recToolC" title="Klinge: Klick ins Stück schneidet dort (C)" aria-label="Klinge"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M10.5 1 15 5.5 7 13.5 2.5 9z" fill="currentColor"/><path d="M1.5 10.5 5.5 14.5" stroke="currentColor" stroke-width="1.6"/></svg></button></span>
 <button type="button" class="chip" id="recSplit" title="Am Spielkopf schneiden (S oder ⌘K)">✂ Schneiden</button><button type="button" class="chip" id="recDel" title="Ausgewähltes Stück raus, der Rest rückt nach (⌫)">🗑</button><span class="hint" id="recMsg"></span>
 <button type="button" class="chip zq" id="recZo" title="Rauszoomen (−)">−</button><button type="button" class="chip zq" id="recZf" title="Alles / Song-Länge zeigen (0)">⤢</button><button type="button" class="chip zq" id="recZi" title="Reinzoomen (+)">＋</button><button type="button" class="chip zq" id="recKeys" title="Tasten">⌨</button><button type="button" class="chip zq" id="recReset" title="Von vorn anfangen">↺</button>
@@ -11907,7 +12210,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
 <h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
-<h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Lichtpunkte</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="schatten">Schattenriss</button><button type="button" data-v="fenster">Doppelbild</button></div>
+<h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Glitzer</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="echo">Nachzieher</button><button type="button" data-v="strahlen">Strahlen</button></div>
 <div class="fxcols" id="recFxCol" hidden></div>
 <div class="seg seg2" id="recFxHard" hidden><button type="button" data-v="weich">Weicher Übergang</button><button type="button" data-v="hart">Harter Übergang</button></div>
 <button type="button" class="chip fxall" id="recFxAll" hidden>Auf alle Stücke</button>
@@ -11995,7 +12298,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
-<div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein? (optional)"><button id="rSend">Senden</button></div>
+<div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
 </aside></div></section>
 
 <div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
@@ -12422,7 +12725,7 @@ function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)re
  c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
  const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
  (song.lyr||[]).forEach(([a,b])=>{c.fillStyle='#4ade80';c.fillRect(x(a),2,Math.max(2,x(b)-x(a)-1),5)});
- if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.fillText('▬ schon Text',W-78,20)}
+ if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.textAlign='right';c.strokeStyle='rgba(11,12,18,.85)';c.lineWidth=3;c.strokeText('schon Text',W-6,22);c.fillText('schon Text',W-6,22);c.textAlign='left'}
  if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
 async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade Song hoch …';let j;
  try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
@@ -12756,12 +13059,13 @@ function recCapAt(t){const sh=+$('capShift').value||0,cs=capsEdl(CAPS);return cs
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
 function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
- if(p.cur===B){const s=B.currentTime;A.addEventListener('seeked',()=>{if(!recProbe)B.style.opacity=0},{once:true});try{A.currentTime=s}catch(e){}}else B.style.opacity=0;$('recPlay').textContent='▶';recPhDraw();recCapStill()}
+ if(p.cur===B){const s=B.currentTime;A.addEventListener('seeked',()=>{if(!recProbe)B.style.opacity=0},{once:true});try{A.currentTime=s}catch(e){}}else B.style.opacity=0;$('recPlay').innerHTML=IC_PLAY;recPhDraw();recCapStill()}
+const IC_PLAY='<svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg>',IC_STOP='<svg class="recSvg" width="14" height="14" viewBox="0 0 14 14"><rect x="1" y="1" width="12" height="12" rx="2" fill="currentColor"/></svg>';
 $('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}clearTimeout(recSeekT);
  const A=ac();A.resume();const own=recOwn(),F=recFlat(),T=recTotal(),p0=recT>=T-0.05?0:recT,st=capStyle(),srcs=[];let v=$('recVid'),w=$('recVid2');w.style.opacity=0;recPhClick=false;
  const seam=k=>k>0&&Math.abs(F[k].a-(F[k-1].a+F[k-1].t1-F[k-1].t0))<0.05,ready=k=>{for(let j=k+1;j<F.length;j++)if(!seam(j)){try{w.currentTime=Math.min(F[j].a,recDur-0.05)}catch(e){}return j}return -1};
  const m=recMap(p0,F);if(Math.abs(v.currentTime-m.s)>0.04)v.currentTime=Math.min(m.s,recDur-0.05);
- const me=recProbe={srcs,raf:0,cur:v};$('recPlay').textContent='■';await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
+ const me=recProbe={srcs,raf:0,cur:v};$('recPlay').innerHTML=IC_STOP;await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
  const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),tA=A.currentTime+0.02;
  const mk=(when,off,dur)=>{const s=A.createBufferSource();s.buffer=song.buf;s.connect(A.destination);s.start(when,Math.max(0,off),Math.max(0.01,dur));srcs.push(s)};
  if(own){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+recLen(x);if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,recLen(x)-sk)})}
@@ -12812,13 +13116,13 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
-const FXN={leuchten:'Leuchten',partikel:'Lichtpunkte',waerme:'Wärmebild',schatten:'Schattenriss',fenster:'Doppelbild'};
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen'};
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
- schatten:[['rot','#ff471f'],['blau','#408cff'],['gold','#ffc74d'],['pink','#ff4dbf']],
- fenster:[['weiss','#ffffff'],['blau','#4d8cff'],['pink','#ff59cc'],['aus','transparent']]};
-const FXCN={blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',aus:'Ohne Rand'};
+ echo:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['bunt','linear-gradient(90deg,#33f2ff,#3f6cff,#d940f2,#ff5a40)'],['blau','#408cff'],['rot','#ff4033'],['weiss','#fff2e0'],['gruen','#4dff80']],
+ strahlen:[['lila','#ad5cff'],['blau','#5299ff'],['gold','#ffbd4d'],['rot','#ff4733'],['weiss','#fff2e0']]};
+const FXCN={blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
 function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
@@ -12833,7 +13137,7 @@ function fxSet(ch){const T=fxTargets(),base=recFx()||{m:'leuchten'};T.forEach(x=
 let fxSeq=0,fxT=0;
 async function fxPrev(){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe){im.hidden=true;return}const n=++fxSeq;
  const mm=recMap(recT),x=recObj(recSel),t=x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
- $('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Personen-Erkennung, ca. 42 MB)';let r={};
+ $('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
  try{r=await api('/api/fxprev',{rec:RECF.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:RECC})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
  if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;
  $('recMsg').textContent='✨ '+FXN[f.m]+' – Vorschau für dieses Bild'}
@@ -13027,7 +13331,7 @@ document.addEventListener('change',e=>{const el=e.target;if(!el||!(el.id||el.nam
  if(/^k(Pix|Pex)$/.test(el.id)||el.type==='password')v=v?'***':'';if(typeof v==='string')v=v.slice(0,300);uPush({k:'set',el:el.id||el.name,v,where:uWhere(el)})},true);
 const vName=v=>decodeURIComponent((v.currentSrc||v.src||'').split('?')[0].split('/').pop()||'video').slice(0,80);
 ['play','pause','ended','seeked'].forEach(t=>document.addEventListener(t,e=>{const v=e.target;if(v&&v.tagName==='VIDEO'&&!(vName(v).startsWith('lp_')&&!v.closest('#lkPrev'))&&!(t==='pause'&&v.ended)&&!(v.loop&&(t==='seeked'||t==='ended')&&(v.currentTime||0)<0.3))uPush({k:t,v:vName(v),at:+(v.currentTime||0).toFixed(1)})},true));
-window.addEventListener('error',e=>uPush({k:'jserr',msg:String(e.message||e).slice(0,200)}));
+window.addEventListener('error',e=>/ResizeObserver loop/.test(e.message||'')||uPush({k:'jserr',msg:String(e.message||e).slice(0,200)}));
 window.addEventListener('unhandledrejection',e=>uPush({k:'jserr',msg:'Promise: '+String(e.reason&&e.reason.message||e.reason).slice(0,200)}));
 function closeSheet(){$('sheet').hidden=true}
 const GB=n=>(n/1e9).toFixed(n<1e9?2:1).replace('.',',')+' GB';
@@ -13080,7 +13384,7 @@ const vfAr=()=>(VFMTS.find(x=>x[0]===VFMT)||VFMTS[0])[2],vfName=()=>(VFMTS.find(
 function vfIcon(k){const x=VFMTS.find(v=>v[0]===k)||VFMTS[0],ar=x[2],ic=$('vfIcon'),cap=$('vfCap');if(!ic)return;
  const M=112,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;ic.style.setProperty('--w',w+'px');ic.style.setProperty('--h',h+'px');if(cap)cap.textContent=x[3]+' · '+x[1]}
 function vfUI(){const box=$('vfmts');if(!box)return;box.innerHTML='';VFMTS.forEach(([k,l,ar,n])=>{const c=document.createElement('span');c.className='vf'+(k===VFMT?' on':'');c.dataset.f=k;c.title=n+' '+l;
-  const M=26,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;c.innerHTML='<i style="width:'+w+'px;height:'+h+'px"></i><b>'+n+'</b><small>'+l+'</small>';
+  const M=26,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;c.innerHTML='<span class="bx"><i style="width:'+w+'px;height:'+h+'px"></i></span><b>'+n+'</b><small>'+l+'</small>';
   c.onmouseenter=()=>vfIcon(k);c.onmouseleave=()=>vfIcon(VFMT);box.appendChild(c)});vfIcon(VFMT)}
 vfUI();
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const vc=e.target&&e.target.closest&&e.target.closest('.vf'),f=vc&&vc.dataset.f;
@@ -13931,19 +14235,16 @@ class H(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 rot_ = 0.0
 
-            def grab(tt):
-                r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % tt, "-i", rec, "-frames:v", "1", "-vf",
-                                     "%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
-                                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
-                if len(r_.stdout) < ow * oh * 3:
-                    return None
-                return np_.frombuffer(r_.stdout[:ow * oh * 3], np_.uint8).reshape(oh, ow, 3)
-            fr = grab(t)
-            if fr is None:
+            back = min(t, 6 * FX_EGAP / 30.0) if mode == "echo" else 0.0      # Nachzieher braucht die Bilder davor
+            r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % (t - back), "-i", rec, "-frames:v", str(1 + int(back * 30 / FX_EGAP + 0.01)), "-vf",
+                                 ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
+                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
+            fsz_ = ow * oh * 3
+            frs = [np_.frombuffer(r_.stdout[q:q + fsz_], np_.uint8).reshape(oh, ow, 3) for q in range(0, len(r_.stdout) - fsz_ + 1, fsz_)]
+            if not frs:
                 return self.send_json({"error": "Kein Bild an der Stelle."})
-            oth = grab((t + dur / 2.0) % max(0.1, dur - 0.1)) if mode == "fenster" else None
             try:
-                jpg = fx_preview(fr, mode, oth, b.get("col"))
+                jpg = fx_preview(frs, mode, b.get("col"))
             except UserError as e:
                 return self.send_json({"error": str(e)})
             except Exception as e:  # noqa
