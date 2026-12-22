@@ -518,7 +518,7 @@
 - [x] Effekte je Stück (mehrere Stellen), Farben, weicher/harter Übergang, Maske genauer
 - [x] Rahmen neigen, Spielkopf greifen/Mausrad spult
 - [x] Zurück während des Bauens bricht ab
-- [ ] Neigung: Rahmen automatisch so klein halten, dass keine schwarzen Ecken entstehen (Option)
+- [x] Neigung: Rahmen automatisch so klein halten, dass keine schwarzen Ecken entstehen (v2.47)
 - [ ] Maske noch feiner (Finger): Apple Vision `VNGeneratePersonSegmentationRequest` auf dem Mac ausprobieren
 
 ## v2.43 (2026-12-19)
@@ -543,3 +543,11 @@
 - [x] Satzspiegel für alle Text-Stile: seitlich Abstand (App-Knöpfe), oben/unten knapp
 - [ ] Auf dem Handy prüfen: rechte Knopfleiste bei Reels/TikTok gegen 10 % Rand
 
+## v2.47 – erledigt (2026-12-22), aus dem Bericht vom 22.12. 19:22 („Cutting wie bei Premiere“)
+- [x] Mini: ganzes Video auf V1, Löschen rückt nach und läuft weiter, kein graues Feld, fester Maßstab beim Ziehen
+- [x] V2 über V1, Klinge/Auswahl, Q/W, ⌘X/C/V, ⌥-Kopie, Einrasten, Zoom + Balken, Ablage „Rausgeschnitten“, Effekte je Stück auf beiden Spuren
+- [x] Probe ohne Ruckler am Schnitt (zwei Video-Ebenen), Ton startet mit dem Bild
+- [x] Drehen wie Apple Fotos (Gradrad, Rahmen gerade, Video dreht sich mit, keine schwarzen Ecken)
+- [ ] Auf dem Mac prüfen: Umschalten der zwei Video-Ebenen in WebKit, Zoom mit zwei Fingern, ⌘X/⌘C/⌘V im App-Fenster
+- [ ] Mehrere Stücke auf einmal auswählen (⇧-Klick), Schnittkante zwischen zwei Stücken rollen
+- [ ] Mehrere Aufnahmen auf einer Timeline (bisher genau ein Video)
