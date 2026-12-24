@@ -15,6 +15,9 @@ function capPre(x,cb){if(!x||!x.steps)return x;Promise.all(x.steps.map(s=>{const
  const d=im.decode?im.decode():new Promise(r=>{im.onload=im.onerror=r});return d.then(()=>{s.ok=true},()=>{s.ok=true})})).then(()=>{if(cb)cb()});return x}
 function capStep(r,d){let s=null;for(const x of r.steps){if(x.at<=d||!s){if(x.ok||!s)s=x}else break}return s&&s.ok?s:null}
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
+// v2.52: kleine Lücken (die Zeitleiste lässt 0,02–0,03 s) gehören noch zur Zeile davor – sonst blitzt der Text bei jedem Wechsel. Wie clean_caps im Server.
+const CAP_SEAM=0.12;
+function capEnde(c,cs){const i=cs.indexOf(c),n=i>=0?cs[i+1]:null;return n&&n.s-c.e<=CAP_SEAM&&n.s-c.s>=0.05?n.s:c.e}
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
 // v2.30 – „während der Text läuft, sollen unten die Zeilen mitgehen“: aktuelle Zeile bleibt im Blick – nur die Zeilen-Liste rollt,
 // die Seite springt nicht (vorher: Liste ohne eigene Höhe, focus() rollte die ganze Seite)
@@ -46,7 +49,7 @@ function prevAr(){return TAB==='mini'?recArOut():TAB==='text'?vfAr():0.5625}
 function prevBox(){const cp=$('capPrev'),m=TAB==='mini'||(TAB==='text'&&typeof VFMT!=='undefined'&&VFMT!=='reel'),ar=TAB==='mini'?recArOut():m?vfAr():0;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
  cp.style.background=TAB==='mini'&&RECF?'#000 url("/song/'+encodeURIComponent(RECF.id)+'.thumb.jpg") center/cover no-repeat':''}
 function capBody(c,st,pairs){const pw=Math.round(($('capPrev').clientWidth||176)*2);if(st.pair)c=(pairs||pairGroups(st)).map.get(c)||c;
- const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
+ const body={t:c.t,style:st,pw,dur:+Math.max(0.2,capEnde(c,st.pair?(pairs||pairGroups(st)).list:CAPS)-c.s).toFixed(2),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
 function cpvPut(key,x,cb){while(CPV.size>400)CPV.delete(CPV.keys().next().value);CPV.set(key,capPre(x,cb))}
 // v2.40 – Bericht 17.12.: „Text hängt beim Abspielen, läuft nur hin und wieder mit“: jede Zeile holte ihr Bild erst, wenn sie dran war
 // (0,2–1 s Rechnen + Laden) → die Vorschau kam zu spät oder gar nicht. Jetzt werden die Bilder ab der aktuellen Zeile vorab geholt (2 parallel).
@@ -86,7 +89,7 @@ async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
  const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
-function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
+function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st,cs)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
@@ -114,7 +117,7 @@ function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSo
  rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
- const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));
+ const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));if(!window.latLog&&A.currentTime>1){window.latLog=1;ev('ton_versatz',{out:+(A.outputLatency||0).toFixed(3),base:+(A.baseLatency||0).toFixed(3)})}
  const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
   if(t>=to){try{me.stop()}catch(e){}return}
   prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}

@@ -7,6 +7,9 @@ def video_size(path):
 LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
 
 
+CAP_SEAM = 0.12                                          # = CAP_SEAM im Fenster (65_textvorschau.js)
+
+
 def clean_caps(captions, words=False):
     """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
     caps = []
@@ -30,8 +33,10 @@ def clean_caps(captions, words=False):
             else:
                 caps.append((t[:120], s_, e))
     # v2.49: nie zwei Zeilen gleichzeitig – überlappt eine die nächste, macht sie Platz (sonst „blieb sie hängen“)
+    # v2.52: und kein leeres Bild dazwischen – die Zeitleiste lässt 0,02–0,03 s Luft, das war bei fast jedem Zeilenwechsel EIN Bild ohne
+    # Text („abgehackt“, nachgespielt am Bericht vom 24.12.: 12 Blitzer in 20 s). Bis CAP_SEAM Lücke geht die Zeile bis zur nächsten.
     caps.sort(key=lambda c: c[1])
-    return [c if k + 1 >= len(caps) or c[2] <= caps[k + 1][1] or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
+    return [c if k + 1 >= len(caps) or caps[k + 1][1] - c[2] > CAP_SEAM or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
             for k, c in enumerate(caps)]
 
 
@@ -199,11 +204,11 @@ def flicker_offs(a, b, rnd):
 
 
 CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
-CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
+CAP_GAP = 0.0              # v2.52: keine 2 Bilder Pause mehr zwischen zwei Zeilen – das blitzte
 
 
 def caps_norm(caps):
-    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
+    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile). Seit v2.52 ohne die 2 Bilder Abstand (blitzte)."""
     caps = sorted(caps, key=lambda c: c[1])
     out = []
     for i, c in enumerate(caps):
@@ -328,21 +333,25 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
                 inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % x["seq"][0][1], "-i", x["seq"][0][0]]
             if x.get("flash") is not None:
                 # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
-                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
+                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,tpad=stop_mode=clone:stop_duration=0.2,setpts=PTS+%.3f/TB[h%d]"
                           % (k, CAP_FLASH_STEP, x["flash"], a, k))
             else:
                 # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
                 # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
                 # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
-                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
-            en = "between(t,%.3f,%.3f)" % (a, b)
+                # tpad: das letzte Bild hält etwas länger, als die Zeile dauert – sonst ist die Folge ein Bild zu früh aus (eof_action=repeat
+                # würde dafür das ganze Video verlängern)
+                fc.append("[%d:v]format=yuva420p,%stpad=stop_mode=clone:stop_duration=0.2,settb=1/1000,setpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
+            en = "gte(t,%.3f)*lt(t,%.3f)" % (a, b)     # Ende gehört schon der nächsten Zeile (nie zwei, nie keine)
             if x.get("offs"):
                 en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in x["offs"])
+            # v2.52: Sichtbar über die POSITION statt über enable – ffmpeg wertet enable schon fürs nächste Bild aus, dadurch war die alte Zeile weg,
+            # bevor die neue da war (ein Bild ohne Text bei jedem Zeilenwechsel). x/y rechnet overlay mit der Zeit genau dieses Bilds.
             jit = "%d+(random(0)-0.5)*8*gt(random(1),0.75)" % x["x"] if x.get("jit") else "%d" % x["x"]
             ye = "%d" % x["y"]
             if x.get("sway"):                          # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
                 ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (x["y"], H * 0.0045, a)
-            fc.append("%s[h%d]overlay=x='%s':y='%s':eval=frame:eof_action=pass:enable='%s'[o%d]" % (cur, k, jit, ye, en, k))
+            fc.append("%s[h%d]overlay=x='if(%s,%s,-20000)':y='%s':eval=frame:eof_action=pass[o%d]" % (cur, k, en, jit, ye, k))
             cur = "[o%d]" % k
         if not eb:
             shutil.copyfile(src, dst)

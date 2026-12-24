@@ -1,4 +1,10 @@
 CHANGELOG = [
+    ("2.52", ["Text kommt so, wie du ihn setzt: Ziehst du den Rand einer Zeile, bleiben die Wörter auf deiner Stimme (vorher rutschten sie mit)",
+              "Kein Blitzen mehr: Bei fast jedem Zeilenwechsel fehlte der Text ein Bild lang",
+              "Letztes Wort einer Zeile steht jetzt lang genug, um es zu lesen",
+              "Wörter nach einer Pause kommen erst, wenn du sie sagst – vorher oft über eine halbe Sekunde zu früh",
+              "Erfundene Wiederholungen („… all the time“ viermal) fliegen raus, die Stelle hört er nochmal",
+              "Neu im Text-Schritt: „Text ins Video“ setzt nur den Text neu – gleiches Video, gleiche Schnitte, ohne neu zu bauen"]),
     ("2.51", ["Mini-Musikvideo läuft auf dem neuen Bildmotor: Was du in der Vorschau siehst, ist genau das fertige Video – Zuschnitt, Zoom, "
               "Farben, Effekte, Übergänge und Text",
               "Effekt, Farbe oder Übergang antippen: sofort im Bild. Die Erkennung rechnet dich einmal, danach ist jeder Wechsel gratis",

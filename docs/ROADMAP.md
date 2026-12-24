@@ -581,3 +581,10 @@
 - [x] Export des neuen Motors: Farbbereich „begrenzt“ (eigene YUV-Umrechnung, einmal je Rechner geprüft, sonst „voll“)
 - [ ] **v2.51 auf dem Mac prüfen** (WebKit, hier nicht testbar): Bericht → „Neuer Bildmotor im Einsatz“ – Tempo, Rückfälle, `gemalt/weg/leer` beim Abspielen, `farben`
 - [ ] Danach: alten Weg im Mini entfernen (zwei `<video>`, `/api/fxprev`), wenn er eine Weile nicht mehr gebraucht wurde
+
+## v2.52 – erledigt (2026-12-24), aus dem Bericht vom 24.12. 03:17
+- [x] Zeilen-Rand ziehen lässt die Wörter auf der Stimme; kein Bild ohne Text beim Zeilenwechsel; letztes Wort lang genug
+- [x] Wörter nach Pausen nicht mehr zu früh, Wiederholungs-Schleifen raus, Dazulernen der Zeit neu, „Text ins Video“
+- [ ] An echtem Rap messen (Song-Ausschnitt vom Nutzer) – Zeiten und ob ein größeres Erkennungs-Modell weniger Wörter falsch hat
+- [ ] `TON-VERSATZ` im nächsten Bericht ansehen: meldet WebKit die Verzögerung zu hoch, setzt man Zeilen in der Vorschau zu früh
+- [ ] Mini auf dem neuen Bildmotor: Rückmeldung vom Mac steht noch aus; danach Squash und Video + Text umstellen

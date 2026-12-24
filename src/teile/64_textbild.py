@@ -28,6 +28,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
                 steps[-1] = (steps[-1][0], k + 1)
             else:
                 steps.append((t, k + 1))
+        # v2.52 – „irgendwie so abgehackt alles“ (24.12.): das letzte Wort stand teils nur 3 Bilder da, bevor die Zeile wechselte.
+        # Jede Stufe steht mindestens LAST_MIN – sonst kommt sie etwas früher oder zusammen mit der davor.
+        LAST_MIN = 0.2
+        while len(steps) > 1 and dur - steps[-1][0] < LAST_MIN:
+            if dur - LAST_MIN - steps[-2][0] >= 0.12:
+                steps[-1] = (dur - LAST_MIN, steps[-1][1])
+                break
+            steps[-2:] = [(steps[-2][0], steps[-1][1])]
         out, prev = [], 0
         for j, (t, k) in enumerate(steps):
             if t >= dur - 0.05:

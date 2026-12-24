@@ -27,10 +27,15 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
  const nx=st[i+1];$('navrow').hidden=STEP==='format';$('navBack').style.visibility=i>0?'visible':'hidden';
  const showNext=nx&&STEP!=='format'&&!(STEP==='rec'&&!(RECF&&song));$('navNext').hidden=!showNext;$('navNext').disabled=false;if(nx)$('navNext').textContent=TAB==='mini'&&STEP==='rec'?'Video machen':'Weiter: '+nx[1]+' →';
- if(STEP==='clips')navBuild();
+ if(STEP==='clips')navBuild();navTxtUI();
  if(window.UNDO&&UNDO.text)uEnter();
  $('navHint').textContent={format:'',rec:'',song:'',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
+// v2.52 – „mehrmals probiert“: Nach jeder Text-Korrektur wurde das ganze Video neu gebaut (andere Schnitte, Minuten). Gibt es schon ein Video zu
+// genau dieser Song-Stelle, setzt „Text ins Video“ nur den Text neu – Sekunden, gleiche Schnitte
+let lastFor='',vidFor={};
+function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on)}
+$('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
 new MutationObserver(navBuild).observe($('build'),{attributes:true,childList:true,characterData:true,subtree:true});

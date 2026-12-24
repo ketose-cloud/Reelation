@@ -509,6 +509,8 @@ def record_event(e):
                                              e.get("file"), e.get("comment") or "(kein Kommentar)"))
         if e.get("value") in ("up", "down") and e.get("file"):
             learn_video(e["file"], 2 if e["value"] == "up" else -2, "Bewertung")
+    elif typ == "ton_versatz":                           # v2.52: rechnet der Browser den Ton-Versatz richtig? (kommt so in den Bericht)
+        logline("TON-VERSATZ der Vorschau: Ausgabe %s s, Puffer %s s" % (e.get("out"), e.get("base")))
     elif typ == "export":
         learn_video(e.get("video") or "", 3, "gesendet")
         if e.get("video"):

@@ -86,7 +86,7 @@ async function mmTextBau(P,stopp,say){const c=mmCaps(),sig=mmTextSig(P,c),st=cap
  const r=await api('/api/motor/text',{w:P.W,h:P.H,seed:MM.seed,captions:c,style:st,bg:btoa(b),bw:K.w,bh:K.h});if(r.error)throw Error(r.error);if(MM.plan!==P)return false;MM.tx={sig,eb:r.eb};return true}
 function mmBild(u){let p=MM.laden.get(u);if(!p){const im=new Image();im.src=u;p=im.decode().then(()=>{MM.bilder.set(u,im);if(MM.bilder.size>90){const k=MM.bilder.keys().next().value;MM.bilder.delete(k);MM.laden.delete(k)}return im});p.catch(()=>MM.laden.delete(u));MM.laden.set(u,p)}return p}
 function mmStufe(x,t){const d=t-x.a+.008;let r=x.st[0];for(const s of x.st)if(s[0]<=d)r=s;else break;return r}
-const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<=x.b+5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
+const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<x.b-5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
 function mmTextLade(t,v){if(!MM.tx)return;for(const x of MM.tx.eb)if(x.b>=t&&x.a<=t+v){const j0=x.st.indexOf(mmStufe(x,Math.max(t,x.a)));for(let j=j0;j<x.st.length&&x.a+x.st[j][0]<=t+v;j++)mmBild(x.st[j][1]).catch(()=>{})}}
 function mmEbenen(t){return mmAktiv(t).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);let X=x.x+s[2],Y=x.y+s[3];if(x.sway)Y+=MM.plan.H*.0045*Math.sin(2*Math.PI*.45*(t-x.a));if(x.jit){const r=mfRnd(Math.round(t*1000));if(r()>.75)X+=(r()-.5)*8}return im&&{im,url:s[1],x:Math.trunc(X),y:Math.trunc(Y),w:s[4],h:s[5],hue:x.flash==null?null:137.5*Math.floor((t-x.a)/.34+x.flash)}}).filter(Boolean)}
 async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recCap').hidden=true;await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));return mmEbenen(t)}
@@ -100,7 +100,7 @@ async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n
   try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
    if(x&&n-x.n>P.fps/4){if(x.f)x.f.close();x=null;st.weg++;letzt=n}   // schon zu alt: nicht mehr rechnen, der Nachschub braucht die Zeit und holt den Ton so wieder ein
    if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
-   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
+   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst,capL)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
   me.raf=requestAnimationFrame(tick)};tick()}
 // Übergang kurz vorspielen (ohne Ton): 0,4 s davor bis 0,5 s danach. false = Masken noch nicht da
 function mmVorspiel(s){const P=mmPlan();if(!MM.mk||MM.mk.sig!==P.sig||MM.mk.da<MM.mk.von||recProbe)return false;const n=Math.round(recPos(s)*P.fps),w=P.win.find(x=>x.bis>=n-1&&x.von<=n+1)||P.win.find(x=>x.von>=n);if(!w)return false;

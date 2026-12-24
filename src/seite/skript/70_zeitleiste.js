@@ -39,8 +39,12 @@ function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=
 // gerechnet, d. h. zieht man zurück, gehen die Nachbarn wieder in ihre alte Form.
 const TL_MIN=0.25,TL_GAP=0.02;
 // v2.32 – Wortzeiten gingen beim Ziehen verloren (danach „Wort für Wort“/„Tippen“ nur geschätzt → versetzt). Jetzt wandern sie mit:
-// verschieben = alle Wörter mit, Anfang/Ende ziehen = Wörter im Verhältnis gestreckt/gestaucht (immer vom Stand beim Anfassen)
-function tlWords(d,j){const q=CAPS[j],w0=d.sw&&d.sw[j],S=d.snap[j];if(!w0){return}const os=S[0],oe=S[1],ns=q.s,ne=q.e,k=(ne-ns)/Math.max(0.01,oe-os),f=x=>+(ns+(x-os)*k).toFixed(3);
+// verschieben = alle Wörter mit. v2.52 – „die Texte kommen nicht so, wie man sie einstellt“: beim Ziehen einer KANTE wurden alle Wörter der
+// Zeile mitgedehnt und rutschten vom Ton (nur das Ende länger gezogen → „Attack“ 0,24 s zu spät). Jetzt wie im Schnittprogramm: Kante ziehen
+// lässt die Wörter auf dem Ton, sie werden nur in die Zeile begrenzt. Passen sie nicht mehr rein, rücken sie zusammen.
+function tlWords(d,j){const q=CAPS[j],w0=d.sw&&d.sw[j],S=d.snap[j];if(!w0||!w0.length)return;const ns=q.s,ne=q.e,da=ns-S[0],de=ne-S[1],mv=da*de>0?Math.sign(da)*Math.min(Math.abs(da),Math.abs(de)):0;
+ const l=+w0[w0.length-1].s+mv,a=Math.max(ns,+w0[0].s+mv),lim=ne-Math.min(0.2,(ne-ns)*0.3),k=l>lim&&w0.length>1&&l>a?Math.max(0,lim-a)/(l-a):1,
+  f=x=>{const y=+x+mv;return +Math.max(ns,Math.min(ne,k<1?a+(Math.max(a,y)-a)*k:y)).toFixed(3)};
  q.w=w0.map(x=>Object.assign({},x,{s:f(+x.s),e:f(+(x.e!=null?x.e:x.s))}))}
 // v2.38: gemeinsame Grenze ziehen – der eine wird länger, der andere kürzer, die Lücke dazwischen bleibt
 function tlJoin(d,dt){const S=d.snap,a=CAPS[d.i],b=CAPS[d.j],g=Math.max(0,S[d.j][0]-S[d.i][1]);

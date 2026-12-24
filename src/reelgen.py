@@ -49,10 +49,16 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.51"
+VERSION = "2.52"
 
 
 CHANGELOG = [
+    ("2.52", ["Text kommt so, wie du ihn setzt: Ziehst du den Rand einer Zeile, bleiben die Wörter auf deiner Stimme (vorher rutschten sie mit)",
+              "Kein Blitzen mehr: Bei fast jedem Zeilenwechsel fehlte der Text ein Bild lang",
+              "Letztes Wort einer Zeile steht jetzt lang genug, um es zu lesen",
+              "Wörter nach einer Pause kommen erst, wenn du sie sagst – vorher oft über eine halbe Sekunde zu früh",
+              "Erfundene Wiederholungen („… all the time“ viermal) fliegen raus, die Stelle hört er nochmal",
+              "Neu im Text-Schritt: „Text ins Video“ setzt nur den Text neu – gleiches Video, gleiche Schnitte, ohne neu zu bauen"]),
     ("2.51", ["Mini-Musikvideo läuft auf dem neuen Bildmotor: Was du in der Vorschau siehst, ist genau das fertige Video – Zuschnitt, Zoom, "
               "Farben, Effekte, Übergänge und Text",
               "Effekt, Farbe oder Übergang antippen: sofort im Bild. Die Erkennung rechnet dich einmal, danach ist jeder Wechsel gratis",
@@ -1960,6 +1966,8 @@ def record_event(e):
                                              e.get("file"), e.get("comment") or "(kein Kommentar)"))
         if e.get("value") in ("up", "down") and e.get("file"):
             learn_video(e["file"], 2 if e["value"] == "up" else -2, "Bewertung")
+    elif typ == "ton_versatz":                           # v2.52: rechnet der Browser den Ton-Versatz richtig? (kommt so in den Bericht)
+        logline("TON-VERSATZ der Vorschau: Ausgabe %s s, Puffer %s s" % (e.get("out"), e.get("base")))
     elif typ == "export":
         learn_video(e.get("video") or "", 3, "gesendet")
         if e.get("video"):
@@ -7139,10 +7147,8 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
             t0 = time.time()
             audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
             words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
-            voice = vocal_regions(audio)
-            if voice:
-                words = gate_words(words, voice)
-            words = tidy_words(words)
+            words = drop_loops(words)[0]
+            words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
             if sh and words:
                 words = shift_words(words, sh, b - a)
             r = res[use]
@@ -7481,6 +7487,78 @@ def align_words(model, audio, words, length, lang=None):
     return out
 
 
+ASR_BIAS = 0.09                                          # Whisper legt jeden Wortanfang etwa so viel zu früh
+
+
+def onset_fix(words, voice_at=None):
+    """v2.52 – „obwohl ich versucht habe, das richtig schön da drauf zu setzen, wo ich rede“: Die Ausrichtung trifft Wort-ENDEN gut (Ø 0,06 s),
+    klebt aber jede Pause vorne an das nächste Wort (Ø 0,76 s zu früh nach Pausen; tidy_words kürzte dann auch noch das richtige Ende).
+    Deshalb: ist ein Wort viel länger, als du es in diesem Song sonst sprichst, zählt sein Ende zurück. Gezogene Wörter bleiben lang –
+    voice_at(a, b) = Stimm-Wahrscheinlichkeit dazwischen. Gemessen an 11 Stücken mit bekannten Zeiten: Ø 0,20 → 0,06 s, nach Pausen 0,76 → 0,12 s."""
+    ln = [max(1, len(norm_word(w["w"]))) + 2.0 for w in words]
+    q = sorted((w["e"] - w["s"]) / n for w, n in zip(words, ln) if w["e"] - w["s"] > 0.07)
+    if not q:
+        return words
+    tempo = max(0.03, min(0.12, q[len(q) // 2]))
+    out = []
+    for w, n in zip(words, ln):
+        u, s = tempo * n, w["s"] + ASR_BIAS
+        if w["e"] - w["s"] > 1.4 * u:
+            back = w["e"] - 0.85 * u
+            p = voice_at(w["s"] + 0.06, back) if voice_at else None
+            if p is not None and len(p) >= 3:
+                still = [i for i, v in enumerate(p) if v < 0.35]
+                if sum(v > 0.5 for v in p) > 0.7 * len(p):
+                    back = s                             # durchgehend Stimme → gezogenes Wort
+                elif still and still[-1] + 1 < len(p):   # Stimme setzt schon früher wieder ein
+                    back = max(s, min(back, w["s"] + 0.06 + (still[-1] + 1) * 0.032))
+            s = max(s, back)
+        out.append(dict(w, s=round(max(w["s"], min(s, w["e"] - 0.05)), 3), e=round(w["e"] + 0.05, 3)))
+    return out
+
+
+def voice_curve(audio, lead=0.3):
+    """Stimm-Wahrscheinlichkeit (Silero, 32-ms-Schritte) als Funktion von–bis in Ausschnitt-Zeit; None, wenn die Musik alles überdeckt."""
+    try:
+        from faster_whisper.vad import get_vad_model
+        import numpy as np
+        p = np.asarray(get_vad_model()(np.pad(audio, (0, -len(audio) % 512)))).reshape(-1)
+        if not 0.04 < float((p > 0.5).mean()) < 0.93:
+            return None
+        return lambda a, b: [float(v) for v in p[max(0, int((a + lead) / 0.032)):max(0, int((b + lead) / 0.032))]]
+    except Exception as e:  # noqa
+        logline("Stimm-Kurve: %r" % e)
+        return None
+
+
+def drop_loops(words):
+    """v2.52 – Wiederholungs-Schleifen: Whisper schrieb „wie you rapped us all the time“ viermal, zwei davon in 0,2–0,7 s gequetscht
+    (Bericht 24.12.). Eine Wiederholung fliegt raus, wenn mindestens die Hälfte ihrer Wörter praktisch gleichzeitig beginnt – das kann
+    niemand rappen. Echte Hooks haben echte Zeiten und bleiben. Rückgabe: (Wörter, Bereich der Schleife oder None)."""
+    out, i, reg = [], 0, None
+    nw = [norm_word(w["w"]) for w in words]
+    while i < len(words):
+        hit = 0
+        for n in range(9, 2, -1):
+            if len(out) < n or i + n > len(words):
+                continue
+            a, b = [norm_word(w["w"]) for w in out[-n:]], nw[i:i + n]
+            if a[0] != b[0] or a[-1] != b[-1] or sum(x == y for x, y in zip(a, b)) < (n if n < 5 else n - 1):
+                continue
+            ge = sum(words[k + 1]["s"] - words[k]["s"] < 0.035 for k in range(i, min(i + n, len(words) - 1)))
+            if ge >= 0.5 * n:
+                hit = n
+                break
+        if hit:
+            a_, b_ = out[-hit]["s"], words[i + hit - 1]["e"]
+            reg = (min(reg[0], a_), max(reg[1], b_)) if reg else (a_, b_)
+            i += hit
+            continue
+        out.append(words[i])
+        i += 1
+    return out, reg
+
+
 def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nicht extra das Modell laden."""
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
@@ -7501,11 +7579,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     if not words:
         return []
     audio = asr_audio(path, start, end)
-    words = align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang)
-    voice = vocal_regions(audio)
-    if voice:
-        words = gate_words(words, voice)
-    words = tidy_words(words)
+    words = onset_fix(align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang), voice_curve(audio))
     sh = timing_shift()
     if sh:
         words = shift_words(words, sh, length)
@@ -7578,20 +7652,39 @@ def transcribe(job):
             w2, i2 = asr_words(model, audio, lang, None, {}, end - start)
         if len(w2) > len(words):
             words, info = w2, i2
+    n0 = len(words)
+    words, loop = drop_loops(words)
+    if loop:                                             # v2.52: Whisper hat sich verhakt → die Stelle ohne Vorlage nochmal hören
+        logline("ERKENNUNG: Schleife %.1f–%.1f s, %d erfundene Wörter raus" % (loop[0], loop[1], n0 - len(words)))
+        try:
+            import inspect
+            kw2 = {"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}
+            w2, l2 = drop_loops(asr_words(model, audio, lang, None, kw2, end - start)[0])
+            in_ = lambda w: loop[0] - 0.05 <= (w["s"] + w["e"]) / 2 <= loop[1] + 0.05
+            neu, alt = [w for w in w2 if in_(w)], [w for w in words if in_(w)]
+            mp = lambda ws: sum(w.get("p", 0) for w in ws) / max(1, len(ws))
+            if l2 is None and len(neu) >= 3 and mp(neu) > mp(alt):
+                words = sorted([w for w in words if not in_(w)] + neu, key=lambda w: w["s"])
+                job.say("Eine verhakte Stelle nochmal gehört", 80)
+        except Exception as e:  # noqa
+            logline("Zweiter Versuch ging nicht: %r" % e)
     if voice:
-        words = gate_words(words, voice)
         job.say("Stimme erkannt in %d Abschnitten – Text steht nur, solange gesungen wird" % len(voice))
-    words = tidy_words(words)
     if lyrics:
         n0 = len(words)
-        words = align_lyrics(words, lyrics)
-        try:                                              # v2.49: danach echte Zeiten für deine Wörter statt gleichmäßig verteilter
-            words = align_words(model, audio, words, end - start, getattr(info, "language", None))
-            words = tidy_words(gate_words(words, voice) if voice else words)
-        except Exception as e:  # noqa
-            logline("Ausrichten nach Songtext ging nicht: %r" % e)
+        words = align_lyrics(tidy_words(gate_words(words, voice) if voice else words), lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
-    sh = timing_shift()
+    try:                                                  # v2.49/v2.52: echte Zeit je Wort, Pausen gehören nicht zum nächsten Wort
+        if words:
+            p_ = [w.get("p") for w in words]
+            words = onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
+            for w, p in zip(words, p_):
+                if p is not None:
+                    w["p"] = p
+    except Exception as e:  # noqa
+        logline("Ausrichten ging nicht: %r" % e)
+        words = tidy_words(gate_words(words, voice) if voice else words)
+    sh = timing_shift(learn_now=True)
     if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
@@ -7611,7 +7704,41 @@ def transcribe(job):
 _TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
 
 
-def timing_shift(min_lines=6):
+def timing_shift(learn_now=False):
+    """Was du nach der Erkennung noch verschiebst → Vorlauf für die nächste. v2.52: neu ab dem Stand, seit dem die Anfänge selbst stimmen
+    (ASR_BIAS); vorher wurden alte Korrekturen aus der Zeit der zu frühen Wörter immer wieder mitgezählt, und die gemeinsame Grenze zweier
+    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu."""
+    c = load_json(CFG, {})
+    t = c.get("tshift2")
+    now = time.strftime("%Y-%m-%d %H:%M:%S")          # gleiches Format wie die Zeit im Lern-Log → als Text vergleichbar
+    if not t:
+        old = timing_shift_alt() or {"start": 0, "tail": 0}
+        t = {"start": round(max(0.0, old["start"] - ASR_BIAS), 3), "tail": old["tail"], "ab": now, "n": 0}
+        c["tshift2"] = t
+        save_json(CFG, c)
+    elif learn_now:
+        first, last = {}, {}
+        for e in read_events(20000):
+            el = str(e.get("el") or "")
+            if e.get("type") != "ui" or e.get("k") != "set" or not el.startswith("Zeitleiste") or str(e.get("t") or "") <= t["ab"]:
+                continue
+            m = _TL_RE.match(str(e.get("v") or ""))
+            if not m or el.endswith("Ende"):
+                continue
+            g = 1 if el.endswith("Grenze") else 0       # Grenze = Anfang der nächsten Zeile
+            key = (e.get("sid"), m.group(1).strip(), g)
+            first.setdefault(key, float(m.group(2 + g)))
+            last[key] = float(m.group(4 + g))
+        d = sorted(last[k] - first[k] for k in first if abs(last[k] - first[k]) < 1.0)
+        if len(d) >= 6:
+            t = dict(t, start=round(max(-0.2, min(0.3, t["start"] + 0.5 * d[len(d) // 2])), 3), ab=now, n=t.get("n", 0) + len(d))
+            c["tshift2"] = t
+            save_json(CFG, c)
+            logline("TIMING GELERNT: %d Korrekturen, Mitte %+.2f s → Vorlauf %+.2f s" % (len(d), d[len(d) // 2], t["start"]))
+    return None if abs(t["start"]) < 0.02 and t["tail"] < 0.05 else {"start": t["start"], "tail": t["tail"], "n": t.get("n", 0)}
+
+
+def timing_shift_alt(min_lines=6):
     first, last = {}, {}
     for e in read_events(80000):
         el = str(e.get("el") or "")
@@ -8418,6 +8545,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
                 steps[-1] = (steps[-1][0], k + 1)
             else:
                 steps.append((t, k + 1))
+        # v2.52 – „irgendwie so abgehackt alles“ (24.12.): das letzte Wort stand teils nur 3 Bilder da, bevor die Zeile wechselte.
+        # Jede Stufe steht mindestens LAST_MIN – sonst kommt sie etwas früher oder zusammen mit der davor.
+        LAST_MIN = 0.2
+        while len(steps) > 1 and dur - steps[-1][0] < LAST_MIN:
+            if dur - LAST_MIN - steps[-2][0] >= 0.12:
+                steps[-1] = (dur - LAST_MIN, steps[-1][1])
+                break
+            steps[-2:] = [(steps[-2][0], steps[-1][1])]
         out, prev = [], 0
         for j, (t, k) in enumerate(steps):
             if t >= dur - 0.05:
@@ -9603,6 +9738,9 @@ def video_size(path):
 LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
 
 
+CAP_SEAM = 0.12                                          # = CAP_SEAM im Fenster (65_textvorschau.js)
+
+
 def clean_caps(captions, words=False):
     """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
     caps = []
@@ -9626,8 +9764,10 @@ def clean_caps(captions, words=False):
             else:
                 caps.append((t[:120], s_, e))
     # v2.49: nie zwei Zeilen gleichzeitig – überlappt eine die nächste, macht sie Platz (sonst „blieb sie hängen“)
+    # v2.52: und kein leeres Bild dazwischen – die Zeitleiste lässt 0,02–0,03 s Luft, das war bei fast jedem Zeilenwechsel EIN Bild ohne
+    # Text („abgehackt“, nachgespielt am Bericht vom 24.12.: 12 Blitzer in 20 s). Bis CAP_SEAM Lücke geht die Zeile bis zur nächsten.
     caps.sort(key=lambda c: c[1])
-    return [c if k + 1 >= len(caps) or c[2] <= caps[k + 1][1] or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
+    return [c if k + 1 >= len(caps) or caps[k + 1][1] - c[2] > CAP_SEAM or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
             for k, c in enumerate(caps)]
 
 
@@ -9795,11 +9935,11 @@ def flicker_offs(a, b, rnd):
 
 
 CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
-CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
+CAP_GAP = 0.0              # v2.52: keine 2 Bilder Pause mehr zwischen zwei Zeilen – das blitzte
 
 
 def caps_norm(caps):
-    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
+    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile). Seit v2.52 ohne die 2 Bilder Abstand (blitzte)."""
     caps = sorted(caps, key=lambda c: c[1])
     out = []
     for i, c in enumerate(caps):
@@ -9924,21 +10064,25 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
                 inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % x["seq"][0][1], "-i", x["seq"][0][0]]
             if x.get("flash") is not None:
                 # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
-                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
+                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,tpad=stop_mode=clone:stop_duration=0.2,setpts=PTS+%.3f/TB[h%d]"
                           % (k, CAP_FLASH_STEP, x["flash"], a, k))
             else:
                 # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
                 # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
                 # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
-                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
-            en = "between(t,%.3f,%.3f)" % (a, b)
+                # tpad: das letzte Bild hält etwas länger, als die Zeile dauert – sonst ist die Folge ein Bild zu früh aus (eof_action=repeat
+                # würde dafür das ganze Video verlängern)
+                fc.append("[%d:v]format=yuva420p,%stpad=stop_mode=clone:stop_duration=0.2,settb=1/1000,setpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
+            en = "gte(t,%.3f)*lt(t,%.3f)" % (a, b)     # Ende gehört schon der nächsten Zeile (nie zwei, nie keine)
             if x.get("offs"):
                 en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in x["offs"])
+            # v2.52: Sichtbar über die POSITION statt über enable – ffmpeg wertet enable schon fürs nächste Bild aus, dadurch war die alte Zeile weg,
+            # bevor die neue da war (ein Bild ohne Text bei jedem Zeilenwechsel). x/y rechnet overlay mit der Zeit genau dieses Bilds.
             jit = "%d+(random(0)-0.5)*8*gt(random(1),0.75)" % x["x"] if x.get("jit") else "%d" % x["x"]
             ye = "%d" % x["y"]
             if x.get("sway"):                          # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
                 ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (x["y"], H * 0.0045, a)
-            fc.append("%s[h%d]overlay=x='%s':y='%s':eval=frame:eof_action=pass:enable='%s'[o%d]" % (cur, k, jit, ye, en, k))
+            fc.append("%s[h%d]overlay=x='if(%s,%s,-20000)':y='%s':eval=frame:eof_action=pass[o%d]" % (cur, k, en, jit, ye, k))
             cur = "[o%d]" % k
         if not eb:
             shutil.copyfile(src, dst)
@@ -13186,7 +13330,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
 </aside></div></section>
 
-<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button></div>
 
 <input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
 
@@ -13280,7 +13424,7 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
 // v2.42 – „mittendrin abgebrochen … trotzdem kam das alte Video“: Zurück (oder ✕) während es baut = wirklich abbrechen
 let jobRun=false,jobFrom='';
 function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
-function jobGo(id){if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
+function jobGo(id,alt){lastFor=alt?vidFor[last]||'':song?regKey():'';if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
 function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
@@ -13288,7 +13432,7 @@ async function go(){$('go').disabled=true;$('log').textContent='';$('barI').styl
 async function poll(){if(!cur)return;const id=cur,s=await api('/api/status?id='+id);if(id!==cur)return;$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
  if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled')return;
  if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
- $('vbox').innerHTML='';show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
+ $('vbox').innerHTML='';if(TAB==='text')(s.files&&s.files.length?s.files.map(x=>x.file):[s.file]).forEach(f=>vidFor[f]=lastFor);show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
 function variantBar(files,hint){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
  h.textContent=hint||'A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
  files.forEach(f=>{const r=document.createElement('div');r.className='btns';const pl=document.createElement('button');pl.textContent='▶ '+f.name+': '+f.label;
@@ -13534,7 +13678,7 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id);ev('relook_ui',x)}
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;
 function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
@@ -13936,18 +14080,18 @@ async function recFindSync(){const k=recKey;let r={};try{r=await api('/api/minis
  if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited&&!jobRun){recDefault();uBase('rec')}recDraw();if(!recProbe&&STEP==='rec')recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
 // Probe: Bild + Text drüber, Ton = Song-Stelle (oder der Ton der Stücke)
 // v2.49: alle Textbilder werden vorab geholt (vorher erst, wenn die Zeile dran war – so lange stand das Bild der VORIGEN Zeile da)
-function recCapBody(c,st){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return body}
+function recCapBody(c,st,cs){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,(cs?capEnde(c,cs):c.e)-c.s).toFixed(2),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return body}
 function recCaps(st){return capsEdl(st.pair?pairGroups(st).list:CAPS)}
 let recCapGen=0;
 function recCapPrefetch(from){const st=capStyle(),gen=++recCapGen,cs=recCaps(st).filter(c=>c.t.trim()&&c.e>c.s),i0=Math.max(0,cs.findIndex(c=>c.e>from)),q=cs.slice(i0).concat(cs.slice(0,i0));
- const next=()=>{if(gen!==recCapGen)return;const c=q.shift();if(!c)return;recCapGet(recCapBody(c,st)).finally(next)};next();next()}
+ const next=()=>{if(gen!==recCapGen)return;const c=q.shift();if(!c)return;recCapGet(recCapBody(c,st,cs)).finally(next)};next();next()}
 async function recCapGet(body){const key=JSON.stringify(body);if(CPV.has(key))return;CPV.set(key,'…');try{const x=await api('/api/capprev',body);if(!x||x.error)CPV.delete(key);else cpvPut(key,x,()=>{if(!recProbe)recCapStill()})}catch(e){CPV.delete(key)}}
-function recCapPaint(c,dt,st){const im=$('recCap');if(!c){im.hidden=true;return}
- const body=recCapBody(c,st),key=JSON.stringify(body),r=CPV.get(key),s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
+function recCapPaint(c,dt,st,cs){const im=$('recCap');if(!c){im.hidden=true;return}
+ const body=recCapBody(c,st,cs),key=JSON.stringify(body),r=CPV.get(key),s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
  if(!s){if(im.dataset.key!==key)im.hidden=true;if(!r)recCapGet(body);return}
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=key;im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'}
 // Text an der Timeline-Stelle t (mit eigenem Ton: der Text gehört zur Video-Zeit, Stücke ohne Text zeigen nichts)
-function capAtT(cs,t,sh){let r=null;for(const c of cs)if(t>=c.s+sh&&t<c.e+sh)r=c;return r}   // überlappen zwei Zeilen, gilt die neuere
+function capAtT(cs,t,sh){let r=null;for(let i=0;i<cs.length;i++){const c=cs[i],n=cs[i+1];if(t>=c.s+sh&&t<(n&&n.s-c.e<=CAP_SEAM?Math.max(c.e,n.s):c.e)+sh)r=c}return r}   // überlappen zwei Zeilen, gilt die neuere
 function recCapAt(t,cs){return capAtT(cs||recCaps(capStyle()),t,+$('capShift').value||0)}
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
@@ -13974,7 +14118,7 @@ $('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||
   else if(Math.abs(v.currentTime-mm.s)>0.2&&now-fixT>600&&mm.s<recDur-0.1){v.currentTime=mm.s;fixT=now}
   const zA=({rein:1,raus:-1}[REC.move]||0)*Math.min(0.10,Math.max(0.06,0.0042*T)),zu=Math.min(1,t/T),ze=0.6*zu+0.4*(0.5-0.5*Math.cos(Math.PI*zu)),z=zA>0?1+zA*ze:zA<0?1-zA*(1-ze):1;
   recVidTf(z);
-  recT=t;if(!recFollow(1))recPhDraw();const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,st);recProbe.raf=requestAnimationFrame(tick)};tick()};
+  recT=t;if(!recFollow(1))recPhDraw();const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,st,capL);recProbe.raf=requestAnimationFrame(tick)};tick()};
 function recSegs(){[['recFmt','fmt'],['recGrade','grade'],['recMove','move']].forEach(([id,k])=>document.querySelectorAll('#'+id+' button').forEach(b=>{b.classList.toggle('on',b.dataset.v===REC[k]);
  b.onclick=()=>{REC[k]=b.dataset.v;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}uPush({k:'set',el:'Mini '+k,v:b.dataset.v,where:'Bild'});recSegs();if(k==='fmt'&&RECC)cropFit();renderStepper();prevBox();recSetup();uSync('rec')}}))}
 $('recGrid').onclick=e=>{e.stopPropagation();const b=$('recBox').classList.toggle('nogrid');$('recGrid').classList.toggle('on',!b);try{localStorage.setItem('recGrid',b?'0':'1')}catch(x){}};
@@ -14109,10 +14253,15 @@ function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
  const nx=st[i+1];$('navrow').hidden=STEP==='format';$('navBack').style.visibility=i>0?'visible':'hidden';
  const showNext=nx&&STEP!=='format'&&!(STEP==='rec'&&!(RECF&&song));$('navNext').hidden=!showNext;$('navNext').disabled=false;if(nx)$('navNext').textContent=TAB==='mini'&&STEP==='rec'?'Video machen':'Weiter: '+nx[1]+' →';
- if(STEP==='clips')navBuild();
+ if(STEP==='clips')navBuild();navTxtUI();
  if(window.UNDO&&UNDO.text)uEnter();
  $('navHint').textContent={format:'',rec:'',song:'',text:'',clips:'',result:''}[STEP]||''}
 $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0)goStep(st[i-1][0])};
+// v2.52 – „mehrmals probiert“: Nach jeder Text-Korrektur wurde das ganze Video neu gebaut (andere Schnitte, Minuten). Gibt es schon ein Video zu
+// genau dieser Song-Stelle, setzt „Text ins Video“ nur den Text neu – Sekunden, gleiche Schnitte
+let lastFor='',vidFor={};
+function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on)}
+$('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
 new MutationObserver(navBuild).observe($('build'),{attributes:true,childList:true,characterData:true,subtree:true});
@@ -14503,6 +14652,9 @@ function capPre(x,cb){if(!x||!x.steps)return x;Promise.all(x.steps.map(s=>{const
  const d=im.decode?im.decode():new Promise(r=>{im.onload=im.onerror=r});return d.then(()=>{s.ok=true},()=>{s.ok=true})})).then(()=>{if(cb)cb()});return x}
 function capStep(r,d){let s=null;for(const x of r.steps){if(x.at<=d||!s){if(x.ok||!s)s=x}else break}return s&&s.ok?s:null}
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
+// v2.52: kleine Lücken (die Zeitleiste lässt 0,02–0,03 s) gehören noch zur Zeile davor – sonst blitzt der Text bei jedem Wechsel. Wie clean_caps im Server.
+const CAP_SEAM=0.12;
+function capEnde(c,cs){const i=cs.indexOf(c),n=i>=0?cs[i+1]:null;return n&&n.s-c.e<=CAP_SEAM&&n.s-c.s>=0.05?n.s:c.e}
 function capWs(c){const n=c.t.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;return c.w&&c.w.length===n?c.w.map(x=>+(+x.s).toFixed(2)):null}
 // v2.30 – „während der Text läuft, sollen unten die Zeilen mitgehen“: aktuelle Zeile bleibt im Blick – nur die Zeilen-Liste rollt,
 // die Seite springt nicht (vorher: Liste ohne eigene Höhe, focus() rollte die ganze Seite)
@@ -14534,7 +14686,7 @@ function prevAr(){return TAB==='mini'?recArOut():TAB==='text'?vfAr():0.5625}
 function prevBox(){const cp=$('capPrev'),m=TAB==='mini'||(TAB==='text'&&typeof VFMT!=='undefined'&&VFMT!=='reel'),ar=TAB==='mini'?recArOut():m?vfAr():0;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
  cp.style.background=TAB==='mini'&&RECF?'#000 url("/song/'+encodeURIComponent(RECF.id)+'.thumb.jpg") center/cover no-repeat':''}
 function capBody(c,st,pairs){const pw=Math.round(($('capPrev').clientWidth||176)*2);if(st.pair)c=(pairs||pairGroups(st)).map.get(c)||c;
- const body={t:c.t,style:st,pw,dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
+ const body={t:c.t,style:st,pw,dur:+Math.max(0.2,capEnde(c,st.pair?(pairs||pairGroups(st)).list:CAPS)-c.s).toFixed(2),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
 function cpvPut(key,x,cb){while(CPV.size>400)CPV.delete(CPV.keys().next().value);CPV.set(key,capPre(x,cb))}
 // v2.40 – Bericht 17.12.: „Text hängt beim Abspielen, läuft nur hin und wieder mit“: jede Zeile holte ihr Bild erst, wenn sie dran war
 // (0,2–1 s Rechnen + Laden) → die Vorschau kam zu spät oder gar nicht. Jetzt werden die Bilder ab der aktuellen Zeile vorab geholt (2 parallel).
@@ -14574,7 +14726,7 @@ async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
  const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
-function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
+function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st,cs)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
@@ -14602,7 +14754,7 @@ function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSo
  rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
  capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
- const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));
+ const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));if(!window.latLog&&A.currentTime>1){window.latLog=1;ev('ton_versatz',{out:+(A.outputLatency||0).toFixed(3),base:+(A.baseLatency||0).toFixed(3)})}
  const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
   if(t>=to){try{me.stop()}catch(e){}return}
   prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
@@ -14648,8 +14800,12 @@ function tlHit(x,y){const cv=$('tlc'),W=cv.clientWidth,D=song.end-song.start,sh=
 // gerechnet, d. h. zieht man zurück, gehen die Nachbarn wieder in ihre alte Form.
 const TL_MIN=0.25,TL_GAP=0.02;
 // v2.32 – Wortzeiten gingen beim Ziehen verloren (danach „Wort für Wort“/„Tippen“ nur geschätzt → versetzt). Jetzt wandern sie mit:
-// verschieben = alle Wörter mit, Anfang/Ende ziehen = Wörter im Verhältnis gestreckt/gestaucht (immer vom Stand beim Anfassen)
-function tlWords(d,j){const q=CAPS[j],w0=d.sw&&d.sw[j],S=d.snap[j];if(!w0){return}const os=S[0],oe=S[1],ns=q.s,ne=q.e,k=(ne-ns)/Math.max(0.01,oe-os),f=x=>+(ns+(x-os)*k).toFixed(3);
+// verschieben = alle Wörter mit. v2.52 – „die Texte kommen nicht so, wie man sie einstellt“: beim Ziehen einer KANTE wurden alle Wörter der
+// Zeile mitgedehnt und rutschten vom Ton (nur das Ende länger gezogen → „Attack“ 0,24 s zu spät). Jetzt wie im Schnittprogramm: Kante ziehen
+// lässt die Wörter auf dem Ton, sie werden nur in die Zeile begrenzt. Passen sie nicht mehr rein, rücken sie zusammen.
+function tlWords(d,j){const q=CAPS[j],w0=d.sw&&d.sw[j],S=d.snap[j];if(!w0||!w0.length)return;const ns=q.s,ne=q.e,da=ns-S[0],de=ne-S[1],mv=da*de>0?Math.sign(da)*Math.min(Math.abs(da),Math.abs(de)):0;
+ const l=+w0[w0.length-1].s+mv,a=Math.max(ns,+w0[0].s+mv),lim=ne-Math.min(0.2,(ne-ns)*0.3),k=l>lim&&w0.length>1&&l>a?Math.max(0,lim-a)/(l-a):1,
+  f=x=>{const y=+x+mv;return +Math.max(ns,Math.min(ne,k<1?a+(Math.max(a,y)-a)*k:y)).toFixed(3)};
  q.w=w0.map(x=>Object.assign({},x,{s:f(+x.s),e:f(+(x.e!=null?x.e:x.s))}))}
 // v2.38: gemeinsame Grenze ziehen – der eine wird länger, der andere kürzer, die Lücke dazwischen bleibt
 function tlJoin(d,dt){const S=d.snap,a=CAPS[d.i],b=CAPS[d.j],g=Math.max(0,S[d.j][0]-S[d.i][1]);
@@ -15084,7 +15240,7 @@ async function mmTextBau(P,stopp,say){const c=mmCaps(),sig=mmTextSig(P,c),st=cap
  const r=await api('/api/motor/text',{w:P.W,h:P.H,seed:MM.seed,captions:c,style:st,bg:btoa(b),bw:K.w,bh:K.h});if(r.error)throw Error(r.error);if(MM.plan!==P)return false;MM.tx={sig,eb:r.eb};return true}
 function mmBild(u){let p=MM.laden.get(u);if(!p){const im=new Image();im.src=u;p=im.decode().then(()=>{MM.bilder.set(u,im);if(MM.bilder.size>90){const k=MM.bilder.keys().next().value;MM.bilder.delete(k);MM.laden.delete(k)}return im});p.catch(()=>MM.laden.delete(u));MM.laden.set(u,p)}return p}
 function mmStufe(x,t){const d=t-x.a+.008;let r=x.st[0];for(const s of x.st)if(s[0]<=d)r=s;else break;return r}
-const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<=x.b+5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
+const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<x.b-5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
 function mmTextLade(t,v){if(!MM.tx)return;for(const x of MM.tx.eb)if(x.b>=t&&x.a<=t+v){const j0=x.st.indexOf(mmStufe(x,Math.max(t,x.a)));for(let j=j0;j<x.st.length&&x.a+x.st[j][0]<=t+v;j++)mmBild(x.st[j][1]).catch(()=>{})}}
 function mmEbenen(t){return mmAktiv(t).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);let X=x.x+s[2],Y=x.y+s[3];if(x.sway)Y+=MM.plan.H*.0045*Math.sin(2*Math.PI*.45*(t-x.a));if(x.jit){const r=mfRnd(Math.round(t*1000));if(r()>.75)X+=(r()-.5)*8}return im&&{im,url:s[1],x:Math.trunc(X),y:Math.trunc(Y),w:s[4],h:s[5],hue:x.flash==null?null:137.5*Math.floor((t-x.a)/.34+x.flash)}}).filter(Boolean)}
 async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recCap').hidden=true;await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));return mmEbenen(t)}
@@ -15098,7 +15254,7 @@ async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n
   try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
    if(x&&n-x.n>P.fps/4){if(x.f)x.f.close();x=null;st.weg++;letzt=n}   // schon zu alt: nicht mehr rechnen, der Nachschub braucht die Zeit und holt den Ton so wieder ein
    if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
-   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
+   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst,capL)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
   me.raf=requestAnimationFrame(tick)};tick()}
 // Übergang kurz vorspielen (ohne Ton): 0,4 s davor bis 0,5 s danach. false = Masken noch nicht da
 function mmVorspiel(s){const P=mmPlan();if(!MM.mk||MM.mk.sig!==P.sig||MM.mk.da<MM.mk.von||recProbe)return false;const n=Math.round(recPos(s)*P.fps),w=P.win.find(x=>x.bis>=n-1&&x.von<=n+1)||P.win.find(x=>x.von>=n);if(!w)return false;

@@ -253,10 +253,8 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
             t0 = time.time()
             audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
             words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
-            voice = vocal_regions(audio)
-            if voice:
-                words = gate_words(words, voice)
-            words = tidy_words(words)
+            words = drop_loops(words)[0]
+            words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
             if sh and words:
                 words = shift_words(words, sh, b - a)
             r = res[use]
@@ -595,6 +593,78 @@ def align_words(model, audio, words, length, lang=None):
     return out
 
 
+ASR_BIAS = 0.09                                          # Whisper legt jeden Wortanfang etwa so viel zu früh
+
+
+def onset_fix(words, voice_at=None):
+    """v2.52 – „obwohl ich versucht habe, das richtig schön da drauf zu setzen, wo ich rede“: Die Ausrichtung trifft Wort-ENDEN gut (Ø 0,06 s),
+    klebt aber jede Pause vorne an das nächste Wort (Ø 0,76 s zu früh nach Pausen; tidy_words kürzte dann auch noch das richtige Ende).
+    Deshalb: ist ein Wort viel länger, als du es in diesem Song sonst sprichst, zählt sein Ende zurück. Gezogene Wörter bleiben lang –
+    voice_at(a, b) = Stimm-Wahrscheinlichkeit dazwischen. Gemessen an 11 Stücken mit bekannten Zeiten: Ø 0,20 → 0,06 s, nach Pausen 0,76 → 0,12 s."""
+    ln = [max(1, len(norm_word(w["w"]))) + 2.0 for w in words]
+    q = sorted((w["e"] - w["s"]) / n for w, n in zip(words, ln) if w["e"] - w["s"] > 0.07)
+    if not q:
+        return words
+    tempo = max(0.03, min(0.12, q[len(q) // 2]))
+    out = []
+    for w, n in zip(words, ln):
+        u, s = tempo * n, w["s"] + ASR_BIAS
+        if w["e"] - w["s"] > 1.4 * u:
+            back = w["e"] - 0.85 * u
+            p = voice_at(w["s"] + 0.06, back) if voice_at else None
+            if p is not None and len(p) >= 3:
+                still = [i for i, v in enumerate(p) if v < 0.35]
+                if sum(v > 0.5 for v in p) > 0.7 * len(p):
+                    back = s                             # durchgehend Stimme → gezogenes Wort
+                elif still and still[-1] + 1 < len(p):   # Stimme setzt schon früher wieder ein
+                    back = max(s, min(back, w["s"] + 0.06 + (still[-1] + 1) * 0.032))
+            s = max(s, back)
+        out.append(dict(w, s=round(max(w["s"], min(s, w["e"] - 0.05)), 3), e=round(w["e"] + 0.05, 3)))
+    return out
+
+
+def voice_curve(audio, lead=0.3):
+    """Stimm-Wahrscheinlichkeit (Silero, 32-ms-Schritte) als Funktion von–bis in Ausschnitt-Zeit; None, wenn die Musik alles überdeckt."""
+    try:
+        from faster_whisper.vad import get_vad_model
+        import numpy as np
+        p = np.asarray(get_vad_model()(np.pad(audio, (0, -len(audio) % 512)))).reshape(-1)
+        if not 0.04 < float((p > 0.5).mean()) < 0.93:
+            return None
+        return lambda a, b: [float(v) for v in p[max(0, int((a + lead) / 0.032)):max(0, int((b + lead) / 0.032))]]
+    except Exception as e:  # noqa
+        logline("Stimm-Kurve: %r" % e)
+        return None
+
+
+def drop_loops(words):
+    """v2.52 – Wiederholungs-Schleifen: Whisper schrieb „wie you rapped us all the time“ viermal, zwei davon in 0,2–0,7 s gequetscht
+    (Bericht 24.12.). Eine Wiederholung fliegt raus, wenn mindestens die Hälfte ihrer Wörter praktisch gleichzeitig beginnt – das kann
+    niemand rappen. Echte Hooks haben echte Zeiten und bleiben. Rückgabe: (Wörter, Bereich der Schleife oder None)."""
+    out, i, reg = [], 0, None
+    nw = [norm_word(w["w"]) for w in words]
+    while i < len(words):
+        hit = 0
+        for n in range(9, 2, -1):
+            if len(out) < n or i + n > len(words):
+                continue
+            a, b = [norm_word(w["w"]) for w in out[-n:]], nw[i:i + n]
+            if a[0] != b[0] or a[-1] != b[-1] or sum(x == y for x, y in zip(a, b)) < (n if n < 5 else n - 1):
+                continue
+            ge = sum(words[k + 1]["s"] - words[k]["s"] < 0.035 for k in range(i, min(i + n, len(words) - 1)))
+            if ge >= 0.5 * n:
+                hit = n
+                break
+        if hit:
+            a_, b_ = out[-hit]["s"], words[i + hit - 1]["e"]
+            reg = (min(reg[0], a_), max(reg[1], b_)) if reg else (a_, b_)
+            i += hit
+            continue
+        out.append(words[i])
+        i += 1
+    return out, reg
+
+
 def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nicht extra das Modell laden."""
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
@@ -615,11 +685,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     if not words:
         return []
     audio = asr_audio(path, start, end)
-    words = align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang)
-    voice = vocal_regions(audio)
-    if voice:
-        words = gate_words(words, voice)
-    words = tidy_words(words)
+    words = onset_fix(align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang), voice_curve(audio))
     sh = timing_shift()
     if sh:
         words = shift_words(words, sh, length)
@@ -692,20 +758,39 @@ def transcribe(job):
             w2, i2 = asr_words(model, audio, lang, None, {}, end - start)
         if len(w2) > len(words):
             words, info = w2, i2
+    n0 = len(words)
+    words, loop = drop_loops(words)
+    if loop:                                             # v2.52: Whisper hat sich verhakt → die Stelle ohne Vorlage nochmal hören
+        logline("ERKENNUNG: Schleife %.1f–%.1f s, %d erfundene Wörter raus" % (loop[0], loop[1], n0 - len(words)))
+        try:
+            import inspect
+            kw2 = {"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}
+            w2, l2 = drop_loops(asr_words(model, audio, lang, None, kw2, end - start)[0])
+            in_ = lambda w: loop[0] - 0.05 <= (w["s"] + w["e"]) / 2 <= loop[1] + 0.05
+            neu, alt = [w for w in w2 if in_(w)], [w for w in words if in_(w)]
+            mp = lambda ws: sum(w.get("p", 0) for w in ws) / max(1, len(ws))
+            if l2 is None and len(neu) >= 3 and mp(neu) > mp(alt):
+                words = sorted([w for w in words if not in_(w)] + neu, key=lambda w: w["s"])
+                job.say("Eine verhakte Stelle nochmal gehört", 80)
+        except Exception as e:  # noqa
+            logline("Zweiter Versuch ging nicht: %r" % e)
     if voice:
-        words = gate_words(words, voice)
         job.say("Stimme erkannt in %d Abschnitten – Text steht nur, solange gesungen wird" % len(voice))
-    words = tidy_words(words)
     if lyrics:
         n0 = len(words)
-        words = align_lyrics(words, lyrics)
-        try:                                              # v2.49: danach echte Zeiten für deine Wörter statt gleichmäßig verteilter
-            words = align_words(model, audio, words, end - start, getattr(info, "language", None))
-            words = tidy_words(gate_words(words, voice) if voice else words)
-        except Exception as e:  # noqa
-            logline("Ausrichten nach Songtext ging nicht: %r" % e)
+        words = align_lyrics(tidy_words(gate_words(words, voice) if voice else words), lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
-    sh = timing_shift()
+    try:                                                  # v2.49/v2.52: echte Zeit je Wort, Pausen gehören nicht zum nächsten Wort
+        if words:
+            p_ = [w.get("p") for w in words]
+            words = onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
+            for w, p in zip(words, p_):
+                if p is not None:
+                    w["p"] = p
+    except Exception as e:  # noqa
+        logline("Ausrichten ging nicht: %r" % e)
+        words = tidy_words(gate_words(words, voice) if voice else words)
+    sh = timing_shift(learn_now=True)
     if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
@@ -725,7 +810,41 @@ def transcribe(job):
 _TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
 
 
-def timing_shift(min_lines=6):
+def timing_shift(learn_now=False):
+    """Was du nach der Erkennung noch verschiebst → Vorlauf für die nächste. v2.52: neu ab dem Stand, seit dem die Anfänge selbst stimmen
+    (ASR_BIAS); vorher wurden alte Korrekturen aus der Zeit der zu frühen Wörter immer wieder mitgezählt, und die gemeinsame Grenze zweier
+    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu."""
+    c = load_json(CFG, {})
+    t = c.get("tshift2")
+    now = time.strftime("%Y-%m-%d %H:%M:%S")          # gleiches Format wie die Zeit im Lern-Log → als Text vergleichbar
+    if not t:
+        old = timing_shift_alt() or {"start": 0, "tail": 0}
+        t = {"start": round(max(0.0, old["start"] - ASR_BIAS), 3), "tail": old["tail"], "ab": now, "n": 0}
+        c["tshift2"] = t
+        save_json(CFG, c)
+    elif learn_now:
+        first, last = {}, {}
+        for e in read_events(20000):
+            el = str(e.get("el") or "")
+            if e.get("type") != "ui" or e.get("k") != "set" or not el.startswith("Zeitleiste") or str(e.get("t") or "") <= t["ab"]:
+                continue
+            m = _TL_RE.match(str(e.get("v") or ""))
+            if not m or el.endswith("Ende"):
+                continue
+            g = 1 if el.endswith("Grenze") else 0       # Grenze = Anfang der nächsten Zeile
+            key = (e.get("sid"), m.group(1).strip(), g)
+            first.setdefault(key, float(m.group(2 + g)))
+            last[key] = float(m.group(4 + g))
+        d = sorted(last[k] - first[k] for k in first if abs(last[k] - first[k]) < 1.0)
+        if len(d) >= 6:
+            t = dict(t, start=round(max(-0.2, min(0.3, t["start"] + 0.5 * d[len(d) // 2])), 3), ab=now, n=t.get("n", 0) + len(d))
+            c["tshift2"] = t
+            save_json(CFG, c)
+            logline("TIMING GELERNT: %d Korrekturen, Mitte %+.2f s → Vorlauf %+.2f s" % (len(d), d[len(d) // 2], t["start"]))
+    return None if abs(t["start"]) < 0.02 and t["tail"] < 0.05 else {"start": t["start"], "tail": t["tail"], "n": t.get("n", 0)}
+
+
+def timing_shift_alt(min_lines=6):
     first, last = {}, {}
     for e in read_events(80000):
         el = str(e.get("el") or "")
