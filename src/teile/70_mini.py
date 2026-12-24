@@ -298,6 +298,44 @@ def mini_cut_graph(segs, frames, fps_txt):
     return fc
 
 
+def mini_rahmen(c, sw, sh):
+    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung)."""
+    crop, rot = None, 0.0
+    try:
+        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c[k]))) for k in ("x", "y", "w", "h")]
+        if w_ > 0.05 and h_ > 0.05:
+            crop = (int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2, int(x_ * sw), int(y_ * sh))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:                                                # v2.42
+        rot = max(-45.0, min(45.0, float((c or {}).get("r") or 0)))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return crop, rot
+
+
+def mini_groesse(fmt, crop, sw, sh):
+    """(Format, Breite, Höhe, Name) des fertigen Videos."""
+    fmt = fmt if fmt in MINI_FMT or fmt == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
+    if fmt in MINI_FMT:
+        return (fmt,) + tuple(MINI_FMT[fmt])
+    r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)   # frei: kurze Seite 1080, lange höchstens 1920
+    OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
+    k_ = min(1.0, 1920.0 / max(OW, OH))
+    OW, OH = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2
+    return fmt, OW, OH, "frei %d×%d" % (OW, OH)
+
+
+def mini_ton(L):
+    return "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
+
+
+def mini_ton_graph(aud, L, von=1):
+    """v2.38/2.41: Ton aus dem Video, dieselben Stücke wie auf V1 → Filterketten bis [aud]."""
+    fc = ["[%d:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (von, a, b, j) for j, (a, b) in enumerate(aud)]
+    return fc + ["%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), mini_ton(L))]
+
+
 def build_mini(job):
     o = job.opts
     rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
@@ -317,28 +355,8 @@ def build_mini(job):
     sw, sh, dur, _, rot = pr
     if rot in (90, 270):
         sw, sh = sh, sw
-    fmt = o.get("fmt") if o.get("fmt") in MINI_FMT or o.get("fmt") == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
-    crop = None                                         # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
-    try:
-        c_ = o.get("crop") or {}
-        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_[k]))) for k in ("x", "y", "w", "h")]
-        if w_ > 0.05 and h_ > 0.05:
-            cw_, ch_ = int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2
-            crop = (cw_, ch_, int(x_ * sw), int(y_ * sh))
-    except (KeyError, TypeError, ValueError):
-        crop = None
-    try:                                                # v2.42: Neigung des Rahmens (Grad, im Uhrzeigersinn)
-        rot = max(-45.0, min(45.0, float((o.get("crop") or {}).get("r") or 0)))
-    except (TypeError, ValueError, AttributeError):
-        rot = 0.0
-    if fmt in MINI_FMT:
-        OW, OH, fname = MINI_FMT[fmt]
-    else:                                               # frei: kurze Seite 1080, lange höchstens 1920
-        r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)
-        OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
-        k_ = min(1.0, 1920.0 / max(OW, OH))
-        OW, OH, fname = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2, "frei"
-        fname = "frei %d×%d" % (OW, OH)
+    crop, rot = mini_rahmen(o.get("crop"), sw, sh)       # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
+    fmt, OW, OH, fname = mini_groesse(o.get("fmt"), crop, sw, sh)
     caps = clean_caps(o.get("captions"), words=True)
     style = dict(o.get("capstyle") or {})
     if not style.get("look"):
@@ -419,12 +437,9 @@ def build_mini(job):
         frames = mini_frames(segs, fps[1])
         fc = mini_cut_graph(segs, frames, fps[0])
         fc.append("[cat]%s,format=yuv420p[v]" % vf)
-        fade = "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
         if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
             aud = [(a, b, False) for a, b, _ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
-            for j, (a, b, r) in enumerate(aud):
-                fc.append("[1:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (a, b, j))
-            fc.append("%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), fade))
+            fc += mini_ton_graph([(a, b) for a, b, _ in aud], L)
             fcs = ";".join(fc)
             ff_h264(["-i", rec, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], q="out")
@@ -432,7 +447,7 @@ def build_mini(job):
             fcs = ";".join(fc)
             ff_h264(["-i", rec, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "1:a",
                      "-t", "%.3f" % L],
-                    ["-c:a", "aac", "-b:a", "256k", "-af", fade, "-movflags", "+faststart", out], q="out")
+                    ["-c:a", "aac", "-b:a", "256k", "-af", mini_ton(L), "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
@@ -460,7 +475,7 @@ def fmt_t(t):
 def run_mini(job):
     logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
     try:
-        build_mini(job)
+        (mini_motor if job.opts.get("motor") else build_mini)(job)
         job.state, job.progress = "done", 100
     except JobCancel:
         job.state, job.error = "cancelled", "Abgebrochen."

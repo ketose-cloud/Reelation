@@ -86,7 +86,7 @@ async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
  const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
-function recCapStill(){if(recProbe||!RECC)return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
+function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);

@@ -25,5 +25,5 @@ function useRec(j,name){RECF={id:j.id,name,prep:j.prep||''};recClear();RECC=null
  $('recInfo').textContent=name;$('recNew').hidden=false;try{localStorage.setItem('recLast',JSON.stringify(RECF))}catch(e){}
  api('/api/recstrip?id='+encodeURIComponent(j.id)).then(r=>{if(!r||!r.img||!RECF||RECF.id!==j.id)return;const im=new Image();
   im.onload=()=>{recStrip={im,n:r.n,cols:r.cols,dur:r.dur,w:im.naturalWidth/r.cols,h:im.naturalHeight/Math.ceil(r.n/r.cols)};recDraw()};im.src=r.img}).catch(()=>{});
- renderStepper();prevBox();ev('mini_rec',{name})}
+ renderStepper();prevBox();mmLade(j.id);ev('mini_rec',{name})}
 const recL=()=>song?Math.max(0.5,song.end-song.start):8;

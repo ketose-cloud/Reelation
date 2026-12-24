@@ -112,3 +112,10 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
  #p-text #tapHint{display:none}   /* v2.35: kleine Fenster – Platz für die Zeilen */
  #p-text .txgo button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+/* v2.51: neuer Bildmotor – das fertige Bild im Rahmen (#recMot), rundherum dunkel das ganze Video (#recAll) */
+#recAll,#recMot{display:none}
+.recBox.mot video{visibility:hidden}
+.recBox.mot #recAll{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.recBox.mot #recMot{display:block;position:absolute;inset:0;pointer-events:none}
+.recBox.mot.drag #recMot{visibility:hidden}
+#recMot canvas{display:block;width:100%;height:100%}

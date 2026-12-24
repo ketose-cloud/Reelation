@@ -1,0 +1,135 @@
+/* ---------- Mini-Schnittplatz auf dem neuen Bildmotor (v2.51): was du siehst, wird genau so gespeichert ----------
+   MM.an = läuft; sonst arbeitet alles wie bis v2.50 (zwei <video>, ffmpeg). Geht unterwegs etwas schief → mmFehler() schaltet zurück. */
+const MM={an:false,bu:null,q:null,plan:null,sig:'',wunsch:null,laeuft:false,mk:null,tx:null,txBau:0,seed:1+Math.floor(Math.random()*9e4),bilder:new Map(),laden:new Map()};
+const mmAn=()=>MM.an&&TAB==='mini',mmGewollt=()=>localStorage.getItem('motorAus')!=='1';
+const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804],'11':[1080,1080],'916':[1080,1920]};
+function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
+async function mmLade(id){MM.an=false;MM.q=null;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');
+ if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
+ try{const r=await api('/api/motor/aufnahme',{id});if(!RECF||RECF.id!==id)return;if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');if(!RECF||RECF.id!==id)return;
+  MM.q=q;MM.fps=r.fps;MM.vrot=r.ix.rot;[MM.sw,MM.sh]=r.ix.rot%180?[r.ix.h,r.ix.w]:[r.ix.w,r.ix.h];MM.an=true;$('recBox').classList.add('mot');if(STEP==='rec'&&RECE.length)recShowTl(recT)}catch(e){mmFehler(e,'Laden')}}
+// Maße wie mini_rahmen()/mini_groesse() im Server – die Masken müssen Pixel für Pixel passen
+function mmRahmen(){const c=RECC||{x:0,y:0,w:1,h:1},k=v=>Math.max(0,Math.min(1,v)),x=k(c.x),y=k(c.y),w=k(c.w),h=k(c.h),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(Math.min(w,1-x)*MM.sw),e(Math.min(h,1-y)*MM.sh),Math.trunc(x*MM.sw),Math.trunc(y*MM.sh)]}
+function mmGroesse(r){if(MM_GR[REC.fmt])return MM_GR[REC.fmt];const a=r[0]/r[1];let[w,h]=a>=1?[1080*a,1080]:[1080,1080/a];const k=Math.min(1,1920/Math.max(w,h)),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(w*k),e(h*k)]}
+// Der Bauplan: für jedes fertige Bild steht fest, welches Bild der Aufnahme es zeigt und welcher Effekt gilt (wie mini_frames/fx_plan)
+function mmPlan(){const F=recFlat(),T=recTotal(),r=mmRahmen(),[W,H]=mmGroesse(r),sig=JSON.stringify([RECF.id,F.map(x=>[x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),r,RECC&&RECC.r||0,W,H,REC.grade,REC.move]);
+ if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps,N=Math.max(1,Math.round(T*fps)),Z=MM.q.zeit,src=new Int32Array(N),st=[];let i=0;
+ F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0);
+  for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=i}
+  st.push({f0,f1,fx:recObj(x).fx||null,cont:!!p&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
+ const win=mfPlan(st,fps),P=MM.plan={sig,N,fps,src,st,win,W,H,rahmen:r,neigung:RECC&&RECC.r||0,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
+ const echt=new Set(st.filter(x=>!x.cont).map(x=>x.f0));let s=-1;for(let n=0;n<N;n++){const h=mmWie(P,n);if(!h.fa&&!h.fb){s=-1;continue}if(s<0||echt.has(n)){s=n;P.runs.push([])}P.start[n]=s;const R=P.runs[P.runs.length-1];if(R[R.length-1]!==src[n])R.push(src[n])}
+ return P}
+function mmWie(P,n){const w=P.win.find(x=>n>=x.von&&n<x.bis);if(w)return{fa:w.fa,fb:w.fb,art:w.art,p:(n-w.von+1)/(w.bis-w.von+1)};const s=P.st.find(x=>n>=x.f0&&n<x.f1)||P.st[P.st.length-1];return{fa:s.fx,fb:s.fx,art:'',p:1}}
+function mmZoom(P,n){const A=({rein:1,raus:-1}[P.move]||0)*Math.min(.10,Math.max(.06,.0042*P.L)),u=Math.min(1,n/(Math.max(.5,P.L)*P.fps)),e=.6*u+.4*(.5-.5*Math.cos(Math.PI*u));return A>0?1+A*e:A<0?1-A*(1-e):1}
+// ---- Masken: der Server rechnet sie einmal im Hintergrund, hier werden sie geholt und ausgepackt
+function mmMaskenAuftrag(P,neu){if(!P.runs.length){MM.mk=null;return Promise.resolve(null)}const n=Math.min(P.N-1,Math.floor(recT*P.fps)),i=P.src[n],R=P.runs.slice().sort((a,b)=>(b.includes(i)?1:0)-(a.includes(i)?1:0));
+ return api('/api/motor/maske',{rec:RECF.id,crop:RECC,fmt:REC.fmt,runs:R,neu:neu?1:0}).then(r=>{if(r.error)throw Error(r.error);if(!MM.mk||MM.mk.key!==r.key){MM.mk={key:r.key,roh:new Map(),auf:new Map()};if(MM.bu)MM.bu.mk.forEach((t,k)=>{MM.bu.g.deleteTexture(t);MM.bu.mk.delete(k)})}
+  Object.assign(MM.mk,{sig:P.sig,da:r.da,von:r.von,fehler:r.fehler});return r})}
+let mmMkT=0;
+function mmMaskenWach(P){clearTimeout(mmMkT);if(!P.runs.length)return;const f=async(neu)=>{if(!mmAn()||MM.plan!==P)return;let r;try{r=await mmMaskenAuftrag(P,neu)}catch(e){recMsg('Person: '+e.message);return}if(MM.plan!==P)return;
+  if(r.fehler){recMsg('Personen-Erkennung ging nicht: '+r.fehler);return}const war=MM.mkText;if(r.da<r.von){MM.mkText=true;recMsg('✨ Findet dich im Bild … '+Math.floor(100*r.da/r.von)+' %');if(!recProbe&&MM.fehlt)mmZeig(recT);mmMkT=setTimeout(f,700)}
+  else{if(war){MM.mkText=false;recMsg('')}if(!recProbe)mmZeig(recT);mmTextWach()}};mmMkT=setTimeout(()=>f(true),250)}
+async function mmHolen(idx){const M=MM.mk;if(!M)return;const w=idx.filter(i=>!M.roh.has(i));if(!w.length)return;const r=await fetch('/motor/maske?key='+M.key+'&i='+w.slice(0,48).join(','));if(!r.ok)return;const b=await r.arrayBuffer(),n=new DataView(b).getUint32(0),k=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,n)));let p=4+n;for(const[i,l,info]of k){M.roh.set(i,{z:new Uint8Array(b,p,l),info});p+=l}}
+async function mmAuspacken(i){const M=MM.mk;let d=M.auf.get(i);if(d)return d;const x=M.roh.get(i);if(!x)return null;d=new Uint8Array(await new Response(new Blob([x.z]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());M.auf.set(i,d);while(M.auf.size>40)M.auf.delete(M.auf.keys().next().value);return d}
+const mmEcho=(P,n)=>{const o=[];for(let q=1;q<=6;q++){const m=n-MF_GAP*q;if(m>=P.start[n])o.push(P.src[m])}return o};
+// alles bereitlegen, was Bild n an Masken braucht; false = noch nicht da
+async function mmMasken(P,n){const h=mmWie(P,n);if(!h.fa&&!h.fb)return true;if(!MM.mk)return false;const e=[h.fa,h.fb].some(f=>f&&f.m==='echo'),i=[P.src[n]].concat(e?mmEcho(P,n):[]);
+ if(i.some(x=>!MM.mk.roh.has(x))){const v=[];for(let m=n;m<Math.min(P.N,n+30)&&P.start[m]>=0;m++)v.push(P.src[m]);await mmHolen([...new Set(i.concat(v))])}
+ if(!MM.mk||!MM.mk.roh.has(P.src[n]))return false;await Promise.all(i.map(mmAuspacken));return true}
+function mmPal(P,n){const s=P.start[n];let p=null;for(let m=Math.max(s,n-(n%3)-36);m<=n;m++){if(m!==s&&m%3)continue;const x=MM.mk.roh.get(P.src[m]);if(!x)continue;p=p?p.map((z,a)=>z.map((v,b)=>.85*v+.15*x.info.pal[a][b])):x.info.pal}return p}
+function mmBuehne(P){if(MM.bu&&(MM.bu.tot||MM.bu.w!==P.W||MM.bu.h!==P.H)){if(!MM.bu.tot)MM.bu.weg();MM.bu=null}
+ if(!MM.bu){MM.bu=new MiniBuehne(P.W,P.H);const d=$('recMot');d.innerHTML='';d.appendChild(MM.bu.cv)}const bu=MM.bu;
+ // Farbtabelle „Kino“ und Nebelwolken einmal holen; bis sie da sind, wartet das Bild darauf (mmBereit)
+ if(P.kino&&!bu.lutDa&&!bu.lutP)bu.lutP=mmHolRoh('/motor/kino.lut').then(b=>bu.setLut(b));
+ if(!bu.wo&&!bu.woP&&P.st.some(x=>x.fx&&x.fx.m==='partikel'))bu.woP=mmHolRoh('/motor/wolken').then(b=>bu.setWolken(b));return bu}
+const mmHolRoh=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+' fehlt');return r.arrayBuffer()}),mmBereit=bu=>Promise.all([bu.lutP,bu.woP]);
+// Bild n rechnen (das Video-Bild liegt schon auf dem Chip)
+function mmMale(P,n){const bu=MM.bu,h=mmWie(P,n),fx=h.fa||h.fb,i=P.src[n],d=fx&&MM.mk&&MM.mk.auf.get(i);let echo=[];if(d&&[h.fa,h.fb].some(f=>f&&f.m==='echo'))echo=mmEcho(P,n).map(x=>{const y=MM.mk.auf.get(x);return y&&bu.maske(x,y)}).filter(Boolean);
+ bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:mmZoom(P,n),sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
+// ---- Bilder der Aufnahme in der Reihenfolge des Bauplans; der nächste Schnitt wird schon vorher aufgemacht
+async function *mmFluss(P,von=0,bis=P.N){const S=[],s=P.src;for(let n=von;n<bis;n++){const l=S[S.length-1];if(l&&s[n]-s[n-1]>=0&&s[n]-s[n-1]<=15)l.e=n;else S.push({s:n,e:n})}
+ const auf=[],mach=k=>{if(k<S.length&&!auf[k]){const it=MM.q.bilder(s[S[k].s],s[S[k].e]+1);auf[k]={it,nx:it.next()};auf[k].nx.catch(()=>{})}};let cur=null;
+ try{for(let k=0;k<S.length;k++){mach(k);mach(k+1);const g=auf[k];let i=s[S[k].s]-1;
+   for(let n=S[k].s;n<=S[k].e;n++){while(i<s[n]){const r=await g.nx;if(r.done)break;if(cur)cur.close();cur=r.value;i++;g.nx=i<s[S[k].e]?g.it.next():Promise.resolve({done:true})}
+    const w=n<S[k].e&&s[n+1]===i;const f=cur?(w?cur.clone():cur):null;if(!w)cur=null;yield{n,f}}
+   g.it.return();auf[k]=null}}
+ finally{if(cur)cur.close();auf.forEach(g=>{if(g){g.nx.then(r=>{if(r&&r.value)r.value.close()}).catch(()=>{});g.it.return()}})}}
+// Das ganze (dunkle) Bild rund um den Rahmen
+function mmRund(f){const c=$('recAll'),b=$('recBox'),dp=Math.min(2,devicePixelRatio||1),w=Math.round(b.clientWidth*dp),h=Math.round(b.clientHeight*dp);if(!w||!h)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d'),r=MM.vrot;x.setTransform(1,0,0,1,0,0);
+ if(r){x.translate(w/2,h/2);x.rotate(r*Math.PI/180);const[a,d]=r%180?[h,w]:[w,h];x.drawImage(f,-a/2,-d/2,a,d)}else x.drawImage(f,0,0,w,h)}
+// ---- Standbild an der Timeline-Stelle t: genau das fertige Bild. Beim schnellen Ziehen zählt immer nur die letzte Stelle.
+function mmZeig(t,quelle){MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC)break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
+   const bu=mmBuehne(P);await mmBereit(bu);if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
+   if(w.quelle!=null){const Z=MM.q.zeit;let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmBildHolen(i);if(MM.bu!==bu)continue;bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:1,sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:null,k:0});recVidTf(1);bu.zeig(bu.ohne);continue}
+   await mmBildHolen(P.src[n]);const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
+   const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
+   mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;
+   const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
+async function mmBildHolen(i){if(MM.bu.vidNr===i)return;for await(const f of MM.q.bilder(i,i+1)){MM.bu.setVideo(f,i);mmRund(f);f.close()}}
+// ---- Text: der Server liefert alle Zeilen als fertige Bilder (derselbe Code wie beim Einbrennen)
+function mmCaps(){return capsEdl(capsOut()).filter(x=>x.s<MM.plan.L-.1).map(x=>x.e>MM.plan.L?Object.assign({},x,{e:+MM.plan.L.toFixed(2)}):x)}
+const mmTextSig=(P,c)=>JSON.stringify([P.sig,c,capStyle()]);
+// Bild-Schritt will Text zeigen: true = steht schon im gerechneten Bild; sonst zeigt #recCap ihn, bis die Ebenen da sind
+function mmTextStand(){if(mmTextDa()){$('recCap').hidden=true;if(!MM.mitText&&MM.bu&&MM.tx.eb.length)mmZeig(recT);return true}if(MM.mitText)mmZeig(recT);mmTextWach();return false}
+function mmTextDa(){if(!mmAn()||!MM.tx||!MM.plan||typeof CAPS==='undefined')return false;return MM.tx.sig===mmTextSig(MM.plan,mmCaps())}
+let mmTxT=0;
+function mmTextWach(){clearTimeout(mmTxT);if(!mmAn())return;mmTxT=setTimeout(async()=>{if(!mmAn()||STEP!=='rec'||recProbe||MM.ex||!MM.plan||mmTextDa())return;const P=MM.plan;if(P.runs.length&&!(MM.mk&&MM.mk.sig===P.sig&&MM.mk.da>=MM.mk.von))return;
+  try{if(await mmTextBau(P,()=>MM.plan!==P||recProbe||MM.ex||MM.wunsch||MM.laeuft))mmZeig(recT);else if(MM.plan===P&&!recProbe)mmTextWach()}catch(e){console.warn('Text',e);api('/api/motor/log',{m:'Text-Ebenen: '+(e.message||e)}).catch(()=>{})}},900)}
+// kleine Bilder (3/s, 54 px breit) des fertigen Videos → der Server wählt danach Farbe und Schatten jeder Zeile
+async function mmKlein(P,stopp,say){if(MM.kl&&MM.kl.sig===P.sig)return MM.kl;const w=54,h=Math.max(8,Math.round(54*P.H/P.W)),K=Math.max(1,Math.round(P.N/P.fps*3)),soll=new Map(),o=new Uint8Array(K*w*h*3),bu=MM.bu;for(let k=0;k<K;k++){const n=Math.min(P.N-1,Math.round(k/3*P.fps));soll.set(n,(soll.get(n)||[]).concat(k))}
+ for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}const ks=soll.get(n);if(ks){await mmMasken(P,n);if(stopp()){if(f)f.close();return null}if(f)bu.setVideo(f,P.src[n]);mmMale(P,n);const d=bu.klein(bu.ohne,w,h);ks.forEach(k=>{for(let i=0,j=k*w*h*3;i<w*h;i++){o[j++]=d[i*4];o[j++]=d[i*4+1];o[j++]=d[i*4+2]}});if(say)say(n/P.N)}if(f)f.close()}
+ return MM.kl={sig:P.sig,o,w,h}}
+async function mmTextBau(P,stopp,say){const c=mmCaps(),sig=mmTextSig(P,c),st=capStyle();if(MM.tx&&MM.tx.sig===sig)return true;if(!c.length){MM.tx={sig,eb:[]};return true}const K=await mmKlein(P,stopp,say);if(!K)return false;let b='';for(let i=0;i<K.o.length;i+=32768)b+=String.fromCharCode.apply(null,K.o.subarray(i,i+32768));
+ const r=await api('/api/motor/text',{w:P.W,h:P.H,seed:MM.seed,captions:c,style:st,bg:btoa(b),bw:K.w,bh:K.h});if(r.error)throw Error(r.error);if(MM.plan!==P)return false;MM.tx={sig,eb:r.eb};return true}
+function mmBild(u){let p=MM.laden.get(u);if(!p){const im=new Image();im.src=u;p=im.decode().then(()=>{MM.bilder.set(u,im);if(MM.bilder.size>90){const k=MM.bilder.keys().next().value;MM.bilder.delete(k);MM.laden.delete(k)}return im});p.catch(()=>MM.laden.delete(u));MM.laden.set(u,p)}return p}
+function mmStufe(x,t){const d=t-x.a+.008;let r=x.st[0];for(const s of x.st)if(s[0]<=d)r=s;else break;return r}
+const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<=x.b+5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
+function mmTextLade(t,v){if(!MM.tx)return;for(const x of MM.tx.eb)if(x.b>=t&&x.a<=t+v){const j0=x.st.indexOf(mmStufe(x,Math.max(t,x.a)));for(let j=j0;j<x.st.length&&x.a+x.st[j][0]<=t+v;j++)mmBild(x.st[j][1]).catch(()=>{})}}
+function mmEbenen(t){return mmAktiv(t).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);let X=x.x+s[2],Y=x.y+s[3];if(x.sway)Y+=MM.plan.H*.0045*Math.sin(2*Math.PI*.45*(t-x.a));if(x.jit){const r=mfRnd(Math.round(t*1000));if(r()>.75)X+=(r()-.5)*8}return im&&{im,url:s[1],x:Math.trunc(X),y:Math.trunc(Y),w:s[4],h:s[5],hue:x.flash==null?null:137.5*Math.floor((t-x.a)/.34+x.flash)}}).filter(Boolean)}
+async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recCap').hidden=true;await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));return mmEbenen(t)}
+// ---- Abspielen: der Ton gibt die Zeit vor, Bilder liegen ein paar im Voraus bereit
+async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n0=Math.min(P.N-1,Math.floor(p0*P.fps+.02)),st={gemalt:0,weg:0,leer:0,ohne:0};let ende=false,wach=null,letzt=-1;me.mm=true;me.zu=()=>{q.forEach(x=>x.f&&x.f.close());q.length=0;if(wach)wach()};
+ const mitText=mmTextDa();if(mitText)$('recCap').hidden=true;$('recFxImg').hidden=true;MM.letzter=MM.letzter===P?P:(mmMaskenWach(P),P);
+ (async()=>{for await(const x of mmFluss(P,n0)){if(recProbe!==me){if(x.f)x.f.close();return}await mmMasken(P,x.n);if(mitText)mmTextLade(x.n/P.fps,1.2);if(recProbe!==me){if(x.f)x.f.close();return}q.push(x);while(q.length>=8&&recProbe===me)await new Promise(r=>{wach=r;setTimeout(r,60)})}ende=true})().catch(e=>{if(recProbe===me){recStop();mmFehler(e,'Abspielen')}});
+ await mmBereit(bu);const w0=performance.now();while(q.length<5&&!ende&&recProbe===me&&performance.now()-w0<4000)await mWarte(8);if(recProbe!==me)return;if(mitText)await Promise.race([Promise.all(mmAktiv(n0/P.fps).map(x=>mmBild(mmStufe(x,n0/P.fps)[1]))),mWarte(800)]);if(recProbe!==me)return;
+ const zeit=ton(),capL=mitText?null:recCaps(capStyle()),cst=capStyle();$('recTag').textContent='';recFollow(1);
+ const tick=()=>{if(recProbe!==me)return;const t=zeit();if(t>=Math.min(P.L,bis)){if(bis<1e9){recStop();recShowTl(me.zurueck);return}MM.letzteProbe=st;ev('mini_motor',st);recT=0;recStop();recShowTl(0);return}
+  try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
+   if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
+   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
+  me.raf=requestAnimationFrame(tick)};tick()}
+// Übergang kurz vorspielen (ohne Ton): 0,4 s davor bis 0,5 s danach. false = Masken noch nicht da
+function mmVorspiel(s){const P=mmPlan();if(!MM.mk||MM.mk.sig!==P.sig||MM.mk.da<MM.mk.von||recProbe)return false;const n=Math.round(recPos(s)*P.fps),w=P.win.find(x=>x.bis>=n-1&&x.von<=n+1)||P.win.find(x=>x.von>=n);if(!w)return false;
+ const a=Math.max(0,w.von/P.fps-.4),me=recProbe={srcs:[],raf:0,cur:$('recVid'),zurueck:recT};$('recPlay').innerHTML=IC_STOP;mmProbe(me,a,()=>{const t0=performance.now();return()=>a+(performance.now()-t0)/1000},w.bis/P.fps+.5).catch(e=>{recStop();mmFehler(e,'Vorspiel')});return true}
+// ---- Export: dieselbe Rechnung in eine Datei. Zwei Fassungen auf einmal (ohne/mit Text), damit du den Text danach noch ändern kannst.
+class MotorKodierer{
+ constructor(w,h,fps,cfg){Object.assign(this,{w,h,fps,teile:[],desc:null,letzte:-1,um:0,fehler:null,farbraum:''});this.enc=new VideoEncoder({output:(c,m)=>{const d=new Uint8Array(c.byteLength);c.copyTo(d);if(c.timestamp<this.letzte)this.um++;this.letzte=c.timestamp;const z=m&&m.decoderConfig;
+   if(z&&z.colorSpace&&!this.farbraum)this.farbraum=z.colorSpace.fullRange?'voll':'begrenzt';if(z&&z.description){const x=z.description;this.desc=x instanceof ArrayBuffer?new Uint8Array(x):new Uint8Array(x.buffer,x.byteOffset,x.byteLength)}
+   if(this.desc)mAnnexB(d,c.type==='key'?this.desc:null).forEach(x=>this.teile.push(x instanceof Uint8Array?x:new Uint8Array(x)));else this.teile.push(d)},error:e=>this.fehler=e});this.enc.configure(cfg)}
+ static async cfg(w,h,fps){for(const codec of['avc1.640033','avc1.64002a','avc1.4d0033','avc1.42e033'])for(const avc of[{format:'annexb'},undefined]){const c={codec,width:w,height:h,bitrate:Math.round(w*h*fps*.7),framerate:fps,latencyMode:'quality',avc};try{if((await VideoEncoder.isConfigSupported(c)).supported)return c}catch(e){}}throw Error('Kein H.264-Export möglich')}
+ async rein(f,i){if(this.fehler)throw this.fehler;this.enc.encode(f,{keyFrame:i%Math.round(this.fps*2)===0});f.close();while(this.enc.encodeQueueSize>4&&!this.fehler)await mWarte(2)}
+ async fertig(){await this.enc.flush();if(this.fehler)throw this.fehler;this.enc.close();if(this.um)throw Error('Bilder in falscher Reihenfolge');const r=await(await fetch('/api/motor/roh',{method:'POST',body:new Blob(this.teile)})).json();if(r.error)throw Error(r.error);return r.id}
+ weg(){try{if(this.enc.state!=='closed')this.enc.close()}catch(e){}}}
+const mmZeiten=(i,fps)=>({timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
+function mmYuvBild(bu,z,i,fps){const{d,s}=bu.yuv(z),H=bu.h,c={primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false};return new VideoFrame(d,Object.assign({format:'I420',codedWidth:bu.w,codedHeight:H,layout:[{offset:0,stride:s},{offset:s*H,stride:s/2},{offset:s*H+s*H/4,stride:s/2}],colorSpace:c},mmZeiten(i,fps)))}
+// Einmal je Version prüfen: kommen die Farben so in der Datei an, wie Instagram & Co. sie erwarten (Rec. 709, begrenzter Bereich)?
+async function mmFarbWeg(){const k='motorFarbe',v='1 '+navigator.userAgent;try{const a=JSON.parse(localStorage.getItem(k)||'null');if(a&&a.v===v)return a.w}catch(e){}let w='voll';
+ try{const W=320,H=160,F=[[200,30,30],[30,180,40],[40,60,210],[235,235,235],[16,16,16],[128,128,128],[220,170,130],[250,210,20]],cfg=await MotorKodierer.cfg(W,H,30),e=new MotorKodierer(W,H,30,cfg),d=new Uint8Array(W*H*1.5),soll=[];
+  F.forEach((c,i)=>{const[r,g,b]=c.map(x=>x/255),l=.2126*r+.7152*g+.0722*b,y=16+219*l,u=128+224*(b-l)/1.8556,x=128+224*(r-l)/1.5748,X=i%4*80,Y=i<4?0:80;soll.push([y,u,x]);for(let j=0;j<80;j++)d.fill(y+.5,(Y+j)*W+X,(Y+j)*W+X+80);for(let j=0;j<40;j++)for(const[o,z]of[[W*H,u],[W*H*1.25,x]])d.fill(z+.5,o+(Y/2+j)*W/2+X/2,o+(Y/2+j)*W/2+X/2+40)});
+  for(let i=0;i<8;i++)await e.rein(new VideoFrame(d,Object.assign({format:'I420',codedWidth:W,codedHeight:H,colorSpace:{primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false}},mmZeiten(i,30))),i);
+  const r=await api('/api/motor/farbe',{id:await e.fertig(),soll});if(r.ok)w='begrenzt';api('/api/motor/log',{m:'Farb-Weg '+w+', Abweichung '+r.ab}).catch(()=>{})}catch(e){api('/api/motor/log',{m:'Farb-Weg voll ('+(e.message||e)+')'}).catch(()=>{})}
+ try{localStorage.setItem(k,JSON.stringify({v,w}))}catch(e){}return w}
+// gibt {ohne, mit, n, seed, voll, info} für /api/mini zurück; null = abgebrochen
+async function mmExport(say){const me=MM.ex={};let e1=null,e2=null;const stopp=()=>MM.ex!==me;clearTimeout(mmMkT);clearTimeout(mmTxT);
+ try{while(MM.laeuft)await mWarte(10);const P=mmPlan(),t0=performance.now(),info={bilder:P.N,groesse:P.W+'×'+P.H,fps:+P.fps.toFixed(3)};let bu=mmBuehne(P);await mmBereit(bu);
+  if(P.runs.length)for(;;){const r=await mmMaskenAuftrag(P);if(stopp())return null;if(r.fehler)throw Error('Masken: '+r.fehler);if(r.da>=r.von)break;say('Findet dich im Bild … '+r.da+' von '+r.von+' Bildern',2+48*r.da/r.von);await mWarte(500)}
+  info.maskenS=+((performance.now()-t0)/1000).toFixed(1);const b0=P.runs.length?50:4,t1=performance.now();
+  if(mmCaps().length){say('Setzt den Text …',b0);if(!await mmTextBau(P,stopp,p=>say('Setzt den Text …',b0+12*p)))return null}info.textS=+((performance.now()-t1)/1000).toFixed(1);
+  const mit=!!(MM.tx&&MM.tx.sig===mmTextSig(P,mmCaps())&&MM.tx.eb.length),weg=await mmFarbWeg(),cfg=await MotorKodierer.cfg(P.W,P.H,P.fps),t2=performance.now();if(stopp())return null;
+  e1=new MotorKodierer(P.W,P.H,P.fps,cfg);if(mit)e2=new MotorKodierer(P.W,P.H,P.fps,cfg);const bild=(z,i)=>{if(weg==='begrenzt')return mmYuvBild(bu,z,i,P.fps);bu.zeig(z);return new VideoFrame(bu.cv,mmZeiten(i,P.fps))};let ohneMaske=0;
+  for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}if(f){bu.setVideo(f,P.src[n]);f.close()}if(!await mmMasken(P,n))ohneMaske++;if(bu.tot)throw Error('Grafikchip weg');mmMale(P,n);const y=bu.ohne;await e1.rein(bild(y,n),n);
+   if(e2){const t=n/P.fps;mmTextLade(t,1);await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));bu.ohne=y;bu.texte(mmEbenen(t));await e2.rein(bild(bu.mit,n),n)}if(n%5===0)say('Rechnet die Bilder … '+(n+1)+' von '+P.N,b0+12+(88-b0-12)*n/P.N)}
+  if(ohneMaske)throw Error(ohneMaske+' Bilder ohne Maske');say('Speichert …',90);const ohne=await e1.fertig(),mitId=e2?await e2.fertig():'';if(stopp())return null;
+  info.bilderS=+((performance.now()-t2)/1000).toFixed(1);info.malEchtzeit=+(P.L/info.bilderS).toFixed(1);info.farben=weg;return{ohne,mit:mitId,n:P.N,seed:MM.seed,voll:weg==='begrenzt'?0:e1.farbraum==='begrenzt'?0:1,info}}
+ finally{if(e1)e1.weg();if(e2)e2.weg();if(MM.ex===me)MM.ex=null}}

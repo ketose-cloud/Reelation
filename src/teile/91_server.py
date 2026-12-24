@@ -18,6 +18,15 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def send_roh(self, b, art="application/octet-stream", merken=False):
+        self.send_response(200)
+        self.send_header("Content-Type", art)
+        self.send_header("Content-Length", str(len(b)))
+        if merken:
+            self.send_header("Cache-Control", "max-age=86400")
+        self.end_headers()
+        self.wfile.write(b)
+
     def guard(self, token):
         """Nur Anfragen von dieser Seite selbst: Host muss localhost sein (gegen DNS-Rebinding),
         Befehle brauchen das geheime Token aus der Seite (gegen fremde Webseiten im selben Browser)."""
@@ -172,6 +181,19 @@ class H(BaseHTTPRequestHandler):
                 return
             self.serve_file(path)
         elif u.path.startswith("/motor/"):                 # v2.50: Testbild und Probe-Export des neuen Bildmotors
+            t_ = re.fullmatch(r"/motor/(t_[0-9a-f]{14})/([\w.]+\.png)", u.path)
+            if t_ and os.path.isfile(os.path.join(motor_dir(), t_.group(1), t_.group(2))):   # v2.51: Text-Ebenen, Masken, Film-Farben
+                with open(os.path.join(motor_dir(), t_.group(1), t_.group(2)), "rb") as f_:
+                    return self.send_roh(f_.read(), "image/png", True)
+            if u.path == "/motor/maske":
+                q_ = urllib.parse.parse_qs(u.query)
+                p_ = maske_paket((q_.get("key") or [""])[0], [int(x) for x in (q_.get("i") or [""])[0].split(",") if x.isdigit()])
+                return self.send_roh(p_) if p_ else self.send_error(404)
+            if u.path == "/motor/kino.lut":
+                return self.send_roh(motor_lut("kino"))
+            if u.path == "/motor/wolken":
+                np = lazy_import("numpy", ["numpy"])
+                return self.send_roh(np.stack(_fx_wolken() + (np.ones((256, 256)),), -1).astype("<f4").tobytes())
             path = os.path.join(motor_dir(), os.path.basename(urllib.parse.unquote(u.path[7:])))
             self.serve_file(path) if path.endswith(".mp4") and os.path.isfile(path) else self.send_error(404)
         elif u.path == "/api/ping":
@@ -385,6 +407,20 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("MOTOR-EXPORT FEHLER: %s" % str(e)[-600:])
                 return self.send_json({"error": "Konnte die Datei nicht schreiben."})
+        if u.path == "/api/motor/roh":                    # v2.51: fertiges Bild aus dem Fenster, wartet auf /api/mini
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 4 << 30:
+                return self.send_json({"error": "Keine Bilder angekommen."})
+            motor_putzen("roh_", 4)
+            name = "roh_%s.h264" % uuid.uuid4().hex[:10]
+            with open(os.path.join(motor_dir(), name), "wb") as f_:
+                while n > 0:
+                    x_ = self.rfile.read(min(n, 1 << 20))
+                    if not x_:
+                        break
+                    f_.write(x_)
+                    n -= len(x_)
+            return self.send_json({"error": "Unterwegs abgebrochen."} if n else {"id": name})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -818,6 +854,28 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("MOTOR-TEST FEHLER: %s" % str(e)[-600:])
                 self.send_json({"error": "Kein Testvideo gefunden."})
+        elif u.path in ("/api/motor/aufnahme", "/api/motor/maske", "/api/motor/text"):   # v2.51: Mini auf dem neuen Motor
+            try:
+                if u.path.endswith("maske"):
+                    r_ = maske_auftrag(b)
+                    if b.get("neu"):
+                        motor_putzen("m_", 4)
+                    self.send_json(r_)
+                else:
+                    self.send_json(motor_aufnahme(str(b.get("id") or "")) if u.path.endswith("aufnahme") else motor_text(b))
+            except Exception as e:
+                import traceback
+                logline("MOTOR FEHLER %s: %s" % (u.path, traceback.format_exc()[-900:]))
+                self.send_json({"error": "Neuer Bildweg: %s" % str(e)[:200]})
+        elif u.path == "/api/motor/farbe":
+            try:
+                self.send_json(motor_farbe(str(b.get("id") or ""), b.get("soll") or []))
+            except Exception as e:
+                logline("MOTOR FEHLER Farbe: %s" % str(e)[-300:])
+                self.send_json({"ok": False, "ab": -1})
+        elif u.path == "/api/motor/log":
+            logline("MOTOR: " + str(b.get("m") or "")[:1500])
+            self.send_json({"ok": True})
         elif u.path == "/api/motor/ergebnis":
             motor_merken(b)
             self.send_json({"ok": True})

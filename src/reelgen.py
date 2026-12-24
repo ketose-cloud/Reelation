@@ -12,7 +12,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
+import math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -10245,6 +10245,44 @@ def mini_cut_graph(segs, frames, fps_txt):
     return fc
 
 
+def mini_rahmen(c, sw, sh):
+    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung)."""
+    crop, rot = None, 0.0
+    try:
+        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c[k]))) for k in ("x", "y", "w", "h")]
+        if w_ > 0.05 and h_ > 0.05:
+            crop = (int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2, int(x_ * sw), int(y_ * sh))
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:                                                # v2.42
+        rot = max(-45.0, min(45.0, float((c or {}).get("r") or 0)))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    return crop, rot
+
+
+def mini_groesse(fmt, crop, sw, sh):
+    """(Format, Breite, Höhe, Name) des fertigen Videos."""
+    fmt = fmt if fmt in MINI_FMT or fmt == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
+    if fmt in MINI_FMT:
+        return (fmt,) + tuple(MINI_FMT[fmt])
+    r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)   # frei: kurze Seite 1080, lange höchstens 1920
+    OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
+    k_ = min(1.0, 1920.0 / max(OW, OH))
+    OW, OH = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2
+    return fmt, OW, OH, "frei %d×%d" % (OW, OH)
+
+
+def mini_ton(L):
+    return "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
+
+
+def mini_ton_graph(aud, L, von=1):
+    """v2.38/2.41: Ton aus dem Video, dieselben Stücke wie auf V1 → Filterketten bis [aud]."""
+    fc = ["[%d:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (von, a, b, j) for j, (a, b) in enumerate(aud)]
+    return fc + ["%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), mini_ton(L))]
+
+
 def build_mini(job):
     o = job.opts
     rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
@@ -10264,28 +10302,8 @@ def build_mini(job):
     sw, sh, dur, _, rot = pr
     if rot in (90, 270):
         sw, sh = sh, sw
-    fmt = o.get("fmt") if o.get("fmt") in MINI_FMT or o.get("fmt") == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
-    crop = None                                         # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
-    try:
-        c_ = o.get("crop") or {}
-        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_[k]))) for k in ("x", "y", "w", "h")]
-        if w_ > 0.05 and h_ > 0.05:
-            cw_, ch_ = int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2
-            crop = (cw_, ch_, int(x_ * sw), int(y_ * sh))
-    except (KeyError, TypeError, ValueError):
-        crop = None
-    try:                                                # v2.42: Neigung des Rahmens (Grad, im Uhrzeigersinn)
-        rot = max(-45.0, min(45.0, float((o.get("crop") or {}).get("r") or 0)))
-    except (TypeError, ValueError, AttributeError):
-        rot = 0.0
-    if fmt in MINI_FMT:
-        OW, OH, fname = MINI_FMT[fmt]
-    else:                                               # frei: kurze Seite 1080, lange höchstens 1920
-        r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)
-        OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
-        k_ = min(1.0, 1920.0 / max(OW, OH))
-        OW, OH, fname = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2, "frei"
-        fname = "frei %d×%d" % (OW, OH)
+    crop, rot = mini_rahmen(o.get("crop"), sw, sh)       # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
+    fmt, OW, OH, fname = mini_groesse(o.get("fmt"), crop, sw, sh)
     caps = clean_caps(o.get("captions"), words=True)
     style = dict(o.get("capstyle") or {})
     if not style.get("look"):
@@ -10366,12 +10384,9 @@ def build_mini(job):
         frames = mini_frames(segs, fps[1])
         fc = mini_cut_graph(segs, frames, fps[0])
         fc.append("[cat]%s,format=yuv420p[v]" % vf)
-        fade = "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
         if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
             aud = [(a, b, False) for a, b, _ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
-            for j, (a, b, r) in enumerate(aud):
-                fc.append("[1:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (a, b, j))
-            fc.append("%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), fade))
+            fc += mini_ton_graph([(a, b) for a, b, _ in aud], L)
             fcs = ";".join(fc)
             ff_h264(["-i", rec, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], q="out")
@@ -10379,7 +10394,7 @@ def build_mini(job):
             fcs = ";".join(fc)
             ff_h264(["-i", rec, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "1:a",
                      "-t", "%.3f" % L],
-                    ["-c:a", "aac", "-b:a", "256k", "-af", fade, "-movflags", "+faststart", out], q="out")
+                    ["-c:a", "aac", "-b:a", "256k", "-af", mini_ton(L), "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
@@ -10407,7 +10422,7 @@ def fmt_t(t):
 def run_mini(job):
     logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
     try:
-        build_mini(job)
+        (mini_motor if job.opts.get("motor") else build_mini)(job)
         job.state, job.progress = "done", 100
     except JobCancel:
         job.state, job.error = "cancelled", "Abgebrochen."
@@ -10781,11 +10796,10 @@ def _fx_field(H, W):
     return _FXF[(H, W)]
 
 
-def _fx_nebula(H, W, k):
-    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+def _fx_wolken():
+    """Drei nahtlose Wolkenfelder (256×256, 0..1), immer dieselben – der neue Bildmotor holt sie sich ebenfalls (/motor/wolken)."""
     np = lazy_import("numpy", ["numpy"])
-    key = ("neb", H, W)
-    if key not in _FXF:
+    if "neb" not in _FXF:
         g = np.random.default_rng(5)
         n = 256
 
@@ -10802,8 +10816,14 @@ def _fx_nebula(H, W, k):
                 a += w * (r * (1 - f[:, None]) + r2 * f[:, None])
             a = (a - a.min()) / (a.max() - a.min())
             return a
-        _FXF[key] = (cloud(), cloud(), cloud())
-    A, B, D = _FXF[key]
+        _FXF["neb"] = (cloud(), cloud(), cloud())
+    return _FXF["neb"]
+
+
+def _fx_nebula(H, W, k):
+    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+    np = lazy_import("numpy", ["numpy"])
+    A, B, D = _fx_wolken()
     n = A.shape[0]
     L = float(max(H, W))
     sh = lambda a, vx, vy: _fx_shift(a, k * vx, k * vy)
@@ -11439,6 +11459,319 @@ def motor_md():
     return "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
 
 
+# ---------------------------------------------------------------- Mini auf dem neuen Bildmotor (v2.51)
+# Vorschau und Export rechnen dasselbe im Fenster (skript/81_motor_effekte.js, 82_motor_mini.js). Der Server liefert dafür: das
+# Bilder-Verzeichnis der Aufnahme, die Personen-Masken (einmal gerechnet, danach für jeden Effekt, jede Farbe und den Export da),
+# den Text als fertige Bild-Ebenen (text_ebenen – derselbe Code wie beim Einbrennen) und packt am Ende Bild + Ton zusammen.
+MASKE = {"will": None, "lauf": None, "fehler": "", "nr": 0}
+MASKE_DA = {}                                               # Schlüssel → {Bildnummer: Lage der Person, Farben}
+MASKE_LOCK = threading.Lock()
+
+
+def motor_aufnahme(sid):
+    """Alles, was das Fenster zum Lesen der Aufnahme braucht."""
+    rec = os.path.join(SONGS, os.path.basename(sid))
+    pr = media_probe(rec) if os.path.isfile(rec) else None
+    ix = mp4_index(rec) if pr else None
+    if not ix or not ix["desc"]:
+        return {"error": "nicht direkt lesbar"}
+    if (ix["w"], ix["h"]) != (pr[0], pr[1]) or ix["rot"] != pr[4] % 360 and (360 - ix["rot"]) % 360 != pr[4] % 360:
+        return {"error": "Bildmaße passen nicht"}           # z. B. nicht-quadratische Pixel → alter Weg
+    f = media_fps(rec)
+    return {"ix": ix, "fps": f[1], "fpsT": f[0]}
+
+
+def maske_ordner(key):
+    d = os.path.join(motor_dir(), "m_" + key)
+    if key not in MASKE_DA:
+        os.makedirs(d, exist_ok=True)
+        da = {}
+        try:
+            with open(os.path.join(d, "info.jsonl"), encoding="utf-8") as f:
+                for z in f:
+                    i, x = json.loads(z)
+                    if os.path.isfile(os.path.join(d, "%d.z" % i)):
+                        da[i] = x
+        except (OSError, ValueError):
+            pass
+        MASKE_DA[key] = da
+    return d
+
+
+def maske_auftrag(b):
+    """Welche Bilder eine Maske brauchen (Stücke in Reihenfolge). Läuft im Hintergrund; ein neuer Auftrag löst den alten ab."""
+    rec = os.path.join(SONGS, os.path.basename(str(b.get("rec") or "")))
+    pr = media_probe(rec) if os.path.isfile(rec) else None
+    if not pr:
+        return {"error": "Video nicht gefunden."}
+    sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
+    crop, rot = mini_rahmen(b.get("crop"), sw, sh)
+    crop = crop or (sw // 2 * 2, sh // 2 * 2, 0, 0)
+    _, W, H, _ = mini_groesse(b.get("fmt"), crop, sw, sh)
+    key = hashlib.sha1(repr((os.path.basename(rec), os.path.getsize(rec), crop, round(rot, 2), W, H, 1)).encode()).hexdigest()[:14]
+    runs = [[int(i) for i in r][:20000] for r in (b.get("runs") or [])[:300] if r]
+    with MASKE_LOCK:
+        maske_ordner(key)
+        MASKE["nr"] += 1
+        MASKE["will"] = {"key": key, "rec": rec, "crop": crop, "rot": rot, "W": W, "H": H, "runs": runs, "nr": MASKE["nr"]}
+        MASKE["fehler"] = ""
+        if not (MASKE["lauf"] and MASKE["lauf"].is_alive()):
+            MASKE["lauf"] = threading.Thread(target=maske_lauf, daemon=True)
+            MASKE["lauf"].start()
+    os.utime(os.path.join(motor_dir(), "m_" + key))
+    return maske_stand(key, runs)
+
+
+def maske_stand(key, runs=None):
+    w = MASKE["will"]
+    if runs is None:
+        runs = w["runs"] if w and w["key"] == key else []
+    da, alle = MASKE_DA.get(key, {}), {i for r in runs for i in r}
+    return {"key": key, "da": sum(1 for i in alle if i in da), "von": len(alle), "fehler": MASKE["fehler"]}
+
+
+def maske_lauf():
+    try:
+        while True:
+            w = MASKE["will"]
+            da = MASKE_DA.get(w["key"], {}) if w else {}
+            run = next((r for r in w["runs"] if any(i not in da for i in r)), None) if w else None
+            if run is None:
+                with MASKE_LOCK:
+                    if MASKE["will"] is w:
+                        MASKE["lauf"] = None
+                        break
+                continue
+            maske_stueck(w, run)
+    except Exception as e:  # noqa
+        import traceback
+        logline("MASKEN FEHLER: " + traceback.format_exc()[-700:])
+        MASKE["fehler"], MASKE["lauf"] = str(e)[:200] or "ging nicht", None
+
+
+def maske_info(m, bild):
+    """Was die Effekte über die Gestalt wissen müssen: oben/unten, Mitte (0..1) und die zwei Farben der Szene (Nachzieher)."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = m.shape
+    ys, xs = np.nonzero(m[::4, ::4] > 0.5)
+    d = {"y0": 0.0, "y1": 1.0, "cx": 0.5, "cy": 0.5, "da": bool(len(ys))}
+    if len(ys):
+        zl = np.nonzero(m.max(1) > 0.5)[0]
+        d.update(y0=round(float(zl[0]) / H, 4), y1=round(float(zl[-1]) / H, 4), cx=round(float(xs.mean()) * 4 / W, 4), cy=round(float(ys.mean()) * 4 / H, 4))
+    d["pal"] = [[round(float(v), 4) for v in z] for z in fx_palette(bild[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])]
+    return d
+
+
+def maske_stueck(w, run):
+    """Ein Stück ohne harten Schnitt der Reihe nach (das Netz merkt sich die Bilder davor). Bricht ab, sobald etwas anderes dran ist."""
+    np = lazy_import("numpy", ["numpy"])
+    key, d = w["key"], maske_ordner(w["key"])
+    da, W, H = MASKE_DA[key], w["W"], w["H"]
+    zeit = sorted(s[2] for s in mp4_index(w["rec"])["s"])
+    p0 = next(k for k, i in enumerate(run) if i not in da)
+    soll = [i for i in run[max(0, p0 - 8):] if 0 <= i < len(zeit)]      # 8 Bilder Anlauf, wenn der Anfang schon da ist
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", w["rec"]], capture_output=True).stderr.decode("utf-8", "ignore")
+    st = re.search(r"start: (-?[\d.]+)", r)
+    i = soll[0]
+    halb = (zeit[i] - zeit[i - 1]) / 2e6 if i else 0.0
+    rd = subprocess.Popen([FFMPEG, "-v", "error", "-ss", "%.5f" % max(0.0, zeit[i] / 1e6 - halb - (float(st.group(1)) if st else 0.0)), "-i", w["rec"], "-an", "-vf",
+                           "%s,scale=%d:%d:flags=lanczos,setsar=1,setpts=N/(30*TB)" % (crop_chain(*w["crop"], w["rot"]), W, H), "-r", "30",
+                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    matte, will, n, t0 = Matte(lambda m, *a: logline(m)), set(soll), 0, time.time()
+    try:
+        with open(os.path.join(d, "info.jsonl"), "a", encoding="utf-8") as log:
+            while i <= soll[-1]:
+                buf = rd.stdout.read(W * H * 3)
+                if len(buf) < W * H * 3:
+                    for q in soll:                          # Video zu Ende: die letzten Bilder bekommen die letzte Maske
+                        if q >= i and q not in da and da:
+                            letzte = max(da)
+                            shutil.copyfile(os.path.join(d, "%d.z" % letzte), os.path.join(d, "%d.z" % q))
+                            da[q] = da[letzte]
+                    break
+                if i in will:
+                    bild = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+                    m = matte(bild)
+                    if i not in da:
+                        p = os.path.join(d, "%d.z" % i)
+                        with open(p + ".neu", "wb") as f:
+                            f.write(zlib.compress((m * 255 + 0.5).astype(np.uint8).tobytes(), 1))
+                        os.replace(p + ".neu", p)
+                        info = maske_info(m, bild)
+                        log.write(json.dumps([i, info]) + "\n")
+                        log.flush()
+                        da[i] = info
+                        n += 1
+                i += 1
+                v = MASKE["will"]
+                if v is not w:                              # neuer Auftrag: weiter, wenn dieses Stück noch gebraucht wird
+                    if v["key"] != key or run not in v["runs"]:
+                        break
+                    w = v
+    finally:
+        rd.kill()
+        rd.wait()
+        if n:
+            logline("Masken: %d Bilder in %.1f s (%d×%d)" % (n, time.time() - t0, W, H))
+
+
+def maske_paket(key, idx):
+    """Mehrere Masken auf einmal: Länge des Kopfs (4 Byte), Kopf als JSON [[Nr., Bytes, Lage], …], dann die Daten."""
+    if not re.fullmatch(r"[0-9a-f]{14}", key or ""):
+        return None
+    d, da = maske_ordner(key), MASKE_DA[key]
+    kopf, teile = [], []
+    for i in idx[:64]:
+        if i in da:
+            try:
+                with open(os.path.join(d, "%d.z" % i), "rb") as f:
+                    x = f.read()
+            except OSError:
+                da.pop(i, None)
+                continue
+            kopf.append([i, len(x), da[i]])
+            teile.append(x)
+    k = json.dumps(kopf).encode()
+    return struct.pack(">I", len(k)) + k + b"".join(teile)
+
+
+def motor_putzen(art, bleiben=3):
+    """Zwischendateien des Motors: nur die neuesten Ordner je Art behalten."""
+    d = motor_dir()
+    o = sorted((os.path.join(d, f) for f in os.listdir(d) if f.startswith(art)), key=os.path.getmtime, reverse=True)
+    for p in o[bleiben:]:
+        MASKE_DA.pop(os.path.basename(p)[2:], None)
+        shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
+
+
+def motor_text(b):
+    """Der ganze Text als Bild-Ebenen fürs Fenster. bg = kleine Bilder aus der Vorschau (54 px breit, 3/s) für den Lesbarkeits-Test."""
+    from PIL import Image
+    W, H, seed = int(b["w"]), int(b["h"]), int(b.get("seed") or 1)
+    caps, style = clean_caps(b.get("captions"), words=True), mini_stil(b.get("style"))
+    roh, bw, bh = base64.b64decode(b.get("bg") or ""), int(b.get("bw") or 54), int(b.get("bh") or 1)
+    key = hashlib.sha1(repr((W, H, seed, caps, sorted(style.items(), key=str), hashlib.sha1(roh).hexdigest(), VERSION)).encode()).hexdigest()[:14]
+    d = os.path.join(motor_dir(), "t_" + key)
+    fertig = os.path.join(d, "ebenen.json")
+    if os.path.isfile(fertig):
+        os.utime(d)
+        return load_json(fertig, {})
+    os.makedirs(d, exist_ok=True)
+    t0, eb, info = time.time(), [], {}
+    if caps:
+        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_aus(roh, bw, bh, 3) if roh else None)
+    masse, out = {}, []
+
+    def bild(p):                                            # auf die Tinte zuschneiden: weniger Speicher auf dem Grafikchip
+        n = os.path.basename(p)
+        if n not in masse:
+            im = Image.open(p)
+            bb = im.getchannel("A").getbbox() if im.mode == "RGBA" else (0, 0) + im.size
+            bb = bb or (0, 0, 2, 2)
+            if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.9 * im.size[0] * im.size[1]:
+                im.crop(bb).save(p, compress_level=1)
+            else:
+                bb = (0, 0) + im.size
+            masse[n] = ["/motor/t_%s/%s" % (key, n), bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]]
+        return masse[n]
+    for x in eb:
+        t, st = 0.0, []
+        for f_, d_ in x["seq"]:
+            st.append([round(t, 4)] + bild(f_))
+            t += max(0.02, d_)
+        if x["stufen"] and x.get("ende") and x["ende"] != x["seq"][-1][0]:
+            st.append([round(t, 4)] + bild(x["ende"]))
+        out.append({"a": round(x["a"], 4), "b": round(x["b"], 4), "x": x["x"], "y": x["y"], "st": st, "flash": x.get("flash"),
+                    "jit": 1 if x.get("jit") else 0, "sway": 1 if x.get("sway") else 0, "offs": x.get("offs") or []})
+    r = {"key": key, "eb": out, "boosted": info.get("boosted", 0), "seed": seed}
+    save_json(fertig, r)
+    motor_putzen("t_", 4)
+    logline("MOTOR Text: %d Ebenen, %d Bilder in %.1f s (%s)" % (len(out), len(masse), time.time() - t0, style.get("look")))
+    return r
+
+
+def mini_stil(style):
+    style = dict(style or {})
+    return style if style.get("look") else {"look": "film", "color": "auto", "size": 1.0, "pos": "untertitel", "contrast": "auto", "anim": "aus"}
+
+
+def motor_lut(name):
+    """Film-Farben für den Grafikchip: Kantenlänge (4 Byte), dann N³×3 float32, Rot läuft am schnellsten (wie in der .cube)."""
+    np = lazy_import("numpy", ["numpy"])
+    p = film_lut(name)
+    n, z = 0, []
+    for t in open(p, encoding="utf-8", errors="ignore"):
+        if t.startswith("LUT_3D_SIZE"):
+            n = int(t.split()[1])
+        elif re.match(r"\s*-?[\d.]", t):
+            z.append([float(v) for v in t.split()[:3]])
+    return struct.pack("<I", n) + np.asarray(z, "<f4").tobytes()
+
+
+def motor_farbe(rid, soll):
+    """Farbprobe: stehen in der H.264-Datei genau die Zahlen, die das Fenster geschickt hat (Rec. 709, begrenzter Bereich)?"""
+    np = lazy_import("numpy", ["numpy"])
+    p = os.path.join(motor_dir(), os.path.basename(rid))
+    r = subprocess.run([FFMPEG, "-v", "error", "-f", "h264", "-i", p, "-f", "rawvideo", "-"], capture_output=True)
+    os.remove(p)
+    n = 320 * 160 * 3 // 2
+    a = np.frombuffer(r.stdout[4 * n:5 * n], np.uint8).astype(float)
+    Y, U, V = a[:51200].reshape(160, 320), a[51200:64000].reshape(80, 160), a[64000:].reshape(80, 160)
+    ab = 0.0
+    for i, z in enumerate(soll):
+        x, y = i % 4 * 40, i // 4 * 40
+        ist = Y[2 * y + 20:2 * y + 60, 2 * x + 20:2 * x + 60].mean(), U[y + 10:y + 30, x + 10:x + 30].mean(), V[y + 10:y + 30, x + 10:x + 30].mean()
+        ab = max([ab] + [abs(p_ - q_) for p_, q_ in zip(ist, z)])
+    return {"ok": bool(soll and ab < 3.0), "ab": round(float(ab), 2)}
+
+
+def mini_motor(job):
+    """Das Bild kommt fertig gerechnet aus dem Fenster (H.264, einmal ohne und einmal mit Text) – hier nur Ton dazu und ablegen."""
+    o, mo = job.opts, job.opts["motor"]
+    rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
+    song = o.get("song") or {}
+    sp = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+    roh = [os.path.join(motor_dir(), os.path.basename(str(mo.get(k) or ""))) for k in ("ohne", "mit")]
+    if not os.path.isfile(rec) or not os.path.isfile(sp) or not os.path.isfile(roh[0]):
+        raise UserError("Aufnahme oder Song fehlt.")
+    fps, dur = media_fps(rec), media_probe(rec)[2]
+    n = int(mo["n"])
+    L, s0 = n / fps[1], float(song.get("start") or 0)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    name = "%s_mini_%s_1.mp4" % (slug(re.sub(r"^\d{8}-\d{6}_", "", os.path.splitext(os.path.basename(rec))[0])), stamp)
+    out = os.path.join(OUT, name)
+    base, meta = base_paths(out)
+    job.say("Ton dazu …", 92)
+    aud = mini_edl(o.get("aud"), dur)
+    pre = ["-r", fps[0], "-f", "h264", "-i"]
+    copy = ["-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
+            % (1 if mo.get("voll") else 0), "-c:a", "aac", "-b:a", "256k", "-t", "%.3f" % L, "-movflags", "+faststart"]
+    if os.path.basename(rec) == os.path.basename(sp):
+        fc = ";".join(mini_ton_graph([(a, b) for a, b, _ in aud] or [(s0, s0 + L)], L))
+        run_ff(pre + [roh[0], "-i", sp, "-filter_complex", fc, "-map", "0:v", "-map", "[aud]"] + copy + [base])
+    else:
+        run_ff(pre + [roh[0], "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L)] + copy + [base])
+    if mo.get("mit") and os.path.isfile(roh[1]):
+        run_ff(pre + [roh[1], "-i", base, "-map", "0:v", "-map", "1:a", "-c:v", "copy"] + copy[2:4] + ["-c:a", "copy", "-movflags", "+faststart", out])
+    else:
+        shutil.copyfile(base, out)
+    for p in roh:
+        if os.path.isfile(p):
+            os.remove(p)
+    edl = mini_edl(o.get("edl"), dur)
+    style = mini_stil(o.get("capstyle"))
+    save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": [[a, b, False] for a, b, _ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
+                              "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
+                     "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
+    a0 = edl[0][0] if edl else 0.0
+    job.files.append({"file": name, "name": "Video 1", "label": "ab %s im Video%s" % (fmt_t(a0), " · lippensynchron" if o.get("sync") else ""), "a": a0})
+    job.file = name
+    record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "motor": 1,
+                  "at": a0, "synced": int(bool(o.get("sync"))), "videos": 1, "capstyle": style.get("look")})
+    logline("MOTOR Export: %s" % json.dumps(mo.get("info") or {}, ensure_ascii=False)[:600])
+    job.say("Fertig: 1 Video", 100)
+
+
 # v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
 # die etwas älteren wegmachen“. Beim Start (und per Knopf in den Einstellungen): nicht gesendete Videos, die älter als
 # KEEP_DAYS sind, gehen in den Papierkorb (wiederherstellbar). Heruntergeladene Clips, die KEIN noch vorhandenes Video
@@ -11521,6 +11854,10 @@ def cleanup_files(say=None):
             res["freed"] += b
         except OSError:
             pass
+    for f in os.listdir(motor_dir()):                   # v2.51: Masken und Text-Bilder des Motors (werden bei Bedarf neu gerechnet)
+        p = os.path.join(motor_dir(), f)
+        if f.startswith(("m_", "t_", "roh_")) and _old(p, KEEP_DAYS, now):
+            shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
         p = os.path.join(CLIPS, f)
         if os.path.abspath(p) in need or not os.path.isfile(p) or not _old(p, CLIP_KEEP_DAYS, now):
@@ -12626,6 +12963,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
  #p-text #tapHint{display:none}   /* v2.35: kleine Fenster – Platz für die Zeilen */
  #p-text .txgo button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
+/* v2.51: neuer Bildmotor – das fertige Bild im Rahmen (#recMot), rundherum dunkel das ganze Video (#recAll) */
+#recAll,#recMot{display:none}
+.recBox.mot video{visibility:hidden}
+.recBox.mot #recAll{display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.recBox.mot #recMot{display:block;position:absolute;inset:0;pointer-events:none}
+.recBox.mot.drag #recMot{visibility:hidden}
+#recMot canvas{display:block;width:100%;height:100%}
 /* v2.48 Mittig: gemessen mit v248/ctr.py (Tinte im Knopf gegen Knopf-Mitte) */
 @media(min-width:981px){.top{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr)}.top .tools{justify-self:end}}
 .st,.st.done{padding:0 11px 0 9px}.st i{flex:none;line-height:1}
@@ -12686,7 +13030,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="recDrop" id="recDrop"><em><svg class="ic" viewBox="0 0 20 20" width="44" height="44" aria-hidden="true"><path d="M10 13.5v-10M6 7.2l4-4 4 4M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg></em><b>Video hier reinziehen</b><span id="recWait">ProRes, 4K, iPhone</span>
 <div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video><video id="recVid2" muted playsinline preload="auto"></video>
-<div class="crop" id="recCrop"><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
+<canvas id="recAll"></canvas><div class="crop" id="recCrop"><div id="recMot"></div><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
 <span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus"><svg class="recSvg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="14" height="14" rx="2"/><path d="M5.7 1v14M10.3 1v14M1 5.7h14M1 10.3h14"/></svg></button></div>
 <div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)"><svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg></button><span class="rtime" id="recTime"></span>
 <span class="recTools"><button type="button" class="chip on" id="recToolV" title="Auswählen + ziehen (V)" aria-label="Auswahl"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 1.5v12l3-3 2 4.3 1.9-.9-2-4.1h4.1z" fill="currentColor"/></svg></button><button type="button" class="chip" id="recToolC" title="Klinge: Klick ins Stück schneidet dort (C)" aria-label="Klinge"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M10.5 1 15 5.5 7 13.5 2.5 9z" fill="currentColor"/><path d="M1.5 10.5 5.5 14.5" stroke="currentColor" stroke-width="1.6"/></svg></button></span>
@@ -12889,7 +13233,7 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
 // v2.42 – „mittendrin abgebrochen … trotzdem kam das alte Video“: Zurück (oder ✕) während es baut = wirklich abbrechen
 let jobRun=false,jobFrom='';
-function jobCancel(){if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
+function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
 function jobGo(id){if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
 function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
@@ -13267,7 +13611,7 @@ function useRec(j,name){RECF={id:j.id,name,prep:j.prep||''};recClear();RECC=null
  $('recInfo').textContent=name;$('recNew').hidden=false;try{localStorage.setItem('recLast',JSON.stringify(RECF))}catch(e){}
  api('/api/recstrip?id='+encodeURIComponent(j.id)).then(r=>{if(!r||!r.img||!RECF||RECF.id!==j.id)return;const im=new Image();
   im.onload=()=>{recStrip={im,n:r.n,cols:r.cols,dur:r.dur,w:im.naturalWidth/r.cols,h:im.naturalHeight/Math.ceil(r.n/r.cols)};recDraw()};im.src=r.img}).catch(()=>{});
- renderStepper();prevBox();ev('mini_rec',{name})}
+ renderStepper();prevBox();mmLade(j.id);ev('mini_rec',{name})}
 const recL=()=>song?Math.max(0.5,song.end-song.start):8;
 // v2.30 Zuschnitt: Rahmen im ganzen Bild (Anteile), Seitenverhältnis je Format, „Frei“ = selbst aufziehen
 const FMT_AR={'54':1.25,'45':0.8,'169':16/9,'239':2.39,'11':1,'916':9/16};let RECC=null;
@@ -13285,7 +13629,7 @@ function cropDraw(){const c=RECC,el=$('recCrop');if(!c)return;el.style.left=(c.x
  if(!recProbe)recVidTf(1);dialDraw()}
 // v2.47 – Drehen wie in Apple Fotos: der Rahmen bleibt gerade, das Video dreht sich darunter (um die Rahmenmitte) und der Rahmen wird nur
 // so weit kleiner, dass keine schwarzen Ecken reinkommen. bw/bh = deine Größe ohne Drehung – zurück auf 0° ist wieder alles wie vorher.
-function recVidTf(z){const c=RECC;if(!c)return;['recVid','recVid2'].forEach(id=>{const v=$(id);v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
+function recVidTf(z){const c=RECC;if(!c)return;['recVid','recVid2','recAll'].forEach(id=>{const v=$(id);v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
  v.style.transform=(c.r?'rotate('+(-c.r).toFixed(3)+'deg) ':'')+(z!==1?'scale('+z.toFixed(5)+')':'')})}
 function cropKeep(c){const va=recVA(),r=Math.abs(c.r||0)*Math.PI/180;if(!r)return c;const co=Math.cos(r),si=Math.sin(r),W=c.w*va,H=c.h,ex=(W*co+H*si)/2,ey=(W*si+H*co)/2,k=Math.min(1,va/2/ex,0.5/ey),X=ex*k/va,Y=ey*k,
   cx=Math.max(X,Math.min(1-X,c.x+c.w/2)),cy=Math.max(Y,Math.min(1-Y,c.y+c.h/2)),w=c.w*k,h=c.h*k;return Object.assign({},c,{w,h,x:cx-w/2,y:cy-h/2})}
@@ -13422,8 +13766,8 @@ function recShelfDraw(){const s=$('recShelf'),was=s.hidden;s.hidden=!RECX.length
   const b=document.createElement('b');b.textContent=recLen(o).toFixed(1).replace('.',',')+' s';e.append(c,b);e.onpointerdown=ev=>recShelfDown(ev,i);box.appendChild(e)});
  if(was!==s.hidden)requestAnimationFrame(recLayout)}
 // ---- Vorschau
-function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{$('recVid2').style.opacity=0;try{v.currentTime=Math.max(0,Math.min(t,(recDur||t)-0.05))}catch(e){}},16)}
-function recShowTl(t){fxPrevSoon();recT=Math.max(0,Math.min(recTotal(),t));recSeek(recMap(recT).s);$('recTag').textContent='';recFollow();recPhDraw();recCapStill()}
+function recSeek(t){if(mmAn()){mmZeig(recT,t);return}const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{$('recVid2').style.opacity=0;try{v.currentTime=Math.max(0,Math.min(t,(recDur||t)-0.05))}catch(e){}},16)}
+function recShowTl(t){recT=Math.max(0,Math.min(recTotal(),t));if(mmAn())mmZeig(recT);else{fxPrevSoon();recSeek(recMap(recT).s)}$('recTag').textContent='';recFollow();recPhDraw();recCapStill()}
 function recShowEdge(s,txt){recSeek(s);$('recTag').textContent=txt;$('recFxImg').hidden=true}
 // ---- Schneiden (Klinge, S, ⌘K)
 function recCutAt(ln,i,t){const x=(ln===1?RECE:RECV)[i],t0=recPos({ln,i}),s=x.a+recRt(t)-t0;if(s-x.a<0.066||x.b-s<0.066){recMsg('Zu nah am Rand zum Schneiden');return false}
@@ -13543,7 +13887,7 @@ async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('
  recLayout();recDraw();recShowTl(recT);uEnter()}
 // Lippensync läuft still im Hintergrund: passt der Song ins Video, steht das erste Stück gleich an der passenden Stelle (🎯)
 async function recFindSync(){const k=recKey;let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}if(k!==recKey)return;
- if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited){recDefault();uBase('rec')}recDraw();if(!recProbe)recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
+ if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited&&!jobRun){recDefault();uBase('rec')}recDraw();if(!recProbe&&STEP==='rec')recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
 // Probe: Bild + Text drüber, Ton = Song-Stelle (oder der Ton der Stücke)
 // v2.49: alle Textbilder werden vorab geholt (vorher erst, wenn die Zeile dran war – so lange stand das Bild der VORIGEN Zeile da)
 function recCapBody(c,st){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,c.e-c.s).toFixed(2),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return body}
@@ -13561,20 +13905,24 @@ function capAtT(cs,t,sh){let r=null;for(const c of cs)if(t>=c.s+sh&&t<c.e+sh)r=c
 function recCapAt(t,cs){return capAtT(cs||recCaps(capStyle()),t,+$('capShift').value||0)}
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
-function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
+function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);if(p.mm){p.zu();$('recPlay').innerHTML=IC_PLAY;recPhDraw();if(mmAn())mmZeig(recT);recCapStill();return}const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
  if(p.cur===B){const s=B.currentTime;A.addEventListener('seeked',()=>{if(!recProbe)B.style.opacity=0},{once:true});try{A.currentTime=s}catch(e){}}else B.style.opacity=0;$('recPlay').innerHTML=IC_PLAY;recPhDraw();recCapStill()}
 const IC_PLAY='<svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg>',IC_STOP='<svg class="recSvg" width="14" height="14" viewBox="0 0 14 14"><rect x="1" y="1" width="12" height="12" rx="2" fill="currentColor"/></svg>';
-$('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}clearTimeout(recSeekT);
- const A=ac();A.resume();const own=recOwn(),F=recFlat(),T=recTotal(),p0=recT>=T-0.05?0:recT,st=capStyle(),srcs=[];let v=$('recVid'),w=$('recVid2');w.style.opacity=0;recPhClick=false;
- const seam=k=>k>0&&Math.abs(F[k].a-(F[k-1].a+F[k-1].t1-F[k-1].t0))<0.05,ready=k=>{for(let j=k+1;j<F.length;j++)if(!seam(j)){try{w.currentTime=Math.min(F[j].a,recDur-0.05)}catch(e){}return j}return -1};
- const m=recMap(p0,F);if(Math.abs(v.currentTime-m.s)>0.04)v.currentTime=Math.min(m.s,recDur-0.05);
- const me=recProbe={srcs,raf:0,cur:v};$('recPlay').innerHTML=IC_STOP;await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
- const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),tA=A.currentTime+0.02;
+// Ton starten, zurück kommt die Uhr (Sekunden auf der Timeline – das, was gerade wirklich zu hören ist)
+function recTon(A,p0,T,srcs){const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),tA=A.currentTime+0.02;
  const mk=(when,off,dur)=>{const s=A.createBufferSource();s.buffer=song.buf;s.connect(A.destination);s.start(when,Math.max(0,off),Math.max(0.01,dur));srcs.push(s)};
- if(own){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+recLen(x);if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,recLen(x)-sk)})}
- else mk(tA,song.start+p0,T-p0);
- let k0=m.k,nx=ready(m.k),fixT=performance.now();const capL=recCaps(st);$('recTag').textContent='';$('recFxImg').hidden=true;recFollow(1);ev('mini_probe',{t:p0,n:F.length});
- const tick=()=>{if(!recProbe)return;const t=p0+Math.max(0,A.currentTime-tA-lat);if(t>=T){recT=0;recStop();recShowTl(0);return}
+ if(recOwn()){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+recLen(x);if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,recLen(x)-sk)})}
+ else mk(tA,song.start+p0,T-p0);return()=>p0+Math.max(0,A.currentTime-tA-lat)}
+$('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}clearTimeout(recSeekT);
+ const A=ac();A.resume();const F=recFlat(),T=recTotal(),p0=recT>=T-0.05?0:recT,st=capStyle(),srcs=[];let v=$('recVid'),w=$('recVid2');w.style.opacity=0;recPhClick=false;
+ const seam=k=>k>0&&Math.abs(F[k].a-(F[k-1].a+F[k-1].t1-F[k-1].t0))<0.05,ready=k=>{for(let j=k+1;j<F.length;j++)if(!seam(j)){try{w.currentTime=Math.min(F[j].a,recDur-0.05)}catch(e){}return j}return -1};
+ const me=recProbe={srcs,raf:0,cur:v};$('recPlay').innerHTML=IC_STOP;ev('mini_probe',{t:p0,n:F.length});
+ if(mmAn()){recPhClick=false;mmProbe(me,p0,()=>recTon(A,p0,T,srcs)).catch(e=>{recStop();mmFehler(e,'Abspielen')});return}
+ const m=recMap(p0,F);if(Math.abs(v.currentTime-m.s)>0.04)v.currentTime=Math.min(m.s,recDur-0.05);
+ await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
+ const zeit=recTon(A,p0,T,srcs);
+ let k0=m.k,nx=ready(m.k),fixT=performance.now();const capL=recCaps(st);$('recTag').textContent='';$('recFxImg').hidden=true;recFollow(1);
+ const tick=()=>{if(!recProbe)return;const t=zeit();if(t>=T){recT=0;recStop();recShowTl(0);return}
   const mm=recMap(t,F),now=performance.now();
   if(mm.k!==k0){let hard=false;for(let j=k0+1;j<=mm.k;j++)if(!seam(j))hard=true;if(hard){if(nx===mm.k&&w.readyState>=2){w.play().catch(()=>{});w.style.opacity=1;v.style.opacity=v===$('recVid')?1:0;v.pause();[v,w]=[w,v];if(v===$('recVid'))w.style.opacity=0;recProbe.cur=v}else v.currentTime=mm.s;fixT=now;nx=ready(mm.k)}k0=mm.k}
   else if(Math.abs(v.currentTime-mm.s)>0.2&&now-fixT>600&&mm.s<recDur-0.1){v.currentTime=mm.s;fixT=now}
@@ -13612,10 +13960,12 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECC,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
+ const o={rec:RECF.id,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECC,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
+ if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
+ const r=await api('/api/mini',o);
  if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
- ev('mini_go',{fmt:REC.fmt,n:F.length,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:F.map(x=>(recObj(x).fx||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
+ ev('mini_go',{fmt:REC.fmt,n:F.length,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
@@ -13637,18 +13987,21 @@ function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document
  $('recFxAll').hidden=!f||!recSel||N<2;if(f&&!$('recFxImg').hidden)return;if(!f)$('recFxImg').hidden=true}
 function fxSet(ch){const T=fxTargets(),base=recFx()||{m:'leuchten'};T.forEach(x=>{if(ch.m==='aus'){delete x.fx;return}x.fx=Object.assign({},x.fx||base,ch);if(ch.m&&x.fx.m!==base.m)delete x.fx.c;if(ch.m)x.fx.m=ch.m});
  const lab=ch.m==='aus'?'Effekt aus':ch.m?'Effekt '+FXN[ch.m]:ch.c?'Effekt-Farbe':'Effekt-Übergang';
- uPush({k:'set',el:'Mini '+lab,v:(ch.m||ch.c||ch.u)+' → '+(recSel?'Stück '+(recSel.ln===2?'V2.':'')+(recSel.i+1):'alle'),where:'Bild'});uSync('rec',lab);recTlDraw();fxUI();fxPrev(ch.u&&ch.u!=='hart')}
+ uPush({k:'set',el:'Mini '+lab,v:(ch.m||ch.c||ch.u)+' → '+(recSel?'Stück '+(recSel.ln===2?'V2.':'')+(recSel.i+1):'alle'),where:'Bild'});uSync('rec',lab);recTlDraw();fxUI();fxZeig(ch.u&&ch.u!=='hart')}
+// Mit dem neuen Bildmotor (v2.51) steht der Effekt sofort im Bild, ein Übergang spielt sich kurz vor
+function fxZeig(tr){if(!mmAn()){fxPrev(tr);return}const x=recObj(recSel),m=recMap(recT);if(x&&(m.ln!==recSel.ln||m.i!==recSel.i))recT=Math.min(recTotal(),recPos(recSel)+.3*recLen(x));recPhDraw();if(tr&&mmVorspiel(x?recSel:m))return;recShowTl(recT);if(tr)fxPrev(true)}
 let fxSeq=0,fxT=0;
 async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe){im.hidden=true;return}const n=++fxSeq;
  const mm=recMap(recT),x=recObj(recSel),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
- $('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
+ const mm_=mmAn(),t0=recT;if(!mm_)$('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
  try{r=await api('/api/fxprev',{rec:RECF.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:RECC,tr:tr?fxTr(f):null})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
- if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;
+ if(mm_&&(!mmAn()||!MM.fehlt||recT!==t0||MM.ex))return;   // inzwischen zeigt der Bildmotor das Richtige
+ if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;if(mm_)return;
  $('recMsg').textContent='✨ '+FXN[f.m]+(tr?' · Übergang '+FXT[fxTr(f)]:' – Vorschau für dieses Bild')}
-const fxPrevSoon=()=>{clearTimeout(fxT);$('recFxImg').hidden=true;if(recFx())fxT=setTimeout(fxPrev,450)};
+const fxPrevSoon=()=>{clearTimeout(fxT);if(mmAn()){mmZeig(recT);return}$('recFxImg').hidden=true;if(recFx())fxT=setTimeout(fxPrev,450)};
 document.querySelectorAll('#recFxSeg button').forEach(b=>b.onclick=()=>fxSet({m:b.dataset.v}));
 document.querySelectorAll('#recFxHard button').forEach(b=>b.onclick=()=>fxSet({u:b.dataset.v}));
-$('recFxAll').onclick=()=>{const f=recFx();if(!f)return;RECE.concat(RECV).forEach(x=>{x.fx=Object.assign({},f)});uPush({k:'set',el:'Mini Effekt auf alle',v:f.m,where:'Bild'});uSync('rec','Effekt auf alle');recTlDraw();fxUI()};
+$('recFxAll').onclick=()=>{const f=recFx();if(!f)return;RECE.concat(RECV).forEach(x=>{x.fx=Object.assign({},f)});uPush({k:'set',el:'Mini Effekt auf alle',v:f.m,where:'Bild'});uSync('rec','Effekt auf alle');recTlDraw();fxUI();if(mmAn())mmZeig(recT)};
 fxUI();
 
 window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
@@ -14175,7 +14528,7 @@ async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text
  if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
  const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
-function recCapStill(){if(recProbe||!RECC)return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
+function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
@@ -14434,6 +14787,304 @@ $('motTest').onclick=async()=>{const b=$('motTest'),v=$('motView'),m=$('motMsg')
  const tp=String(R.tempo).replace('.',',');
  m.textContent=(R.fluessig&&R.exportOk?'✓ Läuft flüssig: '+tp+'× schneller als nötig.':R.fluessig?'Abspielen läuft flüssig, der Export noch nicht richtig.':R.tempo?'Noch nicht flüssig genug ('+tp+'×).':'Geht hier noch nicht.')+' Schick mir jetzt den Bericht.';$('motRep').hidden=false};
 $('motRep').onclick=async()=>{const r=await api('/api/report',{});$('motMsg').textContent=r.error||'Liegt im Finder bereit: '+r.path.split('/').pop()+' – ab in den Chat damit.'};
+/* ---------- Mini auf dem neuen Bildmotor (v2.51): Bild, Effekte, Übergänge und Text auf dem Grafikchip ----------
+   Formeln und Zahlen stehen genauso in 72_effekte.py (fx_frame, fx_mix, fx_plan) – ändert sich ein Aussehen, dann an beiden Stellen.
+   Alle Zwischenbilder liegen „oben = Zeile 0“; erst beim Zeigen wird gekippt. */
+const MF_COL={leuchten:{blau:[.35,.62,1],weiss:[1,.92,.78],rot:[1,.25,.2],lila:[.72,.38,1],gruen:[.35,1,.55]},partikel:{blau:[.25,.5,1],cyan:[.2,.95,1],pink:[1,.32,.8],gold:[1,.75,.25]},waerme:{regenbogen:null,glut:null,nacht:null},
+ echo:{szene:null,bunt:null,blau:[.25,.55,1],rot:[1,.25,.2],weiss:[1,.95,.88],gruen:[.3,1,.5]},strahlen:{lila:[.68,.36,1],blau:[.32,.6,1],gold:[1,.74,.3],rot:[1,.28,.2],weiss:[1,.95,.88]}};
+const MF_ECHO=[[.2,.95,1],[.2,.55,1],[.45,.3,1],[.85,.25,.95],[1,.25,.55],[1,.45,.2]],MF_GAP=4,MF_TRANS={weich:.35,hart:0,flackern:.5,scan:.5,glitch:.4};
+const mfCol=(m,c)=>{const t=MF_COL[m]||{},k=c in t?c:Object.keys(t)[0];return[k,t[k]||null]};
+const mfRnd=s=>()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+// Übergangs-Fenster wie fx_plan(): [{von,bis,fa,fb,art}]
+function mfPlan(P,fps){const key=f=>f?f.m+'/'+(f.c||''):null,out=[],n=P.length;for(let i=0;i<=n;i++){const L=i?P[i-1]:null,R=i<n?P[i]:null,fl=L&&L.fx||null,fr=R&&R.fx||null;
+  if(L&&R&&key(fl)===key(fr)||!(fl||fr))continue;const art=fxTr(fr||fl),t=R?R.f0:L.f1,d=Math.round(MF_TRANS[art]*fps);if(!d)continue;const room=p=>Math.floor((p.f1-p.f0)/2),p=(von,bis,fa,fb)=>{if(bis>von)out.push({von,bis,fa,fb,art})};
+  if(!L||!R){if(art!=='weich'){const e=Math.min(d,room(R||L));R?p(t,t+e,null,fr):p(t-e,t,fl,null)}}
+  else if(fl&&fr){if(R.cont)p(t-Math.min(d>>1,room(L)),t+Math.min(d-(d>>1),room(R)),fl,fr)}
+  else if(!!fr!==!!R.cont)p(t,t+Math.min(d,room(R)),fl,fr);else p(t-Math.min(d,room(L)),t,fl,fr)}return out}
+
+const MF_GLUT='x=clamp(x,0.,1.);vec3 a=vec3(.02,0.,.06),b=vec3(.35,.05,.55),c=vec3(.85,.15,.3),d=vec3(1.,.5,.05),e=vec3(1.,.85,.2),f=vec3(1.,1.,.9);return x<.25?mix(a,b,x/.25):x<.5?mix(b,c,(x-.25)/.25):x<.72?mix(c,d,(x-.5)/.22):x<.9?mix(d,e,(x-.72)/.18):mix(e,f,(x-.9)/.1);';
+const MF_V=`#version 300 es
+in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`,MF_K=`#version 300 es
+precision highp float;precision highp sampler2D;precision highp sampler3D;in vec2 v;out vec4 o;
+uniform sampler2D rausch;uniform vec2 rz;float korn(){return texelFetch(rausch,(ivec2(gl_FragCoord.xy)+ivec2(rz))&511,0).r;}
+float hell(vec3 x){return dot(x,vec3(.299,.587,.114));}
+`;
+const MF={
+ // Bild: Rahmen + Neigung + Kamera-Zoom, sauber gefiltert (Catmull-Rom, beim Verkleinern breiter), dann „Kino“-Farben
+ bild:`uniform sampler2D vid;uniform vec4 rah;uniform vec2 dreh,sgr,ogr;uniform float z,vrot,kino;uniform sampler3D lut;
+float kr(float x){x=abs(x);return x<1.?(1.5*x-2.5)*x*x+1.:x<2.?((-.5*x+2.5)*x-4.)*x+2.:0.;}
+void main(){vec2 d=(v-.5)/z*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh.y*d.x+dreh.x*d.y);vec2 u=q/sgr;ivec2 gr=textureSize(vid,0);
+ vec2 c=vrot<.5?u:vrot<1.5?vec2(u.y,1.-u.x):vrot<2.5?1.-u:vec2(1.-u.y,u.x);vec2 px=c*vec2(gr)-.5;float s=clamp(rah.z/ogr.x/z,1.,3.);
+ vec3 x=vec3(0.);float g=0.;int R=int(ceil(2.*s));ivec2 b=ivec2(floor(px));
+ for(int j=1-R;j<=R;j++){float wy=kr((float(b.y+j)-px.y)/s);if(wy==0.)continue;for(int i=1-R;i<=R;i++){float w=wy*kr((float(b.x+i)-px.x)/s);x+=texelFetch(vid,clamp(b+ivec2(i,j),ivec2(0),gr-1),0).rgb*w;g+=w;}}
+ x=clamp(x/g,0.,1.);if(kino>.5){float n=float(textureSize(lut,0).x);x=mix(x,texture(lut,(x*(n-1.)+.5)/n).rgb,.7);float r=length((v-.5)*ogr)/length(ogr*.5);float c4=cos(.62831853*r);c4*=c4;c4*=c4;x=clamp(x*c4-.0731*(1.-c4),0.,1.);}
+ o=vec4(x,1.);}`,
+ kopie:`uniform sampler2D a;void main(){o=texture(a,v);}`,
+ zeigen:`uniform sampler2D a;void main(){o=vec4(texture(a,vec2(v.x,1.-v.y)).rgb,1.);}`,
+ basis:`uniform sampler2D bild,mk;uniform float z;void main(){float y=hell(texture(bild,v).rgb),m=texture(mk,.5+(v-.5)/z).r;o=vec4(y,m,y*m,1.);}`,
+ weich:`uniform sampler2D a;uniform vec2 px;uniform float sg;void main(){vec4 s=vec4(0.);float g=0.;int R=int(ceil(3.*sg));for(int i=-R;i<=R;i++){float w=exp(-.5*float(i*i)/(sg*sg));s+=texture(a,v+px*float(i))*w;g+=w;}o=s/g;}`,
+ relief:`uniform sampler2D b5,b0;void main(){vec4 q=texture(b5,v);float lo=q.b/(q.g+1e-3),y=texture(b0,v).r;o=vec4(clamp((y-lo)/(.35*lo+.05),-1.,1.),0.,0.,1.);}`,
+ leuchten:`uniform sampler2D bild,A,g1,g2,g3,rel;uniform vec3 C;void main(){vec3 x=texture(bild,v).rgb,sat=pow(C,vec3(1.8));vec4 a=texture(A,v);
+ float fold=clamp(-texture(rel,v).r-.4,0.,.6);vec3 core=1.-fold*(1.-C)*.18,bg=(.45*x+.55*a.r*(.25+sat))*.42,h=clamp(texture(g1,v).g*(.5*C+.5*sat)+.95*texture(g2,v).g*sat+.55*texture(g3,v).g*sat,0.,1.);
+ vec3 y=1.-(1.-bg)*(1.-h);y=y*(1.-a.g)+core*a.g;o=vec4(clamp(y+korn()*(.05-.03*a.g),0.,1.),1.);}`,
+ waerme:`uniform sampler2D A,b5,b3,rel;uniform vec2 yy;uniform float art;
+vec3 turbo(float x){x=clamp(x,0.,1.);return clamp(vec3(.13572138+x*(4.6153926+x*(-42.66032258+x*(132.13108234+x*(-152.94239396+x*59.28637943)))),.09140261+x*(2.19418839+x*(4.84296658+x*(-14.18503333+x*(4.27729857+x*2.82956604)))),.1066733+x*(12.64194608+x*(-60.58204836+x*(110.36276771+x*(-89.90310912+x*27.34824973))))),0.,1.);}
+vec3 glut(float x){@@GLUT@@}
+void main(){float in_=texture(b5,v).g,yp=clamp((v.y-yy.x)/max(.05,yy.y-yy.x),0.,1.),heat=clamp(.36+.24*in_+.36*yp+.05*texture(rel,v).r,.3,1.),cv=clamp(.05+.1*(1.-v.y)+.16*texture(b5,v).r,.02,.27);
+ vec3 p=art<.5?turbo(heat):art<1.5?glut(heat):vec3(.1,1.,.25)*(.35+.75*heat),c=art<.5?turbo(cv):art<1.5?glut(cv*.9):vec3(.05,.4,.1)*(.25+1.2*cv);
+ float e=clamp(texture(b3,v).g*1.3-.15,0.,1.);vec3 y=c*(1.-e)+p*e;if(art>1.5)y+=korn()*vec3(.02,.06,.02);o=vec4(clamp(y,0.,1.),1.);}`,
+ // Glitzer: drei Tiefen Sterne (R ungefiltert, G/B werden danach leicht weich)
+ punkte:`uniform sampler2D feld;uniform vec2 gr,s0,s1,s2;uniform float c,k;vec2 F(vec2 s){vec2 p=mod(floor(gl_FragCoord.xy)-s,gr);return texelFetch(feld,ivec2(p/c),0).rg;}
+float d(vec2 s,float th,float q,float pw,float gn){vec2 f=F(s);return f.x<th?(.35+.65*pow(clamp(sin(f.y+k*(.05+.03*q)),0.,1.),pw))*gn:0.;}
+void main(){o=vec4(d(s0,.03,0.,2.,.75),d(s1,.01,1.,3.,1.),d(s2,.0035,2.,4.,1.3),1.);}`,
+ punktweich:`uniform sampler2D a;uniform vec2 px;void main(){vec3 s=vec3(0.);vec2 g=vec2(0.);for(int i=-7;i<=7;i++){vec2 w=exp(-.5*float(i*i)/vec2(2.,6.));vec3 x=texture(a,v+px*float(i)).rgb;s.gb+=x.gb*w;g+=w;}o=vec4(texture(a,v).r,s.gb/g,1.);}`,
+ licht:`uniform sampler2D a,st,A,wolk;uniform vec2 wg;uniform float k;
+void main(){vec3 d=texture(a,v).rgb;vec2 u=v*wg;float n1=clamp((texture(wolk,u+vec2(-.10,-.04)*k/256.).r+texture(wolk,u+vec2(.07,-.05)*k/256.).g-.62)*1.7,0.,1.),n2=clamp((texture(wolk,u+vec2(-.05,.06)*k/256.).b-.35)*2.2,0.,1.);
+ o=vec4(d.r+clamp(d.g*11.,0.,1.5)+clamp(d.b*18.,0.,1.5),n1,n2,min(texture(st,v).r,1.3));}`,
+ licht2:`uniform sampler2D a,A,rel;void main(){vec4 q=texture(a,v);float nb=clamp(q.g*(.85+.3*texture(rel,v).r),0.,1.);o=vec4(clamp(q.r*(.55+.75*nb)+q.a,0.,1.6)*texture(A,v).g,nb,q.b,1.);}`,
+ partikel:`uniform sampler2D bild,A,m02,m012,m05,L,l1,l2;uniform vec3 C;void main(){vec3 x=texture(bild,v).rgb,sat=pow(C,vec3(1.8)),q=texture(L,v).rgb;vec4 a=texture(A,v);float M=a.g,rim=clamp((M-texture(m02,v).g)*2.,0.,1.);
+ vec3 c2=clamp(sat*.55+vec3(.45,.12,.5)*max(sat.r,max(sat.g,sat.b)),0.,1.),body=sat*.1+mix(sat,c2,q.b)*(.62*pow(q.g,1.5))+C*(.3*pow(q.g,4.))+.42*rim*(.5*sat+.5*C);
+ float glow=(texture(l1,v).r+texture(l2,v).r)*.9,aura=texture(m012,v).g*.38+texture(m05,v).g*.34;vec3 bg=(.25*x+.75*a.r*(.5+.6*sat))*.3;
+ vec3 y=1.-(1.-bg)*(1.-clamp(aura*(.7*sat+.3*C),0.,1.));y=y*(1.-M)+(body+q.r*(.72+.28*C))*M;y=1.-(1.-clamp(y,0.,1.))*(1.-clamp(glow*(.55*sat+.45*C)*.75,0.,1.));o=vec4(clamp(y+korn()*.025,0.,1.),1.);}`,
+ echo3:`uniform sampler2D e0,e1,e2;uniform vec3 ez;uniform vec2 mi;uniform float z;float h(sampler2D e,float q){vec2 u=mi+(v-mi)/q;return texture(e,.5+(u-.5)/z).r;}void main(){o=vec4(h(e0,ez.x),h(e1,ez.y),h(e2,ez.z),1.);}`,
+ echo:`uniform sampler2D bild,A,a1,a2,b1,b2,m02;uniform vec3 F[6];
+void main(){vec3 x=texture(bild,v).rgb;vec4 a=texture(A,v);vec3 y=(.55*x+.45*hell(x))*.36,s1=texture(a1,v).rgb,s2=texture(b1,v).rgb,w1=texture(a2,v).rgb,w2=texture(b2,v).rgb;
+ for(int q=6;q>=1;q--){float s=q>3?s2[q-4]:s1[q-1],w=q>3?w2[q-4]:w1[q-1],al=.92-.1*float(q),li=clamp((s-w)*2.6,0.,1.);y=y*(1.-s*al*.8)+(s*al*.62+li*al*.55)*F[q-1];}
+ y+=korn()*.035;float sh=clamp((texture(m02,v).g-a.g)*1.2,0.,1.);y*=1.-.55*sh;y=y*(1.-a.g)+clamp((x-.5)*1.12+.54,0.,1.)*a.g;o=vec4(clamp(y,0.,1.),1.);}`,
+ funken:`uniform sampler2D feld,A;uniform float k;void main(){vec4 f=texelFetch(feld,ivec2(gl_FragCoord.xy),0);float m=texture(A,v).g,tw=.35+.65*clamp(sin(f.y+k*(.07+.1*f.z)),0.,1.);o=vec4(((f.x<.035?tw*3.2:0.)+.05)*m,0.,0.,1.);}`,
+ ziehen:`uniform sampler2D a;uniform vec2 mi;uniform float q;void main(){o=vec4(.55*texture(a,v).r+.55*texture(a,mi+(v-mi)/q).r,0.,0.,1.);}`,
+ strahlen:`uniform sampler2D bild,A,R,m012,m06,rel;uniform vec3 C;void main(){vec3 x=texture(bild,v).rgb,sat=pow(C,vec3(1.8));vec4 a=texture(A,v);float r=1.-exp(-2.4*clamp(texture(R,v).r,0.,3.));
+ vec3 bg=(.35*x+.65*a.r*(.3+.9*sat))*.3,h=texture(m012,v).g*C*.7+texture(m06,v).g*sat*.5,y=1.-(1.-bg)*(1.-clamp(r*(.35*C+.75*sat)+h,0.,1.)),b=1.-(1.-C)*(.2+.14*clamp(-texture(rel,v).r-.2,0.,.8));
+ y=y*(1.-a.g)+b*a.g;o=vec4(clamp(y+korn()*.045,0.,1.),1.);}`,
+ mix:`uniform sampler2D X,Y,A,st;uniform vec3 tint;uniform vec2 gr;uniform float p,art,an;
+vec3 st_(float cx){float x=mod(floor(gl_FragCoord.x)-cx,gr.x);vec2 s=texelFetch(st,ivec2(0,int(gl_FragCoord.y)),0).rg;ivec2 i=ivec2(int(mod(x-s.y,gr.x)),int(gl_FragCoord.y));return s.x>.5?texelFetch(Y,i,0).rgb:texelFetch(X,i,0).rgb;}
+void main(){vec3 a=texture(X,v).rgb,b=texture(Y,v).rgb,y;
+ if(art<.5){float w=p*p*(3.-2.*p);y=a*(1.-w)+b*w;}
+ else if(art<1.5){float w=max(an,.1*p);y=a*(1.-w)+clamp(b*(1.+(an>0.&&an<1.?.18:0.)),0.,1.)*w;}
+ else if(art<2.5){float q=p*p*(3.-2.*p),yl=1.06-1.12*q,yy=floor(gl_FragCoord.y)/gr.y,w=clamp((yy-yl)/.02+.5,0.,1.),d=abs(yy-yl),gl=(exp(-pow(d/.0035,2.))+.42*exp(-pow(d/.03,2.)))*(.3+.7*texture(A,v).g);y=a*(1.-w)+b*w+gl*(.45+.55*tint);}
+ else{float am=1.-abs(2.*p-1.),c=floor(gr.x*.008*am+.5);y=vec3(st_(c).r,st_(0.).g,st_(-c).b);}
+ o=vec4(clamp(y,0.,1.),1.);}`,
+ text:`uniform sampler2D a;uniform float h;void main(){vec4 x=texture(a,v);if(h>-1.&&x.a>0.){vec3 c=x.rgb/x.a;float y=hell(c),u=(c.b-y)*.564,w=(c.r-y)*.713,r=radians(h),cs=cos(r)*1.15,sn=sin(r)*1.15;float U=cs*u-sn*w,V=sn*u+cs*w;c=clamp(vec3(y+1.403*V,y-.344*U-.714*V,y+1.773*U),0.,1.);x.rgb=c*x.a;}o=x;}`,
+ // Bild als YUV 4:2:0, Rec. 709, begrenzter Bereich – je 4 Werte in einem Pixel; unter Y stehen erst alle U-, dann alle V-Zeilen (je zwei pro Pixelzeile)
+ yuv:`uniform sampler2D a;uniform vec2 gr;uniform float tw;vec3 P(float x,float y){return texelFetch(a,ivec2(clamp(vec2(x,y),vec2(0.),gr-1.)),0).rgb;}const vec3 W=vec3(.2126,.7152,.0722);
+void main(){vec2 f=floor(gl_FragCoord.xy);vec4 r;if(f.y<gr.y){for(int i=0;i<4;i++)r[i]=(16.+219.*dot(P(f.x*4.+float(i),f.y),W))/255.;}
+ else{float hz=step(tw*.5,f.x),j=(f.y-gr.y)*2.+hz;bool V=j>=gr.y*.5;float x0=(f.x-hz*tw*.5)*4.,y=(V?j-gr.y*.5:j)*2.;for(int i=0;i<4;i++){float x=(x0+float(i))*2.;vec3 c=(P(x-1.,y)+2.*P(x,y)+P(x+1.,y)+P(x-1.,y+1.)+2.*P(x,y+1.)+P(x+1.,y+1.))/8.;float l=dot(c,W);r[i]=(128.+224.*(V?(c.r-l)/1.5748:(c.b-l)/1.8556))/255.;}}o=r;}`};
+
+class MiniBuehne{
+ constructor(w,h){const cv=this.cv=document.createElement('canvas');cv.width=this.w=w;cv.height=this.h=h;this.S=Math.min(w,h);
+  const g=this.g=cv.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'high-performance',preserveDrawingBuffer:true});if(!g)throw Error('Grafikchip nicht erreichbar');
+  if(!g.getExtension('EXT_color_buffer_float')&&!g.getExtension('EXT_color_buffer_half_float'))throw Error('Grafikchip kann keine feinen Zwischenbilder');
+  cv.addEventListener('webglcontextlost',()=>this.tot=true);this.P={};this.frei={};this.belegt=[];this.mk=new Map();this.tx=new Map();
+  g.disable(g.DITHER);g.pixelStorei(g.UNPACK_ALIGNMENT,1);g.pixelStorei(g.UNPACK_COLORSPACE_CONVERSION_WEBGL,g.NONE);
+  this.va=g.createVertexArray();g.bindVertexArray(this.va);g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);
+  this.vid=this.tex(g.LINEAR);this.vidNr=null;
+  const r=mfRnd(7),n=512,a=new Float32Array(n*n);for(let i=0;i<a.length;i+=2){const u=Math.sqrt(-2*Math.log(1-r())),w=r()*6.2831853;a[i]=u*Math.cos(w);a[i+1]=u*Math.sin(w)}
+  this.rausch=this.tex(g.NEAREST);g.texImage2D(g.TEXTURE_2D,0,g.R32F,n,n,0,g.RED,g.FLOAT,a);
+  this.lut=g.createTexture();g.bindTexture(g.TEXTURE_3D,this.lut);g.texImage3D(g.TEXTURE_3D,0,g.RGB8,1,1,1,0,g.RGB,g.UNSIGNED_BYTE,new Uint8Array(3));this.lutDa=false;
+  this.aus=this.ziel(w,h);this.belegt=[]}
+ tex(fi,wr){const g=this.g,x=g.createTexture();g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,x);[[g.TEXTURE_MIN_FILTER,fi],[g.TEXTURE_MAG_FILTER,fi],[g.TEXTURE_WRAP_S,wr||g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T,wr||g.CLAMP_TO_EDGE]].forEach(z=>g.texParameteri(g.TEXTURE_2D,...z));return x}
+ // Zwischenbild aus dem Vorrat (nach jedem Bild gehen alle zurück)
+ ziel(w,h,fein=true){const k=w+'x'+h+fein,g=this.g;let z=(this.frei[k]||(this.frei[k]=[])).pop();
+  if(!z){const x=this.tex(g.LINEAR);g.texImage2D(g.TEXTURE_2D,0,fein?g.RGBA16F:g.RGBA8,w,h,0,g.RGBA,fein?g.HALF_FLOAT:g.UNSIGNED_BYTE,null);const f=g.createFramebuffer();g.bindFramebuffer(g.FRAMEBUFFER,f);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,x,0);
+   if(g.checkFramebufferStatus(g.FRAMEBUFFER)!==g.FRAMEBUFFER_COMPLETE)throw Error('Zwischenbild geht nicht');z={x,f,w,h,k}}z.py=null;this.belegt.push(z);return z}
+ prog(name,vs,quelle){const g=this.g;if(this.P[name])return this.P[name];const s=MF_K+(quelle||MF[name]).replace('@@GLUT@@',MF_GLUT),sh=(t,q)=>{const x=g.createShader(t);g.shaderSource(x,q);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))throw Error(name+': '+g.getShaderInfoLog(x));return x};
+  const p=g.createProgram();g.attachShader(p,sh(g.VERTEX_SHADER,vs||MF_V));g.attachShader(p,sh(g.FRAGMENT_SHADER,s));['p','q','r'].forEach((a,i)=>g.bindAttribLocation(p,i,a));g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw Error(name+': '+g.getProgramInfoLog(p));
+  const u={};for(let i=0,n=g.getProgramParameter(p,g.ACTIVE_UNIFORMS);i<n;i++){const a=g.getActiveUniform(p,i),k=a.name.replace('[0]','');u[k]={l:g.getUniformLocation(p,a.name),t:a.type}}return this.P[name]={p,u}}
+ setz(P,U,z){const g=this.g;g.useProgram(P.p);g.bindFramebuffer(g.FRAMEBUFFER,z?z.f:null);g.viewport(0,0,z?z.w:this.w,z?z.h:this.h);let e=0;
+  for(const k in P.u){const {l,t}=P.u[k],x=k==='rausch'?this.rausch:k==='rz'?this.rz:U[k];if(x===undefined)throw Error('fehlt: '+k);
+   if(t===g.SAMPLER_2D||t===g.SAMPLER_3D){g.activeTexture(g.TEXTURE0+e);g.bindTexture(t===g.SAMPLER_3D?g.TEXTURE_3D:g.TEXTURE_2D,x.x||x);g.uniform1i(l,e++)}
+   else if(t===g.FLOAT)g.uniform1f(l,x);else if(t===g.FLOAT_VEC2)g.uniform2fv(l,x);else if(t===g.FLOAT_VEC3)g.uniform3fv(l,x);else g.uniform4fv(l,x)}g.activeTexture(g.TEXTURE0)}
+ lauf(name,z,U){const g=this.g;this.setz(this.prog(name),U,z);g.bindVertexArray(this.va);g.drawArrays(g.TRIANGLES,0,3);return z}
+ halb(z){if(!z.py){z.py=this.ziel(Math.max(1,z.w>>1),Math.max(1,z.h>>1));this.lauf('kopie',z.py,{a:z})}return z.py}
+ // Weichzeichnen mit demselben Radius wie _fx_blur (dreifacher Kasten ≈ Gauß), auf der passenden Verkleinerung gerechnet
+ weich(z,r){const f=Math.max(1,Math.floor(r/4)),q=Math.max(1,Math.round(r/f*.58)),va=f*f*(q*q+q+(f>1?1/3:0));let L=0;while(va/4**(L+1)>5&&L<6)L++;
+  let s=z;for(let i=0;i<L;i++)s=this.halb(s);const k=4**L,sg=Math.sqrt(Math.max(.2,(va-(k-1)/12-(L?k/6:0))/k)),a=this.ziel(s.w,s.h),b=this.ziel(s.w,s.h);this.lauf('weich',a,{a:s,px:[1/s.w,0],sg});return this.lauf('weich',b,{a,px:[0,1/s.h],sg})}
+ setLut(b){const g=this.g,n=new DataView(b).getUint32(0,true);g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_3D,this.lut);[[g.TEXTURE_MIN_FILTER,g.LINEAR],[g.TEXTURE_MAG_FILTER,g.LINEAR],[g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_R,g.CLAMP_TO_EDGE]].forEach(z=>g.texParameteri(g.TEXTURE_3D,...z));
+  g.texImage3D(g.TEXTURE_3D,0,g.RGB16F,n,n,n,0,g.RGB,g.FLOAT,new Float32Array(b,4,n*n*n*3));this.lutDa=true}
+ setVideo(f,nr){const g=this.g;g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.vid);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,f);this.vidNr=nr}
+ vorrat(M,k,n,neu){let x=M.get(k);if(x){M.delete(k);M.set(k,x);return x}if(M.size>=n){const[a,b]=M.entries().next().value;M.delete(a);this.g.deleteTexture(b)}x=neu();M.set(k,x);return x}
+ maske(i,d){const g=this.g;return this.vorrat(this.mk,i,30,()=>{const x=this.tex(g.LINEAR);g.texImage2D(g.TEXTURE_2D,0,g.R8,this.w,this.h,0,g.RED,g.UNSIGNED_BYTE,d);return x})}
+ feld(w,h){const k='f'+w+'x'+h;if(!this[k]){const g=this.g,r=mfRnd(48),a=new Float32Array(w*h*4);for(let i=0;i<a.length;i+=4){a[i]=r();a[i+1]=r()*6.2832;a[i+2]=r()}this[k]=this.tex(g.NEAREST);g.texImage2D(g.TEXTURE_2D,0,g.RGBA32F,w,h,0,g.RGBA,g.FLOAT,a)}return this[k]}
+ // Nebel für „Glitzer“: genau die Wolkenfelder des Servers (drei Felder in R, G, B)
+ setWolken(b){const g=this.g;this.wo=this.tex(g.LINEAR,g.REPEAT);g.texImage2D(g.TEXTURE_2D,0,g.RGBA16F,256,256,0,g.RGBA,g.FLOAT,new Float32Array(b))}
+ // Einzelne Glitzer-Sterne mit vier Zacken, nur auf der Gestalt (die Prüfung macht der Grafikchip an der Maske)
+ sterne(A,k){const g=this.g,W=this.w,H=this.h,S=this.S,L0=Math.max(5,Math.floor(S*.045)),LL=[L0,Math.floor(L0*.62),Math.floor(L0*.4)],z=this.ziel(W,H);if(!this.R){const r=mfRnd(99);this.R=Array.from({length:1100},()=>[r(),r(),r(),r(),r()]);this.sb=g.createBuffer();this.sv=g.createVertexArray();g.bindVertexArray(this.sv);g.bindBuffer(g.ARRAY_BUFFER,this.sb);[0,1,2].forEach(i=>{g.enableVertexAttribArray(i);g.vertexAttribPointer(i,[2,2,3][i],g.FLOAT,false,28,[0,8,16][i])})}
+  const a=[];this.R.forEach(([y_,x_,p,v,f],q)=>{const t=Math.sin(p*6.2832+k*(.1+.14*v));if(t<.75)return;const L=LL[q%7===0?0:q%3===0?1:2],y=Math.floor(L+y_*(H-2*L-2)),x=Math.floor(L+x_*(W-2*L-2)),w=Math.max(.8,S*.0014*(.5+.5*L/L0)),s=(t-.75)/.25*(.5+.6*f),R=L+.5;
+   for(const[i,j]of[[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])a.push(x+.5,y+.5,i*R,j*R,L,w,s)});
+  this.setz(this.prog('stern',`#version 300 es
+in vec2 p,q;in vec3 r;uniform sampler2D A;uniform vec2 gr;out vec2 v;flat out vec3 k;void main(){v=q;k=r;bool an=texelFetch(A,ivec2(p),0).g>=.6;gl_Position=an?vec4((p+q)/gr*2.-1.,0.,1.):vec4(2.,2.,0.,1.);}`,`flat in vec3 k;void main(){vec2 a=abs(v);vec2 arm=pow(max(1.-a/k.x,0.),vec2(3.)),th=exp(-pow(a/k.y,vec2(2.)));o=vec4(max(arm.y*th.x,th.y*arm.x)*k.z,0.,0.,1.);}`),{A,gr:[W,H]},z);
+  g.clearColor(0,0,0,1);g.clear(g.COLOR_BUFFER_BIT);g.bindVertexArray(this.sv);g.bindBuffer(g.ARRAY_BUFFER,this.sb);g.bufferData(g.ARRAY_BUFFER,new Float32Array(a),g.DYNAMIC_DRAW);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);g.drawArrays(g.TRIANGLES,0,a.length/7);g.disable(g.BLEND);g.bindVertexArray(this.va);return z}
+ // Ein Effekt: bild = fertig zugeschnittenes Bild, B = {A, z, info, echo:[Masken], pal}
+ effekt(fx,bild,B,k){const W=this.w,H=this.h,S=this.S,z=this.ziel(W,H),[ck,C]=mfCol(fx.m,fx.c),A=B.A,w=r=>B.w[r]||(B.w[r]=this.weich(A,S*r)),rel=r=>{if(!B.rel){B.rel=this.ziel(W,H);this.lauf('relief',B.rel,{b5:w(.05),b0:w(.0025)})}return this.weich(B.rel,S*r)},i=B.info,zm=y=>.5+(y-.5)*B.z;
+  if(fx.m==='leuchten')return this.lauf('leuchten',z,{bild,A,g1:w(.008),g2:w(.028),g3:w(.1),rel:rel(.007),C});
+  if(fx.m==='waerme')return this.lauf('waerme',z,{A,b5:w(.05),b3:w(.003),rel:rel(.018),yy:i.da?[zm(i.y0),zm(i.y1)]:[0,1],art:ck==='glut'?1:ck==='nacht'?2:0});
+  if(fx.m==='partikel'){const c=S>700?2:1,sh=(q,sp)=>[Math.trunc(k*sp*S/1080)+257*q,Math.trunc(-k*sp*.6*S/1080)+131*q],d=this.ziel(W,H),d1=this.ziel(W,H),d2=this.ziel(W,H),L=this.ziel(W,H),l=this.ziel(W,H),mx=Math.max(W,H);
+   this.lauf('punkte',d,{feld:this.feld(Math.ceil(W/c),Math.ceil(H/c)),gr:[W,H],s0:sh(0,.1),s1:sh(1,.22),s2:sh(2,.42),c,k});this.lauf('punktweich',d1,{a:d,px:[1/W,0]});this.lauf('punktweich',d2,{a:d1,px:[0,1/H]});
+   this.lauf('licht',l,{a:d2,st:this.sterne(A,k),A,wolk:this.wo,wg:[W/mx,H/mx],k});this.lauf('licht2',L,{a:l,A,rel:rel(.006)});
+   return this.lauf('partikel',z,{bild,A,m02:w(.02),m012:w(.012),m05:w(.05),L,l1:this.weich(L,S*.005),l2:this.weich(L,S*.02),C})}
+  if(fx.m==='echo'){const h=[W>>1,H>>1],e=q=>B.echo.length?B.echo[Math.min(q,B.echo.length)-1]:B.roh,mi=[zm(i.cx),zm(i.cy)],E=[0,3].map(o=>this.lauf('echo3',this.ziel(...h),{e0:e(o+1),e1:e(o+2),e2:e(o+3),ez:[1,2,3].map(q=>1+.035*(o+q)),mi,z:B.z}));const F=[];
+   for(let q=1;q<=6;q++){const t=(q-1)/5;F.push(...(ck==='szene'?B.pal[0].map((v,j)=>(v*(1-t)+B.pal[1][j]*t)*(1.05-.3*t)):C?C.map(v=>Math.max(0,Math.min(1,v*(1.05-.1*q)+.12*(6-q)/6))):MF_ECHO[q-1]))}
+   return this.lauf('echo',z,{bild,A,a1:this.weich(E[0],S*.002),a2:this.weich(E[0],S*.011),b1:this.weich(E[1],S*.002),b2:this.weich(E[1],S*.011),m02:w(.02),F})}
+  if(fx.m==='strahlen'){const h=[Math.floor(W/3),Math.floor(H/3)],mi=[zm(i.cx),zm(i.y0+.42*(i.y1-i.y0))];let r=this.lauf('funken',this.ziel(...h),{feld:this.feld(...h),A,k});for(const q of[.02,.04,.08,.16,.32,.6])r=this.lauf('ziehen',this.ziel(...h),{a:r,mi,q:1+q});
+   return this.lauf('strahlen',z,{bild,A,R:r,m012:w(.012),m06:w(.06),rel:rel(.007),C})}
+  return bild}
+ mische(art,X,Y,p,A,k,tint){const g=this.g,H=this.h,W=this.w,U={X,Y,A,st:this.rausch,tint,gr:[W,H],p,art:{weich:0,flackern:1,scan:2,glitch:3}[art]||0,an:0};if(art==='flackern')U.an=p>=.12&&p<.26?.7:p>=.46&&p<.62?.9:p>=.8?1:0;
+  if(art==='glitch'){const r=mfRnd(911+(k>>1)),am=1-Math.abs(2*p-1),d=new Float32Array(H*2);let y=0;while(y<H){const h=Math.max(6,Math.floor(H*(.015+.095*r()))),s=r()<p*1.15-.05?1:0,dx=r()<.45?Math.trunc(W*am*(.18*r()-.09)):0;for(let j=y;j<Math.min(H,y+h);j++){d[j*2]=s;d[j*2+1]=dx}y+=h}
+   if(!this.st)this.st=this.tex(g.NEAREST);g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,this.st);g.texImage2D(g.TEXTURE_2D,0,g.RG32F,1,H,0,g.RG,g.FLOAT,d);U.st=this.st}
+  return this.lauf('mix',this.ziel(W,H),U)}
+ // j = {rahmen, neigung, zoom, sw, sh, vrot, kino, how:{fa,fb,p,art}, k, maske, info, echo, pal} → fertiges Bild (ohne Text) in this.ohne
+ male(j){const g=this.g,W=this.w,H=this.h;for(const z of this.belegt)this.frei[z.k].push(z);this.belegt=[];const r=mfRnd(7000+j.k);this.rz=[Math.floor(r()*512),Math.floor(r()*512)];
+  const a=(j.neigung||0)*Math.PI/180,[cw,ch,cx,cy]=j.rahmen,bild=this.ziel(W,H);
+  this.lauf('bild',bild,{vid:this.vid,rah:[cx+cw/2,cy+ch/2,cw,ch],dreh:[Math.cos(a),Math.sin(a)],sgr:[j.sw,j.sh],ogr:[W,H],z:j.zoom,vrot:j.vrot/90,kino:j.kino&&this.lutDa?1:0,lut:this.lut});let y=bild;const h=j.how;
+  if(h&&(h.fa||h.fb)&&j.maske){const B={A:this.ziel(W,H),z:j.zoom,info:j.info,echo:j.echo||[],roh:j.maske,pal:j.pal,w:{}};this.lauf('basis',B.A,{bild,mk:j.maske,z:j.zoom});const e=f=>f?this.effekt(f,bild,B,j.k):bild;
+   if(!h.art)y=e(h.fb);else{const f=h.fb||h.fa,t=mfCol(f.m,f.c)[1]||[1,.95,.9];y=h.fb?this.mische(h.art,e(h.fa),e(h.fb),h.p,B.A,j.k,t):this.mische(h.art,bild,e(h.fa),1-h.p,B.A,j.k,t)}}
+  this.ohne=y;return y}
+ // Text-Ebenen drüber: L = [{im, url, x, y, w, h, hue}] → this.mit
+ texte(L){const g=this.g;this.lauf('kopie',this.aus,{a:this.ohne});if(L&&L.length){g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA);
+   for(const t of L){const x=this.vorrat(this.tx,t.url,40,()=>{const x=this.tex(g.LINEAR);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,t.im);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);return x});
+    this.setz(this.prog('text',`#version 300 es
+in vec2 p;out vec2 v;uniform vec4 re;uniform vec2 gr;void main(){v=vec2(gl_VertexID&1,gl_VertexID>>1);gl_Position=vec4((re.xy+v*re.zw)/gr*2.-1.,0.,1.);}`),{a:x,h:t.hue==null?-9:t.hue,re:[t.x,t.y,t.w,t.h],gr:[this.w,this.h]},this.aus);g.bindVertexArray(this.va);g.drawArrays(g.TRIANGLE_STRIP,0,4)}g.disable(g.BLEND)}return this.mit=this.aus}
+ zeig(z){this.lauf('zeigen',null,{a:z})}
+ lies(z,w,h){const g=this.g,d=new Uint8Array(w*h*4);g.bindFramebuffer(g.FRAMEBUFFER,z.f);g.readPixels(0,0,w,h,g.RGBA,g.UNSIGNED_BYTE,d);return d}
+ // kleines Bild (54 px breit) für den Lesbarkeits-Test des Textes
+ klein(z,w,h){while(z.w>=w*2&&z.h>=h*2)z=this.halb(z);const a=this.ziel(w,h,false);this.lauf('kopie',a,{a:z});return this.lies(a,w,h)}
+ yuv(z){const tw=2*Math.ceil(this.w/8),h=this.h*1.5,a=this.ziel(tw,h,false);this.lauf('yuv',a,{a:z,gr:[this.w,this.h],tw});return{d:this.lies(a,tw,h),s:tw*4}}
+ weg(){const e=this.g.getExtension('WEBGL_lose_context');if(e)e.loseContext()}}
+/* ---------- Mini-Schnittplatz auf dem neuen Bildmotor (v2.51): was du siehst, wird genau so gespeichert ----------
+   MM.an = läuft; sonst arbeitet alles wie bis v2.50 (zwei <video>, ffmpeg). Geht unterwegs etwas schief → mmFehler() schaltet zurück. */
+const MM={an:false,bu:null,q:null,plan:null,sig:'',wunsch:null,laeuft:false,mk:null,tx:null,txBau:0,seed:1+Math.floor(Math.random()*9e4),bilder:new Map(),laden:new Map()};
+const mmAn=()=>MM.an&&TAB==='mini',mmGewollt=()=>localStorage.getItem('motorAus')!=='1';
+const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804],'11':[1080,1080],'916':[1080,1920]};
+function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
+async function mmLade(id){MM.an=false;MM.q=null;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');
+ if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
+ try{const r=await api('/api/motor/aufnahme',{id});if(!RECF||RECF.id!==id)return;if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');if(!RECF||RECF.id!==id)return;
+  MM.q=q;MM.fps=r.fps;MM.vrot=r.ix.rot;[MM.sw,MM.sh]=r.ix.rot%180?[r.ix.h,r.ix.w]:[r.ix.w,r.ix.h];MM.an=true;$('recBox').classList.add('mot');if(STEP==='rec'&&RECE.length)recShowTl(recT)}catch(e){mmFehler(e,'Laden')}}
+// Maße wie mini_rahmen()/mini_groesse() im Server – die Masken müssen Pixel für Pixel passen
+function mmRahmen(){const c=RECC||{x:0,y:0,w:1,h:1},k=v=>Math.max(0,Math.min(1,v)),x=k(c.x),y=k(c.y),w=k(c.w),h=k(c.h),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(Math.min(w,1-x)*MM.sw),e(Math.min(h,1-y)*MM.sh),Math.trunc(x*MM.sw),Math.trunc(y*MM.sh)]}
+function mmGroesse(r){if(MM_GR[REC.fmt])return MM_GR[REC.fmt];const a=r[0]/r[1];let[w,h]=a>=1?[1080*a,1080]:[1080,1080/a];const k=Math.min(1,1920/Math.max(w,h)),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(w*k),e(h*k)]}
+// Der Bauplan: für jedes fertige Bild steht fest, welches Bild der Aufnahme es zeigt und welcher Effekt gilt (wie mini_frames/fx_plan)
+function mmPlan(){const F=recFlat(),T=recTotal(),r=mmRahmen(),[W,H]=mmGroesse(r),sig=JSON.stringify([RECF.id,F.map(x=>[x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),r,RECC&&RECC.r||0,W,H,REC.grade,REC.move]);
+ if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps,N=Math.max(1,Math.round(T*fps)),Z=MM.q.zeit,src=new Int32Array(N),st=[];let i=0;
+ F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0);
+  for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=i}
+  st.push({f0,f1,fx:recObj(x).fx||null,cont:!!p&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
+ const win=mfPlan(st,fps),P=MM.plan={sig,N,fps,src,st,win,W,H,rahmen:r,neigung:RECC&&RECC.r||0,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
+ const echt=new Set(st.filter(x=>!x.cont).map(x=>x.f0));let s=-1;for(let n=0;n<N;n++){const h=mmWie(P,n);if(!h.fa&&!h.fb){s=-1;continue}if(s<0||echt.has(n)){s=n;P.runs.push([])}P.start[n]=s;const R=P.runs[P.runs.length-1];if(R[R.length-1]!==src[n])R.push(src[n])}
+ return P}
+function mmWie(P,n){const w=P.win.find(x=>n>=x.von&&n<x.bis);if(w)return{fa:w.fa,fb:w.fb,art:w.art,p:(n-w.von+1)/(w.bis-w.von+1)};const s=P.st.find(x=>n>=x.f0&&n<x.f1)||P.st[P.st.length-1];return{fa:s.fx,fb:s.fx,art:'',p:1}}
+function mmZoom(P,n){const A=({rein:1,raus:-1}[P.move]||0)*Math.min(.10,Math.max(.06,.0042*P.L)),u=Math.min(1,n/(Math.max(.5,P.L)*P.fps)),e=.6*u+.4*(.5-.5*Math.cos(Math.PI*u));return A>0?1+A*e:A<0?1-A*(1-e):1}
+// ---- Masken: der Server rechnet sie einmal im Hintergrund, hier werden sie geholt und ausgepackt
+function mmMaskenAuftrag(P,neu){if(!P.runs.length){MM.mk=null;return Promise.resolve(null)}const n=Math.min(P.N-1,Math.floor(recT*P.fps)),i=P.src[n],R=P.runs.slice().sort((a,b)=>(b.includes(i)?1:0)-(a.includes(i)?1:0));
+ return api('/api/motor/maske',{rec:RECF.id,crop:RECC,fmt:REC.fmt,runs:R,neu:neu?1:0}).then(r=>{if(r.error)throw Error(r.error);if(!MM.mk||MM.mk.key!==r.key){MM.mk={key:r.key,roh:new Map(),auf:new Map()};if(MM.bu)MM.bu.mk.forEach((t,k)=>{MM.bu.g.deleteTexture(t);MM.bu.mk.delete(k)})}
+  Object.assign(MM.mk,{sig:P.sig,da:r.da,von:r.von,fehler:r.fehler});return r})}
+let mmMkT=0;
+function mmMaskenWach(P){clearTimeout(mmMkT);if(!P.runs.length)return;const f=async(neu)=>{if(!mmAn()||MM.plan!==P)return;let r;try{r=await mmMaskenAuftrag(P,neu)}catch(e){recMsg('Person: '+e.message);return}if(MM.plan!==P)return;
+  if(r.fehler){recMsg('Personen-Erkennung ging nicht: '+r.fehler);return}const war=MM.mkText;if(r.da<r.von){MM.mkText=true;recMsg('✨ Findet dich im Bild … '+Math.floor(100*r.da/r.von)+' %');if(!recProbe&&MM.fehlt)mmZeig(recT);mmMkT=setTimeout(f,700)}
+  else{if(war){MM.mkText=false;recMsg('')}if(!recProbe)mmZeig(recT);mmTextWach()}};mmMkT=setTimeout(()=>f(true),250)}
+async function mmHolen(idx){const M=MM.mk;if(!M)return;const w=idx.filter(i=>!M.roh.has(i));if(!w.length)return;const r=await fetch('/motor/maske?key='+M.key+'&i='+w.slice(0,48).join(','));if(!r.ok)return;const b=await r.arrayBuffer(),n=new DataView(b).getUint32(0),k=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,n)));let p=4+n;for(const[i,l,info]of k){M.roh.set(i,{z:new Uint8Array(b,p,l),info});p+=l}}
+async function mmAuspacken(i){const M=MM.mk;let d=M.auf.get(i);if(d)return d;const x=M.roh.get(i);if(!x)return null;d=new Uint8Array(await new Response(new Blob([x.z]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());M.auf.set(i,d);while(M.auf.size>40)M.auf.delete(M.auf.keys().next().value);return d}
+const mmEcho=(P,n)=>{const o=[];for(let q=1;q<=6;q++){const m=n-MF_GAP*q;if(m>=P.start[n])o.push(P.src[m])}return o};
+// alles bereitlegen, was Bild n an Masken braucht; false = noch nicht da
+async function mmMasken(P,n){const h=mmWie(P,n);if(!h.fa&&!h.fb)return true;if(!MM.mk)return false;const e=[h.fa,h.fb].some(f=>f&&f.m==='echo'),i=[P.src[n]].concat(e?mmEcho(P,n):[]);
+ if(i.some(x=>!MM.mk.roh.has(x))){const v=[];for(let m=n;m<Math.min(P.N,n+30)&&P.start[m]>=0;m++)v.push(P.src[m]);await mmHolen([...new Set(i.concat(v))])}
+ if(!MM.mk||!MM.mk.roh.has(P.src[n]))return false;await Promise.all(i.map(mmAuspacken));return true}
+function mmPal(P,n){const s=P.start[n];let p=null;for(let m=Math.max(s,n-(n%3)-36);m<=n;m++){if(m!==s&&m%3)continue;const x=MM.mk.roh.get(P.src[m]);if(!x)continue;p=p?p.map((z,a)=>z.map((v,b)=>.85*v+.15*x.info.pal[a][b])):x.info.pal}return p}
+function mmBuehne(P){if(MM.bu&&(MM.bu.tot||MM.bu.w!==P.W||MM.bu.h!==P.H)){if(!MM.bu.tot)MM.bu.weg();MM.bu=null}
+ if(!MM.bu){MM.bu=new MiniBuehne(P.W,P.H);const d=$('recMot');d.innerHTML='';d.appendChild(MM.bu.cv)}const bu=MM.bu;
+ // Farbtabelle „Kino“ und Nebelwolken einmal holen; bis sie da sind, wartet das Bild darauf (mmBereit)
+ if(P.kino&&!bu.lutDa&&!bu.lutP)bu.lutP=mmHolRoh('/motor/kino.lut').then(b=>bu.setLut(b));
+ if(!bu.wo&&!bu.woP&&P.st.some(x=>x.fx&&x.fx.m==='partikel'))bu.woP=mmHolRoh('/motor/wolken').then(b=>bu.setWolken(b));return bu}
+const mmHolRoh=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+' fehlt');return r.arrayBuffer()}),mmBereit=bu=>Promise.all([bu.lutP,bu.woP]);
+// Bild n rechnen (das Video-Bild liegt schon auf dem Chip)
+function mmMale(P,n){const bu=MM.bu,h=mmWie(P,n),fx=h.fa||h.fb,i=P.src[n],d=fx&&MM.mk&&MM.mk.auf.get(i);let echo=[];if(d&&[h.fa,h.fb].some(f=>f&&f.m==='echo'))echo=mmEcho(P,n).map(x=>{const y=MM.mk.auf.get(x);return y&&bu.maske(x,y)}).filter(Boolean);
+ bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:mmZoom(P,n),sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
+// ---- Bilder der Aufnahme in der Reihenfolge des Bauplans; der nächste Schnitt wird schon vorher aufgemacht
+async function *mmFluss(P,von=0,bis=P.N){const S=[],s=P.src;for(let n=von;n<bis;n++){const l=S[S.length-1];if(l&&s[n]-s[n-1]>=0&&s[n]-s[n-1]<=15)l.e=n;else S.push({s:n,e:n})}
+ const auf=[],mach=k=>{if(k<S.length&&!auf[k]){const it=MM.q.bilder(s[S[k].s],s[S[k].e]+1);auf[k]={it,nx:it.next()};auf[k].nx.catch(()=>{})}};let cur=null;
+ try{for(let k=0;k<S.length;k++){mach(k);mach(k+1);const g=auf[k];let i=s[S[k].s]-1;
+   for(let n=S[k].s;n<=S[k].e;n++){while(i<s[n]){const r=await g.nx;if(r.done)break;if(cur)cur.close();cur=r.value;i++;g.nx=i<s[S[k].e]?g.it.next():Promise.resolve({done:true})}
+    const w=n<S[k].e&&s[n+1]===i;const f=cur?(w?cur.clone():cur):null;if(!w)cur=null;yield{n,f}}
+   g.it.return();auf[k]=null}}
+ finally{if(cur)cur.close();auf.forEach(g=>{if(g){g.nx.then(r=>{if(r&&r.value)r.value.close()}).catch(()=>{});g.it.return()}})}}
+// Das ganze (dunkle) Bild rund um den Rahmen
+function mmRund(f){const c=$('recAll'),b=$('recBox'),dp=Math.min(2,devicePixelRatio||1),w=Math.round(b.clientWidth*dp),h=Math.round(b.clientHeight*dp);if(!w||!h)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d'),r=MM.vrot;x.setTransform(1,0,0,1,0,0);
+ if(r){x.translate(w/2,h/2);x.rotate(r*Math.PI/180);const[a,d]=r%180?[h,w]:[w,h];x.drawImage(f,-a/2,-d/2,a,d)}else x.drawImage(f,0,0,w,h)}
+// ---- Standbild an der Timeline-Stelle t: genau das fertige Bild. Beim schnellen Ziehen zählt immer nur die letzte Stelle.
+function mmZeig(t,quelle){MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC)break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
+   const bu=mmBuehne(P);await mmBereit(bu);if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
+   if(w.quelle!=null){const Z=MM.q.zeit;let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmBildHolen(i);if(MM.bu!==bu)continue;bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:1,sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:null,k:0});recVidTf(1);bu.zeig(bu.ohne);continue}
+   await mmBildHolen(P.src[n]);const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
+   const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
+   mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;
+   const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
+async function mmBildHolen(i){if(MM.bu.vidNr===i)return;for await(const f of MM.q.bilder(i,i+1)){MM.bu.setVideo(f,i);mmRund(f);f.close()}}
+// ---- Text: der Server liefert alle Zeilen als fertige Bilder (derselbe Code wie beim Einbrennen)
+function mmCaps(){return capsEdl(capsOut()).filter(x=>x.s<MM.plan.L-.1).map(x=>x.e>MM.plan.L?Object.assign({},x,{e:+MM.plan.L.toFixed(2)}):x)}
+const mmTextSig=(P,c)=>JSON.stringify([P.sig,c,capStyle()]);
+// Bild-Schritt will Text zeigen: true = steht schon im gerechneten Bild; sonst zeigt #recCap ihn, bis die Ebenen da sind
+function mmTextStand(){if(mmTextDa()){$('recCap').hidden=true;if(!MM.mitText&&MM.bu&&MM.tx.eb.length)mmZeig(recT);return true}if(MM.mitText)mmZeig(recT);mmTextWach();return false}
+function mmTextDa(){if(!mmAn()||!MM.tx||!MM.plan||typeof CAPS==='undefined')return false;return MM.tx.sig===mmTextSig(MM.plan,mmCaps())}
+let mmTxT=0;
+function mmTextWach(){clearTimeout(mmTxT);if(!mmAn())return;mmTxT=setTimeout(async()=>{if(!mmAn()||STEP!=='rec'||recProbe||MM.ex||!MM.plan||mmTextDa())return;const P=MM.plan;if(P.runs.length&&!(MM.mk&&MM.mk.sig===P.sig&&MM.mk.da>=MM.mk.von))return;
+  try{if(await mmTextBau(P,()=>MM.plan!==P||recProbe||MM.ex||MM.wunsch||MM.laeuft))mmZeig(recT);else if(MM.plan===P&&!recProbe)mmTextWach()}catch(e){console.warn('Text',e);api('/api/motor/log',{m:'Text-Ebenen: '+(e.message||e)}).catch(()=>{})}},900)}
+// kleine Bilder (3/s, 54 px breit) des fertigen Videos → der Server wählt danach Farbe und Schatten jeder Zeile
+async function mmKlein(P,stopp,say){if(MM.kl&&MM.kl.sig===P.sig)return MM.kl;const w=54,h=Math.max(8,Math.round(54*P.H/P.W)),K=Math.max(1,Math.round(P.N/P.fps*3)),soll=new Map(),o=new Uint8Array(K*w*h*3),bu=MM.bu;for(let k=0;k<K;k++){const n=Math.min(P.N-1,Math.round(k/3*P.fps));soll.set(n,(soll.get(n)||[]).concat(k))}
+ for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}const ks=soll.get(n);if(ks){await mmMasken(P,n);if(stopp()){if(f)f.close();return null}if(f)bu.setVideo(f,P.src[n]);mmMale(P,n);const d=bu.klein(bu.ohne,w,h);ks.forEach(k=>{for(let i=0,j=k*w*h*3;i<w*h;i++){o[j++]=d[i*4];o[j++]=d[i*4+1];o[j++]=d[i*4+2]}});if(say)say(n/P.N)}if(f)f.close()}
+ return MM.kl={sig:P.sig,o,w,h}}
+async function mmTextBau(P,stopp,say){const c=mmCaps(),sig=mmTextSig(P,c),st=capStyle();if(MM.tx&&MM.tx.sig===sig)return true;if(!c.length){MM.tx={sig,eb:[]};return true}const K=await mmKlein(P,stopp,say);if(!K)return false;let b='';for(let i=0;i<K.o.length;i+=32768)b+=String.fromCharCode.apply(null,K.o.subarray(i,i+32768));
+ const r=await api('/api/motor/text',{w:P.W,h:P.H,seed:MM.seed,captions:c,style:st,bg:btoa(b),bw:K.w,bh:K.h});if(r.error)throw Error(r.error);if(MM.plan!==P)return false;MM.tx={sig,eb:r.eb};return true}
+function mmBild(u){let p=MM.laden.get(u);if(!p){const im=new Image();im.src=u;p=im.decode().then(()=>{MM.bilder.set(u,im);if(MM.bilder.size>90){const k=MM.bilder.keys().next().value;MM.bilder.delete(k);MM.laden.delete(k)}return im});p.catch(()=>MM.laden.delete(u));MM.laden.set(u,p)}return p}
+function mmStufe(x,t){const d=t-x.a+.008;let r=x.st[0];for(const s of x.st)if(s[0]<=d)r=s;else break;return r}
+const mmAktiv=t=>MM.tx?MM.tx.eb.filter(x=>t>=x.a-5e-4&&t<=x.b+5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])):[];
+function mmTextLade(t,v){if(!MM.tx)return;for(const x of MM.tx.eb)if(x.b>=t&&x.a<=t+v){const j0=x.st.indexOf(mmStufe(x,Math.max(t,x.a)));for(let j=j0;j<x.st.length&&x.a+x.st[j][0]<=t+v;j++)mmBild(x.st[j][1]).catch(()=>{})}}
+function mmEbenen(t){return mmAktiv(t).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);let X=x.x+s[2],Y=x.y+s[3];if(x.sway)Y+=MM.plan.H*.0045*Math.sin(2*Math.PI*.45*(t-x.a));if(x.jit){const r=mfRnd(Math.round(t*1000));if(r()>.75)X+=(r()-.5)*8}return im&&{im,url:s[1],x:Math.trunc(X),y:Math.trunc(Y),w:s[4],h:s[5],hue:x.flash==null?null:137.5*Math.floor((t-x.a)/.34+x.flash)}}).filter(Boolean)}
+async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recCap').hidden=true;await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));return mmEbenen(t)}
+// ---- Abspielen: der Ton gibt die Zeit vor, Bilder liegen ein paar im Voraus bereit
+async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n0=Math.min(P.N-1,Math.floor(p0*P.fps+.02)),st={gemalt:0,weg:0,leer:0,ohne:0};let ende=false,wach=null,letzt=-1;me.mm=true;me.zu=()=>{q.forEach(x=>x.f&&x.f.close());q.length=0;if(wach)wach()};
+ const mitText=mmTextDa();if(mitText)$('recCap').hidden=true;$('recFxImg').hidden=true;MM.letzter=MM.letzter===P?P:(mmMaskenWach(P),P);
+ (async()=>{for await(const x of mmFluss(P,n0)){if(recProbe!==me){if(x.f)x.f.close();return}await mmMasken(P,x.n);if(mitText)mmTextLade(x.n/P.fps,1.2);if(recProbe!==me){if(x.f)x.f.close();return}q.push(x);while(q.length>=8&&recProbe===me)await new Promise(r=>{wach=r;setTimeout(r,60)})}ende=true})().catch(e=>{if(recProbe===me){recStop();mmFehler(e,'Abspielen')}});
+ await mmBereit(bu);const w0=performance.now();while(q.length<5&&!ende&&recProbe===me&&performance.now()-w0<4000)await mWarte(8);if(recProbe!==me)return;if(mitText)await Promise.race([Promise.all(mmAktiv(n0/P.fps).map(x=>mmBild(mmStufe(x,n0/P.fps)[1]))),mWarte(800)]);if(recProbe!==me)return;
+ const zeit=ton(),capL=mitText?null:recCaps(capStyle()),cst=capStyle();$('recTag').textContent='';recFollow(1);
+ const tick=()=>{if(recProbe!==me)return;const t=zeit();if(t>=Math.min(P.L,bis)){if(bis<1e9){recStop();recShowTl(me.zurueck);return}MM.letzteProbe=st;ev('mini_motor',st);recT=0;recStop();recShowTl(0);return}
+  try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
+   if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
+   recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
+  me.raf=requestAnimationFrame(tick)};tick()}
+// Übergang kurz vorspielen (ohne Ton): 0,4 s davor bis 0,5 s danach. false = Masken noch nicht da
+function mmVorspiel(s){const P=mmPlan();if(!MM.mk||MM.mk.sig!==P.sig||MM.mk.da<MM.mk.von||recProbe)return false;const n=Math.round(recPos(s)*P.fps),w=P.win.find(x=>x.bis>=n-1&&x.von<=n+1)||P.win.find(x=>x.von>=n);if(!w)return false;
+ const a=Math.max(0,w.von/P.fps-.4),me=recProbe={srcs:[],raf:0,cur:$('recVid'),zurueck:recT};$('recPlay').innerHTML=IC_STOP;mmProbe(me,a,()=>{const t0=performance.now();return()=>a+(performance.now()-t0)/1000},w.bis/P.fps+.5).catch(e=>{recStop();mmFehler(e,'Vorspiel')});return true}
+// ---- Export: dieselbe Rechnung in eine Datei. Zwei Fassungen auf einmal (ohne/mit Text), damit du den Text danach noch ändern kannst.
+class MotorKodierer{
+ constructor(w,h,fps,cfg){Object.assign(this,{w,h,fps,teile:[],desc:null,letzte:-1,um:0,fehler:null,farbraum:''});this.enc=new VideoEncoder({output:(c,m)=>{const d=new Uint8Array(c.byteLength);c.copyTo(d);if(c.timestamp<this.letzte)this.um++;this.letzte=c.timestamp;const z=m&&m.decoderConfig;
+   if(z&&z.colorSpace&&!this.farbraum)this.farbraum=z.colorSpace.fullRange?'voll':'begrenzt';if(z&&z.description){const x=z.description;this.desc=x instanceof ArrayBuffer?new Uint8Array(x):new Uint8Array(x.buffer,x.byteOffset,x.byteLength)}
+   if(this.desc)mAnnexB(d,c.type==='key'?this.desc:null).forEach(x=>this.teile.push(x instanceof Uint8Array?x:new Uint8Array(x)));else this.teile.push(d)},error:e=>this.fehler=e});this.enc.configure(cfg)}
+ static async cfg(w,h,fps){for(const codec of['avc1.640033','avc1.64002a','avc1.4d0033','avc1.42e033'])for(const avc of[{format:'annexb'},undefined]){const c={codec,width:w,height:h,bitrate:Math.round(w*h*fps*.7),framerate:fps,latencyMode:'quality',avc};try{if((await VideoEncoder.isConfigSupported(c)).supported)return c}catch(e){}}throw Error('Kein H.264-Export möglich')}
+ async rein(f,i){if(this.fehler)throw this.fehler;this.enc.encode(f,{keyFrame:i%Math.round(this.fps*2)===0});f.close();while(this.enc.encodeQueueSize>4&&!this.fehler)await mWarte(2)}
+ async fertig(){await this.enc.flush();if(this.fehler)throw this.fehler;this.enc.close();if(this.um)throw Error('Bilder in falscher Reihenfolge');const r=await(await fetch('/api/motor/roh',{method:'POST',body:new Blob(this.teile)})).json();if(r.error)throw Error(r.error);return r.id}
+ weg(){try{if(this.enc.state!=='closed')this.enc.close()}catch(e){}}}
+const mmZeiten=(i,fps)=>({timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
+function mmYuvBild(bu,z,i,fps){const{d,s}=bu.yuv(z),H=bu.h,c={primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false};return new VideoFrame(d,Object.assign({format:'I420',codedWidth:bu.w,codedHeight:H,layout:[{offset:0,stride:s},{offset:s*H,stride:s/2},{offset:s*H+s*H/4,stride:s/2}],colorSpace:c},mmZeiten(i,fps)))}
+// Einmal je Version prüfen: kommen die Farben so in der Datei an, wie Instagram & Co. sie erwarten (Rec. 709, begrenzter Bereich)?
+async function mmFarbWeg(){const k='motorFarbe',v='1 '+navigator.userAgent;try{const a=JSON.parse(localStorage.getItem(k)||'null');if(a&&a.v===v)return a.w}catch(e){}let w='voll';
+ try{const W=320,H=160,F=[[200,30,30],[30,180,40],[40,60,210],[235,235,235],[16,16,16],[128,128,128],[220,170,130],[250,210,20]],cfg=await MotorKodierer.cfg(W,H,30),e=new MotorKodierer(W,H,30,cfg),d=new Uint8Array(W*H*1.5),soll=[];
+  F.forEach((c,i)=>{const[r,g,b]=c.map(x=>x/255),l=.2126*r+.7152*g+.0722*b,y=16+219*l,u=128+224*(b-l)/1.8556,x=128+224*(r-l)/1.5748,X=i%4*80,Y=i<4?0:80;soll.push([y,u,x]);for(let j=0;j<80;j++)d.fill(y+.5,(Y+j)*W+X,(Y+j)*W+X+80);for(let j=0;j<40;j++)for(const[o,z]of[[W*H,u],[W*H*1.25,x]])d.fill(z+.5,o+(Y/2+j)*W/2+X/2,o+(Y/2+j)*W/2+X/2+40)});
+  for(let i=0;i<8;i++)await e.rein(new VideoFrame(d,Object.assign({format:'I420',codedWidth:W,codedHeight:H,colorSpace:{primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false}},mmZeiten(i,30))),i);
+  const r=await api('/api/motor/farbe',{id:await e.fertig(),soll});if(r.ok)w='begrenzt';api('/api/motor/log',{m:'Farb-Weg '+w+', Abweichung '+r.ab}).catch(()=>{})}catch(e){api('/api/motor/log',{m:'Farb-Weg voll ('+(e.message||e)+')'}).catch(()=>{})}
+ try{localStorage.setItem(k,JSON.stringify({v,w}))}catch(e){}return w}
+// gibt {ohne, mit, n, seed, voll, info} für /api/mini zurück; null = abgebrochen
+async function mmExport(say){const me=MM.ex={};let e1=null,e2=null;const stopp=()=>MM.ex!==me;clearTimeout(mmMkT);clearTimeout(mmTxT);
+ try{while(MM.laeuft)await mWarte(10);const P=mmPlan(),t0=performance.now(),info={bilder:P.N,groesse:P.W+'×'+P.H,fps:+P.fps.toFixed(3)};let bu=mmBuehne(P);await mmBereit(bu);
+  if(P.runs.length)for(;;){const r=await mmMaskenAuftrag(P);if(stopp())return null;if(r.fehler)throw Error('Masken: '+r.fehler);if(r.da>=r.von)break;say('Findet dich im Bild … '+r.da+' von '+r.von+' Bildern',2+48*r.da/r.von);await mWarte(500)}
+  info.maskenS=+((performance.now()-t0)/1000).toFixed(1);const b0=P.runs.length?50:4,t1=performance.now();
+  if(mmCaps().length){say('Setzt den Text …',b0);if(!await mmTextBau(P,stopp,p=>say('Setzt den Text …',b0+12*p)))return null}info.textS=+((performance.now()-t1)/1000).toFixed(1);
+  const mit=!!(MM.tx&&MM.tx.sig===mmTextSig(P,mmCaps())&&MM.tx.eb.length),weg=await mmFarbWeg(),cfg=await MotorKodierer.cfg(P.W,P.H,P.fps),t2=performance.now();if(stopp())return null;
+  e1=new MotorKodierer(P.W,P.H,P.fps,cfg);if(mit)e2=new MotorKodierer(P.W,P.H,P.fps,cfg);const bild=(z,i)=>{if(weg==='begrenzt')return mmYuvBild(bu,z,i,P.fps);bu.zeig(z);return new VideoFrame(bu.cv,mmZeiten(i,P.fps))};let ohneMaske=0;
+  for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}if(f){bu.setVideo(f,P.src[n]);f.close()}if(!await mmMasken(P,n))ohneMaske++;if(bu.tot)throw Error('Grafikchip weg');mmMale(P,n);const y=bu.ohne;await e1.rein(bild(y,n),n);
+   if(e2){const t=n/P.fps;mmTextLade(t,1);await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));bu.ohne=y;bu.texte(mmEbenen(t));await e2.rein(bild(bu.mit,n),n)}if(n%5===0)say('Rechnet die Bilder … '+(n+1)+' von '+P.N,b0+12+(88-b0-12)*n/P.N)}
+  if(ohneMaske)throw Error(ohneMaske+' Bilder ohne Maske');say('Speichert …',90);const ohne=await e1.fertig(),mitId=e2?await e2.fertig():'';if(stopp())return null;
+  info.bilderS=+((performance.now()-t2)/1000).toFixed(1);info.malEchtzeit=+(P.L/info.bilderS).toFixed(1);info.farben=weg;return{ohne,mit:mitId,n:P.N,seed:MM.seed,voll:weg==='begrenzt'?0:e1.farbraum==='begrenzt'?0:1,info}}
+ finally{if(e1)e1.weg();if(e2)e2.weg();if(MM.ex===me)MM.ex=null}}
 </script></body></html>"""
 
 
@@ -14454,6 +15105,15 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def send_roh(self, b, art="application/octet-stream", merken=False):
+        self.send_response(200)
+        self.send_header("Content-Type", art)
+        self.send_header("Content-Length", str(len(b)))
+        if merken:
+            self.send_header("Cache-Control", "max-age=86400")
         self.end_headers()
         self.wfile.write(b)
 
@@ -14611,6 +15271,19 @@ class H(BaseHTTPRequestHandler):
                 return
             self.serve_file(path)
         elif u.path.startswith("/motor/"):                 # v2.50: Testbild und Probe-Export des neuen Bildmotors
+            t_ = re.fullmatch(r"/motor/(t_[0-9a-f]{14})/([\w.]+\.png)", u.path)
+            if t_ and os.path.isfile(os.path.join(motor_dir(), t_.group(1), t_.group(2))):   # v2.51: Text-Ebenen, Masken, Film-Farben
+                with open(os.path.join(motor_dir(), t_.group(1), t_.group(2)), "rb") as f_:
+                    return self.send_roh(f_.read(), "image/png", True)
+            if u.path == "/motor/maske":
+                q_ = urllib.parse.parse_qs(u.query)
+                p_ = maske_paket((q_.get("key") or [""])[0], [int(x) for x in (q_.get("i") or [""])[0].split(",") if x.isdigit()])
+                return self.send_roh(p_) if p_ else self.send_error(404)
+            if u.path == "/motor/kino.lut":
+                return self.send_roh(motor_lut("kino"))
+            if u.path == "/motor/wolken":
+                np = lazy_import("numpy", ["numpy"])
+                return self.send_roh(np.stack(_fx_wolken() + (np.ones((256, 256)),), -1).astype("<f4").tobytes())
             path = os.path.join(motor_dir(), os.path.basename(urllib.parse.unquote(u.path[7:])))
             self.serve_file(path) if path.endswith(".mp4") and os.path.isfile(path) else self.send_error(404)
         elif u.path == "/api/ping":
@@ -14824,6 +15497,20 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("MOTOR-EXPORT FEHLER: %s" % str(e)[-600:])
                 return self.send_json({"error": "Konnte die Datei nicht schreiben."})
+        if u.path == "/api/motor/roh":                    # v2.51: fertiges Bild aus dem Fenster, wartet auf /api/mini
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 4 << 30:
+                return self.send_json({"error": "Keine Bilder angekommen."})
+            motor_putzen("roh_", 4)
+            name = "roh_%s.h264" % uuid.uuid4().hex[:10]
+            with open(os.path.join(motor_dir(), name), "wb") as f_:
+                while n > 0:
+                    x_ = self.rfile.read(min(n, 1 << 20))
+                    if not x_:
+                        break
+                    f_.write(x_)
+                    n -= len(x_)
+            return self.send_json({"error": "Unterwegs abgebrochen."} if n else {"id": name})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -15257,6 +15944,28 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("MOTOR-TEST FEHLER: %s" % str(e)[-600:])
                 self.send_json({"error": "Kein Testvideo gefunden."})
+        elif u.path in ("/api/motor/aufnahme", "/api/motor/maske", "/api/motor/text"):   # v2.51: Mini auf dem neuen Motor
+            try:
+                if u.path.endswith("maske"):
+                    r_ = maske_auftrag(b)
+                    if b.get("neu"):
+                        motor_putzen("m_", 4)
+                    self.send_json(r_)
+                else:
+                    self.send_json(motor_aufnahme(str(b.get("id") or "")) if u.path.endswith("aufnahme") else motor_text(b))
+            except Exception as e:
+                import traceback
+                logline("MOTOR FEHLER %s: %s" % (u.path, traceback.format_exc()[-900:]))
+                self.send_json({"error": "Neuer Bildweg: %s" % str(e)[:200]})
+        elif u.path == "/api/motor/farbe":
+            try:
+                self.send_json(motor_farbe(str(b.get("id") or ""), b.get("soll") or []))
+            except Exception as e:
+                logline("MOTOR FEHLER Farbe: %s" % str(e)[-300:])
+                self.send_json({"ok": False, "ab": -1})
+        elif u.path == "/api/motor/log":
+            logline("MOTOR: " + str(b.get("m") or "")[:1500])
+            self.send_json({"ok": True})
         elif u.path == "/api/motor/ergebnis":
             motor_merken(b)
             self.send_json({"ok": True})

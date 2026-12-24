@@ -14,20 +14,24 @@ function capAtT(cs,t,sh){let r=null;for(const c of cs)if(t>=c.s+sh&&t<c.e+sh)r=c
 function recCapAt(t,cs){return capAtT(cs||recCaps(capStyle()),t,+$('capShift').value||0)}
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
-function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
+function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);if(p.mm){p.zu();$('recPlay').innerHTML=IC_PLAY;recPhDraw();if(mmAn())mmZeig(recT);recCapStill();return}const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
  if(p.cur===B){const s=B.currentTime;A.addEventListener('seeked',()=>{if(!recProbe)B.style.opacity=0},{once:true});try{A.currentTime=s}catch(e){}}else B.style.opacity=0;$('recPlay').innerHTML=IC_PLAY;recPhDraw();recCapStill()}
 const IC_PLAY='<svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg>',IC_STOP='<svg class="recSvg" width="14" height="14" viewBox="0 0 14 14"><rect x="1" y="1" width="12" height="12" rx="2" fill="currentColor"/></svg>';
-$('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}clearTimeout(recSeekT);
- const A=ac();A.resume();const own=recOwn(),F=recFlat(),T=recTotal(),p0=recT>=T-0.05?0:recT,st=capStyle(),srcs=[];let v=$('recVid'),w=$('recVid2');w.style.opacity=0;recPhClick=false;
- const seam=k=>k>0&&Math.abs(F[k].a-(F[k-1].a+F[k-1].t1-F[k-1].t0))<0.05,ready=k=>{for(let j=k+1;j<F.length;j++)if(!seam(j)){try{w.currentTime=Math.min(F[j].a,recDur-0.05)}catch(e){}return j}return -1};
- const m=recMap(p0,F);if(Math.abs(v.currentTime-m.s)>0.04)v.currentTime=Math.min(m.s,recDur-0.05);
- const me=recProbe={srcs,raf:0,cur:v};$('recPlay').innerHTML=IC_STOP;await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
- const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),tA=A.currentTime+0.02;
+// Ton starten, zurück kommt die Uhr (Sekunden auf der Timeline – das, was gerade wirklich zu hören ist)
+function recTon(A,p0,T,srcs){const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0)),tA=A.currentTime+0.02;
  const mk=(when,off,dur)=>{const s=A.createBufferSource();s.buffer=song.buf;s.connect(A.destination);s.start(when,Math.max(0,off),Math.max(0.01,dur));srcs.push(s)};
- if(own){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+recLen(x);if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,recLen(x)-sk)})}
- else mk(tA,song.start+p0,T-p0);
- let k0=m.k,nx=ready(m.k),fixT=performance.now();const capL=recCaps(st);$('recTag').textContent='';$('recFxImg').hidden=true;recFollow(1);ev('mini_probe',{t:p0,n:F.length});
- const tick=()=>{if(!recProbe)return;const t=p0+Math.max(0,A.currentTime-tA-lat);if(t>=T){recT=0;recStop();recShowTl(0);return}
+ if(recOwn()){const sts=recStarts();RECE.forEach((x,i)=>{const b0=sts[i],b1=b0+recLen(x);if(b1<=p0)return;const sk=Math.max(0,p0-b0);mk(tA+Math.max(0,b0-p0),x.a+sk,recLen(x)-sk)})}
+ else mk(tA,song.start+p0,T-p0);return()=>p0+Math.max(0,A.currentTime-tA-lat)}
+$('recPlay').onclick=async()=>{if(recProbe){recStop();return}if(!song||!recDur||!RECE.length)return;stopSong();try{capSrc&&capSrc.stop()}catch(e){}clearTimeout(recSeekT);
+ const A=ac();A.resume();const F=recFlat(),T=recTotal(),p0=recT>=T-0.05?0:recT,st=capStyle(),srcs=[];let v=$('recVid'),w=$('recVid2');w.style.opacity=0;recPhClick=false;
+ const seam=k=>k>0&&Math.abs(F[k].a-(F[k-1].a+F[k-1].t1-F[k-1].t0))<0.05,ready=k=>{for(let j=k+1;j<F.length;j++)if(!seam(j)){try{w.currentTime=Math.min(F[j].a,recDur-0.05)}catch(e){}return j}return -1};
+ const me=recProbe={srcs,raf:0,cur:v};$('recPlay').innerHTML=IC_STOP;ev('mini_probe',{t:p0,n:F.length});
+ if(mmAn()){recPhClick=false;mmProbe(me,p0,()=>recTon(A,p0,T,srcs)).catch(e=>{recStop();mmFehler(e,'Abspielen')});return}
+ const m=recMap(p0,F);if(Math.abs(v.currentTime-m.s)>0.04)v.currentTime=Math.min(m.s,recDur-0.05);
+ await Promise.race([v.play().catch(()=>{}),new Promise(r=>setTimeout(r,600))]);if(recProbe!==me)return;
+ const zeit=recTon(A,p0,T,srcs);
+ let k0=m.k,nx=ready(m.k),fixT=performance.now();const capL=recCaps(st);$('recTag').textContent='';$('recFxImg').hidden=true;recFollow(1);
+ const tick=()=>{if(!recProbe)return;const t=zeit();if(t>=T){recT=0;recStop();recShowTl(0);return}
   const mm=recMap(t,F),now=performance.now();
   if(mm.k!==k0){let hard=false;for(let j=k0+1;j<=mm.k;j++)if(!seam(j))hard=true;if(hard){if(nx===mm.k&&w.readyState>=2){w.play().catch(()=>{});w.style.opacity=1;v.style.opacity=v===$('recVid')?1:0;v.pause();[v,w]=[w,v];if(v===$('recVid'))w.style.opacity=0;recProbe.cur=v}else v.currentTime=mm.s;fixT=now;nx=ready(mm.k)}k0=mm.k}
   else if(Math.abs(v.currentTime-mm.s)>0.2&&now-fixT>600&&mm.s<recDur-0.1){v.currentTime=mm.s;fixT=now}
@@ -65,7 +69,9 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const r=await api('/api/mini',{rec:RECF.id,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECC,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
+ const o={rec:RECF.id,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECC,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
+ if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
+ const r=await api('/api/mini',o);
  if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
- ev('mini_go',{fmt:REC.fmt,n:F.length,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:F.map(x=>(recObj(x).fx||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
+ ev('mini_go',{fmt:REC.fmt,n:F.length,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}

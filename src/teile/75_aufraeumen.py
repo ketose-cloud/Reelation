@@ -80,6 +80,10 @@ def cleanup_files(say=None):
             res["freed"] += b
         except OSError:
             pass
+    for f in os.listdir(motor_dir()):                   # v2.51: Masken und Text-Bilder des Motors (werden bei Bedarf neu gerechnet)
+        p = os.path.join(motor_dir(), f)
+        if f.startswith(("m_", "t_", "roh_")) and _old(p, KEEP_DAYS, now):
+            shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
         p = os.path.join(CLIPS, f)
         if os.path.abspath(p) in need or not os.path.isfile(p) or not _old(p, CLIP_KEEP_DAYS, now):

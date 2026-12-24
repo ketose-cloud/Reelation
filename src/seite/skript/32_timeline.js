@@ -91,8 +91,8 @@ function recShelfDraw(){const s=$('recShelf'),was=s.hidden;s.hidden=!RECX.length
   const b=document.createElement('b');b.textContent=recLen(o).toFixed(1).replace('.',',')+' s';e.append(c,b);e.onpointerdown=ev=>recShelfDown(ev,i);box.appendChild(e)});
  if(was!==s.hidden)requestAnimationFrame(recLayout)}
 // ---- Vorschau
-function recSeek(t){const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{$('recVid2').style.opacity=0;try{v.currentTime=Math.max(0,Math.min(t,(recDur||t)-0.05))}catch(e){}},16)}
-function recShowTl(t){fxPrevSoon();recT=Math.max(0,Math.min(recTotal(),t));recSeek(recMap(recT).s);$('recTag').textContent='';recFollow();recPhDraw();recCapStill()}
+function recSeek(t){if(mmAn()){mmZeig(recT,t);return}const v=$('recVid');clearTimeout(recSeekT);recSeekT=setTimeout(()=>{$('recVid2').style.opacity=0;try{v.currentTime=Math.max(0,Math.min(t,(recDur||t)-0.05))}catch(e){}},16)}
+function recShowTl(t){recT=Math.max(0,Math.min(recTotal(),t));if(mmAn())mmZeig(recT);else{fxPrevSoon();recSeek(recMap(recT).s)}$('recTag').textContent='';recFollow();recPhDraw();recCapStill()}
 function recShowEdge(s,txt){recSeek(s);$('recTag').textContent=txt;$('recFxImg').hidden=true}
 // ---- Schneiden (Klinge, S, ⌘K)
 function recCutAt(ln,i,t){const x=(ln===1?RECE:RECV)[i],t0=recPos({ln,i}),s=x.a+recRt(t)-t0;if(s-x.a<0.066||x.b-s<0.066){recMsg('Zu nah am Rand zum Schneiden');return false}
@@ -212,5 +212,5 @@ async function recSetup(){if(TAB!=='mini'||!RECF){$('recDrop').hidden=!!RECF;$('
  recLayout();recDraw();recShowTl(recT);uEnter()}
 // Lippensync läuft still im Hintergrund: passt der Song ins Video, steht das erste Stück gleich an der passenden Stelle (🎯)
 async function recFindSync(){const k=recKey;let r={};try{r=await api('/api/minisync',{rec:RECF.id,song:{id:song.id,start:song.start,end:song.end}})}catch(e){}if(k!==recKey)return;
- if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited){recDefault();uBase('rec')}recDraw();if(!recProbe)recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
+ if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited&&!jobRun){recDefault();uBase('rec')}recDraw();if(!recProbe&&STEP==='rec')recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
 // Probe: Bild + Text drüber, Ton = Song-Stelle (oder der Ton der Stücke)

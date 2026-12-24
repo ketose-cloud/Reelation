@@ -93,11 +93,10 @@ def _fx_field(H, W):
     return _FXF[(H, W)]
 
 
-def _fx_nebula(H, W, k):
-    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+def _fx_wolken():
+    """Drei nahtlose Wolkenfelder (256×256, 0..1), immer dieselben – der neue Bildmotor holt sie sich ebenfalls (/motor/wolken)."""
     np = lazy_import("numpy", ["numpy"])
-    key = ("neb", H, W)
-    if key not in _FXF:
+    if "neb" not in _FXF:
         g = np.random.default_rng(5)
         n = 256
 
@@ -114,8 +113,14 @@ def _fx_nebula(H, W, k):
                 a += w * (r * (1 - f[:, None]) + r2 * f[:, None])
             a = (a - a.min()) / (a.max() - a.min())
             return a
-        _FXF[key] = (cloud(), cloud(), cloud())
-    A, B, D = _FXF[key]
+        _FXF["neb"] = (cloud(), cloud(), cloud())
+    return _FXF["neb"]
+
+
+def _fx_nebula(H, W, k):
+    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+    np = lazy_import("numpy", ["numpy"])
+    A, B, D = _fx_wolken()
     n = A.shape[0]
     L = float(max(H, W))
     sh = lambda a, vx, vy: _fx_shift(a, k * vx, k * vy)
