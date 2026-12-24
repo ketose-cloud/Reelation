@@ -573,9 +573,11 @@
 ## v2.50 – Umbau (2026-12-24)
 - [x] Code in Bereiche aufgeteilt (`src/teile`, `src/seite`), `scripts/bauen.py` setzt die Update-Datei zusammen
 - [x] Kern des neuen Bildmotors + Test in den Einstellungen
-- [ ] **Bericht vom Mac abwarten:** `motor_test` ansehen (flüssig? Reihenfolge der Bilder, Farben, Tempo beim Export, Dreh-Angabe der Aufnahme)
-- [ ] Schritt 3: Mini-Schnittplatz auf den neuen Motor (Vorschau = Export). Text als fertige Bilder vom Server, Personen-Maske einmal rechnen und als
+- [x] Bericht vom Mac (24.12., M1 Max): 10× schneller als nötig, kein Bild ausgelassen, Export = Vorschau (0,6–0,7/255)
+- [x] Schritt 3 (v2.51): Mini-Schnittplatz auf den neuen Motor (Vorschau = Export). Text als fertige Bilder vom Server, Personen-Maske einmal rechnen und als
       Maske mitgeben, Effekte einzeln als Shader; alter Weg bleibt, bis jeder Effekt mindestens so gut aussieht (Leuchten/Wärmebild nicht verändern)
 - [ ] Schritt 4: Squash und Video + Text nachziehen (Looks, Übergänge)
 - [ ] Schritt 5: Menüleiste, Dock, Installation ohne extra Python
-- [ ] Export des neuen Motors: Farbbereich „begrenzt“ statt „voll“ für Instagram/TikTok prüfen
+- [x] Export des neuen Motors: Farbbereich „begrenzt“ (eigene YUV-Umrechnung, einmal je Rechner geprüft, sonst „voll“)
+- [ ] **v2.51 auf dem Mac prüfen** (WebKit, hier nicht testbar): Bericht → „Neuer Bildmotor im Einsatz“ – Tempo, Rückfälle, `gemalt/weg/leer` beim Abspielen, `farben`
+- [ ] Danach: alten Weg im Mini entfernen (zwei `<video>`, `/api/fxprev`), wenn er eine Weile nicht mehr gebraucht wurde

@@ -216,4 +216,10 @@ def motor_merken(r):
 
 def motor_md():
     r = load_json(CFG, {}).get("motor_test")
-    return "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
+    out = "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
+    try:                                                    # v2.51: wie Vorschau und Export wirklich gelaufen sind (Tempo, Rückfälle, Masken)
+        with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+            z = [t.rstrip()[:700] for t in f if re.search(r" (MOTOR|MASKEN|Masken|EVENT mini_motor)\b(?!-TEST)", t)][-60:]
+    except OSError:
+        z = []
+    return out + ("\n## Neuer Bildmotor im Einsatz\n```\n%s\n```\n" % "\n".join(z) if z else "")

@@ -264,6 +264,23 @@ def motor_farbe(rid, soll):
     return {"ok": bool(soll and ab < 3.0), "ab": round(float(ab), 2)}
 
 
+def motor_probe(datei, mo, fps):
+    """Zeigt die fertige Datei dasselbe wie die Vorschau? Größte mittlere Abweichung (0–255) aus drei kleinen Bildern, dazu die Bildzahl."""
+    np = lazy_import("numpy", ["numpy"])
+    pr = mo.get("probe") or {}
+    w, h, ab = int(pr.get("w") or 54), int(pr.get("h") or 0), 0.0
+    for n, b in pr.get("b") or []:
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", datei, "-an", "-vf", "select=eq(n\\,%d),scale=%d:%d:flags=area,format=rgb24" % (int(n), w, h),
+                            "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True).stdout
+        soll = np.frombuffer(base64.b64decode(b), np.uint8).astype(float)
+        if len(r) != len(soll):
+            return 255.0
+        d = (np.frombuffer(r, np.uint8).astype(float) - soll).reshape(h, w, 3)[:h // 6 * 6, :w // 6 * 6]
+        ab = max(ab, float(np.abs(d.reshape(h // 6, 6, w // 6, 6, 3).mean((1, 3))).mean()))        # Flächen vergleichen, keine feinen Kanten
+    d = media_probe(datei)
+    return ab if d and abs(d[2] - int(mo["n"]) / fps) < 0.15 else 255.0
+
+
 def mini_motor(job):
     """Das Bild kommt fertig gerechnet aus dem Fenster (H.264, einmal ohne und einmal mit Text) – hier nur Ton dazu und ablegen."""
     o, mo = job.opts, job.opts["motor"]
@@ -290,6 +307,10 @@ def mini_motor(job):
         run_ff(pre + [roh[0], "-i", sp, "-filter_complex", fc, "-map", "0:v", "-map", "[aud]"] + copy + [base])
     else:
         run_ff(pre + [roh[0], "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L)] + copy + [base])
+    ab = motor_probe(base, mo, fps[1])
+    if ab > 10:
+        os.remove(base)
+        raise RuntimeError("Datei passt nicht zur Vorschau (Abweichung %.1f)" % ab)
     if mo.get("mit") and os.path.isfile(roh[1]):
         run_ff(pre + [roh[1], "-i", base, "-map", "0:v", "-map", "1:a", "-c:v", "copy"] + copy[2:4] + ["-c:a", "copy", "-movflags", "+faststart", out])
     else:
@@ -307,5 +328,5 @@ def mini_motor(job):
     job.file = name
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "motor": 1,
                   "at": a0, "synced": int(bool(o.get("sync"))), "videos": 1, "capstyle": style.get("look")})
-    logline("MOTOR Export: %s" % json.dumps(mo.get("info") or {}, ensure_ascii=False)[:600])
+    logline("MOTOR Export: %s" % json.dumps(dict(mo.get("info") or {}, abweichung=round(ab, 2)), ensure_ascii=False)[:600])
     job.say("Fertig: 1 Video", 100)

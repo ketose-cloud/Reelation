@@ -473,9 +473,22 @@ def fmt_t(t):
 
 
 def run_mini(job):
-    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
+    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions", "motor")}, ensure_ascii=False)[:600])
     try:
-        (mini_motor if job.opts.get("motor") else build_mini)(job)
+        fertig = False
+        if job.opts.get("motor"):                           # v2.51: Bild kommt fertig aus dem Fenster; passt etwas nicht → bisheriger Weg
+            try:
+                mini_motor(job)
+                fertig = True
+            except JobCancel:
+                raise
+            except Exception:  # noqa
+                import traceback
+                logline("MOTOR FEHLER Export: " + traceback.format_exc()[-900:])
+                job.files.clear()
+                job.say("Nehme den bisherigen Weg …", 10)
+        if not fertig:
+            build_mini(job)
         job.state, job.progress = "done", 100
     except JobCancel:
         job.state, job.error = "cancelled", "Abgebrochen."

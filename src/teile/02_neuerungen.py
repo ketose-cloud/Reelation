@@ -1,4 +1,10 @@
 CHANGELOG = [
+    ("2.51", ["Mini-Musikvideo läuft auf dem neuen Bildmotor: Was du in der Vorschau siehst, ist genau das fertige Video – Zuschnitt, Zoom, "
+              "Farben, Effekte, Übergänge und Text",
+              "Effekt, Farbe oder Übergang antippen: sofort im Bild. Die Erkennung rechnet dich einmal, danach ist jeder Wechsel gratis",
+              "Effekte laufen jetzt auch beim Abspielen mit, der Text sitzt aufs Bild genau",
+              "Klappt beim Speichern etwas nicht, baut er von selbst auf dem bisherigen Weg",
+              "Farben sind in der Datei richtig gekennzeichnet, damit Instagram und TikTok sie nicht verfälschen"]),
     ("2.50", ["Einstellungen → „Neuer Bildmotor“ → Testen: prüft, ob dein Mac ihn flüssig schafft. Damit sehen Vorschau und fertiges Video "
               "bald genau gleich aus",
               "Innen aufgeräumt: der Code liegt jetzt in getrennten Bereichen. An der App selbst ändert sich nichts"]),

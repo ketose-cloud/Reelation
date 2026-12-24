@@ -49,10 +49,16 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.50"
+VERSION = "2.51"
 
 
 CHANGELOG = [
+    ("2.51", ["Mini-Musikvideo läuft auf dem neuen Bildmotor: Was du in der Vorschau siehst, ist genau das fertige Video – Zuschnitt, Zoom, "
+              "Farben, Effekte, Übergänge und Text",
+              "Effekt, Farbe oder Übergang antippen: sofort im Bild. Die Erkennung rechnet dich einmal, danach ist jeder Wechsel gratis",
+              "Effekte laufen jetzt auch beim Abspielen mit, der Text sitzt aufs Bild genau",
+              "Klappt beim Speichern etwas nicht, baut er von selbst auf dem bisherigen Weg",
+              "Farben sind in der Datei richtig gekennzeichnet, damit Instagram und TikTok sie nicht verfälschen"]),
     ("2.50", ["Einstellungen → „Neuer Bildmotor“ → Testen: prüft, ob dein Mac ihn flüssig schafft. Damit sehen Vorschau und fertiges Video "
               "bald genau gleich aus",
               "Innen aufgeräumt: der Code liegt jetzt in getrennten Bereichen. An der App selbst ändert sich nichts"]),
@@ -10420,9 +10426,22 @@ def fmt_t(t):
 
 
 def run_mini(job):
-    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
+    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions", "motor")}, ensure_ascii=False)[:600])
     try:
-        (mini_motor if job.opts.get("motor") else build_mini)(job)
+        fertig = False
+        if job.opts.get("motor"):                           # v2.51: Bild kommt fertig aus dem Fenster; passt etwas nicht → bisheriger Weg
+            try:
+                mini_motor(job)
+                fertig = True
+            except JobCancel:
+                raise
+            except Exception:  # noqa
+                import traceback
+                logline("MOTOR FEHLER Export: " + traceback.format_exc()[-900:])
+                job.files.clear()
+                job.say("Nehme den bisherigen Weg …", 10)
+        if not fertig:
+            build_mini(job)
         job.state, job.progress = "done", 100
     except JobCancel:
         job.state, job.error = "cancelled", "Abgebrochen."
@@ -11456,7 +11475,13 @@ def motor_merken(r):
 
 def motor_md():
     r = load_json(CFG, {}).get("motor_test")
-    return "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
+    out = "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
+    try:                                                    # v2.51: wie Vorschau und Export wirklich gelaufen sind (Tempo, Rückfälle, Masken)
+        with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+            z = [t.rstrip()[:700] for t in f if re.search(r" (MOTOR|MASKEN|Masken|EVENT mini_motor)\b(?!-TEST)", t)][-60:]
+    except OSError:
+        z = []
+    return out + ("\n## Neuer Bildmotor im Einsatz\n```\n%s\n```\n" % "\n".join(z) if z else "")
 
 
 # ---------------------------------------------------------------- Mini auf dem neuen Bildmotor (v2.51)
@@ -11725,6 +11750,23 @@ def motor_farbe(rid, soll):
     return {"ok": bool(soll and ab < 3.0), "ab": round(float(ab), 2)}
 
 
+def motor_probe(datei, mo, fps):
+    """Zeigt die fertige Datei dasselbe wie die Vorschau? Größte mittlere Abweichung (0–255) aus drei kleinen Bildern, dazu die Bildzahl."""
+    np = lazy_import("numpy", ["numpy"])
+    pr = mo.get("probe") or {}
+    w, h, ab = int(pr.get("w") or 54), int(pr.get("h") or 0), 0.0
+    for n, b in pr.get("b") or []:
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", datei, "-an", "-vf", "select=eq(n\\,%d),scale=%d:%d:flags=area,format=rgb24" % (int(n), w, h),
+                            "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True).stdout
+        soll = np.frombuffer(base64.b64decode(b), np.uint8).astype(float)
+        if len(r) != len(soll):
+            return 255.0
+        d = (np.frombuffer(r, np.uint8).astype(float) - soll).reshape(h, w, 3)[:h // 6 * 6, :w // 6 * 6]
+        ab = max(ab, float(np.abs(d.reshape(h // 6, 6, w // 6, 6, 3).mean((1, 3))).mean()))        # Flächen vergleichen, keine feinen Kanten
+    d = media_probe(datei)
+    return ab if d and abs(d[2] - int(mo["n"]) / fps) < 0.15 else 255.0
+
+
 def mini_motor(job):
     """Das Bild kommt fertig gerechnet aus dem Fenster (H.264, einmal ohne und einmal mit Text) – hier nur Ton dazu und ablegen."""
     o, mo = job.opts, job.opts["motor"]
@@ -11751,6 +11793,10 @@ def mini_motor(job):
         run_ff(pre + [roh[0], "-i", sp, "-filter_complex", fc, "-map", "0:v", "-map", "[aud]"] + copy + [base])
     else:
         run_ff(pre + [roh[0], "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L)] + copy + [base])
+    ab = motor_probe(base, mo, fps[1])
+    if ab > 10:
+        os.remove(base)
+        raise RuntimeError("Datei passt nicht zur Vorschau (Abweichung %.1f)" % ab)
     if mo.get("mit") and os.path.isfile(roh[1]):
         run_ff(pre + [roh[1], "-i", base, "-map", "0:v", "-map", "1:a", "-c:v", "copy"] + copy[2:4] + ["-c:a", "copy", "-movflags", "+faststart", out])
     else:
@@ -11768,7 +11814,7 @@ def mini_motor(job):
     job.file = name
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "motor": 1,
                   "at": a0, "synced": int(bool(o.get("sync"))), "videos": 1, "capstyle": style.get("look")})
-    logline("MOTOR Export: %s" % json.dumps(mo.get("info") or {}, ensure_ascii=False)[:600])
+    logline("MOTOR Export: %s" % json.dumps(dict(mo.get("info") or {}, abweichung=round(ab, 2)), ensure_ascii=False)[:600])
     job.say("Fertig: 1 Video", 100)
 
 
@@ -13176,7 +13222,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
 <div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
 <button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
-<h3>Neuer Bildmotor</h3><p class="hint" id="motMsg">Prüft, ob dein Mac ihn flüssig schafft. Dauert unter einer Minute.</p>
+<h3>Neuer Bildmotor</h3><p class="hint" id="motMsg">Im Mini-Musikvideo ist die Vorschau genau das fertige Video.</p><label class="chk"><input type="checkbox" id="motAn"> Benutzen</label>
 <div id="motView" hidden></div><div class="btns"><button id="motTest">Testen</button><button id="motRep" class="pri" hidden>Bericht erstellen</button></div>
 <h3>Speicher</h3><p class="hint" id="storeInfo"></p>
 <div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>
@@ -14996,6 +15042,8 @@ function mmBuehne(P){if(MM.bu&&(MM.bu.tot||MM.bu.w!==P.W||MM.bu.h!==P.H)){if(!MM
  if(P.kino&&!bu.lutDa&&!bu.lutP)bu.lutP=mmHolRoh('/motor/kino.lut').then(b=>bu.setLut(b));
  if(!bu.wo&&!bu.woP&&P.st.some(x=>x.fx&&x.fx.m==='partikel'))bu.woP=mmHolRoh('/motor/wolken').then(b=>bu.setWolken(b));return bu}
 const mmHolRoh=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+' fehlt');return r.arrayBuffer()}),mmBereit=bu=>Promise.all([bu.lutP,bu.woP]);
+// Wächter: bleibt etwas ohne Fehlermeldung stehen, gilt es nach ms als kaputt → alter Weg
+const mmFrist=(p,ms,was)=>{let t;return Promise.race([p,new Promise((_,x)=>{t=setTimeout(()=>x(Error(was+' bleibt stehen')),ms)})]).finally(()=>clearTimeout(t))};
 // Bild n rechnen (das Video-Bild liegt schon auf dem Chip)
 function mmMale(P,n){const bu=MM.bu,h=mmWie(P,n),fx=h.fa||h.fb,i=P.src[n],d=fx&&MM.mk&&MM.mk.auf.get(i);let echo=[];if(d&&[h.fa,h.fb].some(f=>f&&f.m==='echo'))echo=mmEcho(P,n).map(x=>{const y=MM.mk.auf.get(x);return y&&bu.maske(x,y)}).filter(Boolean);
  bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:mmZoom(P,n),sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
@@ -15012,9 +15060,9 @@ function mmRund(f){const c=$('recAll'),b=$('recBox'),dp=Math.min(2,devicePixelRa
  if(r){x.translate(w/2,h/2);x.rotate(r*Math.PI/180);const[a,d]=r%180?[h,w]:[w,h];x.drawImage(f,-a/2,-d/2,a,d)}else x.drawImage(f,0,0,w,h)}
 // ---- Standbild an der Timeline-Stelle t: genau das fertige Bild. Beim schnellen Ziehen zählt immer nur die letzte Stelle.
 function mmZeig(t,quelle){MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC)break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
-   const bu=mmBuehne(P);await mmBereit(bu);if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
-   if(w.quelle!=null){const Z=MM.q.zeit;let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmBildHolen(i);if(MM.bu!==bu)continue;bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:1,sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:null,k:0});recVidTf(1);bu.zeig(bu.ohne);continue}
-   await mmBildHolen(P.src[n]);const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
+   const bu=mmBuehne(P);await mmFrist(mmBereit(bu),15000,'Farbtabelle');if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
+   if(w.quelle!=null){const Z=MM.q.zeit;let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmFrist(mmBildHolen(i),12000,'Video lesen');if(MM.bu!==bu)continue;bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:1,sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:null,k:0});recVidTf(1);bu.zeig(bu.ohne);continue}
+   await mmFrist(mmBildHolen(P.src[n]),12000,'Video lesen');const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
    const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
    mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;
    const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
@@ -15048,6 +15096,7 @@ async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n
  const zeit=ton(),capL=mitText?null:recCaps(capStyle()),cst=capStyle();$('recTag').textContent='';recFollow(1);
  const tick=()=>{if(recProbe!==me)return;const t=zeit();if(t>=Math.min(P.L,bis)){if(bis<1e9){recStop();recShowTl(me.zurueck);return}MM.letzteProbe=st;ev('mini_motor',st);recT=0;recStop();recShowTl(0);return}
   try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
+   if(x&&n-x.n>P.fps/4){if(x.f)x.f.close();x=null;st.weg++;letzt=n}   // schon zu alt: nicht mehr rechnen, der Nachschub braucht die Zeit und holt den Ton so wieder ein
    if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
    recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
   me.raf=requestAnimationFrame(tick)};tick()}
@@ -15073,18 +15122,21 @@ async function mmFarbWeg(){const k='motorFarbe',v='1 '+navigator.userAgent;try{c
   const r=await api('/api/motor/farbe',{id:await e.fertig(),soll});if(r.ok)w='begrenzt';api('/api/motor/log',{m:'Farb-Weg '+w+', Abweichung '+r.ab}).catch(()=>{})}catch(e){api('/api/motor/log',{m:'Farb-Weg voll ('+(e.message||e)+')'}).catch(()=>{})}
  try{localStorage.setItem(k,JSON.stringify({v,w}))}catch(e){}return w}
 // gibt {ohne, mit, n, seed, voll, info} für /api/mini zurück; null = abgebrochen
-async function mmExport(say){const me=MM.ex={};let e1=null,e2=null;const stopp=()=>MM.ex!==me;clearTimeout(mmMkT);clearTimeout(mmTxT);
+async function mmExport(say){const me=MM.ex={z:performance.now()},w=setInterval(()=>{if(performance.now()-me.z>30000)me.fest(Error('Export bleibt stehen'))},1000);try{return await Promise.race([mmExportLauf(me,(t,p)=>{me.z=performance.now();say(t,p)}),new Promise((_,x)=>me.fest=x)])}finally{clearInterval(w);if(MM.ex===me)MM.ex=null}}
+async function mmExportLauf(me,say){let e1=null,e2=null;const stopp=()=>MM.ex!==me;clearTimeout(mmMkT);clearTimeout(mmTxT);
  try{while(MM.laeuft)await mWarte(10);const P=mmPlan(),t0=performance.now(),info={bilder:P.N,groesse:P.W+'×'+P.H,fps:+P.fps.toFixed(3)};let bu=mmBuehne(P);await mmBereit(bu);
   if(P.runs.length)for(;;){const r=await mmMaskenAuftrag(P);if(stopp())return null;if(r.fehler)throw Error('Masken: '+r.fehler);if(r.da>=r.von)break;say('Findet dich im Bild … '+r.da+' von '+r.von+' Bildern',2+48*r.da/r.von);await mWarte(500)}
   info.maskenS=+((performance.now()-t0)/1000).toFixed(1);const b0=P.runs.length?50:4,t1=performance.now();
   if(mmCaps().length){say('Setzt den Text …',b0);if(!await mmTextBau(P,stopp,p=>say('Setzt den Text …',b0+12*p)))return null}info.textS=+((performance.now()-t1)/1000).toFixed(1);
   const mit=!!(MM.tx&&MM.tx.sig===mmTextSig(P,mmCaps())&&MM.tx.eb.length),weg=await mmFarbWeg(),cfg=await MotorKodierer.cfg(P.W,P.H,P.fps),t2=performance.now();if(stopp())return null;
-  e1=new MotorKodierer(P.W,P.H,P.fps,cfg);if(mit)e2=new MotorKodierer(P.W,P.H,P.fps,cfg);const bild=(z,i)=>{if(weg==='begrenzt')return mmYuvBild(bu,z,i,P.fps);bu.zeig(z);return new VideoFrame(bu.cv,mmZeiten(i,P.fps))};let ohneMaske=0;
-  for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}if(f){bu.setVideo(f,P.src[n]);f.close()}if(!await mmMasken(P,n))ohneMaske++;if(bu.tot)throw Error('Grafikchip weg');mmMale(P,n);const y=bu.ohne;await e1.rein(bild(y,n),n);
-   if(e2){const t=n/P.fps;mmTextLade(t,1);await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));bu.ohne=y;bu.texte(mmEbenen(t));await e2.rein(bild(bu.mit,n),n)}if(n%5===0)say('Rechnet die Bilder … '+(n+1)+' von '+P.N,b0+12+(88-b0-12)*n/P.N)}
+  e1=new MotorKodierer(P.W,P.H,P.fps,cfg);if(mit)e2=new MotorKodierer(P.W,P.H,P.fps,cfg);const bild=(z,i)=>{if(weg==='begrenzt')return mmYuvBild(bu,z,i,P.fps);bu.zeig(z);return new VideoFrame(bu.cv,mmZeiten(i,P.fps))};let ohneMaske=0;const pn=[.1,.5,.9].map(x=>Math.floor(x*(P.N-1))),probe=[],ph=Math.max(8,Math.round(54*P.H/P.W));
+  for await(const{n,f}of mmFluss(P)){if(stopp()){if(f)f.close();return null}if(f){bu.setVideo(f,P.src[n]);f.close()}if(!await mmMasken(P,n))ohneMaske++;if(bu.tot)throw Error('Grafikchip weg');mmMale(P,n);const y=bu.ohne;if(pn.includes(n)){const k=bu.klein(y,54,ph);probe.push([n,btoa(String.fromCharCode(...k.filter((v,i)=>i%4<3)))])}await e1.rein(bild(y,n),n);
+   if(e2){const t=n/P.fps;mmTextLade(t,1);await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));bu.ohne=y;bu.texte(mmEbenen(t));await e2.rein(bild(bu.mit,n),n)}me.z=performance.now();if(n%5===0)say('Rechnet die Bilder … '+(n+1)+' von '+P.N,b0+12+(88-b0-12)*n/P.N)}
   if(ohneMaske)throw Error(ohneMaske+' Bilder ohne Maske');say('Speichert …',90);const ohne=await e1.fertig(),mitId=e2?await e2.fertig():'';if(stopp())return null;
-  info.bilderS=+((performance.now()-t2)/1000).toFixed(1);info.malEchtzeit=+(P.L/info.bilderS).toFixed(1);info.farben=weg;return{ohne,mit:mitId,n:P.N,seed:MM.seed,voll:weg==='begrenzt'?0:e1.farbraum==='begrenzt'?0:1,info}}
+  info.bilderS=+((performance.now()-t2)/1000).toFixed(1);info.malEchtzeit=+(P.L/info.bilderS).toFixed(1);info.farben=weg;return{ohne,mit:mitId,n:P.N,seed:MM.seed,voll:weg==='begrenzt'?0:e1.farbraum==='begrenzt'?0:1,info,probe:{w:54,h:ph,b:probe}}}
  finally{if(e1)e1.weg();if(e2)e2.weg();if(MM.ex===me)MM.ex=null}}
+// Schalter in den Einstellungen: aus = alles läuft wie bis v2.50
+$('motAn').checked=mmGewollt();$('motAn').onchange=()=>{const an=$('motAn').checked;try{an?localStorage.removeItem('motorAus'):localStorage.setItem('motorAus','1')}catch(e){}ev('set',{el:'Neuer Bildmotor',v:an?'an':'aus'});recStop();if(!RECF)return;if(an)mmLade(RECF.id);else{MM.an=false;$('recBox').classList.remove('mot');if(RECE.length&&STEP==='rec')recShowTl(recT)}};
 </script></body></html>"""
 
 
