@@ -190,56 +190,36 @@ def fill_steps(page):
     return out
 
 
-def burn_fill(src, dst, caps, style, W, H, seed=0):
+def fill_ebenen(caps, style, W, H, seed, work, bg_von):
+    """Vollschreiben als Bild-Ebenen (siehe text_ebenen)."""
     pages = fill_pages(caps, W, H, style, seed)
-    work = os.path.join(TMP, "fill_%s" % uuid.uuid4().hex[:6])
-    os.makedirs(work, exist_ok=True)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     col0 = caption_colors(1, style, random.Random(seed))[0][0]
-    bg = bg_frames(src, W, H) if mode == "auto" or col0 == "auto" else None
-    inputs, fc, cur, boosted = ["-i", src], [], "[0:v]", []
-    try:
-        for k, p in enumerate(pages, start=1):
-            allw = [w for w, _ in p["words"]]
-            rs = random.Random(seed * 100 + k)
-            full = os.path.join(work, "p%03d.png" % k)
-            if col0 == "auto":                               # Weiß oder Schwarz – was auf dieser Seite besser lesbar ist
-                score = {}
-                for c2 in CAP_AUTO:
-                    fill_image(allw, p["S"], W, H, style, c2, 0.0, rs, p["y"]).save(full)
-                    score[c2] = legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], c2, "soft", W, H)
-                col = min(CAP_AUTO, key=lambda c2: score[c2])
-            else:
-                col = CAP_FLASH_BASE if col0 == "flash" else col0
-            fill_image(allw, p["S"], W, H, style, col, 0.0, rs, p["y"]).save(full)
-            bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], col, "soft", W, H)
-            if bst > 0.05:
-                boosted.append(bst)
-            steps = fill_steps(p)
-            lst = os.path.join(work, "p%03d.txt" % k)
-            rows = ["ffconcat version 1.0"]
-            last = None
-            for j, (t0, n) in enumerate(steps):
-                f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-                fill_image(allw[:n], p["S"], W, H, style, col, bst, rs, p["y"]).save(f_, compress_level=1)
-                d_ = (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)
-                rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
-                last = f_
-            rows.append("file '%s'" % last.replace("'", "'\\''"))
-            open(lst, "w").write("\n".join(rows) + "\n")
-            inputs += ["-f", "concat", "-safe", "0", "-i", lst]
-            fc.append("[%d:v]format=yuva420p,fps=30,setpts=PTS+%.3f/TB[h%d]" % (k, p["a"], k))
-            fc.append("%s[h%d]overlay=x=0:y=0:eof_action=pass:enable='between(t,%.3f,%.3f)'[o%d]" % (cur, k, p["a"], p["b"], k))
-            cur = "[o%d]" % k
-        if not pages:
-            shutil.copyfile(src, dst)
+    bg = bg_von() if mode == "auto" or col0 == "auto" else None
+    eb, boosted = [], []
+    for k, p in enumerate(pages, start=1):
+        allw = [w for w, _ in p["words"]]
+        rs = random.Random(seed * 100 + k)
+        full = os.path.join(work, "p%03d.png" % k)
+        if col0 == "auto":                               # Weiß oder Schwarz – was auf dieser Seite besser lesbar ist
+            score = {}
+            for c2 in CAP_AUTO:
+                fill_image(allw, p["S"], W, H, style, c2, 0.0, rs, p["y"]).save(full)
+                score[c2] = legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], c2, "soft", W, H)
+            col = min(CAP_AUTO, key=lambda c2: score[c2])
         else:
-            run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
-                             "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
-                             "-movflags", "+faststart", dst])
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    return {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
+            col = CAP_FLASH_BASE if col0 == "flash" else col0
+        fill_image(allw, p["S"], W, H, style, col, 0.0, rs, p["y"]).save(full)
+        bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], col, "soft", W, H)
+        if bst > 0.05:
+            boosted.append(bst)
+        steps, seq = fill_steps(p), []
+        for j, (t0, n) in enumerate(steps):
+            f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
+            fill_image(allw[:n], p["S"], W, H, style, col, bst, rs, p["y"]).save(f_, compress_level=1)
+            seq.append((f_, (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
+        eb.append({"a": p["a"], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
+    return eb, {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
 def fill_preview(text, style, W, H, dur, ws=None):

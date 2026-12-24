@@ -102,7 +102,6 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
 
 def bg_frames(src, W, H, fps=3):
     """Das Video ganz klein (54 px breit, 3 Bilder/s) als Zahlen – für die Kontrast-Messung unter dem Text."""
-    np = lazy_import("numpy", ["numpy"])
     aw = 54
     ah = max(8, int(round(aw * H / float(W))))
     try:
@@ -110,11 +109,17 @@ def bg_frames(src, W, H, fps=3):
                             "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     except Exception:
         return None
+    return bg_aus(r.stdout, aw, ah, fps)
+
+
+def bg_aus(roh, aw, ah, fps):
+    """Kleine RGB-Bilder (roh hintereinander) → Helligkeit wie sie legibility_boost braucht."""
+    np = lazy_import("numpy", ["numpy"])
     n = aw * ah * 3
-    k = len(r.stdout) // n
+    k = len(roh) // n
     if k < 1:
         return None
-    a = np.frombuffer(r.stdout[:k * n], dtype=np.uint8).reshape(k, ah, aw, 3).astype(np.float32) / 255.0
+    a = np.frombuffer(roh[:k * n], dtype=np.uint8).reshape(k, ah, aw, 3).astype(np.float32) / 255.0
     lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)          # sRGB → linear
     return {"L": lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), "fps": fps, "aw": aw, "ah": ah}
 
@@ -212,9 +217,10 @@ def caps_norm(caps):
     return out
 
 
-def burn_captions(src, dst, caps, style, W, H, seed=0):
-    """Text ins Video. caps = [(Text, Start, Ende[, Wort-Anfänge])]. Profile (CAP_PROF) kommen als Kasten-PNG an ihren
-    Platz; Anzeige-Muster (Wort für Wort, Tippen, Pop) als Bildfolge je Zeile (ffconcat mit Dauer je Stufe)."""
+def text_ebenen(caps, style, W, H, seed, work, bg_von):
+    """Der ganze Text als Bild-Ebenen – dieselben für ffmpeg (burn_captions) und den neuen Bildmotor (v2.51).
+    caps = [(Text, Start, Ende[, Wort-Anfänge[, Start 2. Zeile]])], bg_von() liefert das Bild darunter (bg_frames), nur wenn nötig.
+    Ebene = {a, b: von/bis in s, seq: [(PNG, Dauer)], stufen: Bildfolge?, x, y, ende: letztes Bild, flash, jit, sway, offs}."""
     try:
         sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
     except (TypeError, ValueError):
@@ -224,12 +230,10 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     if str(style.get("look") or "").startswith("film"):  # Nachricht 14.12.: „wie es war, gar nicht schlecht“ → Regeln nur für Untertitel
         caps = caps_norm(caps)
     if style.get("look") == "fill":                     # v2.38 Vollschreiben: eigener Weg (Seiten statt Einzelzeilen)
-        return burn_fill(src, dst, caps, style, W, H, seed)
+        return fill_ebenen(caps, style, W, H, seed, work, bg_von)
     if style.get("look") == "streu":                    # v2.44 Collage: verstreute Wörter, jedes 2.–3. animiert
-        return burn_streu(src, dst, caps, style, W, H, seed)
+        return streu_ebenen(caps, style, W, H, seed, work, bg_von)
     rnd = random.Random(seed)
-    work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
-    os.makedirs(work, exist_ok=True)
     cols = caption_colors(len(caps), style, rnd)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     look = style.get("look") or "vhs"
@@ -237,10 +241,9 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     anim = style.get("anim") if style.get("anim") in CAP_ANIMS else "aus"
     autos = CAP_AUTO_LOOK.get(look, CAP_AUTO)
     auto_col = any(c == ["auto"] for c in cols)
-    bg = bg_frames(src, W, H) if mode == "auto" or auto_col else None
+    bg = bg_von() if mode == "auto" or auto_col else None
     boosted, prev_auto = [], None
-    inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
-    stepped = set()                                     # Eingaben, die eine Bildfolge sind (Anzeige-Muster)
+    eb, k = [], 0
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
@@ -273,63 +276,80 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
                 if prof and (anim in ("wort", "tippen", "pop") or row2 is not None) else [(0.0, None)]
             boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
+            x = {"a": a, "b": b, "x": box[0] if prof else 0, "y": box[1] if prof else 0,   # Profile: nur der Kasten, an seinen Platz
+                 "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
+                 "flash": i * 3 if flash else None}
             if boil:                                   # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
                 n_v, stp = boil
                 files = [png] + [caption_png(t, dict(style, _boil=j), W, H, c_, random.Random(rs),
                                              os.path.join(work, "c%03d_b%d.png" % (k, j)), bst)[0] for j in range(1, n_v)]
-                lst = os.path.join(work, "c%03d.txt" % k)
-                rows, tt, j = ["ffconcat version 1.0"], 0.0, 0
+                n_ = 0
+                x["seq"], x["stufen"], tt = [], True, 0.0
                 while tt < b - a + 0.1:
-                    rows += ["file '%s'" % files[j % n_v].replace("'", "'\\''"), "duration %.4f" % stp]
+                    x["seq"].append((files[n_ % n_v], stp))
                     tt += stp
-                    j += 1
-                rows.append("file '%s'" % files[(j - 1) % n_v].replace("'", "'\\''"))
-                open(lst, "w").write("\n".join(rows) + "\n")
-                inputs += ["-f", "concat", "-safe", "0", "-i", lst]
-                stepped.add(k)
+                    n_ += 1
+                x["ende"] = files[(n_ - 1) % n_v]
             elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
-                lst = os.path.join(work, "c%03d.txt" % k)
-                rows = ["ffconcat version 1.0"]
+                x["seq"], x["stufen"] = [], True
                 for j, (t0, rv) in enumerate(plan):
                     f_ = png if rv is None else caption_png(t, style, W, H, c_, random.Random(rs),
                                                             os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
-                    d_ = (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)
-                    rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
-                rows.append("file '%s'" % png.replace("'", "'\\''"))    # letzter Eintrag doppelt (sonst zählt seine Dauer nicht)
-                open(lst, "w").write("\n".join(rows) + "\n")
+                    x["seq"].append((f_, (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
+            else:
+                x["seq"] = [(png, b - a + 0.1)]
+            x["offs"] = flicker_offs(a, b, random.Random(rs)) if anim == "flacker" else []
+            eb.append(x)
+    return eb, {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
+
+
+def burn_captions(src, dst, caps, style, W, H, seed=0):
+    """Text ins Video: die Ebenen aus text_ebenen per ffmpeg drüberlegen."""
+    work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
+    os.makedirs(work, exist_ok=True)
+    try:
+        eb, info = text_ebenen(caps, style, W, H, seed, work, lambda: bg_frames(src, W, H))
+        inputs, fc, cur = ["-i", src], [], "[0:v]"
+        for k, x in enumerate(eb, start=1):
+            a, b = x["a"], x["b"]
+            if x["stufen"]:                            # Bildfolge mit Dauer je Stufe (ffconcat), letzter Eintrag doppelt – sonst zählt seine Dauer nicht
+                lst = os.path.join(work, "e%03d.txt" % k)
+                q = lambda f_: "file '%s'" % f_.replace("'", "'\\''")
+                rows = ["ffconcat version 1.0"]
+                for f_, d_ in x["seq"]:
+                    rows += [q(f_), "duration %.4f" % max(0.02, d_)]
+                rows.append(q(x.get("ende") or x["seq"][-1][0]))
+                with open(lst, "w") as fh:
+                    fh.write("\n".join(rows) + "\n")
                 inputs += ["-f", "concat", "-safe", "0", "-i", lst]
-                stepped.add(k)
             else:
                 # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
                 # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
-                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
-            if flash:
+                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % x["seq"][0][1], "-i", x["seq"][0][0]]
+            if x.get("flash") is not None:
                 # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
                 fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
-                          % (k, CAP_FLASH_STEP, i * 3, a, k))
+                          % (k, CAP_FLASH_STEP, x["flash"], a, k))
             else:
                 # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
                 # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
                 # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
-                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if k in stepped else "", a, k))
-            src_ = "[h%d]" % k
+                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
             en = "between(t,%.3f,%.3f)" % (a, b)
-            if anim == "flacker":
-                offs = flicker_offs(a, b, random.Random(rs))
-                if offs:
-                    en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in offs)
-            x0, y0 = (box[0], box[1]) if prof else (0, 0)  # Profile: nur der Kasten, an seinen Platz
-            jit = "%d+(random(0)-0.5)*%d*gt(random(1),0.75)" % (x0, 8 if look == "vhs" else 0)
-            ye = "%d" % y0
-            if look == "gotik":                        # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
-                ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (y0, H * 0.0045, a)
-            fc.append("%s%soverlay=x='%s':y='%s':eval=frame:eof_action=pass:enable='%s'[o%d]"
-                      % (cur, src_, jit, ye, en, k))
+            if x.get("offs"):
+                en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in x["offs"])
+            jit = "%d+(random(0)-0.5)*8*gt(random(1),0.75)" % x["x"] if x.get("jit") else "%d" % x["x"]
+            ye = "%d" % x["y"]
+            if x.get("sway"):                          # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
+                ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (x["y"], H * 0.0045, a)
+            fc.append("%s[h%d]overlay=x='%s':y='%s':eval=frame:eof_action=pass:enable='%s'[o%d]" % (cur, k, jit, ye, en, k))
             cur = "[o%d]" % k
-    try:
-        run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
-                         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
-                         "-movflags", "+faststart", dst])
+        if not eb:
+            shutil.copyfile(src, dst)
+        else:
+            run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
+                             "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                             "-movflags", "+faststart", dst])
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
+    return info

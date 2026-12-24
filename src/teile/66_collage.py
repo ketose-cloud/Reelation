@@ -333,56 +333,36 @@ def streu_steps(page):
     return out
 
 
-def burn_streu(src, dst, caps, style, W, H, seed=0):
+def streu_ebenen(caps, style, W, H, seed, work, bg_von):
+    """Collage als Bild-Ebenen (siehe text_ebenen)."""
     pages = streu_pages(caps, W, H, style, seed)
-    work = os.path.join(TMP, "streu_%s" % uuid.uuid4().hex[:6])
-    os.makedirs(work, exist_ok=True)
     col0 = streu_color(style)
     bst = 0.9 if style.get("contrast") == "stark" else 0.0
     auto = (style.get("color") or "auto") == "auto" and style.get("contrast") != "aus"
-    bg = bg_frames(src, W, H) if auto and pages else None
-    inputs, fc, cur, nimg, lit = ["-i", src], [], "[0:v]", 0, 0
-    try:
-        for k, p in enumerate(pages, start=1):
-            steps = streu_steps(p)
-            if not steps:
-                continue
-            col, hk = col0, 0.45
-            L = streu_bg_lum(bg, p, W, H) if bg else None
-            if L is not None and L < 0.14:               # dunkles Bild: Dunkelrot ginge unter → heller, Schein nicht dunkler
-                q = max(0.0, min(1.0, (0.14 - L) / 0.11))
-                a_, b_ = [int(col0[i:i + 2], 16) for i in (1, 3, 5)], (0xe8, 0x2a, 0x30)
-                col = "#%02x%02x%02x" % tuple(int(round(x + (y - x) * q)) for x, y in zip(a_, b_))
-                hk, lit = 0.45 + 0.5 * q, lit + 1
-            lst = os.path.join(work, "p%03d.txt" % k)
-            rows, last = ["ffconcat version 1.0"], None
-            for j, t0 in enumerate(steps):
-                f_ = os.path.join(work, "p%03d_%04d.png" % (k, j))
-                streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1)
-                nimg += 1
-                d_ = (steps[j + 1] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)
-                rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
-                last = f_
-            rows.append("file '%s'" % last.replace("'", "'\\''"))
-            open(lst, "w").write("\n".join(rows) + "\n")
-            n_in = len([x for x in inputs if x == "-i"])
-            inputs += ["-f", "concat", "-safe", "0", "-i", lst]
-            a = steps[0]
-            fc.append("[%d:v]format=yuva420p,fps=30,setpts=PTS+%.3f/TB[h%d]" % (n_in, a, k))
-            fc.append("%s[h%d]overlay=x=0:y=0:eof_action=pass:enable='between(t,%.3f,%.3f)'[o%d]" % (cur, k, a, p["b"], k))
-            cur = "[o%d]" % k
-        if cur == "[0:v]":
-            shutil.copyfile(src, dst)
-        else:
-            run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
-                             "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
-                             "-movflags", "+faststart", dst])
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    bg = bg_von() if auto and pages else None
+    eb, nimg, lit = [], 0, 0
+    for k, p in enumerate(pages, start=1):
+        steps = streu_steps(p)
+        if not steps:
+            continue
+        col, hk = col0, 0.45
+        L = streu_bg_lum(bg, p, W, H) if bg else None
+        if L is not None and L < 0.14:                   # dunkles Bild: Dunkelrot ginge unter → heller, Schein nicht dunkler
+            q = max(0.0, min(1.0, (0.14 - L) / 0.11))
+            a_, b_ = [int(col0[i:i + 2], 16) for i in (1, 3, 5)], (0xe8, 0x2a, 0x30)
+            col = "#%02x%02x%02x" % tuple(int(round(x + (y - x) * q)) for x, y in zip(a_, b_))
+            hk, lit = 0.45 + 0.5 * q, lit + 1
+        seq = []
+        for j, t0 in enumerate(steps):
+            f_ = os.path.join(work, "p%03d_%04d.png" % (k, j))
+            streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1)
+            nimg += 1
+            seq.append((f_, (steps[j + 1] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
+        eb.append({"a": steps[0], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
     anims = [a[0] for p in pages for c in p["chunks"] for a in c["an"] if a]
     logline("Collage: %d Seiten (%d heller wegen dunklem Bild), %d Bilder, Animationen: %s" % (len(pages), lit, nimg,
             ", ".join("%s %d" % (a, anims.count(a)) for a in STREU_ANIMS if anims.count(a))))
-    return {"lines": len(caps), "pages": len(pages), "boosted": 0, "max": 0.0}
+    return eb, {"lines": len(caps), "pages": len(pages), "boosted": 0, "max": 0.0}
 
 
 def streu_preview(text, style, W, H, dur, ws=None):
