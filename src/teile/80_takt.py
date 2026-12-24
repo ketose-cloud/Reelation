@@ -74,7 +74,6 @@ def beat_model(say=lambda m: None):
     if _BEAT_MODEL:
         return _BEAT_MODEL[0]
     import importlib
-    import platform
     if sys.platform == "darwin" and platform.machine() != "arm64":
         raise UserError("Die Takt-KI braucht einen Mac mit Apple-Chip (M1 oder neuer)")
     try:

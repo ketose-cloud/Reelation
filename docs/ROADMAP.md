@@ -569,3 +569,13 @@
 - [ ] Am echten Rap prüfen: trifft „Timing neu“ auch bei schnellen Stellen? (bisher nur mit künstlicher Stimme gemessen)
 - [ ] Auf dem Mac: Dauer von „Timing neu“, Übergangs-Vorschau (animiertes WebP) im App-Fenster
 - [ ] Video aus dem Verlauf öffnen: Schrittleiste zeigt noch den zuletzt benutzten Modus statt den des Videos
+
+## v2.50 – Umbau (2026-12-24)
+- [x] Code in Bereiche aufgeteilt (`src/teile`, `src/seite`), `scripts/bauen.py` setzt die Update-Datei zusammen
+- [x] Kern des neuen Bildmotors + Test in den Einstellungen
+- [ ] **Bericht vom Mac abwarten:** `motor_test` ansehen (flüssig? Reihenfolge der Bilder, Farben, Tempo beim Export, Dreh-Angabe der Aufnahme)
+- [ ] Schritt 3: Mini-Schnittplatz auf den neuen Motor (Vorschau = Export). Text als fertige Bilder vom Server, Personen-Maske einmal rechnen und als
+      Maske mitgeben, Effekte einzeln als Shader; alter Weg bleibt, bis jeder Effekt mindestens so gut aussieht (Leuchten/Wärmebild nicht verändern)
+- [ ] Schritt 4: Squash und Video + Text nachziehen (Looks, Übergänge)
+- [ ] Schritt 5: Menüleiste, Dock, Installation ohne extra Python
+- [ ] Export des neuen Motors: Farbbereich „begrenzt“ statt „voll“ für Instagram/TikTok prüfen

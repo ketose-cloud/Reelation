@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.50", ["Einstellungen → „Neuer Bildmotor“ → Testen: prüft, ob dein Mac ihn flüssig schafft. Damit sehen Vorschau und fertiges Video "
+              "bald genau gleich aus",
+              "Innen aufgeräumt: der Code liegt jetzt in getrennten Bereichen. An der App selbst ändert sich nichts"]),
     ("2.49", ["Drei neue Übergänge in die Effekte: Flackern, Scan (Lichtlinie fährt durchs Bild) und Glitch – antippen spielt sie kurz vor",
               "Schnitte sitzen bildgenau: Effekt und Bild wechseln im selben Moment, dein Video behält seine eigene Bildrate",
               "Text bleibt nicht mehr hängen: ab der zweiten Zeile kam nur das erste Wort, der Rest erst ganz am Ende",

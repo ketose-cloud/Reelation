@@ -232,6 +232,7 @@ def write_claude_report():
         f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
             {k: v for k, v in load_json(PREFS, {}).items() if k != "id"}, ensure_ascii=False, indent=1))
         f.write(shots_md())
+        f.write(motor_md())
         f.write("\n## Letzte 1500 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(1500)))
     logline("BERICHT FÜR CLAUDE: %s" % path)
     return path

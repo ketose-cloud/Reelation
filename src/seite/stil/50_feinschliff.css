@@ -40,3 +40,5 @@
 #txtBox[hidden]~#lookBox[hidden]~#cutBox[hidden]~#histBox[hidden]+h3{margin-top:0}
 @media(max-height:820px){.tabs.big em.fr i{transform:scale(.6)}.tabs.big em.fr s{top:calc(50% + 60px);margin:0}}
 @media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
+/* v2.50 Motor-Test in den Einstellungen */
+#motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}

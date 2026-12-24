@@ -10,12 +10,13 @@
   Look drüberlegt (VHS, Traum, Film, Nacht, Dusk …), optional den Songtext per
   Spracherkennung als animierte Untertitel einbrennt und ein fertiges MP4 für Reels/Shorts ausgibt.
 - **Herkunft:** In einem normalen Claude-Chat gebaut (v1.0 → v1.5), am 2026-12-05 nach
-  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten) → v2.14 (VHS-Schrift echt, Raster-Schrift, Hook/Einstellung gedeckelt) → v2.15 (Kamera folgt Motiv, Ranschnitte, 3 Text-Stile, 4 Looks, Clips ziehen, Suche bleibt) → v2.16 (Absturz mit 1 Clip behoben) → v2.17 (Auto-Look, Suche abbrechen, Neues Video, Vorschauen, sichere Text-Zone) → v2.18 (Aufräumen, nochmal senden, Text kleiner/mittig) → v2.19 (Stauchen bleibt, Verlauf mit Gesendeten, Clip 1 zuerst, Text ↔ Bild) → v2.20 (eigene Clips) → v2.21 (Ordner Reel-Clips) → v2.22 (Name Reelation, Hochkant strecken, ab Anfang, Zeitleiste schiebt, Timing lernt) → v2.23 (Szenen statt Ping-Pong) → v2.24 (Texterkennung mit deinem Wortschatz) → v2.25 (Stimm-Trennung + Test) → v2.26 (Text-Profile + Anzeige-Muster, Blocksatz-Fix) → v2.27 (Mini-Musikvideo aus eigener Aufnahme) → v2.28 (ProRes/HDR-Import, Alle löschen, Stile je Modus) → v2.29 (Mini = Video stumm + Song + Text, Lippensync, Layout, Text mittig) → v2.30 (Mini: Stelle + Zuschnitt selbst, Zeilen laufen mit, kein Springen, 2 Zeilen zusammen) → v2.31 (Text auf festem Raster, Drittel-Raster, Probe ab Stelle, Startseite) → v2.32 (kein Flackern, Timing je Modus, Zeitleiste greift richtig, Kino-Zoom, Bereich kürzen) → v2.33 (Untertitel-Höhe, App-Gerüst ohne Seiten-Scrollen) → v2.34 (Text-Timing-Fehler 0:00, Zeilen klingen aus, Müll-Filter, Selbst-Test der Erkennung) → v2.35 (Rückgängig/Wiederholen, Zeilen-Liste scrollt, Mini-Zoom mittig + sichtbar) → v2.36 (Effekt-Handschrift je Video, Zooms aus der Mitte, Balken/Pixel/Zeilensprung) → v2.37 (Autokorrektur aus, Shift+Enter teilt, Mitlaufen stoppt beim Eingreifen, Mix-Farben + mittig) → v2.38 (Vollschreiben, Formate, Mini: Ton aus Video + Schnitt, Zeitleiste/Abspielen, Stile) → v2.39 (Startseite mit Format-Bildern, alle Stile im Mini, weniger Erklärtext) → v2.40 (Vollschreiben mittig + riesige Zeilen, Text-Vorschau lädt vorab) → v2.41 (Mini-Schnittplatz mit Timeline, Zuschnitt an allen Seiten, Effekte mit Personen-Maske) → v2.42 (Effekte je Stück + Farben + weich/hart, Rahmen neigen, Spielkopf spulen, Abbrechen wirkt) → v2.43 (Text läuft mit, Clips neu laden, weniger S/W, Suche allgemeiner) → v2.44 (Text-Stil Collage: verstreut, jedes 2.–3. Wort anders animiert) → v2.45 (Text füllt Querformate, Umlaut-Punkte bei Plakat) → v2.46 (Satzspiegel: seitlich Abstand, oben/unten knapp) → v2.47 (Schnittplatz als echte Timeline mit V1/V2, Klinge, Ablage; Drehen wie Apple Fotos) → v2.48 (neue Personen-Erkennung RVM, Glitzer-Galaxie, Nachzieher + Strahlen statt Schattenriss/Doppelbild, Oberfläche mittig) → v2.49 (Übergänge Flackern/Scan/Glitch, bildgenaue Schnitte, Text-Hänger weg, Timing neu, Wort verschieben, Icons).
+  Claude Code migriert. Git-Historie: v1.41 (`chore: import from chat`) → v1.5 → v1.6 (KI-Takt, Lern-Log, Sicherheit, App-Bundle) → v1.7 (Song-Gedächtnis, Schnitt/Übergänge neu) → v1.8 (Clip-Browser, Text-Zeitleiste, Hook/Ästhetik, Layout) → v1.9 (eigenes App-Fenster) → v2.0 (Kamera-Übergänge, Neu mischen, Fenster-zu-Fix) → v2.1 (Text-Stile, Zeitleisten-Klick) → v2.2 (abwechselnde Anfänge) → v2.3 (Lesbarkeit, Film-LUTs, Farbabgleich, Tempo-Rampen, Match-Cuts, Bild-KI CLIP, echte Zahlen) → v2.4 (Neon + Flackern, 8 krasse Looks, Takt-Raster, keine Stelle doppelt, neue Suchvorschläge) → v2.5 (Updates automatisch von GitHub) → v2.6 (Text bleibt nach Senden, weniger Wiederholung) → v2.7 (Clips wechseln sich ab, vorwärts durch die Zeit) → v2.8 (bester von 6 Schnittplänen, keine Schein-Schnitte, Look merken, Leertaste) → v2.9 (Look-Bereich zum Ausprobieren, Super 8) → v2.10 (frühere Fassungen zurückholen) → v2.11 (Statistik aus Screenshots, Fingerabdruck je Video) → v2.12 (erste Fassung alter Videos aus dem Log nachbauen) → v2.13 (Schnitt-Rhythmus in Sekunden/Phrasen statt Takten) → v2.14 (VHS-Schrift echt, Raster-Schrift, Hook/Einstellung gedeckelt) → v2.15 (Kamera folgt Motiv, Ranschnitte, 3 Text-Stile, 4 Looks, Clips ziehen, Suche bleibt) → v2.16 (Absturz mit 1 Clip behoben) → v2.17 (Auto-Look, Suche abbrechen, Neues Video, Vorschauen, sichere Text-Zone) → v2.18 (Aufräumen, nochmal senden, Text kleiner/mittig) → v2.19 (Stauchen bleibt, Verlauf mit Gesendeten, Clip 1 zuerst, Text ↔ Bild) → v2.20 (eigene Clips) → v2.21 (Ordner Reel-Clips) → v2.22 (Name Reelation, Hochkant strecken, ab Anfang, Zeitleiste schiebt, Timing lernt) → v2.23 (Szenen statt Ping-Pong) → v2.24 (Texterkennung mit deinem Wortschatz) → v2.25 (Stimm-Trennung + Test) → v2.26 (Text-Profile + Anzeige-Muster, Blocksatz-Fix) → v2.27 (Mini-Musikvideo aus eigener Aufnahme) → v2.28 (ProRes/HDR-Import, Alle löschen, Stile je Modus) → v2.29 (Mini = Video stumm + Song + Text, Lippensync, Layout, Text mittig) → v2.30 (Mini: Stelle + Zuschnitt selbst, Zeilen laufen mit, kein Springen, 2 Zeilen zusammen) → v2.31 (Text auf festem Raster, Drittel-Raster, Probe ab Stelle, Startseite) → v2.32 (kein Flackern, Timing je Modus, Zeitleiste greift richtig, Kino-Zoom, Bereich kürzen) → v2.33 (Untertitel-Höhe, App-Gerüst ohne Seiten-Scrollen) → v2.34 (Text-Timing-Fehler 0:00, Zeilen klingen aus, Müll-Filter, Selbst-Test der Erkennung) → v2.35 (Rückgängig/Wiederholen, Zeilen-Liste scrollt, Mini-Zoom mittig + sichtbar) → v2.36 (Effekt-Handschrift je Video, Zooms aus der Mitte, Balken/Pixel/Zeilensprung) → v2.37 (Autokorrektur aus, Shift+Enter teilt, Mitlaufen stoppt beim Eingreifen, Mix-Farben + mittig) → v2.38 (Vollschreiben, Formate, Mini: Ton aus Video + Schnitt, Zeitleiste/Abspielen, Stile) → v2.39 (Startseite mit Format-Bildern, alle Stile im Mini, weniger Erklärtext) → v2.40 (Vollschreiben mittig + riesige Zeilen, Text-Vorschau lädt vorab) → v2.41 (Mini-Schnittplatz mit Timeline, Zuschnitt an allen Seiten, Effekte mit Personen-Maske) → v2.42 (Effekte je Stück + Farben + weich/hart, Rahmen neigen, Spielkopf spulen, Abbrechen wirkt) → v2.43 (Text läuft mit, Clips neu laden, weniger S/W, Suche allgemeiner) → v2.44 (Text-Stil Collage: verstreut, jedes 2.–3. Wort anders animiert) → v2.45 (Text füllt Querformate, Umlaut-Punkte bei Plakat) → v2.46 (Satzspiegel: seitlich Abstand, oben/unten knapp) → v2.47 (Schnittplatz als echte Timeline mit V1/V2, Klinge, Ablage; Drehen wie Apple Fotos) → v2.48 (neue Personen-Erkennung RVM, Glitzer-Galaxie, Nachzieher + Strahlen statt Schattenriss/Doppelbild, Oberfläche mittig) → v2.49 (Übergänge Flackern/Scan/Glitch, bildgenaue Schnitte, Text-Hänger weg, Timing neu, Wort verschieben, Icons) → v2.50 (Code in Bereiche aufgeteilt, Test für den neuen Bildmotor).
   Details: `docs/UEBERGABE.md`.
 
 ## Tech-Stack
 - **Sprache:** Python 3.10+ (Nutzer-Mac: python.org **3.14**, Apple Silicon; getestet im Container mit 3.13)
-- **Architektur:** Eine einzige Datei `src/reelgen.py` (~6000 Zeilen):
+- **Architektur:** Geändert wird in `src/teile/*.py` und `src/seite/` (HTML/CSS/JS); `scripts/bauen.py` setzt daraus die eine
+  Update-Datei `src/reelgen.py` (~15.900 Zeilen) zusammen – **`src/reelgen.py` nie von Hand ändern**:
   HTTP-Server aus der Standardbibliothek (`ThreadingHTTPServer`) + eingebettete
   Web-Oberfläche (HTML/CSS/JS im String `PAGE`) + Render-Pipeline über `ffmpeg`-Subprozesse.
 - **Externe Programme:** `ffmpeg` (aus PATH, sonst automatisch über `imageio-ffmpeg`),
@@ -55,13 +56,17 @@ curl -s localhost:8765/api/ping
 # Alle POST-Routen und GET /api/config, /api/insights brauchen das Token:
 curl -s -H "X-RG-Token: $(cat /tmp/rg-test/ReelGenerator/.token)" localhost:8765/api/insights
 ```
-Kein Build-Schritt. Checks: `python3 -m pyflakes src/reelgen.py` (muss sauber sein) und `python3 -m py_compile src/reelgen.py`.
+**Nach jeder Änderung:** `python3 scripts/bauen.py` (setzt zusammen, prüft pyflakes, doppelte Namen und jede Skriptdatei; bei Fehlern wird nichts
+geschrieben). `python3 scripts/bauen.py --check` sagt nur, ob `src/reelgen.py` zu den Teilen passt.
 **Achtung beim Testen:** `pip install torch` ohne Index zieht unter Linux die CUDA-Variante (GBs) –
 für Tests eine venv mit `--index-url https://download.pytorch.org/whl/cpu` nehmen.
 
 ## Struktur
 ```
-src/reelgen.py        Das komplette Programm (Server, UI, Pipeline, App-Installer)
+src/teile/*.py        Python in Bereichen (Nummer = Reihenfolge, gemeinsamer Namensraum, keine Importe untereinander)
+src/seite/            Oberfläche: index.html, stil/*.css, skript/*.js (Nummer = Reihenfolge)
+src/reelgen.py        ERZEUGT aus den Teilen – diese Datei holt sich jede App von GitHub, deshalb mit einchecken
+scripts/bauen.py      setzt src/reelgen.py zusammen und prüft
 docs/UEBERGABE.md     Übergabe Chat → Claude Code, was übernommen wurde und was nicht
 docs/ROADMAP.md       Bugs, offene Punkte, nächste Schritte
 docs/RECHERCHE.md     Vergleichbare Projekte / Bibliotheken zum Übernehmen
@@ -69,7 +74,13 @@ config.example.json   Vorlage für ~/ReelGenerator/config.json (ohne Schlüssel)
 scripts/              Hilfsskripte (Repo-Setup)
 ```
 
-### Aufbau von `src/reelgen.py` (Abschnitte in Dateireihenfolge)
+### Bereiche in `src/teile`
+01–03 Kopf/Neuerungen/Setup · 10–14 Lernen, Zahlen, Statistik, Auswertung · 20–22 Quellen, Suche, eigene Clips · 30–34 Looks, Messen, Bildrand,
+Kamera, Jobs · 40–45 Rhythmus, Anfänge, Wünsche, Planen, Ordnen, Handschrift · 50–52 Bauen, Fassungen, Auto-Look · 60–67 Erkennung, Songtext,
+Schriften, Satz, Textbild, Vollschreiben, Collage, Einbrennen · 70–73 Mini, Person, Effekte, neuer Bildmotor · 75 Aufräumen · 80–81 Takt, Bild-KI ·
+90–95 Seite, Server, Mac-App, Updates, Fenster, Start. `VERSION` steht in `01_kopf.py`, `CHANGELOG` in `02_neuerungen.py`.
+
+### Bausteine nach Thema (Namen per Suche in `src/teile` finden)
 | Abschnitt | Inhalt |
 |---|---|
 | Setup | Pfade, `VERSION`, `CHANGELOG`, `FORMATS`, `ensure_deps()` |
@@ -88,6 +99,7 @@ scripts/              Hilfsskripte (Repo-Setup)
 | Profi-Material (v2.28, vor `clip_guess`) | `ff_has()` (Filter/Encoder vorhanden?), `media_color()` (Bit-Tiefe, HLG/PQ), `sdr_chain()` (HDR → SDR), `h264_args()`/`ff_h264()` (videotoolbox → x264), `rec_prepare()` (Arbeitskopie) |
 | Effekte (v2.41, vor `fmt_t`) | `SEG_URL`/`seg_model()` (DeepLabV3-MobileNetV3 in reinem PyTorch, `_seg_build`), `seg_person()`, `_fx_box`/`_fx_blur`/`_fx_guided`/`_fx_turbo`, `fx_mask()` (alles DeepLab, seit v2.48 nur noch Ersatz); v2.48: `RVM_URL`/`rvm_model()` + `Matte` (Maske mit Gedächtnis), `_fx_relief()`, `_fx_field()`/`_fx_nebula()`/`_fx_stars()` (Glitzer), `fx_palette()` + `_fx_zoom()` (Nachzieher, Strahlen); `fx_frame()` (`FX_MODES`, `FX_COLS`), `fx_video()`, `fx_preview()` (`/api/fxprev`); v2.49: `FX_TRANS`/`fx_trans()`/`fx_plan()`/`fx_mix()` (Übergänge), `fx_trans_preview()` |
 | Mini-Musikvideo (v2.27/v2.29, nach `finish_video`) | `MINI_FMT`, `audio_env()` (Einsatz-Kurve 100/s), `audio_sync()` (FFT-Kreuzkorrelation + z), `sync_runs()` (6-s-Stücke → Läufe mit Versatz), `mini_takes()` (Takes aus Bildschnitten), `mini_plan()` (Fenster je Take, sonst auffüllen/Bumerang), `mini_runs()` (Läufe an Bildschnitte gelegt, auch `/api/minisync`), `mini_crop()`, `media_fps()`/`mini_frames()`/`mini_cut_graph()` (v2.49, bildgenau), `build_mini()`/`run_mini()` (`/api/mini` mit `at`/`crop`/`fmt`), `fmt_t()`; `/api/recstrip` (Filmstreifen) |
+| Neuer Bildmotor (v2.50, `73_motor.py` + `skript/80_motor.js`) | Server: `mp4_index()` (Bilder-Verzeichnis einer MP4/MOV), `motor_material()`, `motor_mux()` (H.264 aus dem Fenster → MP4), `motor_merken()`/`motor_md()`; JS: `MotorQuelle` (WebCodecs, bildgenau), `MotorBuehne` (WebGL2: Bild + Effekt + Text), `motorExport()`, `motorTest()` |
 | Aufräumen (v2.18, vor `drop_base`) | `KEEP_DAYS`/`CLIP_KEEP_DAYS`, `to_trash()` (NSFileManager → ~/.Trash → löschen), `cleanup_files()` (beim Start nach 8 s + `/api/cleanup`), `storage_info()` (`/api/storage`), `sent_videos()`/`video_path()` (v2.19: Gesendete im Verlauf) |
 | Mac-App | `fetch_update()`/`update_loop()`/`restart_now()` (Updates von GitHub), `changelog_of()`, `want_window()`, `show_ui()`/`run_window()` (pywebview), `open_browser_window()`, `stop_old_server()`, `crash_dialog()`, `APP_LAUNCHER`, `write_app_bundle()`, `install_app()`, `self_update()`, `load_token()`, `idle_watch()`, `main()` |
 
@@ -113,7 +125,7 @@ des Nutzers zuerst lesen**, wenn er einen schickt).
 5. Nach jeder Änderung: mindestens `py_compile` + Server-Schnellcheck (siehe Befehle), bevor committet wird.
 6. Bekannte offene Punkte stehen in `docs/ROADMAP.md` – dort abhaken und ergänzen.
 7. Antworte auf Deutsch. UI-Texte und Log-Meldungen im Programm sind ebenfalls Deutsch (Du-Form, einfach).
-8. **Bei jeder Version:** `VERSION` und `CHANGELOG` oben in `src/reelgen.py` hochzählen –
+8. **Bei jeder Version:** `VERSION` (`src/teile/01_kopf.py`) und `CHANGELOG` (`02_neuerungen.py`) hochzählen, dann `scripts/bauen.py` –
    die Mac-App und das Self-Update vergleichen genau diese Zeile (`^VERSION = "x.y"`).
 9. Der Dateiname muss mit `reelgen` beginnen und auf `.py` enden (Self-Update sucht danach).
 
@@ -1000,3 +1012,15 @@ beim Text noch sehr viel einstellen“, „meistens ein Wort zu früh oder zu sp
   Startseite ohne leere Fußzeile, Bild-Einstellungen kompakter, Collage-Kachel im Querformat.
 - *Erkennung verstummt:* Wortschatz-Hotwords + Vorlage konnten Whisper 0 Wörter liefern lassen (auch in v2.48; ohne Hilfen 41/41). `transcribe` wiederholt
   jetzt ohne sie, wenn weniger als 0,7 Wörter je Sekunde Stimme herauskommen, und nimmt den Lauf mit mehr Wörtern.
+
+**v2.50 (2026-12-24)** – „würdest du es anders aufbauen … in Bereiche aufteilen … mach einfach, was du denkst, hoher Standard“
+- *Aufgeteilt:* 15.519 Zeilen → 45 Python-Bereiche + 26 Dateien für die Oberfläche. Bewusst EIN Namensraum (zusammengesetzt statt importiert): der
+  Update-Weg lädt weiter genau eine Datei, und die Aufteilung ist beweisbar verlustfrei (AST: 622 von 622 Bausteinen gleich, `PAGE` zeichengleich).
+- *Entscheidung Swift vs. Web:* Web-Technik bleibt. Hier im Container testbar, die Oberfläche bleibt; 1080p mit 1–2 Spuren braucht kein AVFoundation. Swift
+  ist Plan B nur für den Bildmotor, falls der Test auf dem Mac ruckelt.
+- *Neuer Bildmotor (Kern):* Vorschau und Export sollen aus derselben Rechnung kommen. `mp4_index()` liest das Bilder-Verzeichnis selbst (45 Videos gegen
+  ffmpeg: gleich, inkl. B-Bilder, HEVC, Schnittliste), die Seite holt die Bytes per Range und dekodiert mit WebCodecs, WebGL2 rechnet, `VideoEncoder`
+  liefert H.264, ffmpeg packt nur noch ein. Braucht kein WebGPU, keinen `AudioEncoder` und keine Bibliothek – sollte ab Safari 16.4 gehen.
+- *Test* (Einstellungen → Neuer Bildmotor): Lesen, Rechnen, Abspielen, Springen, Export, Farbprobe; Ergebnis in `config.motor_test`, Log und Bericht.
+  Im Container (ohne Grafikchip) alles richtig, Tempo dort nicht aussagekräftig. Farben ±3/255. **Nächster Schritt hängt am Bericht vom Mac.**
+- *Falle:* Rohdaten-Wege im Server müssen VOR `b = self.body()` in `do_POST` stehen, sonst wartet er ewig.

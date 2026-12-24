@@ -12,7 +12,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast
+import math, os, sys, json, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.49"
+VERSION = "2.50"
 
 
 CHANGELOG = [
+    ("2.50", ["Einstellungen → „Neuer Bildmotor“ → Testen: prüft, ob dein Mac ihn flüssig schafft. Damit sehen Vorschau und fertiges Video "
+              "bald genau gleich aus",
+              "Innen aufgeräumt: der Code liegt jetzt in getrennten Bereichen. An der App selbst ändert sich nichts"]),
     ("2.49", ["Drei neue Übergänge in die Effekte: Flackern, Scan (Lichtlinie fährt durchs Bild) und Glitch – antippen spielt sie kurz vor",
               "Schnitte sitzen bildgenau: Effekt und Bild wechseln im selben Moment, dein Video behält seine eigene Bildrate",
               "Text bleibt nicht mehr hängen: ab der zweiten Zeile kam nur das erste Wort, der Rest erst ganz am Ende",
@@ -2200,6 +2203,7 @@ def write_claude_report():
         f.write("\n## Gelernte Gewichte (prefs.json, ohne Clip-IDs)\n```json\n%s\n```\n" % json.dumps(
             {k: v for k, v in load_json(PREFS, {}).items() if k != "id"}, ensure_ascii=False, indent=1))
         f.write(shots_md())
+        f.write(motor_md())
         f.write("\n## Letzte 1500 Log-Zeilen\n```\n%s```\n" % "".join(tail_log(1500)))
     logline("BERICHT FÜR CLAUDE: %s" % path)
     return path
@@ -7351,7 +7355,6 @@ def sep_model(say=lambda m, *a: None):
     if _SEP:
         return _SEP[0]
     import importlib
-    import platform
     if sys.platform == "darwin" and platform.machine() != "arm64":
         raise UserError("Die Stimm-Trennung braucht einen Mac mit Apple-Chip")
     try:
@@ -11235,6 +11238,227 @@ def fx_trans_preview(frames, mode, col, kind, fps=15.0):
     return bio.getvalue()
 
 
+# ---------------------------------------------------------------- Neuer Bildmotor (v2.50, Vorbereitung)
+# Bisher entstehen Vorschau (Browser) und fertiges Video (ffmpeg) auf zwei Wegen – daher sahen sie manchmal verschieden aus.
+# Der neue Motor rechnet beides im Fenster auf dem Grafikchip (src/seite/skript/80_motor.js). Der Server liefert nur das
+# Bilder-Verzeichnis der MP4 (kein Fremdpaket nötig) und packt am Ende Bild und Ton in eine Datei.
+def _mp4_boxen(b, a, e):
+    while a + 8 <= e:
+        n, k = struct.unpack(">I4s", b[a:a + 8])
+        h = 8
+        if n == 1:
+            n, h = struct.unpack(">Q", b[a + 8:a + 16])[0], 16
+        elif n == 0:
+            n = e - a
+        if n < h or a + n > e:
+            return
+        yield k.decode("latin-1"), a + h, a + n
+        a += n
+
+
+def _mp4_moov(path):
+    """Der Kopf der Datei (moov) – der Rest (mdat, evtl. Gigabytes) wird übersprungen."""
+    size, a = os.path.getsize(path), 0
+    with open(path, "rb") as f:
+        while a + 8 <= size:
+            f.seek(a)
+            kopf = f.read(16)
+            n, k = struct.unpack(">I4s", kopf[:8])
+            h = 8
+            if n == 1:
+                n, h = struct.unpack(">Q", kopf[8:16])[0], 16
+            elif n == 0:
+                n = size - a
+            if n < h:
+                break
+            if k == b"moov":
+                f.seek(a + h)
+                return f.read(n - h)
+            a += n
+    return None
+
+
+def mp4_index(path):
+    """Bilder-Verzeichnis der ersten Videospur: {w, h, codec, desc, fps, rot, s: [[Byte, Länge, Zeit in µs, Schlüsselbild], …]} in
+    Dekodier-Reihenfolge. Zeiten wie im Player (Schnittliste „elst“ eingerechnet). None = kein lesbares MP4/MOV."""
+    b = _mp4_moov(path)
+    if not b:
+        return None
+
+    def kind(a, e, *weg):
+        for k in weg:
+            r = next(((x, y) for n, x, y in _mp4_boxen(b, a, e) if n == k), None)
+            if not r:
+                return None
+            a, e = r
+        return a, e
+
+    def u32(p, n=1):
+        return struct.unpack(">%dI" % n, b[p:p + 4 * n])
+
+    mv = kind(0, len(b), "mvhd")
+    mts = u32(mv[0] + (20 if b[mv[0]] else 12))[0] if mv else 1000
+    for name, a, e in _mp4_boxen(b, 0, len(b)):
+        if name != "trak":
+            continue
+        hd = kind(a, e, "mdia", "hdlr")
+        if not hd or b[hd[0] + 8:hd[0] + 12] != b"vide":
+            continue
+        md, st, tk = kind(a, e, "mdia", "mdhd"), kind(a, e, "mdia", "minf", "stbl"), kind(a, e, "tkhd")
+        ts = u32(md[0] + (20 if b[md[0]] else 12))[0]
+        box = {k: x for k, x, _ in _mp4_boxen(b, *st)}
+        ende = {k: y for k, _, y in _mp4_boxen(b, *st)}
+        # Art des Videos + Startdaten für den Dekoder
+        p = box["stsd"] + 8
+        n, art = struct.unpack(">I4s", b[p:p + 8])
+        art = art.decode("latin-1")
+        w, h = struct.unpack(">HH", b[p + 32:p + 36])
+        codec, desc = art, b""
+        for k, x, y in _mp4_boxen(b, p + 86, p + n):
+            if k == "avcC":
+                desc, codec = b[x:y], "avc1.%02x%02x%02x" % tuple(b[x + 1:x + 4])
+            elif k == "hvcC":
+                desc, c = b[x:y], b[x + 1]
+                komp = int("{:032b}".format(u32(x + 2)[0])[::-1], 2)
+                enge = list(b[x + 6:x + 12])
+                while enge and not enge[-1]:
+                    enge.pop()
+                codec = "%s.%s%d.%X.%s%d%s" % (art if art in ("hvc1", "hev1") else "hvc1", ["", "A", "B", "C"][c >> 6], c & 31, komp,
+                                               "H" if c >> 5 & 1 else "L", b[x + 12], "".join(".%X" % i for i in enge))
+        # Größen, Zeiten, Schlüsselbilder, Lage in der Datei
+        x = box["stsz"]
+        fest, anz = u32(x + 4, 2)
+        gr = [fest] * anz if fest else list(u32(x + 12, anz))
+        dts, t, x = [], 0, box["stts"]
+        for i in range(u32(x + 4)[0]):
+            c, d = u32(x + 8 + 8 * i, 2)
+            for _ in range(c):
+                dts.append(t)
+                t += d
+        pts = dts[:]
+        if "ctts" in box:
+            x, j = box["ctts"], 0
+            for i in range(u32(x + 4)[0]):
+                c, d = struct.unpack(">Ii", b[x + 8 + 8 * i:x + 16 + 8 * i])
+                for _ in range(c):
+                    if j < len(pts):
+                        pts[j] += d
+                    j += 1
+        key = set(range(anz))
+        if "stss" in box:
+            x = box["stss"]
+            key = {i - 1 for i in u32(x + 8, u32(x + 4)[0])}
+        if "co64" in box:
+            x = box["co64"]
+            bl = struct.unpack(">%dQ" % u32(x + 4)[0], b[x + 8:ende["co64"]][:8 * u32(x + 4)[0]])
+        else:
+            x = box["stco"]
+            bl = u32(x + 8, u32(x + 4)[0])
+        x = box["stsc"]
+        sc = [u32(x + 8 + 12 * i, 2) for i in range(u32(x + 4)[0])] + [(len(bl) + 1, 0)]
+        off, j = [], 0
+        for (von, je), (bis, _) in zip(sc, sc[1:]):
+            for c in range(von - 1, min(bis - 1, len(bl))):
+                q = bl[c]
+                for _ in range(je):
+                    if j < anz:
+                        off.append(q)
+                        q += gr[j]
+                        j += 1
+        # Schnittliste: leerer Anfang schiebt nach hinten, Startzeit im Material nach vorn
+        vor = 0
+        el = kind(a, e, "edts", "elst")
+        if el:
+            v1, x = b[el[0]], el[0] + 8
+            for i in range(u32(el[0] + 4)[0]):
+                d, m = struct.unpack(">Qq", b[x:x + 16]) if v1 else struct.unpack(">Ii", b[x:x + 8])
+                x += 20 if v1 else 12
+                if m < 0:
+                    vor += d / float(mts)
+                else:
+                    vor -= m / float(ts)
+                    break
+        ma = struct.unpack(">4i", b[tk[0] + (52 if b[tk[0]] else 40):][:8] + b[tk[0] + (64 if b[tk[0]] else 52):][:8])
+        rot = int(round(math.degrees(math.atan2(ma[1], ma[0])))) % 360
+        n = min(len(off), len(pts), len(gr))
+        if not n:
+            return None
+        ord_ = sorted(pts[:n])
+        fps = (n - 1) * ts / float(ord_[-1] - ord_[0]) if n > 1 and ord_[-1] > ord_[0] else 30.0
+        return {"w": w, "h": h, "codec": codec, "desc": base64.b64encode(desc).decode(), "fps": round(fps, 4), "rot": rot, "n": n,
+                "s": [[off[i], gr[i], int(round((pts[i] / float(ts) + vor) * 1e6)), int(i in key)] for i in range(n)]}
+    return None
+
+
+def motor_dir():
+    d = os.path.join(TMP, "motor")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def motor_material():
+    """Womit der Test läuft: deine letzten Aufnahmen, sonst fertige Videos, sonst ein erzeugtes Testbild."""
+    c = []
+    for f in os.listdir(SONGS):
+        if f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
+            if load_json(os.path.join(SONGS, f), {}).get("mini"):
+                c.append((1, os.path.getmtime(os.path.join(SONGS, f[:-5])), "/song/", os.path.join(SONGS, f[:-5]), "Aufnahme"))
+    c += [(0, os.path.getmtime(os.path.join(OUT, f)), "/v/", os.path.join(OUT, f), "fertiges Video") for f in os.listdir(OUT) if f.endswith(".mp4")]
+    res = []
+    for _, _, weg, p, art in sorted(c, reverse=True)[:12]:
+        try:
+            ix = mp4_index(p)
+        except (struct.error, KeyError, IndexError, OSError) as e:
+            logline("MOTOR: %s nicht lesbar (%r)" % (art, e))
+            continue
+        if ix and ix["desc"] and ix["n"] >= 90:
+            res.append({"url": weg + urllib.parse.quote(os.path.basename(p)), "art": art, "ix": ix})
+        if len(res) == 2:
+            break
+    p = os.path.join(motor_dir(), "testbild.mp4")
+    if not os.path.isfile(p):
+        run_ff(["-f", "lavfi", "-i", "testsrc2=s=1080x1350:r=30:d=8", "-vf", "noise=alls=12:allf=t", "-c:v", "libx264", "-preset", "veryfast",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", p])
+    res.append({"url": "/motor/testbild.mp4", "art": "Testbild", "ix": mp4_index(p)})
+    return res
+
+
+def motor_mux(roh, fps, name="test.mp4"):
+    """H.264-Bilder aus dem Fenster (Annex B) → MP4, ohne neu zu rechnen."""
+    d = motor_dir()
+    h, out = os.path.join(d, "roh.h264"), os.path.join(d, os.path.basename(name))
+    with open(h, "wb") as f:
+        f.write(roh)
+    run_ff(["-r", "%.5f" % fps, "-f", "h264", "-i", h, "-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
+            "-movflags", "+faststart", out])
+    os.remove(h)
+    return {"url": "/motor/" + os.path.basename(out), "ix": mp4_index(out)}
+
+
+def mac_info():
+    d = {"macos": (platform.mac_ver()[0] or platform.platform()), "bauart": platform.machine()}
+    if sys.platform == "darwin":
+        for k, s in (("chip", "machdep.cpu.brand_string"), ("ram", "hw.memsize")):
+            r = subprocess.run(["sysctl", "-n", s], capture_output=True, text=True)
+            d[k] = r.stdout.strip()
+        d["ram"] = "%d GB" % round(int(d["ram"] or 0) / 1024.0 ** 3)
+    return d
+
+
+def motor_merken(r):
+    """Ergebnis ins Log und in die Einstellungen – so steht es im Bericht für Claude."""
+    r = dict(r, zeit=time.strftime("%Y-%m-%d %H:%M"), mac=mac_info(), version=VERSION)
+    logline("MOTOR-TEST: " + json.dumps(r, ensure_ascii=False)[:6000])
+    c = load_json(CFG, {})
+    c["motor_test"] = r
+    save_json(CFG, c)
+
+
+def motor_md():
+    r = load_json(CFG, {}).get("motor_test")
+    return "\n## Test des neuen Bildmotors\n```json\n%s\n```\n" % json.dumps(r, ensure_ascii=False, indent=1) if r else ""
+
+
 # v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
 # die etwas älteren wegmachen“. Beim Start (und per Knopf in den Einstellungen): nicht gesendete Videos, die älter als
 # KEEP_DAYS sind, gehen in den Papierkorb (wiederherstellbar). Heruntergeladene Clips, die KEIN noch vorhandenes Video
@@ -11464,7 +11688,6 @@ def beat_model(say=lambda m: None):
     if _BEAT_MODEL:
         return _BEAT_MODEL[0]
     import importlib
-    import platform
     if sys.platform == "darwin" and platform.machine() != "arm64":
         raise UserError("Die Takt-KI braucht einen Mac mit Apple-Chip (M1 oder neuer)")
     try:
@@ -12465,6 +12688,8 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 #txtBox[hidden]~#lookBox[hidden]~#cutBox[hidden]~#histBox[hidden]+h3{margin-top:0}
 @media(max-height:820px){.tabs.big em.fr i{transform:scale(.6)}.tabs.big em.fr s{top:calc(50% + 60px);margin:0}}
 @media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
+/* v2.50 Motor-Test in den Einstellungen */
+#motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
@@ -12627,6 +12852,8 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
 <div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
 <button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
+<h3>Neuer Bildmotor</h3><p class="hint" id="motMsg">Prüft, ob dein Mac ihn flüssig schafft. Dauert unter einer Minute.</p>
+<div id="motView" hidden></div><div class="btns"><button id="motTest">Testen</button><button id="motRep" class="pri" hidden>Bericht erstellen</button></div>
 <h3>Speicher</h3><p class="hint" id="storeInfo"></p>
 <div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>
 <h3>Mac-App</h3><p class="hint" id="appInfo"></p>
@@ -14106,6 +14333,127 @@ $('recap').onclick=async()=>{if(!last)return;memSave(true);const c=capsOut();$('
 capsUI();
 try{setTab(localStorage.getItem('tab')==='text'?'text':'squash')}catch(e){setTab('squash')}goStep('format');
 init();
+/* ---------- Neuer Bildmotor (v2.50, Vorbereitung): Vorschau und Export aus derselben Rechnung ---------- */
+// Quelle = Video bildgenau lesen, Buehne = Bild + Effekt + Text auf dem Grafikchip, motorExport = dieselbe Bühne als Datei.
+const mWarte=ms=>new Promise(r=>setTimeout(r,ms));
+class MotorQuelle{
+ constructor(url,ix){this.url=url;this.ix=ix;this.fps=ix.fps;this.n=ix.n;this.zeit=ix.s.map((s,i)=>[s[2],i]).sort((a,b)=>a[0]-b[0]);this.teil=null;this.sprung=0;
+  const d=atob(ix.desc);this.cfg={codec:ix.codec,codedWidth:ix.w,codedHeight:ix.h,description:Uint8Array.from(d,c=>c.charCodeAt(0)),optimizeForLatency:false}}
+ async geht(){try{return !!(await VideoDecoder.isConfigSupported(this.cfg)).supported}catch(e){return false}}
+ // Bytes in Stücken von ~4 MB holen (Bild und Ton liegen gemischt – einzeln wären das hunderte Anfragen)
+ async bytes(i){const S=this.ix.s,[o,l]=S[i];let t=this.teil;
+  if(!t||o<t.a||o+l>t.b){let b=o+l;for(let k=i+1;k<S.length&&S[k][0]>=o&&S[k][0]+S[k][1]-o<4e6;k++)b=Math.max(b,S[k][0]+S[k][1]);
+   const r=await fetch(this.url,{headers:{Range:'bytes='+o+'-'+(b-1)}});if(!r.ok)throw Error('Video nicht lesbar ('+r.status+')');t=this.teil={a:o,b,d:new Uint8Array(await r.arrayBuffer())}}
+  return t.d.subarray(o-t.a,o-t.a+l)}
+ // Bilder ab..bis in Anzeige-Reihenfolge. Wer ein Bild bekommt, muss es schließen (close) – sonst bleibt der Dekoder stehen.
+ async *bilder(ab,bis=this.n){const S=this.ix.s,ziel=this.zeit[ab][0];let i=this.zeit[ab][1];while(i>0&&!(S[i][3]&&S[i][2]<=ziel))i--;
+  const q=[];let wach=null,fehler=null,voll=false,alt=-1e18,n=ab;const los=()=>{if(wach){wach();wach=null}};
+  const dec=new VideoDecoder({output:f=>{if(f.timestamp<alt)this.sprung++;alt=f.timestamp;q.push(f);los()},error:e=>{fehler=e;los()}});dec.configure(this.cfg);
+  try{while(n<bis){if(fehler)throw fehler;
+    while(i<S.length&&q.length<4&&dec.decodeQueueSize<8&&!fehler){const s=S[i],d=await this.bytes(i);dec.decode(new EncodedVideoChunk({type:s[3]?'key':'delta',timestamp:s[2],data:d}));i++}
+    if(i>=S.length&&!voll){voll=true;dec.flush().then(los,e=>{fehler=e;los()});}
+    if(!q.length){if(voll&&!dec.decodeQueueSize){await mWarte(30);if(!q.length&&!fehler){await mWarte(200);if(!q.length)return}continue}
+     await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
+    const f=q.shift();if(f.timestamp<ziel-500){f.close();continue}
+    n++;yield f}}
+  finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}}
+
+const M_VS=`#version 300 es
+in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`,M_KOPF=`#version 300 es
+precision highp float;in vec2 v;out vec4 o;uniform sampler2D a,b,c;uniform vec2 px;uniform vec4 k;uniform float t;`;
+class MotorBuehne{
+ constructor(w,h){const cv=this.cv=document.createElement('canvas');cv.width=w;cv.height=h;this.w=w;this.h=h;
+  const g=this.g=cv.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'high-performance'});if(!g)throw Error('Grafikchip nicht erreichbar');
+  const sh=(t,s)=>{const x=g.createShader(t);g.shaderSource(x,s);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(x));return x};
+  const pr=f=>{const x=g.createProgram();g.attachShader(x,sh(g.VERTEX_SHADER,M_VS));g.attachShader(x,sh(g.FRAGMENT_SHADER,M_KOPF+f));g.bindAttribLocation(x,0,'p');g.linkProgram(x);
+   if(!g.getProgramParameter(x,g.LINK_STATUS))throw Error(g.getProgramInfoLog(x));const u={};['a','b','c','px','k','t'].forEach(n=>u[n]=g.getUniformLocation(x,n));return{x,u}};
+  g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);
+  // k = Ausschnitt (x,y,breite,höhe) im Quellbild, oben links = 0
+  this.pBild=pr('void main(){vec2 q=vec2(v.x,1.-v.y);o=vec4(texture(a,k.xy+q*k.zw).rgb,1.);}');
+  this.pHell=pr('void main(){vec3 x=texture(a,v).rgb;float l=dot(x,vec3(.2126,.7152,.0722));o=vec4(x*smoothstep(.45,.95,l),1.);}');
+  this.pWeich=pr('void main(){vec3 s=vec3(0.);float g=0.;for(int i=-12;i<=12;i++){float w=exp(-float(i*i)/60.);s+=texture(a,v+px*float(i)).rgb*w;g+=w;}o=vec4(s/g,1.);}');
+  this.pEnde=pr(`float r(vec2 q){return fract(sin(dot(q,vec2(12.9898,78.233)))*43758.5453);}
+void main(){vec3 x=texture(a,v).rgb;x=1.-(1.-x)*(1.-texture(b,v).rgb*vec3(.85,.62,.45));x=mix(x,x*x*(3.-2.*x),.55);x*=vec3(1.04,1.,.95);
+x+=(r(floor(gl_FragCoord.xy/2.)+fract(t*7.13)*91.)-.5)*.05;x*=1.-.35*pow(length(v-.5)*1.25,3.);vec4 u=texture(c,vec2(v.x,1.-v.y));o=vec4(x*(1.-u.a)+u.rgb,1.);}`);
+  const tex=(w,h)=>{const x=g.createTexture();g.bindTexture(g.TEXTURE_2D,x);[[g.TEXTURE_MIN_FILTER,g.LINEAR],[g.TEXTURE_MAG_FILTER,g.LINEAR],[g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE],[g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE]].forEach(z=>g.texParameteri(g.TEXTURE_2D,...z));
+   if(w){g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,w,h,0,g.RGBA,g.UNSIGNED_BYTE,null);const f=g.createFramebuffer();g.bindFramebuffer(g.FRAMEBUFFER,f);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,x,0);return{x,f,w,h}}return{x}};
+  this.tVid=tex();this.tText=tex();this.leer();const kl=[w>>2,h>>2];this.fBild=tex(w,h);this.f1=tex(...kl);this.f2=tex(...kl)}
+ leer(){const g=this.g;g.bindTexture(g.TEXTURE_2D,this.tText.x);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,1,1,0,g.RGBA,g.UNSIGNED_BYTE,new Uint8Array(4));g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);this.text=null}
+ setText(bild){if(this.text===bild)return;if(!bild)return this.leer();const g=this.g;g.bindTexture(g.TEXTURE_2D,this.tText.x);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,bild);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);this.text=bild}
+ schritt(p,ziel,ein,k,px,t){const g=this.g;g.useProgram(p.x);g.bindFramebuffer(g.FRAMEBUFFER,ziel?ziel.f:null);g.viewport(0,0,ziel?ziel.w:this.w,ziel?ziel.h:this.h);
+  ein.forEach((x,i)=>{g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,x.x);g.uniform1i(p.u['abc'[i]],i)});g.activeTexture(g.TEXTURE0);
+  if(k)g.uniform4f(p.u.k,...k);if(px)g.uniform2f(p.u.px,...px);if(t!==undefined)g.uniform1f(p.u.t,t);g.drawArrays(g.TRIANGLES,0,3)}
+ male(frame,nr){const g=this.g,fw=frame.displayWidth,fh=frame.displayHeight,ar=this.w/this.h,cw=Math.min(1,ar*fh/fw),ch=Math.min(1,fw/fh/ar);
+  g.bindTexture(g.TEXTURE_2D,this.tVid.x);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,frame);
+  this.schritt(this.pBild,this.fBild,[this.tVid],[(1-cw)/2,(1-ch)/2,cw,ch]);this.schritt(this.pHell,this.f1,[this.fBild]);
+  for(const r of [1,2.5]){this.schritt(this.pWeich,this.f2,[this.f1],null,[r/this.f1.w,0]);this.schritt(this.pWeich,this.f1,[this.f2],null,[0,r/this.f1.h])}
+  this.schritt(this.pEnde,null,[this.fBild,this.f1,this.tText],null,null,nr)}
+ fertig(){this.g.readPixels(0,0,1,1,this.g.RGBA,this.g.UNSIGNED_BYTE,this.px1||(this.px1=new Uint8Array(4)))}   // wartet, bis der Chip wirklich fertig ist
+ klein(){const c=document.createElement('canvas');c.width=90;c.height=Math.round(90*this.h/this.w);const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(this.cv,0,0,c.width,c.height);return x.getImageData(0,0,c.width,c.height).data}
+ weg(){const e=this.g.getExtension('WEBGL_lose_context');if(e)e.loseContext()}}
+
+// AVCC (Länge + Daten) → Annex B, falls der Browser das Format nicht direkt liefert
+function mAnnexB(d,desc){const out=[],sc=[0,0,0,1],dv=new DataView(d.buffer,d.byteOffset,d.byteLength);
+ if(desc){let p=6;for(let r=0,n=desc[5]&31;r<2;r++){for(let i=0;i<n;i++){const l=desc[p]<<8|desc[p+1];out.push(sc,desc.subarray(p+2,p+2+l));p+=2+l}n=desc[p++]}}
+ for(let p=0;p+4<=d.length;){const l=dv.getUint32(p);out.push(sc,d.subarray(p+4,p+4+l));p+=4+l}return out}
+// malen(i) zeichnet Bild i auf die Bühne; heraus kommt eine MP4 auf dem Server
+async function motorExport(bu,fps,anzahl,malen,info={}){const w=bu.w,h=bu.h,teile=[];let fehler=null,desc=null,letzte=-1;info.umsortiert=0;
+ let cfg=null;for(const codec of ['avc1.640033','avc1.64002a','avc1.4d0033','avc1.42e033'])for(const avc of [{format:'annexb'},undefined]){if(cfg)break;const c={codec,width:w,height:h,bitrate:Math.round(w*h*fps*.28),framerate:fps,latencyMode:'quality',avc};
+  try{if((await VideoEncoder.isConfigSupported(c)).supported)cfg=c}catch(e){}}
+ if(!cfg)throw Error('Kein H.264-Export möglich');info.codec=cfg.codec+(cfg.avc?' annexb':' avcc');
+ const enc=new VideoEncoder({output:(c,m)=>{const d=new Uint8Array(c.byteLength);c.copyTo(d);if(c.timestamp<letzte)info.umsortiert++;letzte=c.timestamp;
+   if(m&&m.decoderConfig&&m.decoderConfig.colorSpace&&!info.farbraum){const z=m.decoderConfig.colorSpace;info.farbraum=[z.matrix,z.primaries,z.transfer,z.fullRange?'voll':'begrenzt'].join(' ')}
+   if(m&&m.decoderConfig&&m.decoderConfig.description){const x=m.decoderConfig.description;desc=x instanceof ArrayBuffer?new Uint8Array(x):new Uint8Array(x.buffer,x.byteOffset,x.byteLength)}
+   if(desc)mAnnexB(d,c.type==='key'?desc:null).forEach(x=>teile.push(x instanceof Uint8Array?x:new Uint8Array(x)));else teile.push(d)},error:e=>fehler=e});
+ enc.configure(cfg);try{for(let i=0;i<anzahl;i++){if(fehler)throw fehler;if(await malen(i)===false)break;const f=new VideoFrame(bu.cv,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
+  enc.encode(f,{keyFrame:i%Math.round(fps*2)===0});f.close();while(enc.encodeQueueSize>4&&!fehler)await mWarte(2)}await enc.flush();if(fehler)throw fehler}finally{if(enc.state!=='closed')enc.close()}
+ const r=await(await fetch('/api/motor/mux',{method:'POST',headers:{'X-Fps':String(fps)},body:new Blob(teile)})).json();if(r.error)throw Error(r.error);return r}
+
+/* ---- Test auf deinem Mac (Einstellungen): schafft das Fenster den neuen Motor flüssig? ---- */
+async function motorTest(say,zeig,opt={}){let stopp=false;const R={ua:navigator.userAgent,sicher:isSecureContext,dekoder:!!window.VideoDecoder,enkoder:!!window.VideoEncoder,ton:!!window.AudioEncoder,webgpu:!!navigator.gpu,fehler:[]};
+ const frist=(p,s,was)=>Promise.race([p,new Promise((_,x)=>setTimeout(()=>x(Error('keine Antwort nach '+s+' s')),s*1000))]);
+ const teil=async(was,s,f)=>{say(was);try{R[was]=await frist(f(),s,was)}catch(e){stopp=true;R.fehler.push(was+': '+((e&&e.message)||e))}stopp=false};
+ const rund=(x,n=1)=>+(+x).toFixed(n);let bu=null;
+ try{if(!R.dekoder||!R.enkoder)throw Error('Dieses Fenster kann Videos nicht direkt lesen');
+  say('Sucht ein Video');const m=await api('/api/motor/material',{});if(m.error)throw Error(m.error);let q=null;
+  for(const x of m.m){const k=new MotorQuelle(x.url,x.ix);if(await k.geht()){q=k;R.video={art:x.art,groesse:x.ix.w+'×'+x.ix.h,codec:x.ix.codec,fps:x.ix.fps,dreh:x.ix.rot,bilder:x.ix.n};break}R.fehler.push('nicht lesbar: '+x.ix.codec)}
+  if(!q)throw Error('Kein Video lesbar');
+  const hoch=q.ix.h>q.ix.w,W=opt.w||(hoch?1080:1350),H=opt.h||(hoch?1920:1080),fps=q.fps>45?q.fps/2:q.fps,N=Math.min(q.n,Math.round(q.fps*8));
+  bu=new MotorBuehne(W,H);zeig(bu.cv);R.ausgabe=W+'×'+H;const di=bu.g.getExtension('WEBGL_debug_renderer_info');R.chip=di?bu.g.getParameter(di.UNMASKED_RENDERER_WEBGL):'';
+  const T=['Das ist ein Test','Jede Zeile sitzt','Vorschau gleich Export','Fertig'],bild=[];
+  for(const t of T){const r=await api('/api/capprev',{t,style:{look:'soft',size:1,pos:'mitte',color:'white',anim:'aus',contrast:'auto'},pw:720,ar:W/H,dur:2});const s=(r.steps||[])[0];if(!s)continue;
+   const im=new Image();im.src=s.img;await im.decode();const c=document.createElement('canvas');c.width=W;c.height=H;c.getContext('2d').drawImage(im,s.x*W,s.y*H,s.w*W,s.h*H);bild.push(c)}
+  const texte=bild.length;const malen=(f,i)=>{bu.setText(texte?bild[Math.floor(i/q.fps/2)%texte]:null);bu.male(f,i)};
+  await teil('Lesen',40,async()=>{const t0=performance.now();let n=0;for await(const f of q.bilder(0,N)){f.close();n++}const s=(performance.now()-t0)/1000;return{bilder:n,proSek:rund(n/s)}});
+  await teil('Rechnen',60,async()=>{const t0=performance.now();let n=0,mx=0;for await(const f of q.bilder(0,N)){const a=performance.now();malen(f,n);f.close();bu.fertig();mx=Math.max(mx,performance.now()-a);n++}const s=(performance.now()-t0)/1000;return{bilder:n,proSek:rund(n/s),laengstesBildMs:rund(mx)}});
+  await teil('Abspielen',30,async()=>{const it=q.bilder(0,N);let nx=(await it.next()).value,i=0,t0=0,spaet=0,weg=0,mal=0,mxLuecke=0,vor=0;const z0=nx.timestamp;
+   for(;;){const now=await new Promise(requestAnimationFrame);if(!t0){t0=now;vor=now}const soll=(now-t0)*1000+z0;let f=null;
+    while(nx&&nx.timestamp<=soll+2000){if(f){f.close();weg++}f=nx;i++;const r=await it.next();nx=r.done?null:r.value}
+    if(f){malen(f,i-1);const late=(performance.now()-t0)*1000+z0-f.timestamp;if(late>1.5e6/q.fps)spaet++;f.close();mal++;mxLuecke=Math.max(mxLuecke,now-vor);vor=now}
+    if(!nx)break}
+   return{gezeigt:mal,ausgelassen:weg,spaet,laengsteLueckeMs:rund(mxLuecke)}});
+  await teil('Springen',40,async()=>{const z=[];for(let k=0;k<8;k++){const i=Math.floor(q.n*((k*.37+.13)%1)),t0=performance.now();for await(const f of q.bilder(i,i+1)){malen(f,i);f.close();bu.fertig()}z.push(performance.now()-t0)}z.sort((a,b)=>a-b);return{mittelMs:rund(z[4]),laengsterMs:rund(z[7])}});
+  R.falscheReihenfolge=q.sprung;
+  await teil('Export',120,async()=>{const n=Math.min(N,Math.round(q.fps*5),Math.max(30,Math.round(((R.Rechnen||{}).proSek||30)*15))),pr=[Math.floor(n*.1),Math.floor(n*.5),Math.floor(n*.9)],soll={},info={},it=q.bilder(0,n),t0=performance.now();
+   const r=await motorExport(bu,q.fps,n,async i=>{const x=await it.next();if(x.done||stopp)return false;malen(x.value,i);x.value.close();if(pr.includes(i)){soll[i]=bu.klein();}},info);
+   const s=(performance.now()-t0)/1000,e=new MotorQuelle(r.url+'?t='+Date.now(),r.ix),d=[];
+   const c=document.createElement('canvas');c.width=90;c.height=Math.round(90*H/W);const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';
+   for(const i of pr)for await(const f of e.bilder(i,i+1)){x.drawImage(f,0,0,c.width,c.height);f.close();const g=x.getImageData(0,0,c.width,c.height).data;let u=0;for(let j=0;j<g.length;j+=4)u+=Math.abs(g[j]-soll[i][j])+Math.abs(g[j+1]-soll[i][j+1])+Math.abs(g[j+2]-soll[i][j+2]);d.push(rund(u/(g.length*.75),2))}
+   return Object.assign(info,{bilder:n,imFilm:r.ix.n,sekunden:rund(s),malEchtzeit:rund(n/q.fps/s),abweichung:d})});
+  // Farbprobe: kommen reine Farben so aus der Datei, wie sie auf der Bühne lagen?
+  await teil('Farben',30,async()=>{const F=[[200,30,30],[30,180,40],[40,60,210],[240,240,240],[16,16,16],[128,128,128],[220,170,130],[250,210,20]],w=640,h=320,cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('webgl2',{alpha:false});
+   g.enable(g.SCISSOR_TEST);const r=await motorExport({w,h,cv},30,12,async()=>F.forEach((c,k)=>{g.scissor(k%4*160,k<4?160:0,160,160);g.clearColor(c[0]/255,c[1]/255,c[2]/255,1);g.clear(g.COLOR_BUFFER_BIT)}));
+   const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true}),e=new MotorQuelle(r.url+'?t='+Date.now(),r.ix);for await(const f of e.bilder(6,7)){x.drawImage(f,0,0,w,h);f.close()}
+   const d=F.map((c,k)=>[...x.getImageData(k%4*160+80,k<4?80:240,1,1).data].slice(0,3)),ab=F.flatMap((c,k)=>c.map((z,j)=>Math.abs(z-d[k][j])));return{groessteAbweichung:Math.max(...ab),gelesen:d.map(x=>x.join(','))}})}
+ catch(e){R.fehler.push(String((e&&e.message)||e))}finally{if(bu)bu.weg()}
+ const a=R.Abspielen,x=R.Export,re=R.Rechnen,f=R.video?R.video.fps:30;R.tempo=re?rund(re.proSek/f):0;
+ R.fluessig=!!(a&&re&&R.tempo>=1.5&&(a.ausgelassen+a.spaet)<=Math.max(2,a.gezeigt*.02));R.exportOk=!!(x&&x.bilder===x.imFilm&&Math.max(...x.abweichung)<5&&R.Farben&&R.Farben.groessteAbweichung<8);
+ try{await api('/api/motor/ergebnis',R)}catch(e){}return R}
+$('motTest').onclick=async()=>{const b=$('motTest'),v=$('motView'),m=$('motMsg');b.disabled=true;v.hidden=false;v.innerHTML='';ev('click',{label:'Motor-Test'});
+ const R=await motorTest(t=>m.textContent=t+' …',c=>v.appendChild(c));b.disabled=false;v.hidden=true;v.innerHTML='';
+ const tp=String(R.tempo).replace('.',',');
+ m.textContent=(R.fluessig&&R.exportOk?'✓ Läuft flüssig: '+tp+'× schneller als nötig.':R.fluessig?'Abspielen läuft flüssig, der Export noch nicht richtig.':R.tempo?'Noch nicht flüssig genug ('+tp+'×).':'Geht hier noch nicht.')+' Schick mir jetzt den Bericht.';$('motRep').hidden=false};
+$('motRep').onclick=async()=>{const r=await api('/api/report',{});$('motMsg').textContent=r.error||'Liegt im Finder bereit: '+r.path.split('/').pop()+' – ab in den Chat damit.'};
 </script></body></html>"""
 
 
@@ -14282,6 +14630,9 @@ class H(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             self.serve_file(path)
+        elif u.path.startswith("/motor/"):                 # v2.50: Testbild und Probe-Export des neuen Bildmotors
+            path = os.path.join(motor_dir(), os.path.basename(urllib.parse.unquote(u.path[7:])))
+            self.serve_file(path) if path.endswith(".mp4") and os.path.isfile(path) else self.send_error(404)
         elif u.path == "/api/ping":
             global LAST_PING
             LAST_PING = time.time()
@@ -14483,6 +14834,16 @@ class H(BaseHTTPRequestHandler):
                 OWN_BUSY.discard(nm)
             record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup})
             return self.send_json({"clip": own_clip(e), "dup": dup})
+        if u.path == "/api/motor/mux":                    # v2.50: Bilder aus dem Fenster → MP4 (Rohdaten, kein JSON)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1 << 30:
+                return self.send_json({"error": "Keine Bilder angekommen."})
+            try:
+                fps = max(1.0, min(120.0, float(self.headers.get("X-Fps") or 30)))
+                return self.send_json(motor_mux(self.rfile.read(n), fps))
+            except Exception as e:
+                logline("MOTOR-EXPORT FEHLER: %s" % str(e)[-600:])
+                return self.send_json({"error": "Konnte die Datei nicht schreiben."})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -14910,6 +15271,15 @@ class H(BaseHTTPRequestHandler):
             logline("=== STIMM-TEST ===")
             threading.Thread(target=run_sep_test, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path == "/api/motor/material":
+            try:
+                self.send_json({"m": motor_material()})
+            except Exception as e:
+                logline("MOTOR-TEST FEHLER: %s" % str(e)[-600:])
+                self.send_json({"error": "Kein Testvideo gefunden."})
+        elif u.path == "/api/motor/ergebnis":
+            motor_merken(b)
+            self.send_json({"ok": True})
         elif u.path == "/api/sep":
             c = load_json(CFG, {})
             if b.get("mode") in ("auto", "an", "aus"):

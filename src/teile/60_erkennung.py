@@ -475,7 +475,6 @@ def sep_model(say=lambda m, *a: None):
     if _SEP:
         return _SEP[0]
     import importlib
-    import platform
     if sys.platform == "darwin" and platform.machine() != "arm64":
         raise UserError("Die Stimm-Trennung braucht einen Mac mit Apple-Chip")
     try:

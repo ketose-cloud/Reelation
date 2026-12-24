@@ -171,6 +171,9 @@ class H(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             self.serve_file(path)
+        elif u.path.startswith("/motor/"):                 # v2.50: Testbild und Probe-Export des neuen Bildmotors
+            path = os.path.join(motor_dir(), os.path.basename(urllib.parse.unquote(u.path[7:])))
+            self.serve_file(path) if path.endswith(".mp4") and os.path.isfile(path) else self.send_error(404)
         elif u.path == "/api/ping":
             global LAST_PING
             LAST_PING = time.time()
@@ -372,6 +375,16 @@ class H(BaseHTTPRequestHandler):
                 OWN_BUSY.discard(nm)
             record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup})
             return self.send_json({"clip": own_clip(e), "dup": dup})
+        if u.path == "/api/motor/mux":                    # v2.50: Bilder aus dem Fenster → MP4 (Rohdaten, kein JSON)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1 << 30:
+                return self.send_json({"error": "Keine Bilder angekommen."})
+            try:
+                fps = max(1.0, min(120.0, float(self.headers.get("X-Fps") or 30)))
+                return self.send_json(motor_mux(self.rfile.read(n), fps))
+            except Exception as e:
+                logline("MOTOR-EXPORT FEHLER: %s" % str(e)[-600:])
+                return self.send_json({"error": "Konnte die Datei nicht schreiben."})
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -799,6 +812,15 @@ class H(BaseHTTPRequestHandler):
             logline("=== STIMM-TEST ===")
             threading.Thread(target=run_sep_test, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path == "/api/motor/material":
+            try:
+                self.send_json({"m": motor_material()})
+            except Exception as e:
+                logline("MOTOR-TEST FEHLER: %s" % str(e)[-600:])
+                self.send_json({"error": "Kein Testvideo gefunden."})
+        elif u.path == "/api/motor/ergebnis":
+            motor_merken(b)
+            self.send_json({"ok": True})
         elif u.path == "/api/sep":
             c = load_json(CFG, {})
             if b.get("mode") in ("auto", "an", "aus"):
