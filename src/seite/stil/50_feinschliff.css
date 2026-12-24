@@ -1,0 +1,42 @@
+/* v2.48 Mittig: gemessen mit v248/ctr.py (Tinte im Knopf gegen Knopf-Mitte) */
+@media(min-width:981px){.top{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr)}.top .tools{justify-self:end}}
+.st,.st.done{padding:0 11px 0 9px}.st i{flex:none;line-height:1}
+.seg{gap:4px;padding:4px;border-radius:12px;background:#0f1220;overflow:visible}
+.seg button,.seg button+button{border:0;border-radius:8px;min-height:44px;min-width:0;width:100%;margin:0;padding:4px 6px;color:var(--ink);transition:background .12s}
+.seg button:hover:not(.on){background:rgba(255,255,255,.05)}
+.fxseg button{font-size:14px;white-space:nowrap}
+.recSvg{display:block;margin:0 auto}
+.recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
+#p-song .row{align-items:center}#p-song .row .filebtn{margin:0;min-height:44px}#p-song .row select{min-height:44px;margin:0}
+#p-song .ownSnd{padding:0;border:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}#p-song .ownSnd button,#p-song .ownSnd .filebtn{width:100%;min-height:44px;font-size:15px}
+.tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
+.tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
+.tabs.big .vfmts .vf{padding:0;gap:0;justify-content:center}.tabs.big .vfmts .vf .bx{display:flex;align-items:center;justify-content:center;height:30px;margin-bottom:5px}.tabs.big .vfmts .vf i{margin:0}.tabs.big .vfmts .vf small{margin-top:4px}
+.tabs.big em.fr{position:relative}.tabs.big em.fr s{position:absolute;left:0;right:0;text-align:center;top:calc(50% + 100px);margin:0}
+.styles3 .st3{flex:1;height:auto;min-height:50px}.styles3 button{gap:4px;padding:8px 4px 9px}
+@media(max-width:900px){.tabs.big .vfgap{display:none}}
+@media(max-width:1300px){.recCtl .hint:not(:empty){position:absolute;left:0;bottom:calc(100% + 6px);flex:none;max-width:100%;padding:4px 10px;border-radius:8px;background:rgba(11,12,18,.88);z-index:5;pointer-events:none}}
+/* v2.49 – Durchgang mit frischem Blick */
+:root{color-scheme:dark}
+#post #lookBox+*,#post .looks{margin-bottom:0}#post>h3{margin-top:20px}
+@media(max-width:1300px){#p-text .tbar label[for=wpc]{display:none}#p-text .tbar{flex-wrap:nowrap}#p-text .tbar button,#p-text .tbar .chk{white-space:nowrap;padding-left:12px;padding-right:12px}#p-text .tbar .chk{padding:0}}
+[hidden]{display:none!important}
+.ic{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+.tools button{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}.tools button:hover:not(:disabled) .ic{color:var(--acc)}
+.recDrop em .ic{margin:0 auto;color:var(--mut);stroke-width:1.1}
+#navrow[hidden]+*{margin-top:0}
+.cap{grid-template-columns:38px minmax(0,1fr) 38px;position:relative}
+.cap .mv{position:absolute;right:52px;top:4px;height:30px;pointer-events:none}.cap:hover .mv,.cap:focus-within .mv{pointer-events:auto}
+.cap .mv button{min-height:30px;height:30px;width:28px;border-radius:7px}.cap:hover>input[type=text],.cap:focus-within>input[type=text]{padding-right:74px}
+.help+.tl{margin-top:12px}
+#showTimes{width:18px;height:18px;accent-color:var(--acc)}
+.ownAdd button.ghost,.ownAdd .filebtn,.ownAdd #ownDir{min-height:38px;height:38px;padding:0 14px;font-size:14px;border-radius:10px;border:1px solid var(--line);border-style:solid;background:transparent;font-weight:500;display:inline-flex;align-items:center}
+.ownAdd button[hidden]{display:none}
+#recFmt{grid-template-columns:repeat(4,minmax(0,1fr))}#recFmt [data-v=frei]{grid-column:span 2}
+#p-rec .side .seg button{min-height:34px;font-size:13.5px}#p-rec .side h3{margin:16px 0 7px}#p-rec .side h3:first-child{margin-top:0}
+#recFxHard{grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}#recFxHard button{font-size:12.5px!important;padding:4px 0;letter-spacing:-.01em}
+.fxcols{margin:10px 0 0}#recFxTr>h3:first-child{margin:16px 0 7px!important}#recFxAll{margin-top:10px}
+.recCtl .rtime{min-width:112px;text-align:center;white-space:nowrap}
+#txtBox[hidden]~#lookBox[hidden]~#cutBox[hidden]~#histBox[hidden]+h3{margin-top:0}
+@media(max-height:820px){.tabs.big em.fr i{transform:scale(.6)}.tabs.big em.fr s{top:calc(50% + 60px);margin:0}}
+@media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}

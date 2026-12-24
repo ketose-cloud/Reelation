@@ -1,0 +1,65 @@
+// v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
+// Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
+// Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen'};
+const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
+ partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
+ waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
+ echo:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['bunt','linear-gradient(90deg,#33f2ff,#3f6cff,#d940f2,#ff5a40)'],['blau','#408cff'],['rot','#ff4033'],['weiss','#fff2e0'],['gruen','#4dff80']],
+ strahlen:[['lila','#ad5cff'],['blau','#5299ff'],['gold','#ffbd4d'],['rot','#ff4733'],['weiss','#fff2e0']]};
+const FXCN={blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
+const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
+function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
+function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
+function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
+ $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
+ const cb=$('recFxCol');cb.hidden=!f;cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
+  b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
+ $('recFxTr').hidden=!f;if(f)$('recFxHard').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===fxTr(f)));
+ $('recFxAll').hidden=!f||!recSel||N<2;if(f&&!$('recFxImg').hidden)return;if(!f)$('recFxImg').hidden=true}
+function fxSet(ch){const T=fxTargets(),base=recFx()||{m:'leuchten'};T.forEach(x=>{if(ch.m==='aus'){delete x.fx;return}x.fx=Object.assign({},x.fx||base,ch);if(ch.m&&x.fx.m!==base.m)delete x.fx.c;if(ch.m)x.fx.m=ch.m});
+ const lab=ch.m==='aus'?'Effekt aus':ch.m?'Effekt '+FXN[ch.m]:ch.c?'Effekt-Farbe':'Effekt-Übergang';
+ uPush({k:'set',el:'Mini '+lab,v:(ch.m||ch.c||ch.u)+' → '+(recSel?'Stück '+(recSel.ln===2?'V2.':'')+(recSel.i+1):'alle'),where:'Bild'});uSync('rec',lab);recTlDraw();fxUI();fxPrev(ch.u&&ch.u!=='hart')}
+let fxSeq=0,fxT=0;
+async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe){im.hidden=true;return}const n=++fxSeq;
+ const mm=recMap(recT),x=recObj(recSel),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
+ $('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
+ try{r=await api('/api/fxprev',{rec:RECF.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:RECC,tr:tr?fxTr(f):null})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
+ if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;
+ $('recMsg').textContent='✨ '+FXN[f.m]+(tr?' · Übergang '+FXT[fxTr(f)]:' – Vorschau für dieses Bild')}
+const fxPrevSoon=()=>{clearTimeout(fxT);$('recFxImg').hidden=true;if(recFx())fxT=setTimeout(fxPrev,450)};
+document.querySelectorAll('#recFxSeg button').forEach(b=>b.onclick=()=>fxSet({m:b.dataset.v}));
+document.querySelectorAll('#recFxHard button').forEach(b=>b.onclick=()=>fxSet({u:b.dataset.v}));
+$('recFxAll').onclick=()=>{const f=recFx();if(!f)return;RECE.concat(RECV).forEach(x=>{x.fx=Object.assign({},f)});uPush({k:'set',el:'Mini Effekt auf alle',v:f.m,where:'Bild'});uSync('rec','Effekt auf alle');recTlDraw();fxUI()};
+fxUI();
+
+window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
+window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
+window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
+ const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){goStep('rec');loadRec(vs[0]);return}if(vs.length){ownAdd(vs);return}
+ const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
+$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();$('ownMsg').textContent=ownHint();
+function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
+function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
+ srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
+ const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
+$('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
+$('sPlay').onclick=playSong;
+
+$('sClear').onclick=()=>{stopSong();song=null;$('songUI').hidden=true;$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
+$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});$('drop').addEventListener('change',()=>{if(song)uSync('song','Drop')});
+(()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
+ cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
+  drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
+ cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
+  cv.style.cursor=(Math.abs(t-song.start)<px||Math.abs(t-song.end)<px)?'ew-resize':(t>song.start&&t<song.end)?'grab':'crosshair'});
+ window.addEventListener('mousemove',e=>{if(!drag||!song)return;const t=tAt(e);
+  const bar=barLen(),d=song.an.dur;
+  const f=e.shiftKey;dragFree=f;
+  if(drag==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,song.end-snapLen(song.end-st))}
+  else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
+  else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
+  else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
+ window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+ window.addEventListener('resize',()=>song&&draw());
+ document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();

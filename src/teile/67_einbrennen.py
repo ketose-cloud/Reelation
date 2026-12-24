@@ -1,0 +1,335 @@
+def video_size(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
+    return (int(m.group(1)), int(m.group(2))) if m else FORMATS["reel"][:2]
+
+
+LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
+
+
+def clean_caps(captions, words=False):
+    """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
+    caps = []
+    for c in captions or []:
+        try:
+            t, s_, e = str(c.get("t") or "").strip(), float(c.get("s")), float(c.get("e"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if t and e > s_ + 0.05:
+            if words:
+                ws = None
+                try:
+                    ws = [float(x) for x in (c.get("w") or [])][:40] or None
+                except (TypeError, ValueError):
+                    pass
+                try:                                    # v2.30: Start der 2. Zeile bei „2 Zeilen zusammen“
+                    r2 = float(c["r2"]) if c.get("r2") is not None else None
+                except (TypeError, ValueError):
+                    r2 = None
+                caps.append((t[:240], s_, e, ws, r2))
+            else:
+                caps.append((t[:120], s_, e))
+    # v2.49: nie zwei Zeilen gleichzeitig – überlappt eine die nächste, macht sie Platz (sonst „blieb sie hängen“)
+    caps.sort(key=lambda c: c[1])
+    return [c if k + 1 >= len(caps) or c[2] <= caps[k + 1][1] or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
+            for k, c in enumerate(caps)]
+
+
+def lofi_pass(src, dst, level, W, H):
+    """Leicht pixelig / low quality wie abgefilmt: klein rechnen, grob komprimieren, wieder hochskalieren."""
+    f, q = LOFI[level]
+    lw, lh = int(W / f) // 2 * 2, int(H / f) // 2 * 2
+    low = os.path.join(TMP, "lofi_%s.avi" % uuid.uuid4().hex[:6])
+    try:
+        run_ff(["-i", src, "-vf", "scale=%d:%d:flags=area,format=yuv420p" % (lw, lh), "-c:v", "mpeg4", "-q:v", str(q), "-an", low])
+        run_ff(["-i", low, "-i", src, "-map", "0:v", "-map", "1:a?", "-vf",
+                "scale=%d:%d:flags=bicubic,unsharp=5:5:0.45,setsar=1,format=yuv420p" % (W, H),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", dst])
+    finally:
+        try:
+            os.remove(low)
+        except OSError:
+            pass
+
+
+def base_paths(video):
+    b = os.path.join(TMP, "base_" + os.path.basename(video))
+    return b, b[:-4] + ".json"
+
+
+def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
+    """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
+    damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
+    base, meta = base_paths(video)
+    if not os.path.isfile(base):
+        shutil.copyfile(video, base)
+    m = {}
+    try:
+        m = json.load(open(meta, encoding="utf-8"))
+    except Exception:
+        pass
+    if captions is not None:
+        m["captions"] = captions
+    if capstyle is not None:
+        m["capstyle"] = capstyle
+    if lofi is not None:
+        m["lofi"] = lofi if lofi in LOFI else "aus"
+    if seed is not None or "seed" not in m:
+        m["seed"] = seed if seed is not None else random.randint(0, 99999)
+    W, H = video_size(base)
+    cur, tmps = base, []
+    caps = clean_caps(m.get("captions"), words=True)
+    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
+        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
+        lofi_pass(cur, t2, m["lofi"], W, H)
+        cur = t2
+    if caps:
+        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
+        info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
+        cur = t1
+    try:
+        if cur == base:
+            shutil.copyfile(base, video)
+        else:
+            os.replace(cur, video)
+    finally:
+        for t in tmps:
+            if os.path.isfile(t):
+                os.remove(t)
+    json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
+    return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
+
+
+def bg_frames(src, W, H, fps=3):
+    """Das Video ganz klein (54 px breit, 3 Bilder/s) als Zahlen – für die Kontrast-Messung unter dem Text."""
+    np = lazy_import("numpy", ["numpy"])
+    aw = 54
+    ah = max(8, int(round(aw * H / float(W))))
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", src, "-vf", "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, aw, ah),
+                            "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    except Exception:
+        return None
+    n = aw * ah * 3
+    k = len(r.stdout) // n
+    if k < 1:
+        return None
+    a = np.frombuffer(r.stdout[:k * n], dtype=np.uint8).reshape(k, ah, aw, 3).astype(np.float32) / 255.0
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)          # sRGB → linear
+    return {"L": lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), "fps": fps, "aw": aw, "ah": ah}
+
+
+def rel_lum(hexcol):
+    def ch(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r_, g_, b_ = (int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * ch(r_) + 0.7152 * ch(g_) + 0.0722 * ch(b_)
+
+
+def legibility_boost(bg, png, box, a, b, color, look, W, H):
+    """Wie schlecht ist die Zeile auf genau diesem Hintergrund lesbar? 0 = gut, 1 = kaum.
+    Gemessen wird der Kontrast (WCAG-Verhältnis) zwischen Schriftfarbe und dem Bild direkt unter und neben
+    den Buchstaben, über die ganze Zeit der Zeile, plus wie unruhig das Bild dort ist (Muster frisst Schrift)."""
+    if not bg:
+        return 0.0
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageFilter
+    aw, ah, L = bg["aw"], bg["ah"], bg["L"]
+    i0, i1 = int(a * bg["fps"]), int(math.ceil(b * bg["fps"]))
+    fr = L[max(0, min(i0, len(L) - 1)):max(1, min(i1, len(L)))]
+    if not len(fr):
+        return 0.0
+    try:
+        al = Image.open(png).getchannel("A")
+    except Exception:
+        return 0.0
+    if al.size != (W, H):                               # v2.26: Profile speichern nur den Kasten
+        full = Image.new("L", (W, H), 0)
+        full.paste(al, (int(box[0]), int(box[1])))
+        al = full
+    cov = al.resize((aw, ah), Image.BOX)
+    ring = np.asarray(cov.filter(ImageFilter.MaxFilter(3)), dtype=np.float32) / 255.0   # Buchstaben + direkter Rand
+    if ring.sum() < 0.5:
+        return 0.0
+    wgt = ring / ring.sum()
+    if look == "neon":                                  # sichtbar ist vor allem der fast weiße Kern
+        color = "#%02x%02x%02x" % tuple(int(int(color[i:i + 2], 16) * 0.22 + 255 * 0.78) for i in (1, 3, 5))
+    tl = rel_lum(color)
+    hi, lo = np.maximum(fr, tl), np.minimum(fr, tl)
+    cr = (hi + 0.05) / (lo + 0.05)
+    bad = float((np.clip((4.5 - cr) / 3.0, 0, 1) * wgt).sum(axis=(1, 2)).mean())   # Anteil mit Kontrast < 4,5:1
+    m = (fr * wgt).sum(axis=(1, 2))
+    busy = float(np.sqrt((((fr - m[:, None, None]) ** 2) * wgt).sum(axis=(1, 2))).mean())   # Unruhe (Std. der Helligkeit)
+    thin = 1.35 if look in ("outline", "spaced") else 1.0                                  # dünne Striche brauchen mehr
+    return float(max(0.0, min(1.0, (1.25 * bad + 1.6 * max(0.0, busy - 0.1)) * thin - 0.12)))
+
+
+def flicker_offs(a, b, rnd):
+    """Neon-Flackern: beim Einschalten zweimal kurz aus (wie eine anspringende Röhre), danach ab und zu ein
+    Aussetzer von 1–2 Bildern. Höchstens 3 Aussetzer pro Sekunde – Grenze für Lichtempfindliche (WCAG 2.3.1)."""
+    offs = []
+    f = 1 / 30.0
+    if b - a >= 1.2:                                   # Zünden: kurzes Doppel-Zucken, nach ≤ 0,25 s ist sie an
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
+        t = offs[-1][1] + 2 * f
+        offs.append((t, t + rnd.choice((2, 3)) * f))
+    elif b - a >= 0.5:                                 # kurze Rap-Zeile: nur ein Zucken, sonst fehlt zu viel
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
+    t = a + 1.0 + rnd.uniform(0.0, 0.6)
+    while t < b - 0.3:
+        if rnd.random() < 0.65:
+            offs.append((t, t + rnd.choice((1, 2)) / 30.0))
+            if rnd.random() < 0.3:                     # Doppel-Zucker
+                t2 = offs[-1][1] + 2 / 30.0
+                offs.append((t2, t2 + 1 / 30.0))
+        t += rnd.uniform(0.9, 2.0)
+    out = []
+    for o in offs:
+        if sum(1 for x in out if o[0] - x[0] < 1.0) < 3:
+            out.append(o)
+    return out
+
+
+CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
+CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
+
+
+def caps_norm(caps):
+    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
+    caps = sorted(caps, key=lambda c: c[1])
+    out = []
+    for i, c in enumerate(caps):
+        t, s_, e = c[0], c[1], c[2]
+        nx = caps[i + 1][1] if i + 1 < len(caps) else None
+        if e - s_ < CAP_MIN_DUR:
+            e = s_ + CAP_MIN_DUR if nx is None else max(e, min(s_ + CAP_MIN_DUR, nx - CAP_GAP))
+        if nx is not None and e > nx - CAP_GAP:
+            e = max(s_ + 0.2, nx - CAP_GAP)
+        out.append((t, s_, e) + tuple(c[3:]))
+    return out
+
+
+def burn_captions(src, dst, caps, style, W, H, seed=0):
+    """Text ins Video. caps = [(Text, Start, Ende[, Wort-Anfänge])]. Profile (CAP_PROF) kommen als Kasten-PNG an ihren
+    Platz; Anzeige-Muster (Wort für Wort, Tippen, Pop) als Bildfolge je Zeile (ffconcat mit Dauer je Stufe)."""
+    try:
+        sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
+    except (TypeError, ValueError):
+        sh = 0.0
+    caps = [(c[0], max(0.0, c[1] + sh), max(0.05, c[2] + sh), [x + sh for x in c[3]] if len(c) > 3 and c[3] else None,
+             (c[4] + sh) if len(c) > 4 and c[4] is not None else None) for c in caps]
+    if str(style.get("look") or "").startswith("film"):  # Nachricht 14.12.: „wie es war, gar nicht schlecht“ → Regeln nur für Untertitel
+        caps = caps_norm(caps)
+    if style.get("look") == "fill":                     # v2.38 Vollschreiben: eigener Weg (Seiten statt Einzelzeilen)
+        return burn_fill(src, dst, caps, style, W, H, seed)
+    if style.get("look") == "streu":                    # v2.44 Collage: verstreute Wörter, jedes 2.–3. animiert
+        return burn_streu(src, dst, caps, style, W, H, seed)
+    rnd = random.Random(seed)
+    work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
+    os.makedirs(work, exist_ok=True)
+    cols = caption_colors(len(caps), style, rnd)
+    mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
+    look = style.get("look") or "vhs"
+    prof = look in CAP_PROF
+    anim = style.get("anim") if style.get("anim") in CAP_ANIMS else "aus"
+    autos = CAP_AUTO_LOOK.get(look, CAP_AUTO)
+    auto_col = any(c == ["auto"] for c in cols)
+    bg = bg_frames(src, W, H) if mode == "auto" or auto_col else None
+    boosted, prev_auto = [], None
+    inputs, fc, cur, k = ["-i", src], [], "[0:v]", 0
+    stepped = set()                                     # Eingaben, die eine Bildfolge sind (Anzeige-Muster)
+    for i, (t, s, e, ws, row2) in enumerate(caps):
+        seq = cols[i]
+        parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
+        r2 = random.Random(seed * 1000 + i)
+        for (a, b), col in zip(parts, seq):
+            k += 1
+            flash = col == "flash"
+            c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
+            rs = r2.random()
+            out_ = os.path.join(work, "c%03d.png" % k)
+            if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
+                if len(autos) == 1:
+                    c_ = autos[0]
+                else:
+                    score = {}
+                    for c2 in autos:
+                        png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
+                        score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
+                    c_ = min(autos, key=lambda c2: score[c2])
+                    if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
+                        c_ = prev_auto
+                    prev_auto = c_
+            png, box = caption_png(t, style, W, H, c_, random.Random(rs), out_)
+            bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
+            if flash and mode == "auto":
+                bst = max(bst, 0.3)                    # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
+            if bst > 0.05:
+                png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
+                boosted.append(bst)
+            plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
+                if prof and (anim in ("wort", "tippen", "pop") or row2 is not None) else [(0.0, None)]
+            boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
+            if boil:                                   # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
+                n_v, stp = boil
+                files = [png] + [caption_png(t, dict(style, _boil=j), W, H, c_, random.Random(rs),
+                                             os.path.join(work, "c%03d_b%d.png" % (k, j)), bst)[0] for j in range(1, n_v)]
+                lst = os.path.join(work, "c%03d.txt" % k)
+                rows, tt, j = ["ffconcat version 1.0"], 0.0, 0
+                while tt < b - a + 0.1:
+                    rows += ["file '%s'" % files[j % n_v].replace("'", "'\\''"), "duration %.4f" % stp]
+                    tt += stp
+                    j += 1
+                rows.append("file '%s'" % files[(j - 1) % n_v].replace("'", "'\\''"))
+                open(lst, "w").write("\n".join(rows) + "\n")
+                inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+                stepped.add(k)
+            elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+                lst = os.path.join(work, "c%03d.txt" % k)
+                rows = ["ffconcat version 1.0"]
+                for j, (t0, rv) in enumerate(plan):
+                    f_ = png if rv is None else caption_png(t, style, W, H, c_, random.Random(rs),
+                                                            os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    d_ = (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)
+                    rows += ["file '%s'" % f_.replace("'", "'\\''"), "duration %.4f" % max(0.02, d_)]
+                rows.append("file '%s'" % png.replace("'", "'\\''"))    # letzter Eintrag doppelt (sonst zählt seine Dauer nicht)
+                open(lst, "w").write("\n".join(rows) + "\n")
+                inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+                stepped.add(k)
+            else:
+                # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
+                # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
+                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % (b - a + 0.1), "-i", png]
+            if flash:
+                # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
+                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,setpts=PTS+%.3f/TB[h%d]"
+                          % (k, CAP_FLASH_STEP, i * 3, a, k))
+            else:
+                # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
+                # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
+                # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
+                fc.append("[%d:v]format=yuva420p,%ssetpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if k in stepped else "", a, k))
+            src_ = "[h%d]" % k
+            en = "between(t,%.3f,%.3f)" % (a, b)
+            if anim == "flacker":
+                offs = flicker_offs(a, b, random.Random(rs))
+                if offs:
+                    en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in offs)
+            x0, y0 = (box[0], box[1]) if prof else (0, 0)  # Profile: nur der Kasten, an seinen Platz
+            jit = "%d+(random(0)-0.5)*%d*gt(random(1),0.75)" % (x0, 8 if look == "vhs" else 0)
+            ye = "%d" % y0
+            if look == "gotik":                        # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
+                ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (y0, H * 0.0045, a)
+            fc.append("%s%soverlay=x='%s':y='%s':eval=frame:eof_action=pass:enable='%s'[o%d]"
+                      % (cur, src_, jit, ye, en, k))
+            cur = "[o%d]" % k
+    try:
+        run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
+                         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                         "-movflags", "+faststart", dst])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}

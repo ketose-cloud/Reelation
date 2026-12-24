@@ -1,0 +1,586 @@
+def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
+    """Wann welcher Teil sichtbar wird: [(Zeit ab Zeilenstart, reveal oder ("s", Zoom))]. Letzter Eintrag = ganz.
+    r2 = Start der zweiten Zeile bei „2 Zeilen zusammen“ (v2.30)."""
+    anim = style.get("anim")
+    dur = max(0.1, b - a)
+    lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
+    words = [w for l, _ in lines for w in l]
+    if r2 is not None and anim not in ("wort", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
+        return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
+    if anim == "wort" and len(words) > 1:
+        n = len(words)
+        if ws and len(ws) == n:                         # echte Wort-Zeiten aus der Erkennung
+            ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+            ts[0] = 0.0
+        else:                                           # sonst nach Wortlänge über ~80 % der Zeile verteilt
+            wt = [len(w) + 2 for w in words]
+            span = dur * 0.8
+            ts, acc = [], 0.0
+            for w_ in wt:
+                ts.append(span * acc / sum(wt))
+                acc += w_
+        # v2.30 – „wenn ich schneller rappe, kommt es nicht hinterher und sieht abgehackt aus“: Wörter, die schneller als
+        # STEP_MIN aufeinander folgen, kommen zusammen; jede Stufe blendet 2 Bilder lang weich ein (halb → ganz)
+        STEP_MIN = 0.2
+        steps = []                                      # [(Zeit, bis Wort k)]
+        for k, t in enumerate(ts):
+            if steps and (t - steps[-1][0] < STEP_MIN or k == 1 and t < STEP_MIN):
+                steps[-1] = (steps[-1][0], k + 1)
+            else:
+                steps.append((t, k + 1))
+        out, prev = [], 0
+        for j, (t, k) in enumerate(steps):
+            if t >= dur - 0.05:
+                break
+            nxt = steps[j + 1][0] if j + 1 < len(steps) else dur
+            if j and nxt - t >= 0.14:
+                out.append((t, ("w", k, prev)))
+                out.append((t + 0.067, ("w", k) if k < n else None))
+            else:
+                out.append((t, ("w", k) if k < n else None))
+            prev = k
+        if not out or out[-1][1] is not None:
+            last = out[-1][0] if out else 0.0
+            out.append((min(dur - 0.05, max(last + 0.067, steps[-1][0])), None))
+        return out
+    if anim == "tippen" and ws and len(ws) == len(words) and len(words) > 1:
+        # v2.32 – „jeder Modus hat sein anderes Zeitding, dadurch ist alles versetzt“: Tippen läuft jetzt wie „Wort für Wort“
+        # nach deinen Wortzeiten – jedes Wort wird getippt, wenn du es sagst (Tempo je Buchstabe wie beim Schreiben, ≤ 0,05 s)
+        ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+        ts[0] = 0.0
+        out, off = [], 0
+        for k, w in enumerate(words):
+            nxt = ts[k + 1] if k + 1 < len(ts) else dur
+            span = max(0.0, min(nxt - ts[k] - 0.02, 0.05 * len(w)))
+            for j in range(1, len(w) + 1):
+                t_ = ts[k] + span * (j - 1) / max(1, len(w))
+                cnt = off + j
+                if out and t_ - out[-1][0] < 0.033:         # schneller als ein Bild → zusammen
+                    out[-1] = (out[-1][0], ("c", cnt))
+                else:
+                    out.append((t_, ("c", cnt)))
+            off += len(w) + 1
+        out[-1] = (out[-1][0], None)
+        return out
+    if anim == "tippen":
+        n = len(" ".join(words))
+        steps = max(2, min(12, n))
+        span = min(0.55 * dur, 0.04 * n)
+        out = [(span * k / steps, ("c", int(math.ceil(n * k / steps)))) for k in range(1, steps)]
+        return [(0.0, ("c", 1))] + [o for o in out if o[1][1] > 1] + [(span, None)]
+    if anim == "pop":
+        zs = (0.62, 0.86, 1.05, 1.08, 1.03)
+        return [(k / 30.0, ("s", z)) for k, z in enumerate(zs)] + [(len(zs) / 30.0, None)]
+    return [(0.0, None)]
+
+
+def _hex(c):
+    return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _ink_bands(m, thr=0.1):
+    """Zeilen im Maskenbild: zusammenhängende Zeilen-Bereiche mit Tinte (Lücke ≥ 2 px trennt)."""
+    np = lazy_import("numpy", ["numpy"])
+    rows = np.nonzero(m.max(axis=1) > thr)[0]
+    if not len(rows):
+        return []
+    bands, a = [], rows[0]
+    for r0, r1 in zip(rows, rows[1:]):
+        if r1 - r0 > 2:
+            bands.append((a, r0))
+            a = r1
+    bands.append((a, rows[-1]))
+    return bands
+
+
+def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0):
+    """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageFilter
+    m = masks.get(0)
+    if m is None:
+        m = np.zeros_like(next(iter(masks.values())))
+    acc = masks.get(1)
+    h, w = m.shape
+    layer = np.zeros((h, w, 4), np.float32)
+    rgb = _hex(color)
+    dark = sum(rgb) < 200
+
+    def blur(a, r):
+        if r < 0.3:
+            return a
+        return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)),
+                          dtype=np.float32) / 255.0
+
+    def dil(a, r):                                      # runde Verdickung um r Pixel (Unschärfe + Schwelle, schnell)
+        return np.clip((blur(a, max(0.5, r / 1.2)) - 0.08) / 0.14, 0, 1)
+
+    def shift(a, dx, dy=0):
+        return np.roll(np.roll(a, int(dy), axis=0), int(dx), axis=1)
+
+    def put(alpha, col):                                # „über“ zusammensetzen (vormultipliziert)
+        a = np.clip(alpha, 0, 1)[..., None]
+        layer[..., :3] = layer[..., :3] * (1 - a) + np.array(col, np.float32)[None, None, :] / 255.0 * a
+        layer[..., 3:] = layer[..., 3:] * (1 - a) + a
+
+    def shadow(a, k=0.08, base=0.38):                   # weicher Schatten – hebt helle Schrift vom Bild ab
+        if not dark:
+            put(blur(a, size * k) * (base + 0.4 * boost), (0, 0, 0))
+        elif boost > 0.05:
+            put(blur(a, size * k) * 0.5 * boost, (255, 255, 255))
+    fx = CAP_PROF[look]["fx"]
+    if fx == "soft":
+        core = blur(m, max(0.8, size * 0.018))
+        core = np.clip(core * 1.15, 0, 1)
+        shadow(m, 0.22, 0.12 + 0.25 * boost)            # v2.26: vorher ohne Schatten → auf hellem Bild grau und blass
+        if not dark:
+            put(blur(m, size * 0.2) * 0.22, rgb)        # leichter Schein wie im Beispiel
+        put(core, rgb)
+    elif fx == "marker":
+        shadow(m, 0.09, 0.35)
+        put(blur(m, max(0.6, size * 0.008)), rgb)
+    elif fx == "copy":                                   # Kopierer: Toner verschmiert waagrecht, Scan-Schlieren
+        # v2.38 – „Kopierer muss noch geiler werden“: körnige Kanten wie eine schlechte Kopie (Schwelle mit Rauschen), Tonerspritzer
+        # rund um die Buchstaben, leicht versetzter Geisterabdruck. boil = Bildnummer beim „Kochen“: nur das Rauschen ändert sich,
+        # die Schlieren bleiben stehen (sonst zappelt alles).
+        r_ = np.random.default_rng(rnd.randrange(1 << 30) + 7919 * boil)
+        lo = blur(r_.random(m.shape).astype(np.float32), max(1.0, size * 0.018))
+        lo = (lo - lo.mean()) / (lo.std() + 1e-6)
+        m = np.clip((blur(m, max(1.0, size * 0.02)) + 0.09 * lo - 0.5) * 9 + 0.5, 0, 1)
+        core = blur(m, max(1.0, size * 0.012))
+        k = max(3, int(size * 0.1))
+        cs = np.cumsum(np.pad(core, ((0, 0), (k, k)), mode="constant"), axis=1)
+        smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :w] / (2 * k)
+        a = np.maximum(core * 0.96, smear * 0.55)
+        ys, xs = np.nonzero(m > 0.5)
+        y_lo, y_hi = (int(ys.min()), int(ys.max())) if len(ys) else (0, h - 1)
+        for _ in range(rnd.randint(3, 7)):              # einzelne Zeilen reißen weit aus (Scanner-Zug)
+            y0 = rnd.randint(y_lo, max(y_lo + 1, y_hi - 2))
+            hh = rnd.randint(1, max(2, int(size * 0.05)))
+            sh = rnd.choice([-1, 1]) * rnd.randint(int(size * 0.2), int(size * 0.9))
+            band = np.roll(a[y0:y0 + hh], sh, axis=1)
+            a[y0:y0 + hh] = np.maximum(a[y0:y0 + hh] * 0.5, band * rnd.uniform(0.4, 0.85))
+        a = blur(a, max(0.8, size * 0.006))
+        a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
+        a = np.clip((a - 0.08) * 1.25, 0, 1)
+        ring = np.clip(dil(m, size * 0.22) - m, 0, 1)
+        dots = (r_.random(m.shape) > 0.992).astype(np.float32) * ring
+        a = np.maximum(a, blur(dots, max(0.6, size * 0.006)) * 1.6)            # Tonerspritzer
+        gx, gy = int(size * 0.035), int(size * 0.02)
+        ghost = np.roll(np.roll(a, gx, axis=1), gy, axis=0) * 0.28                 # Geisterabdruck (verrutscht)
+        shadow(m, 0.08, 0.4)
+        put(np.clip(ghost, 0, 1), rgb if not dark else (24, 22, 20))
+        put(a, rgb if not dark else (24, 22, 20))
+    elif fx == "crt":                                    # Röhre (wie „SUPERSTAR“): Zeilenraster, Leuchten, Nachzieher
+        core = blur(m, max(0.7, size * 0.008))
+        p = max(3, int(round(size * 0.07)))
+        rows = (np.arange(h) % p) < p * 0.62
+        lines = core * np.where(rows, 1.0, 0.22)[:, None]
+        ghost = np.maximum(shift(core, size * 0.05) * 0.4, shift(core, size * 0.12) * 0.18)
+        ghost = ghost * np.where(rows, 1.0, 0.3)[:, None]
+        if dark:
+            put(np.maximum(lines, ghost * 0.6), rgb)
+        else:
+            if boost > 0.05:
+                put(blur(m, size * 0.22) * 0.55 * boost, (0, 0, 0))
+            put(blur(m, size * 0.45) * 0.35, rgb)           # weiter Schein
+            put(blur(m, size * 0.12) * 0.6, rgb)            # naher Schein
+            put(ghost, rgb)
+            hot = tuple(int(c * 0.45 + 255 * 0.55) for c in rgb)    # Kern fast weiß, wie eine überstrahlte Röhre
+            put(lines, hot)
+    elif fx == "solid":                                  # Plakat: satt und sauber, nur ein Hauch Schatten
+        shadow(m, 0.06, 0.35)
+        put(m, rgb)
+    elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
+        fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
+        if not dark and rgb != (244, 244, 240):
+            fill = rgb
+        k1, k2 = dil(m, size * 0.075), dil(m, size * 0.16)
+        put(shift(blur(k2, size * 0.05), size * 0.05, size * 0.07) * 0.5, (0, 0, 0))
+        put(k2, fill)
+        put(k1, line)
+        put(m, fill)
+    elif fx == "gotik":                                  # Gotik: abgenutzter Druck (wie „Sticky“), Bogen kommt aus cap_masks
+        r_ = np.random.default_rng(rnd.randrange(1 << 30) + 104729 * boil)
+        n1 = blur(r_.random(m.shape).astype(np.float32), max(1.0, size * 0.025))
+        n1 = (n1 - n1.mean()) / (n1.std() + 1e-6)
+        wear = np.clip(1.9 + 0.7 * n1, 0, 1) * (r_.random(m.shape) > 0.012)   # nur einzelne Fehlstellen
+        a = np.clip(blur(m, max(0.6, size * 0.006)) * wear, 0, 1)
+        shadow(m, 0.09, 0.4)
+        put(a, rgb if dark else tuple(min(255, int(c * 0.96)) for c in rgb))
+    elif fx == "mix":                                    # Mix: fette Versalien + rote Schreibschrift drüber
+        shadow(m, 0.06, 0.35)
+        put(m, rgb)
+        if acc is not None:
+            put(blur(acc, size * 0.06) * (0.55 + 0.3 * boost), (0, 0, 0))
+            put(blur(acc, max(0.5, size * 0.004)), _hex(accent or CAP_ACCENT))
+    elif fx == "sub":                                    # Untertitel: klar, weicher Schatten, nur ein Hauch Kante (dezent)
+        edge = (0, 0, 0) if not dark else (255, 255, 255)
+        put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
+        put(dil(m, size * 0.035) * (0.22 + 0.45 * boost), edge)
+        put(m, rgb)
+    elif fx == "box":                                    # Kasten: halbdurchsichtiges Schwarz hinter der Schrift, runde Ecken
+        from PIL import ImageDraw
+        box = Image.new("L", (w, h), 0)
+        for y_a, y_b in (rows or _ink_bands(m)):         # je Zeile ein Kasten (wie YouTube/Doku-Untertitel) – v2.31 alle gleich
+            y_a, y_b = int(y_a), int(math.ceil(y_b))     # hoch (Schriftrahmen statt Tinte, „ja“ = „Hoch“)
+            xs_ = np.nonzero(m[max(0, y_a):max(y_a + 1, y_b)].max(axis=0) > 0.1)[0]
+            if not len(xs_):
+                continue
+            px_, py_ = size * 0.32, size * 0.2
+            ImageDraw.Draw(box).rounded_rectangle((xs_.min() - px_, y_a - py_, xs_.max() + px_, y_b + py_),
+                                                  radius=int(size * 0.18), fill=255)
+        put(blur(np.asarray(box, dtype=np.float32) / 255.0, 0.8) * (0.62 + 0.2 * boost), (0, 0, 0) if not dark else (255, 255, 255))
+        put(m, rgb)
+    elif fx == "led":                                    # Digital: Punktmatrix mit leichtem LED-Leuchten
+        if not dark:
+            if boost > 0.05:
+                put(blur(m, size * 0.15) * 0.6 * boost, (0, 0, 0))
+            put(blur(m, size * 0.1) * 0.55, rgb)
+        else:
+            shadow(m, 0.1, 0.3)
+        put(np.clip(m * 1.1, 0, 1), rgb)
+    rgba = np.zeros_like(layer)
+    al = layer[..., 3:]
+    rgba[..., :3] = np.where(al > 1e-4, layer[..., :3] / np.maximum(al, 1e-4), 0)    # vormultipliziert → normal
+    rgba[..., 3:] = al
+    return rgba
+
+
+def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
+    """Fertiges RGBA-Bild (beschnitten) + Platz im Video (x0, y0). Gleicher Rahmen für alle reveal-Stufen."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    look = style.get("look")
+    zoom = reveal[1] if reveal and reveal[0] == "s" else None
+    full, meta = cap_masks(text, style, W, H)
+    size = meta["main"]
+    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
+    acc = str(style.get("acc") or "rot")
+    if acc == "wechsel":
+        acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT),
+                  int(style.get("_boil") or 0))
+    ink = np.maximum.reduce([a for a in full.values()])
+    ys, xs = np.nonzero(ink > 0.02)
+    if not len(xs):
+        ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
+    img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
+    if zoom:                                            # Pop: um die Mitte der Schrift skaliert, Rahmen bleibt gleich
+        cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+        zw, zh = max(1, int(img.width * zoom)), max(1, int(img.height * zoom))
+        z = img.resize((zw, zh), Image.BICUBIC)
+        img2 = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        img2.paste(z, (int(cx - cx * zoom), int(cy - cy * zoom)))
+        img = img2
+    m = int(size * CAP_PROF[look].get("pad", 0.7)) + 4   # Rand fürs Leuchten/Schatten (Kasten braucht mehr)
+    x_a, x_b = max(0, xs.min() - m), min(img.width, xs.max() + m + 1)
+    y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
+    img = img.crop((x_a, y_a, x_b, y_b))
+    cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
+    P = CAP_PROF[look]
+    if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
+        al = np.asarray(img)[..., 3]
+        xa = np.nonzero(al.max(axis=0) > 128)[0]
+        if len(xa):
+            cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
+    cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    x0 = int(round(W / 2 - cxi))
+    if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
+        x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
+    rows = meta.get("rows") or []
+    # v2.33 – „Untertitel in der Höhe verschieben, weil er in einem blöden Bereich gelandet ist“: yoff = Anteil der Bildhöhe
+    # (− = höher, + = tiefer), gilt für jeden Stil relativ zu seiner Position; Hochformat bleibt in der sicheren Zone
+    try:
+        yoff = max(-0.35, min(0.15, float(style.get("yoff") or 0)))
+    except (TypeError, ValueError):
+        yoff = 0.0
+    cyp += yoff
+    if style.get("pos") == "untertitel" and rows:
+        # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
+        # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
+        fh = rows[0][1] - rows[0][0]
+        y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
+        y0 = max(0, min(y0, H - img.height))           # nach unten geschoben: nie aus dem Bild
+    elif meta.get("l0") is not None:
+        # v2.30/v2.31 „Zeilen gehen hoch – das darf nicht springen“: die Mitte der Versalhöhe der ERSTEN Zeile steht immer an
+        # derselben Stelle (fest aus der Schrift, nicht aus der Tinte), weitere Zeilen wachsen nach unten
+        y0 = safe_y(int(round(H * cyp - (meta["l0"] - y_a))), img.height, W, H, m)
+    else:
+        y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
+    if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
+        l_, t_ = max(0, -x0), max(0, -y0)
+        img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
+        x0, y0 = x0 + l_, y0 + t_
+    return img, x0, y0
+
+
+def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
+    """Text-Profile ab v2.15/v2.26 (siehe CAP_PROF). Speichert NUR den Kasten (nicht das ganze Bild) –
+    burn_captions legt ihn an (x, y). Gibt (Pfad, Kasten x, y, b, h) zurück."""
+    img, x0, y0 = cap_image(text, style, W, H, color, rnd, boost, reveal)
+    img.save(out, optimize=False, compress_level=1)
+    return out, (x0, y0, img.width, img.height)
+
+
+_CAPPREV = {}
+
+
+def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
+    """Vorschau für die Oberfläche – derselbe Code wie beim Einbrennen (v2.26: die alte CSS-Nachbildung konnte abweichen).
+    Gibt Stufen [{at, img (data-URL), x, y, w, h (Anteile der Bildgröße)}] zurück."""
+    import base64
+    import io
+    look = style.get("look")
+    if look not in CAP_PROF:
+        return {"steps": []}
+    st = {k: style.get(k) for k in ("look", "size", "pos", "upper", "anim", "color", "custom", "contrast", "yoff", "acc")}
+    W = max(180, min(720, int(pw) // 2 * 2))
+    ar = max(0.4, min(2.5, float(ar or 0.5625)))         # v2.28: Mini-Video 5:4 / 4:5, Reel 9:16
+    H = int(W / ar) // 2 * 2
+    key = json.dumps([text, st, W, H, round(float(dur), 2), ws, r2], sort_keys=True)
+    if key in _CAPPREV:
+        return _CAPPREV[key]
+    if look in ("fill", "streu"):
+        out = []
+        Wf = min(W, 400) // 2 * 2
+        for t0, img in (fill_preview if look == "fill" else streu_preview)(text, st, Wf, int(Wf / ar) // 2 * 2, dur, ws):
+            bio = io.BytesIO()
+            img.save(bio, "PNG", compress_level=1)
+            out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(), "x": 0, "y": 0, "w": 1, "h": 1})
+        _CAPPREV[key] = {"steps": out}
+        return _CAPPREV[key]
+    col = caption_colors(1, st, random.Random(0))[0][0]
+    if col == "auto":
+        col = CAP_AUTO_LOOK.get(look, CAP_AUTO)[0]
+    elif col == "flash":
+        col = CAP_FLASH_BASE
+    bst = 0.9 if st.get("contrast") == "stark" else 0.0
+    rs = zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
+    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "tippen", "pop") or r2 is not None \
+        else [(0.0, None)]
+    boil = CAP_BOIL.get(look) if len(plan) == 1 else None
+    if boil:
+        plan = [(j * boil[1], None) for j in range(min(16, int(float(dur) / boil[1]) + 1))]
+    out = []
+    for jb, (t0, rv) in enumerate(plan):
+        img, x0, y0 = cap_image(text, dict(st, _boil=jb % boil[0]) if boil else st, W, H, col, random.Random(rs), bst, rv)
+        bio = io.BytesIO()
+        img.save(bio, "PNG", compress_level=1)
+        out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
+                    "x": x0 / W, "y": y0 / H, "w": img.width / W, "h": img.height / H})
+    r = {"steps": out}
+    if len(_CAPPREV) > 300:
+        _CAPPREV.clear()
+    _CAPPREV[key] = r
+    return r
+
+
+def caption_png(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
+    """Eine Textzeile als durchsichtiges PNG in Videogröße. boost (0…1) kommt aus der Kontrast-Messung
+    (legibility_boost): je schlechter lesbar auf dem Hintergrund, desto kräftiger Halo und weiche Abdunklung.
+    Gibt (Pfad, Kasten x, y, b, h) zurück."""
+    if style.get("look") in CAP_PROF:
+        return caption_png2(text, style, W, H, color, rnd, out, boost, reveal)
+    lazy_import("PIL", ["pillow"])
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    key = style.get("font") if style.get("font") in FONTS else "anton"
+    _, _, stretch, weight, fscale = FONTS[key]
+    fp = font_path(key)
+    look = style.get("look") if style.get("look") in CAP_LOOKS else "vhs"
+    if style.get("upper", True):
+        text = text.upper()
+    text = text.replace("'", "’")
+    forced = [x.strip() for x in text.split("/") if x.strip()]
+    text = " ".join(forced)
+    words = text.split()
+    lines = [text]
+    if len(forced) > 1:
+        lines = forced[:3]                              # „/“ im Text = hier umbrechen (von dir gesetzt)
+    elif len(words) >= 3 and len(text) > 15:
+        lines = split_two(words)                        # längere Zeilen zweizeilig statt winzig
+    elif (len(words) == 2 and min(len(w) for w in words) >= 3 and max(len(w) for w in words) <= 5
+            and max(len(w) for w in words) <= 1.7 * min(len(w) for w in words) and rnd.random() < 0.5):
+        lines = words                                   # gestapelt wie „MOVE / OUT“ – nie bei „I / SEE“
+    size = int(W * CAP_BASE * float(style.get("size") or 1.0) * fscale * (0.7 if look == "spaced" else 1.0))
+    maxw = W * (0.94 if look in ("vhs", "glow", "neon") else 0.86)
+    track = 0.2 if look == "spaced" else 0.0            # gesperrt: Laufweite in Anteilen der Schriftgröße
+
+    def load(sz):
+        f = ImageFont.truetype(fp, sz)
+        if weight:
+            try:                                        # variable Schrift: Gewicht + große optische Größe
+                f.set_variation_by_axes([weight if b"eight" in (a.get("name") or b"") else
+                                         a.get("maximum", a.get("default")) if b"ptical" in (a.get("name") or b"") else
+                                         a.get("default") for a in f.get_variation_axes()])
+            except Exception:
+                pass
+        return f
+
+    def lw_of(f, l):
+        if not track:
+            return f.getbbox(l)[2] - f.getbbox(l)[0]
+        return sum(f.getlength(ch) for ch in l) + track * f.size * (len(l) - 1)
+
+    def measure(sz):
+        f = load(sz)
+        return f, max(lw_of(f, l) for l in lines)
+    f, tw = measure(size)
+    if tw > maxw * 1.45 and len(words) >= 3 and len(lines) == 1:
+        lines = split_two(words)                        # zu lang für eine Zeile → zweizeilig statt winzig
+        f, tw = measure(size)
+    while tw > maxw and size > 30:   # lange Zeilen schrumpfen, kurze bleiben groß
+        size = int(size * maxw / tw * 0.98)
+        f, tw = measure(size)
+    want = W * CAP_FILL * min(1.0, float(style.get("size") or 1.0))
+    if tw < want * 0.98 and look != "spaced":           # kurze Zeilen („MILANO ICE“) sonst winzig mitten im Bild
+        s2 = int(size * min(CAP_GROW, want / max(1.0, tw), maxw / max(1.0, tw) * 0.98))
+        if s2 > size:
+            size = s2
+            f, tw = measure(size)
+    hb = f.getbbox("H")
+    lh = int((hb[3] - hb[1]) * (1.22 if not track else 1.6))
+    pad = int(size * {"glow": 0.9, "neon": 1.3}.get(look, 0.4))
+    cw, ch = int(tw + 2 * pad), int(lh * len(lines) + 2 * pad)
+    mask = Image.new("L", (cw, ch), 0)
+    d = ImageDraw.Draw(mask)
+    sw = max(2, size // 22) if look == "outline" else 0
+    for i, l in enumerate(lines):
+        lw = lw_of(f, l)
+        x, y = (cw - lw) / 2, pad + i * lh - hb[1]
+        if track:
+            for chr_ in l:
+                d.text((x, y), chr_, font=f, fill=255)
+                x += f.getlength(chr_) + track * f.size
+        else:
+            d.text((x - f.getbbox(l)[0], y), l, font=f, fill=255, stroke_width=sw, stroke_fill=255)
+            if sw:                                      # Kontur: Innenfläche wieder ausstanzen
+                d.text((x - f.getbbox(l)[0], y), l, font=f, fill=0)
+    mask = mask.resize((cw, int(ch * stretch)), Image.LANCZOS)
+    cw, ch = mask.size
+    if look == "vhs":
+        # VHS: horizontal verschmiert, weich, einzelne Zeilen versetzt
+        sm = mask.resize((max(8, cw // 7), max(8, int(ch / 2.2))), Image.BILINEAR).resize((cw, ch), Image.BICUBIC)
+        mask = Image.blend(mask.filter(ImageFilter.GaussianBlur(2.2)), sm, 0.5)
+        mask = mask.point(lambda v: min(255, int(v * 1.35)))
+        for _ in range(rnd.randint(0, 3)):
+            y0 = rnd.randint(0, max(1, ch - 12)); hh = rnd.randint(2, max(3, ch // 30))
+            band = mask.crop((0, y0, cw, y0 + hh))
+            mask.paste(0, (0, y0, cw, y0 + hh))
+            mask.paste(band, (rnd.choice([-1, 1]) * rnd.randint(2, max(3, cw // 160)), y0))
+    elif look == "raster":
+        # v2.14 „aufgerastert“: Schrift aus groben Pixeln mit dunkler Fuge – wie LED-Wand/alter Bildschirm
+        b = max(4, int(round(size / 19.0)))
+        gx, gy = cw // b + 1, ch // b + 1
+        small = mask.resize((gx * b, gy * b)).resize((gx, gy), Image.BOX).point(lambda v: 255 if v > 150 else 0)
+        up = small.resize((gx * b, gy * b), Image.NEAREST)
+        cell = Image.new("L", (b, b), 0)
+        g_ = max(1, b // 5)
+        ImageDraw.Draw(cell).rectangle((0, 0, b - 1 - g_, b - 1 - g_), fill=255)
+        grid = Image.new("L", (gx * b, gy * b), 0)
+        for yy in range(gy):
+            for xx in range(gx):
+                grid.paste(cell, (xx * b, yy * b))
+        mask = Image.composite(up, Image.new("L", up.size, 0), grid).crop((0, 0, cw, ch))
+    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    dark = sum(rgb) < 200                              # schwarze Schrift → heller Schatten
+    boost = max(0.0, min(1.0, float(boost or 0)))
+    if boost > 0.02:
+        # Halo: Buchstaben etwas aufgedickt + weich – trennt die Schrift vom Bild, ohne wie ein Kasten auszusehen
+        k = max(3, int(size / 13)) | 1
+        hal = mask.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.GaussianBlur(max(2.0, size / 9.0)))
+        # v2.14: bei VHS nur ein enger, schwächerer Halo – der große weiche Schatten machte aus VHS „normale Untertitel“
+        if look == "vhs":
+            hal = mask.filter(ImageFilter.MaxFilter(k)).filter(ImageFilter.GaussianBlur(max(1.5, size / 16.0)))
+        hal = hal.point(lambda v, a=(0.5 + 0.9 * boost) * (0.65 if look == "neon" else 0.6 if look == "vhs" else 1.0): min(255, int(v * a)))
+        g = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0)); g.putalpha(hal)
+        layer.alpha_composite(g)
+    if look == "vhs":
+        # v2.14 – Bericht 08.12.: „Schrift ist irgendwie nicht VHS“. Die Farbränder waren im Video ~3 px (Vorschau im
+        # Programm umgerechnet ~7 px) und gingen auf hellem Bild unter. Jetzt wie die Vorschau + typisches Band-Bild:
+        # kräftiger Rot/Blau-Versatz, Nachzieh-Schlieren nach rechts, Zeilenstruktur.
+        off = max(3, int(round(W * 0.0065)))
+        for k_, a_ in ((1.6, 0.22), (3.2, 0.13), (5.5, 0.07)):    # Luma-Schliere (Band zieht nach)
+            tr = Image.new("RGBA", (cw, ch), rgb + (0,)); tr.putalpha(mask.point(lambda v, a_=a_: int(v * a_)))
+            layer.alpha_composite(tr, (int(off * k_), 0))
+        ghost_r = Image.new("RGBA", (cw, ch), (255, 30, 50, 0)); ghost_r.putalpha(mask.point(lambda v: int(v * 0.75)))
+        ghost_b = Image.new("RGBA", (cw, ch), (30, 110, 255, 0)); ghost_b.putalpha(mask.point(lambda v: int(v * 0.75)))
+        layer.alpha_composite(ghost_r, (-off, 0)); layer.alpha_composite(ghost_b, (off, 0))
+        lines_ = Image.new("L", (1, ch), 255)                    # Zeilen: jede dritte etwas dunkler
+        for yy in range(0, ch, 3):
+            lines_.putpixel((0, yy), 175)
+        mask = Image.composite(mask, Image.new("L", (cw, ch), 0), lines_.resize((cw, ch)))
+    elif look == "glow":                                # Neon: weiter Schein + enger Schein, Kern heller als die Farbe
+        for rad, k in ((size / 2.2, 0.9), (size / 7, 1.0)):
+            g = Image.new("RGBA", (cw, ch), rgb + (0,)); g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 1.6 * k))))
+            layer.alpha_composite(g)
+        rgb = tuple(int(c + (255 - c) * 0.55) for c in rgb)
+    elif look == "neon":                                # Leuchtröhre: weiter + mittlerer + enger Schein in voller Farbe
+        for rad, k in ((size / 1.5, 0.75), (size / 4.0, 1.0), (size / 11.0, 1.0)):
+            g = Image.new("RGBA", (cw, ch), rgb + (0,))
+            g.putalpha(mask.filter(ImageFilter.GaussianBlur(rad)).point(lambda v, k=k: min(255, int(v * 2.4 * k))))
+            layer.alpha_composite(g)
+        tube = Image.new("RGBA", (cw, ch), rgb + (0,)); tube.putalpha(mask.filter(ImageFilter.MaxFilter(3)))
+        layer.alpha_composite(tube)
+    elif look == "raster":                              # Pixel leuchten leicht (wie Bildschirm), dunkle Kante für Lesbarkeit
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(1, size / 22))).point(lambda v: int(v * 0.6)))
+        layer.alpha_composite(sh, (0, max(2, size // 30)))
+        g = Image.new("RGBA", (cw, ch), rgb + (0,))
+        g.putalpha(mask.filter(ImageFilter.GaussianBlur(max(2.0, size / 7.0))).point(lambda v: min(255, int(v * 0.9))))
+        layer.alpha_composite(g)
+    elif look == "spaced":                              # Clean gesperrt: nur ein Hauch Schatten, damit es lesbar bleibt
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.GaussianBlur(max(1, size / 10))).point(lambda v: v * 0.35))
+        layer.alpha_composite(sh)
+    else:
+        sh = Image.new("RGBA", (cw, ch), (255, 255, 255, 0) if dark else (0, 0, 0, 0))
+        sh.putalpha(mask.filter(ImageFilter.GaussianBlur(size / 18)).point(lambda v: v * (0.4 if dark else 0.55)))
+        layer.alpha_composite(sh, (0, max(2, size // 40)))
+    body = Image.new("RGBA", (cw, ch), rgb + (0,)); body.putalpha(mask)
+    layer.alpha_composite(body)
+    if look == "neon":                                  # glühender Kern: fast weiß, nur innen (Rand bleibt satt farbig)
+        k = max(3, int(size / 16)) | 1
+        core = Image.new("RGBA", (cw, ch), tuple(int(c + (255 - c) * 0.78) for c in rgb) + (0,))
+        core.putalpha(mask.filter(ImageFilter.MinFilter(k)).filter(ImageFilter.GaussianBlur(max(1.0, size / 40.0))))
+        layer.alpha_composite(core)
+    frame = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cy = {"mitte": 0.47, "unten": 0.72, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    x0, y0 = int((W - cw) / 2), int(H * cy - ch / 2)
+    if boost > 0.4:
+        # sehr heller/unruhiger Hintergrund: zusätzlich eine weiche Abdunklung hinter dem Textblock (keine Kante sichtbar)
+        sc = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(sc).rounded_rectangle((x0 + pad * 0.6, y0 + pad * 0.5, x0 + cw - pad * 0.6, y0 + ch - pad * 0.5),
+                                             radius=int(size * 0.5), fill=255)
+        sc = sc.filter(ImageFilter.GaussianBlur(size * 0.55)).point(lambda v, a=(boost - 0.4) * (0.3 if look == "vhs" else 0.6): int(v * a))
+        s_ = Image.new("RGBA", (W, H), (255, 255, 255, 0) if dark else (0, 0, 0, 0)); s_.putalpha(sc)
+        frame.alpha_composite(s_)
+    frame.alpha_composite(layer, (x0, y0))
+    frame.save(out, optimize=False, compress_level=1)
+    return out, (x0, y0, cw, ch)
+
+
+def caption_colors(n, style, rnd):
+    mode = style.get("color") or "bunt"
+    if mode == "auto":
+        return [["auto"]] * n                          # v2.15: Weiß oder Schwarz, je nachdem was auf dem Bild besser lesbar ist
+    if mode in CAP_SOLID:
+        return [[CAP_SOLID[mode]]] * n
+    if mode == "eigen" and re.match(r"^#[0-9a-fA-F]{6}$", str(style.get("custom") or "")):
+        return [[style["custom"]]] * n
+    if mode == "flash":
+        return [["flash"]] * n                         # wird in burn_captions pro Bild eingefärbt
+    if mode in CAP_PALETTES:
+        pal = CAP_PALETTES[mode]
+        k = rnd.randrange(len(pal))
+        return [[pal[(k + i * 2) % len(pal)]] for i in range(n)]
+    out, prev = [], None
+    for _ in range(n):
+        c = rnd.choice([x for x in CAP_COLORS if x != prev])
+        seq = [c]
+        if rnd.random() < 0.3:                         # Farbe springt mitten in der Zeile (wie im Beispiel)
+            seq.append(rnd.choice([x for x in CAP_COLORS if x != c]))
+        out.append(seq)
+        prev = seq[-1]
+    return out

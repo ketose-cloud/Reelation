@@ -1,0 +1,72 @@
+/* ---- v1.8 Layout: ein Raster für alle Schritte, gleiche Kanten, Abstände in 4er-Schritten ---- */
+:root{--gap:20px;--pad:22px;--r:16px;--r2:10px;--side:368px;--line:#262b40;--card:#141726;--field:#0c0e18}
+body{font-size:15px}
+.wrap{max-width:1320px;padding:20px 28px 0}
+.top{margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.pane{min-height:calc(100vh - 190px)}
+.card{border-radius:var(--r);padding:var(--pad);margin:0}
+.card h2{font-size:18px;font-weight:650;margin:0 0 14px;letter-spacing:-.2px}
+h3{font-size:11.5px;letter-spacing:.09em;margin:22px 0 8px;opacity:.6;font-weight:700}
+label{font-size:13px;margin:14px 0 6px}
+input[type=text],input[type=number],textarea,select{background:var(--field);border-radius:var(--r2);padding:9px 12px;font-size:15px;min-height:42px}
+input[type=range]{width:100%;accent-color:var(--acc);margin:4px 0 0}
+button{min-height:42px;border-radius:var(--r2);font-size:15px;padding:0 16px}
+button.pri{margin-top:14px}
+.btns{gap:8px;margin-top:12px}.row{gap:12px}
+.hint{font-size:13px;line-height:1.5}.center{text-align:center}
+.lay{display:grid;grid-template-columns:minmax(0,1fr) var(--side);gap:var(--gap);align-items:start}
+.lay>.side{position:sticky;top:16px;max-height:calc(100vh - 120px);overflow:auto}
+.chead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}.chead h2{margin:0}.chead .hint{margin:0;flex:1}
+/* Format */
+.hero{max-width:none;margin:4vh 0 0;text-align:left}.hero h2{font-size:28px;margin:0 0 6px}
+.tabs.big{gap:var(--gap);margin-top:24px}.tabs.big button{min-height:240px;border-radius:var(--r);padding:28px}
+/* Song */
+.card.solo{max-width:none}.card.solo .wave{height:180px}
+/* Text */
+.txtop{display:grid;grid-template-columns:160px 160px minmax(0,1fr);gap:12px;align-items:end}.txtop label{margin-top:0}.txgo .pri{margin:0;min-height:42px}.txgo{min-width:0}.txgo button{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:1180px){.txtop{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr)}}
+.tl{position:relative;height:132px;background:var(--field);border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;cursor:pointer;touch-action:none}
+.tl canvas{position:absolute;inset:0;width:100%;height:100%}.tlhint{margin-top:8px}
+.caps{max-height:min(44vh,420px);overflow:auto;margin:0;gap:6px;position:relative;padding:2px 4px 2px 2px;overscroll-behavior:contain}
+.cap{grid-template-columns:38px minmax(0,1fr) auto 38px;gap:8px}.cap .mv{display:flex;gap:4px;opacity:0;transition:opacity .12s}.cap:hover .mv,.cap:focus-within .mv{opacity:1}.cap .mv button{width:30px;color:var(--mut)}.cap .mv button:disabled{opacity:.25}@media(hover:none){.cap .mv{opacity:1}}.cap button{min-height:38px}
+.cap input[type=text]{min-height:38px;padding:6px 10px}
+.side .capPrev{width:min(100%,176px);margin:0 auto;border-radius:12px}
+.tray .hint{grid-column:1/-1;margin:0}.tray .clip{cursor:grab}.tray .clip.dragging{opacity:.3}
+.tray .clip.dropL{box-shadow:-4px 0 0 var(--acc)}.tray .clip.dropR{box-shadow:4px 0 0 var(--acc)}.ghostDrag{border-radius:10px;overflow:hidden;box-shadow:0 8px 24px #0008}.tray .clip .tag{display:none}.hold .btns .pri{width:auto;margin:0}
+.side .fonts{grid-template-columns:repeat(3,1fr)}.fonts button{min-height:64px;font-size:20px}
+.hold{margin-top:14px;border:1px solid var(--acc);background:#1d1a0b;border-radius:var(--r);padding:18px}
+.holdTop{display:flex;gap:12px;align-items:center}.holdTop .hint{flex:1;margin:0}.holdTop select{width:auto;min-height:36px;padding:4px 8px;font-size:13px}
+.holdNow{font:700 26px/1.2 -apple-system,sans-serif;margin:16px 0 4px;min-height:32px}.holdNext{color:var(--mut);font-size:15px;min-height:22px}
+.holdBtn{width:100%;min-height:84px;margin-top:14px;font-size:17px;border:2px dashed var(--acc);background:transparent;user-select:none;-webkit-user-select:none}
+.holdBtn.on{background:var(--acc);color:#14121f;border-style:solid}
+/* Clips */
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
+.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
+#typeIdeas{margin:10px 0 0}#typeIdeas:empty{display:none}
+.srcs{margin-top:10px}.srcrow{display:flex;flex-wrap:wrap;gap:4px 22px}
+#pickCard .empty{padding:72px 20px}
+#rows{margin-top:6px}
+.trow{margin:0;padding:18px 0;border-top:1px solid var(--line);position:relative}.trow:first-child{border-top:0}
+.rowhead{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
+.rowhead b{font-size:16px;white-space:nowrap}.chips.rel{margin:0;flex:1;min-width:0;flex-wrap:nowrap;overflow:hidden}
+.rnav{display:flex;align-items:center;gap:6px;flex:none}.rnav button{min-height:34px;min-width:38px;padding:0 10px;font-size:14px}
+#remix{width:100%;margin-top:8px;background:transparent}.rnav .ghost{background:transparent}.rnav .ghost.on{border-color:var(--acc);color:var(--acc)}
+.rpos{font:500 13px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:92px;text-align:center}
+.strip{grid-template-columns:repeat(var(--per,4),minmax(0,1fr));gap:10px}
+.strip.all{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.ownAdd{display:flex;align-items:center;gap:12px;margin:10px 0 0}.ownAdd .filebtn{margin:0;min-height:36px;padding:0 14px;font-size:14px;flex:none}.ownAdd button{white-space:nowrap;flex:none}
+.ownAdd .hint{margin:0}.ownAdd #ownDir{min-height:36px;font-size:14px;padding:0 12px;flex:none;background:transparent}body.dropping::after{content:'Loslassen = als eigene Clips hinzufügen';position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:18px;
+ display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;background:#0b0a12cc;z-index:200;pointer-events:none}
+.clip .ed,.clip .del{position:absolute;top:4px;min-height:28px;min-width:30px;padding:0 6px;font-size:13px;border-radius:7px;background:rgba(0,0,0,.6);border:0}
+.clip .ed{left:38px}.clip .del{right:4px}.clip.on .del{right:34px}.clip .del.warn,#ownAll.warn{background:#c0392b;color:#fff}
+.clip .f0{position:absolute;left:4px;bottom:4px;min-height:24px;padding:0 6px;font-size:11px;border-radius:7px;background:rgba(0,0,0,.65);border:0;white-space:nowrap}
+.clip .f0.on{background:var(--acc);color:#14121f;font-weight:700}
+.clip .tagIn{position:absolute;left:4px;right:4px;bottom:4px;font-size:13px;min-height:28px;padding:2px 6px;border-radius:6px}
+.moreBtn{aspect-ratio:16/9;min-height:0;border-style:dashed}
+.clip{border-radius:10px;border-width:2px}.clip .tag{font-size:11px;left:6px;bottom:6px}
+.flash{position:absolute;right:0;bottom:-4px;margin:0;color:var(--acc)}
+.tray{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+/* Ergebnis */
+.stage{min-height:360px;border-radius:var(--r2)}
+/* Navigation unten: gleiche Kanten wie der Inhalt */
+.navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
+@media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# Automatisch zusammengesetzt aus src/teile und src/seite (scripts/bauen.py) – nicht hier ändern.
 """
 Reelation (früher „Reel-Generator“)
 -----------------------------------
@@ -49,6 +50,8 @@ FFMPEG = None
 SSLCTX = None
 
 VERSION = "2.49"
+
+
 CHANGELOG = [
     ("2.49", ["Drei neue Übergänge in die Effekte: Flackern, Scan (Lichtlinie fährt durchs Bild) und Glitch – antippen spielt sie kurz vor",
               "Schnitte sitzen bildgenau: Effekt und Bild wechseln im selben Moment, dein Video behält seine eigene Bildrate",
@@ -353,6 +356,8 @@ CHANGELOG = [
     ("1.4", ["Schritt-für-Schritt-Aufbau, Look & Schnitt am fertigen Video wählen",
              "Timing klopfen, Zeilen zusammenführen, kleinere Schrift, ruhigere Montage bei 2–4 Clips"]),
 ]
+
+
 # v2.38 – „generell ein Auflösungsding, wie bei CharlieScreen, die gängigen coolen Größen“: Video + Text in jeder dieser Größen
 FORMATS = {
     "squash":    (1920, 1080, "Squash (16:9 bauen, danach selbst stauchen)"),
@@ -2426,6 +2431,236 @@ def download(url, path):
     return path
 
 
+def search_term(job, t, o, cfg, W, H, page=1):
+    """Eine Seite Treffer zu einem Begriff aus allen eingeschalteten Quellen → (Clips, gibt_es_mehr)."""
+    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
+    use_px = o.get("pexels", True) and cfg.get("pexels")
+    c, more = [], False
+    for name, fn in (("Pixabay", use_pb and (lambda: search_pixabay(cfg["pixabay"], t, page=page))),
+                     ("Pexels", use_px and (lambda: search_pexels(cfg["pexels"], t, "portrait" if H > W else "landscape", page=page))),
+                     ("Internet Archive", o.get("archive") and (lambda: search_archive(t, page=page))),
+                     ("Wikimedia", o.get("wikimedia") and (lambda: search_wikimedia(t, page=page)))):
+        if not fn:
+            continue
+        try:
+            got, m = fn()
+            for k, x in enumerate(got):                  # Platz in der Trefferliste der Quelle (= deren Relevanz) merken
+                x["rk"] = k + (page - 1) * max(12, len(got))
+            c += got
+            more = more or m
+        except UserError:
+            raise
+        except Exception as e:
+            job.say("  %s nicht erreichbar (%s)" % (name, e))
+    return [x for x in c if x["dur"] >= 2], more
+
+
+# v2.43 – Bericht 19.12.: „zu manchen Themen einfach keine coolen Videos, z. B. Rolls-Royce Cullinan – kaum was“. Freie Archive haben
+# selten ein bestimmtes Modell (Markenrecht, kaum jemand lädt so was hoch). Kommt zu wenig, sucht er automatisch eine Stufe allgemeiner
+# mit (Modell → Marke → Kategorie) und zeigt das als eigene Reihe darunter.
+BROADER = {
+    "cullinan": "rolls royce", "phantom": "rolls royce", "wraith": "rolls royce", "spectre": "rolls royce", "ghost rolls": "rolls royce",
+    "rolls royce": "luxury car", "rolls": "luxury car", "rr": "luxury car",
+    "maybach": "mercedes", "s klasse": "mercedes", "s-klasse": "mercedes", "s class": "mercedes", "amg": "mercedes", "g63": "g class",
+    "g wagon": "g class", "g-wagon": "g class", "g klasse": "g class", "g-klasse": "g class", "g class": "suv", "mercedes": "luxury car",
+    "benz": "luxury car", "bentayga": "bentley", "continental gt": "bentley", "bentley": "luxury car",
+    "urus": "lamborghini", "huracan": "lamborghini", "aventador": "lamborghini", "lambo": "lamborghini", "lamborghini": "sports car",
+    "sf90": "ferrari", "f40": "ferrari", "ferrari": "sports car", "911": "porsche", "gt3": "porsche", "cayenne": "porsche",
+    "taycan": "porsche", "porsche": "sports car", "m3": "bmw", "m4": "bmw", "m5": "bmw", "bmw": "car", "rs6": "audi", "r8": "audi",
+    "audi": "car", "tesla": "electric car", "mclaren": "sports car", "bugatti": "sports car", "koenigsegg": "sports car",
+    "aston martin": "sports car", "range rover": "suv", "escalade": "suv", "luxury car": "car", "sports car": "car", "supercar": "sports car",
+    "rolex": "luxury watch", "audemars": "luxury watch", "patek": "luxury watch", "richard mille": "luxury watch", "ap": "luxury watch",
+    "tag heuer": "watch", "luxury watch": "watch", "cartier": "jewelry", "vvs": "diamonds", "cuban link": "gold chain",
+    "louis vuitton": "luxury fashion", "gucci": "luxury fashion", "prada": "luxury fashion", "balenciaga": "fashion",
+    "lv": "luxury fashion", "luxury fashion": "fashion", "jordans": "sneakers", "jordan": "sneakers", "nike": "sneakers",
+    "yeezy": "sneakers", "dior": "luxury fashion", "hennessy": "cognac", "dom perignon": "champagne", "moet": "champagne",
+    "ace of spades": "champagne", "yacht": "boat", "jet": "airplane", "privatjet": "private jet", "private jet": "airplane",
+}
+SEARCH_FEW = 8
+
+
+def broader_term(t):
+    """Eine Stufe allgemeiner: bekanntes Modell/Marke → nächste Stufe, sonst bei mehreren Wörtern das letzte weglassen."""
+    k = re.sub(r"[-_]+", " ", t.lower()).strip()
+    k = re.sub(r"\s+", " ", k)
+    if k in BROADER:
+        return BROADER[k]
+    ws = k.split()
+    for n in range(len(ws) - 1, 0, -1):              # „schwarzer urus nachts“ → „urus“ (bekanntes Stück im Begriff, hinten zuerst)
+        for i in range(len(ws) - n, -1, -1):
+            sub = " ".join(ws[i:i + n])
+            if sub in BROADER:
+                return sub
+    return ""
+
+
+def search_all(job, terms, o, cfg, W, H):
+    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
+    use_px = o.get("pexels", True) and cfg.get("pexels")
+    use_ia = bool(o.get("archive"))
+    use_wm = bool(o.get("wikimedia"))
+    if not (use_pb or use_px or use_ia or use_wm):
+        raise UserError("Trag deinen Pixabay-Schlüssel ein (oben unter „Schlüssel“) "
+                        "oder hak Internet Archive / Wikimedia an.")
+    pools, job.more = {}, {}
+    for i, t in enumerate(terms):
+        job.say("Suche „%s“ …" % t, 2 + 8.0 * i / len(terms))
+        pools[t], job.more[t] = search_term(job, t, o, cfg, W, H, 1)
+        job.say("  %d Clips gefunden" % len(pools[t]))
+        if not pools[t]:                                 # Tippfehler/Zusammengeschrieben („Streetrace“): nächstbester Begriff
+            b1 = broader_term(t)                         # v2.43: erst allgemeiner (Cullinan → Rolls-Royce), dann ähnliche Begriffe
+            for alt in [x for x in (b1, b1 and broader_term(b1)) if x] + related_terms(t, [], 3):
+                got, more = search_term(job, alt, o, cfg, W, H, 1)
+                if got:
+                    job.say("  Nichts zu „%s“ – ich zeige stattdessen „%s“ (%d Clips)" % (t, alt, len(got)))
+                    del pools[t], job.more[t]
+                    pools[alt], job.more[alt] = got, more
+                    break
+    for t in list(pools):                                # v2.43: wenig gefunden → eine Stufe allgemeiner dazu (höchstens 2 Stufen)
+        if len(pools[t]) >= SEARCH_FEW:
+            continue
+        alt, n_have = t, len(pools[t])
+        for _ in range(2):
+            alt = broader_term(alt)
+            if not alt or alt in pools or alt.lower() in (x.lower() for x in terms):
+                break
+            got, more = search_term(job, alt, o, cfg, W, H, 1)
+            if got:
+                job.say("  Wenig zu „%s“ (%d) – dazu allgemeiner: „%s“ (%d Clips)" % (t, n_have, alt, len(got)))
+                pools[alt], job.more[alt] = got, more
+                if len(got) >= SEARCH_FEW:
+                    break
+    active = [t for t in pools if pools[t]]
+    if not active:
+        raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
+                        "z. B. „purple sky“, „crows“, „city lights night“.")
+
+    return pools
+
+
+def slim_clips(cs):
+    keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
+    return [{k: c.get(k, "") for k in keep} for c in rank([c for c in cs if c["dur"] >= 3])]
+
+
+# v2.4: Begriffs-Ideen. Datamuse (englische Wortassoziationen) lieferte Unsinn („race“ → households, laps;
+# „purple“ → anthers, centimeter). Jetzt: eigene Liste von Suchbegriffen, die bei Stock-Footage für Musikvideos
+# wirklich gute Treffer bringen – mit Bild-KI nach Bedeutungsnähe sortiert, sonst über Themen (auch deutsche Wörter).
+IDEA_THEMES = {
+    "nacht": ("night nacht city stadt neon dark dunkel club street straße urban tokyo light licht",
+              ["neon signs", "city lights at night", "rain on window", "night highway", "tunnel lights", "car interior at night",
+               "light trails", "rooftop at night", "empty parking garage", "street lamp", "subway train", "taxi at night",
+               "night drive", "skyline at night", "gas station at night", "tokyo street", "wet street reflections"]),
+    "auto": ("car auto race rennen racing drift speed tempo highway autobahn street motor fahren drive lane wagen bmw porsche",
+             ["drifting car", "burnout smoke", "sports car", "speedometer", "race track", "motorcycle", "drag race",
+              "tire smoke", "car headlights", "supercar", "highway timelapse", "car chase", "steering wheel",
+              "street racing", "night race", "exhaust flames", "car wheel spinning", "dashboard at night"]),
+    "luxus": ("money geld cash rich reich gold diamond diamant luxury luxus jewelry schmuck chain kette watch uhr ice safe bling earring ohrring",
+              ["money", "cash counting", "gold chain", "diamonds", "jewelry", "luxury watch", "champagne", "yacht",
+               "private jet", "penthouse", "designer sneakers", "gold bars", "sparkling diamond", "earrings close up"]),
+    "stimmung": ("sad traurig alone allein lonely rain regen smoke rauch fog nebel dream traum mood melancholy emotional heart herz cry",
+                 ["smoke", "cigarette smoke", "fog", "rain", "lonely man", "silhouette", "slow motion water", "rain drops",
+                  "foggy forest", "dark clouds", "candle flame", "empty room", "window light"]),
+    "himmel": ("sky himmel star stern stars sterne space weltall galaxy moon mond sun sonne sunset cloud wolke polar aurora nordlicht",
+               ["stars timelapse", "milky way", "aurora borealis", "moon", "sunset", "golden hour", "clouds timelapse",
+                "galaxy", "nebula", "planet earth from space", "rocket launch", "astronaut", "lightning storm", "pink sky", "blue hour"]),
+    "abstrakt": ("abstract abstrakt dreamy trippy psychedelic color farbe purple lila pink vapor vaporwave glitch magic magie liquid flüssig",
+                 ["ink in water", "light leaks", "bokeh", "lens flare", "glitch", "kaleidoscope", "liquid metal", "holographic",
+                  "prism light", "particles", "lava lamp", "colored smoke", "purple smoke", "neon purple", "chrome liquid", "oil and water"]),
+    "party": ("party club dance tanzen concert konzert crowd menge stage bühne festival laser rave bass",
+              ["laser lights", "stage lights", "disco ball", "crowd at concert", "club dancing", "strobe lights", "dj mixing",
+               "confetti", "fireworks", "pool party", "smoke machine"]),
+    "natur": ("nature natur mountain berg berge water wasser ocean meer sea see waterfall wasserfall desert wüste volcano vulkan lava ice eis snow schnee forest wald earth erde deep tief",
+              ["mountains", "waterfall", "desert", "volcano", "lava", "glacier", "ice cave", "jungle", "ocean waves",
+               "underwater", "jellyfish", "storm waves", "canyon", "drone shot mountains", "crystal cave", "deep sea"]),
+    "tiere": ("animal tier wolf lion löwe tiger snake schlange eagle adler shark hai horse pferd dog hund bird vogel",
+              ["wolf", "lion", "tiger", "snake", "eagle", "shark", "black panther", "horse running", "birds flying", "butterfly"]),
+    "strasse": ("street straße hood ghetto graffiti skate basketball sport ball court training gym sweat schweiß fitness bridge brücke concrete beton",
+                ["graffiti", "skateboard", "basketball court", "street basketball", "street dance", "breakdance", "train station",
+                 "bridge at night", "concrete", "brutalist architecture", "stairs", "alley", "boxing", "gym workout", "sweat close up"]),
+    "retro": ("retro vintage old alt vhs 80s 90s film analog tv fernseher arcade cassette kassette y2k",
+              ["vhs footage", "old film", "retro arcade", "tv static", "film burn", "vintage car", "cassette tape", "old tv",
+               "polaroid", "1990s home video"]),
+    "feuer": ("fire feuer flame flamme hot heiß burn brennen explosion spark funken energy energie hell hölle",
+              ["fire", "flames", "sparks", "explosion", "smoke bomb", "burning paper", "fire in slow motion", "embers"]),
+    "reise": ("travel reise country land asia asien cambodia kambodscha thailand vietnam japan beach strand palm palme island insel temple tempel miami",
+              ["temple", "jungle temple", "rice fields", "tuk tuk", "street food market", "palm trees", "beach", "tropical island",
+               "drone shot city", "airplane window", "boat on river", "floating market", "monks walking"]),
+}
+IDEA_VOCAB = sorted({t for _, (_, ts) in IDEA_THEMES.items() for t in ts})
+_IDEA_HUB = {}
+IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
+beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
+the and of a in on with people person man woman men women slow""".split())
+
+
+def related_terms(term, hits, n=3):
+    """2–6 Suchbegriffe, die zum Begriff passen UND gutes Material liefern: kuratierte Liste + Schlagwörter der Treffer
+    (nur, was mehrfach vorkommt). Mit Bild-KI nach Bedeutungsnähe (CLIP-Text) und abwechslungsreich ausgewählt."""
+    term = (term or "").strip()
+    words = set(re.findall(r"\w+", term.lower()))
+    if not words:
+        return []
+
+    def ok(w):
+        w = w.strip().lower()
+        ws = set(w.split())
+        return len(w) >= 3 and w not in IDEA_STOP and not ws <= words and w != term.lower() and len(ws) <= 3
+    cnt = {}
+    for c in hits or []:
+        for tag in str(c.get("tags") or "").lower().split(","):
+            tag = tag.strip()
+            if ok(tag):
+                cnt[tag] = cnt.get(tag, 0) + 1
+    tags = [t for t, k in sorted(cnt.items(), key=lambda x: -x[1]) if k >= 2][:15]
+    cands = list(dict.fromkeys([t for t in IDEA_VOCAB if ok(t)] + tags))
+    def match(w, trig):                                  # „autorennen“ → auto, „streetrace“ → race; nicht „diamond“ → mond
+        return w in trig or any(len(t) >= 4 and (w.startswith(t) or w.endswith(t)) for t in trig)
+    score = {th: sum(1 for w in words if match(w, trig.split())) for th, (trig, _) in IDEA_THEMES.items()}
+    hit = sorted((th for th in score if score[th]), key=lambda th: -score[th])
+    themed = {t for th in hit for t in IDEA_THEMES[th][1]}
+    m = clip_ready()
+    if m and cands:
+        try:
+            with _CLIP_LOCK:
+                q = m.texts([term])[0]
+                E = m.texts(cands)
+                if _IDEA_HUB.get("_k") != tuple(cands):
+                    S = E @ E.T                                  # „Allerwelts“-Wörter (money, fire …) sind jedem nah:
+                    S.fill_diagonal_(-1.0)                       # um ihre mittlere Nähe zu den Nachbarn bereinigen (CSLS)
+                    _IDEA_HUB.clear()
+                    _IDEA_HUB.update({t: float(v) for t, v in zip(cands, S.topk(min(10, len(cands) - 1), dim=1).values.mean(1))})
+                    _IDEA_HUB["_k"] = tuple(cands)
+            sim = [2 * float(x) - _IDEA_HUB.get(t, 0.0) for t, x in zip(cands, E @ q)]
+            out = []
+            while len(out) < n:                              # nah am Begriff, aber nicht fünfmal dasselbe
+                best, bv = None, -9.0
+                for k, t in enumerate(cands):
+                    if t in out:
+                        continue
+                    red = max((float(E[k] @ E[cands.index(o)]) for o in out), default=0.0)
+                    v = sim[k] + (0.12 if t in themed else 0.0) + (0.04 if t in tags else 0.0) - 0.5 * max(0.0, red - 0.75)
+                    if v > bv:
+                        best, bv = t, v
+                if best is None:
+                    break
+                out.append(best)
+            return out
+        except Exception as e:
+            logline("Begriffs-Ideen (Bild-KI): %r" % e)
+    rnd = random.Random(term.lower())
+    pool = []
+    for th in hit:                                       # bestes Thema zuerst, darin gemischt
+        ms = [t for t in IDEA_THEMES[th][1] if ok(t) and t not in pool]
+        rnd.shuffle(ms)
+        pool += ms
+    out = list(dict.fromkeys(tags[:1] + pool + tags[1:]))
+    if not out:
+        out = [t for t in IDEA_VOCAB if ok(t)]
+        rnd.shuffle(out)
+    return out[:n]
+
+
 # ---------------------------------------------------------------- Eigene Clips (v2.20)
 # Bericht 10.12.: „Bentley gibt's in unseren Bibliotheken nicht, bei Pexels 10.000 – aber die API-Schlüssel sind gesperrt“
 # (pexels.com: „New API key issuance is currently paused“). Runterladen von Hand ist erlaubt → eigene Videos reinziehen.
@@ -2807,94 +3042,6 @@ def own_watch():
         OWN_WAKE.wait(3)
 
 
-# ---------------------------------------------------------------- Schnitt
-def even(x):
-    return int(round(x / 2.0)) * 2
-
-
-STYLES = {"calm": "Ruhig (alle 2–4 Takte)", "slow": "Langsam", "mid": "Mittel", "fast": "Schnell", "hook": "Hook (ruhig → Drop → schnell)",
-          "flow": "Fluss (lange, ruhige Einstellungen)", "burst": "Salven (harte schnelle Schnitte)"}
-
-
-def plan_rhythm(total, tempo, bpm, rnd, drop=None):
-    """Schnittrhythmus im Takt. Stile:
-    slow/mid/fast  normale Schnitte, lange Halter, gelegentliche Salven
-    hook           vor dem Drop nur lange Einstellungen, danach schnell mit Salven
-    flow           lange Einstellungen (für Überblendungen)
-    burst          fast nur harte schnelle Schnitte und Salven"""
-    if tempo not in STYLES:
-        tempo = "mid"
-    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
-
-    def fit(base):
-        while base * b < 0.3:
-            base *= 2
-        return base
-
-    if tempo == "hook":
-        # Drop: angegebene Sekunde oder ca. 35 % der Länge, auf den nächsten Takt (4 Schläge) gerundet
-        d = drop if drop and 0 < drop < total else total * 0.35
-        bar = 4 * b
-        d = max(bar, round(d / bar) * bar)
-    L = []
-    while sum(L) < total - 0.05:
-        t = sum(L)
-        r = rnd.random()
-        if tempo == "calm":
-            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)   # 2–4 Takte pro Einstellung, keine Salven
-        elif tempo == "flow":
-            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)
-        elif tempo == "burst":
-            base = fit(1)
-            if r < 0.35 and len(L) > 1:
-                half = base / 2.0 if base * b / 2 >= 0.18 else base
-                L += [half * b] * rnd.choice([4, 6, 8])
-            elif r < 0.45:
-                L.append(base * 4 * b)
-            else:
-                L.append(base * rnd.choice([1, 1, 2]) * b)
-        elif tempo == "hook" and t < d - 0.01:
-            seg = fit(4) * rnd.choice([2, 2, 4]) * b
-            L.append(min(seg, d - t))                    # genau auf den Drop schneiden
-        else:
-            base = fit({"slow": 4, "mid": 2, "fast": 1, "hook": 1}[tempo])
-            if r < (0.25 if tempo == "hook" else 0.15) and len(L) > 1:
-                half = base / 2.0 if base * b / 2 >= 0.2 else base
-                L += [half * b] * 4                      # Salve: 4 schnelle Schnitte
-            elif r < 0.35:
-                L.append(base * 4 * b)                   # langer Halter
-            else:
-                L.append(base * rnd.choice([1, 2, 2]) * b)
-    while len(L) > 1 and sum(L) - L[-1] >= total:
-        L.pop()
-    L[-1] = total - (sum(L) - L[-1])
-    if L[-1] < 0.25 and len(L) > 1:
-        L[-2] += L.pop()
-    return L
-
-
-def plan_lengths(total, tempo, bpm, rnd):
-    L = []
-    if bpm and bpm > 0:
-        b = 60.0 / bpm
-        opts = {"slow": [8, 8, 4], "mid": [4, 4, 2, 8], "fast": [2, 2, 1, 4]}[tempo]
-        while sum(L) < total - 0.05:
-            k = rnd.choice(opts)
-            while k * b < 0.4:
-                k *= 2
-            L.append(k * b)
-    else:
-        lo, hi = {"slow": (2.8, 5.0), "mid": (1.4, 2.8), "fast": (0.6, 1.4)}[tempo]
-        while sum(L) < total - 0.05:
-            L.append(rnd.uniform(lo, hi))
-    over = sum(L) - total
-    if over > 0:
-        L[-1] -= over
-        if L[-1] < 0.35 and len(L) > 1:
-            L[-2] += L.pop()
-    return L
-
-
 # ---------------------------------------------------------------- Film-LUTs (v2.3)
 # Echte 3D-Farbtabellen (.cube, 33³) statt nur eq/colorbalance: eine LUT kann Farben abhängig von Helligkeit UND
 # Farbton verbiegen (Schatten türkis, Haut warm, Lichter weich abgerundet, Grün Richtung Oliv) – das macht den
@@ -3021,6 +3168,75 @@ def color_stats(path, start, dur, crop=None):
     chroma = sum(max(a, b, c) - min(a, b, c) for a, b, c in zip(R[::4], G[::4], B[::4])) / len(R[::4]) / 255.0
     return {"r": round(mr, 4), "g": round(mg, 4), "b": round(mb, 4), "y": round(my, 4), "sy": round(sy, 4),
             "sat": round(chroma, 4)}
+
+
+def look_chain(look, W, H, rnd, chaos, seglen=1.0):
+    if look == "mix":
+        look = rnd.choice(MIX_LOOKS)
+    lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
+    L = {
+        "clean": ["eq=saturation=1.08:contrast=1.03"],
+        "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
+                "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],
+        "vhs": [lowres(4), "gblur=sigma=1.1", "rgbashift=rh=-4:bh=4:rv=1",
+                "eq=saturation=1.45:contrast=1.08:brightness=0.03:gamma=1.05", "noise=alls=18:allf=t+u", "vignette=PI/4.5"],
+        "dream": [lowres(2.5), "split[a][b];[b]gblur=sigma=14[g];[a][g]blend=all_mode=screen:all_opacity=0.55",
+                  "eq=saturation=1.3:brightness=0.02", "noise=alls=12:allf=t+u", "vignette=PI/5"],
+        "film": ["eq=contrast=0.92:saturation=0.8:brightness=0.03",
+                 "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rh=0.04:bh=-0.04", "noise=alls=20:allf=t+u", "vignette=PI/4"],
+        "dusk": [lowres(2), "gblur=sigma=0.7",
+                 "curves=all='0/0.07 0.5/0.47 1/0.93'",
+                 "colorbalance=rs=0.05:gs=-0.02:bs=0.16:rm=0.03:bm=0.09:rh=-0.02:bh=0.05",
+                 "eq=saturation=0.85:contrast=1.04:brightness=-0.03", "noise=alls=9:allf=t+u", "vignette=PI/4"],
+        # Organisch (v2.9, Nutzer: „zu unbearbeitet, ich check nicht, was da anders ist“): jetzt Super-8-Heimfilm –
+        # warm, Schwarz milchig angehoben, Lichter weich, sichtbares Korn, kräftige Vignette, leichtes Helligkeits-Pumpen.
+        "organic": [lowres(2.2), "gblur=sigma=0.6",
+                    "curves=all='0/0.07 0.25/0.24 0.5/0.53 0.8/0.84 1/0.93'",
+                    "colorbalance=rs=0.08:gs=0.02:bs=-0.09:rm=0.05:bm=-0.05:rh=0.05:gh=0.02:bh=-0.08",
+                    "eq=saturation=0.92:contrast=1.04:brightness='0.012*sin(2*PI*t*5.3)+0.008*sin(2*PI*t*11.7)':eval=frame",
+                    halation(W, H, 0.3, (0.8, 0.55), rgb=True), "noise=alls=22:allf=t+u", "vignette=PI/3.4"],
+        "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
+                  "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
+        # v2.4 „wenige, aber krass verschiedene“: vier Looks, die man auf den ersten Blick auseinanderhält
+        # Neon Noir: Schwarz abgesoffen, Schatten türkis, Lichter magenta und glühend
+        "neonnoir": ["curves=all='0/0 0.18/0.03 0.5/0.45 0.85/0.93 1/1'",
+                     "colorbalance=rs=-0.18:gs=0.04:bs=0.16:rm=-0.04:bm=0.06:rh=0.14:gh=-0.1:bh=0.1",
+                     "eq=saturation=1.45:contrast=1.08", halation(W, H, 0.45, (0.25, 0.85)), "noise=alls=8:allf=t", "vignette=PI/3.6"],
+        # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
+        # v2.17: Schein jetzt in RGB – vorher landete er in den Farbebenen und das „Schwarzweiß“ war lila (G ≈ 17 unter R/B)
+        "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
+               halation(W, H, 0.2, rgb=True), "noise=alls=22:allf=t", "vignette=PI/4"],
+        # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
+        "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
+                     "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
+        # Digicam 2003: kleine Auflösung, überbelichtet, kühl, überschärft, Farbrauschen
+        "y2k": [lowres(3), "eq=brightness=0.1:gamma=1.3:saturation=1.4:contrast=1.05",
+                "colorbalance=rs=-0.1:gs=0.02:bs=0.14:rm=-0.06:gm=0.04:bm=0.1:rh=-0.04:bh=0.06",
+                "curves=all='0/0.05 0.6/0.8 0.85/1 1/1'",
+                "unsharp=5:5:2.2:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
+    }.get(look)
+    if L is None:                                           # Film-LUT-Looks (v2.3)
+        lut = film_lut(look if look in FILM_LUTS else "kino")
+        L = ["lut3d=file=%s:interp=tetrahedral" % ff_quote(lut)] if lut else ["eq=contrast=1.08:saturation=0.95"]
+        L += {"kino": [halation(W, H, 0.16), "noise=alls=8:allf=t", "vignette=PI/5"],
+              "portrait": ["gblur=sigma=0.45", halation(W, H, 0.12), "noise=alls=9:allf=t", "vignette=PI/5.5"],
+              "kunstlicht": [halation(W, H, 0.34, (0.38, 0.22)), "noise=alls=11:allf=t", "vignette=PI/4.6"],
+              "bleich": ["noise=alls=13:allf=t", "vignette=PI/4.3"]}.get(look, [])
+    extra = []
+    rate = 0.7 if chaos in (True, "on") else (0.45 if seglen <= 2.0 else 0.0) if chaos == "light" else 0
+    if rate and rnd.random() < rate:
+        fx = {
+            "farbe": "hue=h=t*%d" % rnd.choice([120, 240, 360]),            # Farben laufen durch
+            "sw": "hue=s=0,eq=contrast=1.35",                                  # hartes Schwarzweiß
+            "rgb": "rgbashift=rh=-16:bh=16:gv=6",                              # starker Farbversatz
+            "spiegel": "crop=%d:%d:0:0,split[ma][mb];[mb]hflip[mc];[ma][mc]hstack" % (even(W / 2), H),
+            "invert": "negate",
+            "blitz": "eq=brightness=0.55:enable='lt(t,0.07)'",                 # Blitz am Schnitt
+            "flip": "hflip",
+        }
+        keys = rnd.sample(list(fx), rnd.choice([1, 1, 2]))
+        extra += [fx[k] for k in keys]
+    return L + extra
 
 
 def _blur(np, a, r):
@@ -3283,73 +3499,205 @@ def match_grades(picks, strength=0.6):
     return out, n
 
 
-def look_chain(look, W, H, rnd, chaos, seglen=1.0):
-    if look == "mix":
-        look = rnd.choice(MIX_LOOKS)
-    lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
-    L = {
-        "clean": ["eq=saturation=1.08:contrast=1.03"],
-        "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
-                "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],
-        "vhs": [lowres(4), "gblur=sigma=1.1", "rgbashift=rh=-4:bh=4:rv=1",
-                "eq=saturation=1.45:contrast=1.08:brightness=0.03:gamma=1.05", "noise=alls=18:allf=t+u", "vignette=PI/4.5"],
-        "dream": [lowres(2.5), "split[a][b];[b]gblur=sigma=14[g];[a][g]blend=all_mode=screen:all_opacity=0.55",
-                  "eq=saturation=1.3:brightness=0.02", "noise=alls=12:allf=t+u", "vignette=PI/5"],
-        "film": ["eq=contrast=0.92:saturation=0.8:brightness=0.03",
-                 "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rh=0.04:bh=-0.04", "noise=alls=20:allf=t+u", "vignette=PI/4"],
-        "dusk": [lowres(2), "gblur=sigma=0.7",
-                 "curves=all='0/0.07 0.5/0.47 1/0.93'",
-                 "colorbalance=rs=0.05:gs=-0.02:bs=0.16:rm=0.03:bm=0.09:rh=-0.02:bh=0.05",
-                 "eq=saturation=0.85:contrast=1.04:brightness=-0.03", "noise=alls=9:allf=t+u", "vignette=PI/4"],
-        # Organisch (v2.9, Nutzer: „zu unbearbeitet, ich check nicht, was da anders ist“): jetzt Super-8-Heimfilm –
-        # warm, Schwarz milchig angehoben, Lichter weich, sichtbares Korn, kräftige Vignette, leichtes Helligkeits-Pumpen.
-        "organic": [lowres(2.2), "gblur=sigma=0.6",
-                    "curves=all='0/0.07 0.25/0.24 0.5/0.53 0.8/0.84 1/0.93'",
-                    "colorbalance=rs=0.08:gs=0.02:bs=-0.09:rm=0.05:bm=-0.05:rh=0.05:gh=0.02:bh=-0.08",
-                    "eq=saturation=0.92:contrast=1.04:brightness='0.012*sin(2*PI*t*5.3)+0.008*sin(2*PI*t*11.7)':eval=frame",
-                    halation(W, H, 0.3, (0.8, 0.55), rgb=True), "noise=alls=22:allf=t+u", "vignette=PI/3.4"],
-        "night": ["eq=saturation=0.75:contrast=1.15:brightness=-0.04",
-                  "colorbalance=rs=0.08:bs=0.18:rm=0.05:bm=0.12", "noise=alls=10:allf=t", "vignette=PI/4"],
-        # v2.4 „wenige, aber krass verschiedene“: vier Looks, die man auf den ersten Blick auseinanderhält
-        # Neon Noir: Schwarz abgesoffen, Schatten türkis, Lichter magenta und glühend
-        "neonnoir": ["curves=all='0/0 0.18/0.03 0.5/0.45 0.85/0.93 1/1'",
-                     "colorbalance=rs=-0.18:gs=0.04:bs=0.16:rm=-0.04:bm=0.06:rh=0.14:gh=-0.1:bh=0.1",
-                     "eq=saturation=1.45:contrast=1.08", halation(W, H, 0.45, (0.25, 0.85)), "noise=alls=8:allf=t", "vignette=PI/3.6"],
-        # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
-        # v2.17: Schein jetzt in RGB – vorher landete er in den Farbebenen und das „Schwarzweiß“ war lila (G ≈ 17 unter R/B)
-        "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
-               halation(W, H, 0.2, rgb=True), "noise=alls=22:allf=t", "vignette=PI/4"],
-        # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
-        "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
-                     "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
-        # Digicam 2003: kleine Auflösung, überbelichtet, kühl, überschärft, Farbrauschen
-        "y2k": [lowres(3), "eq=brightness=0.1:gamma=1.3:saturation=1.4:contrast=1.05",
-                "colorbalance=rs=-0.1:gs=0.02:bs=0.14:rm=-0.06:gm=0.04:bm=0.1:rh=-0.04:bh=0.06",
-                "curves=all='0/0.05 0.6/0.8 0.85/1 1/1'",
-                "unsharp=5:5:2.2:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
-    }.get(look)
-    if L is None:                                           # Film-LUT-Looks (v2.3)
-        lut = film_lut(look if look in FILM_LUTS else "kino")
-        L = ["lut3d=file=%s:interp=tetrahedral" % ff_quote(lut)] if lut else ["eq=contrast=1.08:saturation=0.95"]
-        L += {"kino": [halation(W, H, 0.16), "noise=alls=8:allf=t", "vignette=PI/5"],
-              "portrait": ["gblur=sigma=0.45", halation(W, H, 0.12), "noise=alls=9:allf=t", "vignette=PI/5.5"],
-              "kunstlicht": [halation(W, H, 0.34, (0.38, 0.22)), "noise=alls=11:allf=t", "vignette=PI/4.6"],
-              "bleich": ["noise=alls=13:allf=t", "vignette=PI/4.3"]}.get(look, [])
-    extra = []
-    rate = 0.7 if chaos in (True, "on") else (0.45 if seglen <= 2.0 else 0.0) if chaos == "light" else 0
-    if rate and rnd.random() < rate:
-        fx = {
-            "farbe": "hue=h=t*%d" % rnd.choice([120, 240, 360]),            # Farben laufen durch
-            "sw": "hue=s=0,eq=contrast=1.35",                                  # hartes Schwarzweiß
-            "rgb": "rgbashift=rh=-16:bh=16:gv=6",                              # starker Farbversatz
-            "spiegel": "crop=%d:%d:0:0,split[ma][mb];[mb]hflip[mc];[ma][mc]hstack" % (even(W / 2), H),
-            "invert": "negate",
-            "blitz": "eq=brightness=0.55:enable='lt(t,0.07)'",                 # Blitz am Schnitt
-            "flip": "hflip",
-        }
-        keys = rnd.sample(list(fx), rnd.choice([1, 1, 2]))
-        extra += [fx[k] for k in keys]
-    return L + extra
+def find_shot_cuts(motion, fps=4):
+    """Harte Schnitte im Quellclip: ein einzelner Sprung der Bildänderung, deutlich über der
+    Bewegung davor und danach (adaptiver Schwellwert wie bei Szenenerkennern). Getestet an
+    dunklem Unterwasser-Material, wo Standard-Szenenerkenner die Schnitte übersehen."""
+    out = []
+    for i in range(1, len(motion)):
+        nb = sorted(motion[max(1, i - 6):i] + motion[i + 1:i + 7])
+        med = nb[len(nb) // 2] if nb else 0.0
+        if motion[i] >= 14 and motion[i] >= 2.6 * med + 5 and motion[i] == max(motion[max(1, i - 1):i + 2]):
+            out.append(round((i - 0.5) / fps, 2))
+    return out
+
+
+def crosses_cut(s, start, length, edge=0.15):
+    """Liegt ein harter Schnitt des Quellclips mitten im geplanten Stück?"""
+    return any(start + edge < c < start + length - edge for c in s.get("cuts") or ())
+
+
+def measure_activity(path, crop=None, fps=4, cuts_out=None):
+    """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
+    Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht.
+    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out)."""
+    W, H = 48, 27
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-t", "300", "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        raw = r.stdout
+    except Exception:
+        return None
+    n = W * H
+    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
+    if len(frames) < 3:
+        return None
+    out, prev, mot = [], None, []
+    for f in frames:
+        m = sum(f) / n
+        detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
+        motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
+        out.append(motion * 3.0 + detail * 0.15)
+        mot.append(motion)
+        prev = f
+    out[0] = out[1]
+    if cuts_out is not None:
+        cuts_out[:] = find_shot_cuts(mot, fps)
+    return out
+
+
+def window_activity(act, start, length, fps=4):
+    if not act:
+        return 1.0
+    a, b = int(start * fps), max(int(start * fps) + 1, int((start + length) * fps))
+    seg = act[a:b] or act[-1:]
+    seg = sorted(seg)
+    # schwächstes Viertel zählt stark: ein toter Moment ruiniert den ganzen Schnitt
+    low = seg[:max(1, len(seg) // 4)]
+    return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
+
+
+def bar_scan(path, dur):
+    """v2.35 – Bericht 15.12. 21:03 („ist das so gewollt, dass es angeschnitten ist?“, Pixabay 232 „Rocket“: 4:3-Archivfilm mit
+    eingebrannten Seitenbalken). cropdetect (limit 16) hält graue/verrauschte Balken für Bild, und die Regel „beide Seiten gleich,
+    oben/unten nichts“ ließ einseitige oder gemischte Balken durch → die Kamerafahrt schob den Balken ins Video.
+    Eigene Messung auf 18 Bildern verteilt über den Clip (192×108 grau): eine Spalte/Zeile ist Balken, wenn sie IMMER fast so dunkel
+    ist wie das Dunkelste im Bild (98. Perzentil ≤ Boden + 14) und sich über die Zeit kaum ändert. Dazu muss danach eine echte Kante
+    kommen (Bild ≥ Boden + 28 in den nächsten 3 %). Weltall/Nacht: Sterne, Lichter und Bewegung → keine durchgehend gleiche Fläche."""
+    W, H = 192, 108
+    frames, iw, ih = [], 0, 0
+    for frac in (0.08, 0.22, 0.36, 0.5, 0.64, 0.78):
+        try:
+            ss = max(0.0, min(dur * frac, dur - 1.6))
+            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5", "-vf",
+                                "fps=2,scale=%d:%d:flags=area,format=gray" % (W, H), "-frames:v", "3", "-an", "-f", "rawvideo", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
+            if m:
+                iw, ih = int(m.group(1)), int(m.group(2))
+            raw = r.stdout
+            frames += [raw[i:i + W * H] for i in range(0, len(raw) - W * H + 1, W * H)]
+        except Exception:
+            pass
+    if len(frames) < 6 or not iw:
+        return None
+    def pct(v, q):
+        v = sorted(v)
+        return v[min(len(v) - 1, int(q * len(v)))]
+    rows = range(int(H * 0.2), int(H * 0.8))
+    cols = range(int(W * 0.2), int(W * 0.8))
+    colp = [pct([f[y * W + x] for f in frames for y in rows[::2]], 0.98) for x in range(W)]
+    rowp = [pct([f[y * W + x] for f in frames for x in cols[::2]], 0.98) for y in range(H)]
+    colm = [[sum(f[y * W + x] for y in rows) / len(rows) for f in frames] for x in range(W)]
+    rowm = [[sum(f[y * W + x] for x in cols) / len(cols) for f in frames] for y in range(H)]
+    floor = min(min(colp), min(rowp))
+    def run(prof, means, idx, n):
+        k = 0
+        for i in idx:
+            if prof[i] <= floor + 14 and max(means[i]) - min(means[i]) <= 8:
+                k += 1
+            else:
+                break
+        if k < n * 0.025 or k > n * 0.3:
+            return 0
+        nxt = [prof[i] for i in idx[k:k + max(2, int(n * 0.03))]]
+        return k if nxt and max(nxt) >= floor + 28 else 0
+    L = run(colp, colm, list(range(W)), W)
+    R = run(colp, colm, list(range(W - 1, -1, -1)), W)
+    T = run(rowp, rowm, list(range(H)), H)
+    B = run(rowp, rowm, list(range(H - 1, -1, -1)), H)
+    if not (L or R or T or B):
+        return None
+    pad = lambda k, n, size: 0 if not k else min(size // 2, int(round((k / n + 0.006) * size)))   # +0,6 %: weiche Kante mit weg
+    x0, x1 = (pad(L, W, iw) + 1) // 2 * 2, iw - pad(R, W, iw)          # gerade Anfänge: Halbbilder/Farbebenen bleiben sauber
+    y0, y1 = (pad(T, H, ih) + 1) // 2 * 2, ih - pad(B, H, ih)
+    w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
+    if w < iw * 0.5 or h < ih * 0.5:
+        return None
+    return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
+
+
+def frame_fix(path):
+    """v2.35 – weitere Bildfehler, die das Framing kaputt machen (Nachricht 15.12.: „schau dir weitere Sachen an, die in die Richtung
+    gehen“). Archiv-Material (DV/MPEG-2, 720×480/576) hat oft nicht-quadratische Pixel (SAR 8:9, 32:27 …): ohne Ausgleich wird alles
+    gestaucht/gestreckt, weil die Kette am Ende setsar=1 setzt. Und Zeilensprung (Halbbilder) gibt bei Bewegung Kämme.
+    Gibt (Pixel-Faktor, zeilensprung) aus „ffmpeg -i“ zurück."""
+    try:
+        r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        t = r.stderr.decode("utf-8", "ignore")
+    except Exception:
+        return 1.0, False
+    v = re.search(r"Stream #\S+.*?Video: .*", t)
+    if not v:
+        return 1.0, False
+    line = v.group(0)
+    k = 1.0
+    m = re.search(r"SAR (\d+):(\d+)", line)
+    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+        k = int(m.group(1)) / float(m.group(2))
+        if abs(k - 1) < 0.02 or not 0.5 < k < 2.5:
+            k = 1.0
+    inter = bool(re.search(r"\b(top first|bottom first|top coded first|bottom coded first)\b", line))
+    return k, inter
+
+
+def fix_chain(path, crop):
+    """Zuschnitt + Zeilensprung + Pixel-Ausgleich als eine Kette, die immer mit crop= beginnt (Messungen erwarten das)."""
+    k, inter = frame_fix(path)
+    if k == 1.0 and not inter:
+        return crop, []
+    c, said = crop or "crop=iw:ih:0:0", []
+    if inter:
+        c += ",bwdif=mode=send_frame:deint=interlaced" if ff_has("filters", "bwdif") else ",yadif=mode=send_frame:deint=interlaced"
+        said.append("Zeilensprung entfernt")
+    if k != 1.0:
+        c += ",scale=trunc(iw*%.4f/2)*2:ih,setsar=1" % k
+        said.append("Pixel entzerrt (×%.2f)" % k)
+    return c, said
+
+
+def detect_crop(path, dur):
+    try:
+        c = bar_scan(path, dur)
+        if c:
+            return c
+    except Exception:
+        pass
+    return detect_crop_old(path, dur)
+
+
+def detect_crop_old(path, dur):
+    """Findet nur echte eingebaute Balken: an 3 Stellen gemessen, auf beiden Seiten gleich breit
+    und mindestens 4 % groß. Dunkle Bildinhalte (Weltall, Nacht) werden so nicht angeschnitten."""
+    boxes, iw, ih = [], 0, 0
+    for frac in (0.2, 0.5, 0.8):
+        try:
+            ss = max(0.0, min(dur * frac, dur - 2))
+            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5",
+                                "-vf", "cropdetect=limit=16:round=2:reset=0", "-an", "-f", "null", "-"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            err = r.stderr.decode("utf-8", "ignore")
+            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
+            c = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", err)
+            if m and c:
+                iw, ih = int(m.group(1)), int(m.group(2))
+                boxes.append(tuple(map(int, c[-1])))
+        except Exception:
+            pass
+    if len(boxes) < 2 or not iw:
+        return None
+    # Gesamtfläche, die irgendwann Bild zeigt: alles außerhalb ist wirklich immer schwarz
+    x0 = min(b[2] for b in boxes); y0 = min(b[3] for b in boxes)
+    x1 = max(b[2] + b[0] for b in boxes); y1 = max(b[3] + b[1] for b in boxes)
+    left, right, top, bottom = x0, iw - x1, y0, ih - y1
+    sym = lambda a, b, size: a >= size * 0.04 and b >= size * 0.04 and abs(a - b) <= size * 0.02
+    pillar = sym(left, right, iw) and top <= ih * 0.01 and bottom <= ih * 0.01
+    letter = sym(top, bottom, ih) and left <= iw * 0.01 and right <= iw * 0.01
+    if pillar or letter:
+        w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
+        return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
+    return None
 
 
 def ramp_need(L, speed, ramp):
@@ -3564,207 +3912,6 @@ def edge_filters(W, H, L, edge):
     return f
 
 
-def find_shot_cuts(motion, fps=4):
-    """Harte Schnitte im Quellclip: ein einzelner Sprung der Bildänderung, deutlich über der
-    Bewegung davor und danach (adaptiver Schwellwert wie bei Szenenerkennern). Getestet an
-    dunklem Unterwasser-Material, wo Standard-Szenenerkenner die Schnitte übersehen."""
-    out = []
-    for i in range(1, len(motion)):
-        nb = sorted(motion[max(1, i - 6):i] + motion[i + 1:i + 7])
-        med = nb[len(nb) // 2] if nb else 0.0
-        if motion[i] >= 14 and motion[i] >= 2.6 * med + 5 and motion[i] == max(motion[max(1, i - 1):i + 2]):
-            out.append(round((i - 0.5) / fps, 2))
-    return out
-
-
-def crosses_cut(s, start, length, edge=0.15):
-    """Liegt ein harter Schnitt des Quellclips mitten im geplanten Stück?"""
-    return any(start + edge < c < start + length - edge for c in s.get("cuts") or ())
-
-
-def measure_activity(path, crop=None, fps=4, cuts_out=None):
-    """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
-    Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht.
-    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out)."""
-    W, H = 48, 27
-    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
-    try:
-        r = subprocess.run([FFMPEG, "-v", "error", "-t", "300", "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        raw = r.stdout
-    except Exception:
-        return None
-    n = W * H
-    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
-    if len(frames) < 3:
-        return None
-    out, prev, mot = [], None, []
-    for f in frames:
-        m = sum(f) / n
-        detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
-        motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
-        out.append(motion * 3.0 + detail * 0.15)
-        mot.append(motion)
-        prev = f
-    out[0] = out[1]
-    if cuts_out is not None:
-        cuts_out[:] = find_shot_cuts(mot, fps)
-    return out
-
-
-def window_activity(act, start, length, fps=4):
-    if not act:
-        return 1.0
-    a, b = int(start * fps), max(int(start * fps) + 1, int((start + length) * fps))
-    seg = act[a:b] or act[-1:]
-    seg = sorted(seg)
-    # schwächstes Viertel zählt stark: ein toter Moment ruiniert den ganzen Schnitt
-    low = seg[:max(1, len(seg) // 4)]
-    return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
-
-
-def bar_scan(path, dur):
-    """v2.35 – Bericht 15.12. 21:03 („ist das so gewollt, dass es angeschnitten ist?“, Pixabay 232 „Rocket“: 4:3-Archivfilm mit
-    eingebrannten Seitenbalken). cropdetect (limit 16) hält graue/verrauschte Balken für Bild, und die Regel „beide Seiten gleich,
-    oben/unten nichts“ ließ einseitige oder gemischte Balken durch → die Kamerafahrt schob den Balken ins Video.
-    Eigene Messung auf 18 Bildern verteilt über den Clip (192×108 grau): eine Spalte/Zeile ist Balken, wenn sie IMMER fast so dunkel
-    ist wie das Dunkelste im Bild (98. Perzentil ≤ Boden + 14) und sich über die Zeit kaum ändert. Dazu muss danach eine echte Kante
-    kommen (Bild ≥ Boden + 28 in den nächsten 3 %). Weltall/Nacht: Sterne, Lichter und Bewegung → keine durchgehend gleiche Fläche."""
-    W, H = 192, 108
-    frames, iw, ih = [], 0, 0
-    for frac in (0.08, 0.22, 0.36, 0.5, 0.64, 0.78):
-        try:
-            ss = max(0.0, min(dur * frac, dur - 1.6))
-            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5", "-vf",
-                                "fps=2,scale=%d:%d:flags=area,format=gray" % (W, H), "-frames:v", "3", "-an", "-f", "rawvideo", "-"],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
-            if m:
-                iw, ih = int(m.group(1)), int(m.group(2))
-            raw = r.stdout
-            frames += [raw[i:i + W * H] for i in range(0, len(raw) - W * H + 1, W * H)]
-        except Exception:
-            pass
-    if len(frames) < 6 or not iw:
-        return None
-    def pct(v, q):
-        v = sorted(v)
-        return v[min(len(v) - 1, int(q * len(v)))]
-    rows = range(int(H * 0.2), int(H * 0.8))
-    cols = range(int(W * 0.2), int(W * 0.8))
-    colp = [pct([f[y * W + x] for f in frames for y in rows[::2]], 0.98) for x in range(W)]
-    rowp = [pct([f[y * W + x] for f in frames for x in cols[::2]], 0.98) for y in range(H)]
-    colm = [[sum(f[y * W + x] for y in rows) / len(rows) for f in frames] for x in range(W)]
-    rowm = [[sum(f[y * W + x] for x in cols) / len(cols) for f in frames] for y in range(H)]
-    floor = min(min(colp), min(rowp))
-    def run(prof, means, idx, n):
-        k = 0
-        for i in idx:
-            if prof[i] <= floor + 14 and max(means[i]) - min(means[i]) <= 8:
-                k += 1
-            else:
-                break
-        if k < n * 0.025 or k > n * 0.3:
-            return 0
-        nxt = [prof[i] for i in idx[k:k + max(2, int(n * 0.03))]]
-        return k if nxt and max(nxt) >= floor + 28 else 0
-    L = run(colp, colm, list(range(W)), W)
-    R = run(colp, colm, list(range(W - 1, -1, -1)), W)
-    T = run(rowp, rowm, list(range(H)), H)
-    B = run(rowp, rowm, list(range(H - 1, -1, -1)), H)
-    if not (L or R or T or B):
-        return None
-    pad = lambda k, n, size: 0 if not k else min(size // 2, int(round((k / n + 0.006) * size)))   # +0,6 %: weiche Kante mit weg
-    x0, x1 = (pad(L, W, iw) + 1) // 2 * 2, iw - pad(R, W, iw)          # gerade Anfänge: Halbbilder/Farbebenen bleiben sauber
-    y0, y1 = (pad(T, H, ih) + 1) // 2 * 2, ih - pad(B, H, ih)
-    w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
-    if w < iw * 0.5 or h < ih * 0.5:
-        return None
-    return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
-
-
-def frame_fix(path):
-    """v2.35 – weitere Bildfehler, die das Framing kaputt machen (Nachricht 15.12.: „schau dir weitere Sachen an, die in die Richtung
-    gehen“). Archiv-Material (DV/MPEG-2, 720×480/576) hat oft nicht-quadratische Pixel (SAR 8:9, 32:27 …): ohne Ausgleich wird alles
-    gestaucht/gestreckt, weil die Kette am Ende setsar=1 setzt. Und Zeilensprung (Halbbilder) gibt bei Bewegung Kämme.
-    Gibt (Pixel-Faktor, zeilensprung) aus „ffmpeg -i“ zurück."""
-    try:
-        r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-        t = r.stderr.decode("utf-8", "ignore")
-    except Exception:
-        return 1.0, False
-    v = re.search(r"Stream #\S+.*?Video: .*", t)
-    if not v:
-        return 1.0, False
-    line = v.group(0)
-    k = 1.0
-    m = re.search(r"SAR (\d+):(\d+)", line)
-    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
-        k = int(m.group(1)) / float(m.group(2))
-        if abs(k - 1) < 0.02 or not 0.5 < k < 2.5:
-            k = 1.0
-    inter = bool(re.search(r"\b(top first|bottom first|top coded first|bottom coded first)\b", line))
-    return k, inter
-
-
-def fix_chain(path, crop):
-    """Zuschnitt + Zeilensprung + Pixel-Ausgleich als eine Kette, die immer mit crop= beginnt (Messungen erwarten das)."""
-    k, inter = frame_fix(path)
-    if k == 1.0 and not inter:
-        return crop, []
-    c, said = crop or "crop=iw:ih:0:0", []
-    if inter:
-        c += ",bwdif=mode=send_frame:deint=interlaced" if ff_has("filters", "bwdif") else ",yadif=mode=send_frame:deint=interlaced"
-        said.append("Zeilensprung entfernt")
-    if k != 1.0:
-        c += ",scale=trunc(iw*%.4f/2)*2:ih,setsar=1" % k
-        said.append("Pixel entzerrt (×%.2f)" % k)
-    return c, said
-
-
-def detect_crop(path, dur):
-    try:
-        c = bar_scan(path, dur)
-        if c:
-            return c
-    except Exception:
-        pass
-    return detect_crop_old(path, dur)
-
-
-def detect_crop_old(path, dur):
-    """Findet nur echte eingebaute Balken: an 3 Stellen gemessen, auf beiden Seiten gleich breit
-    und mindestens 4 % groß. Dunkle Bildinhalte (Weltall, Nacht) werden so nicht angeschnitten."""
-    boxes, iw, ih = [], 0, 0
-    for frac in (0.2, 0.5, 0.8):
-        try:
-            ss = max(0.0, min(dur * frac, dur - 2))
-            r = subprocess.run([FFMPEG, "-hide_banner", "-ss", "%.2f" % ss, "-i", path, "-t", "1.5",
-                                "-vf", "cropdetect=limit=16:round=2:reset=0", "-an", "-f", "null", "-"],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-            err = r.stderr.decode("utf-8", "ignore")
-            m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", err)
-            c = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", err)
-            if m and c:
-                iw, ih = int(m.group(1)), int(m.group(2))
-                boxes.append(tuple(map(int, c[-1])))
-        except Exception:
-            pass
-    if len(boxes) < 2 or not iw:
-        return None
-    # Gesamtfläche, die irgendwann Bild zeigt: alles außerhalb ist wirklich immer schwarz
-    x0 = min(b[2] for b in boxes); y0 = min(b[3] for b in boxes)
-    x1 = max(b[2] + b[0] for b in boxes); y1 = max(b[3] + b[1] for b in boxes)
-    left, right, top, bottom = x0, iw - x1, y0, ih - y1
-    sym = lambda a, b, size: a >= size * 0.04 and b >= size * 0.04 and abs(a - b) <= size * 0.02
-    pillar = sym(left, right, iw) and top <= ih * 0.01 and bottom <= ih * 0.01
-    letter = sym(top, bottom, ih) and left <= iw * 0.01 and right <= iw * 0.01
-    if pillar or letter:
-        w, h = (x1 - x0) // 2 * 2, (y1 - y0) // 2 * 2
-        return "crop=%d:%d:%d:%d" % (w, h, x0, y0)
-    return None
-
-
 def run_ff(args):
     r = subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error"] + args,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -3840,355 +3987,545 @@ def run_job(job):
     logline("ERGEBNIS: " + (job.error or "Fertig: %s" % job.file))
 
 
-def search_term(job, t, o, cfg, W, H, page=1):
-    """Eine Seite Treffer zu einem Begriff aus allen eingeschalteten Quellen → (Clips, gibt_es_mehr)."""
-    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
-    use_px = o.get("pexels", True) and cfg.get("pexels")
-    c, more = [], False
-    for name, fn in (("Pixabay", use_pb and (lambda: search_pixabay(cfg["pixabay"], t, page=page))),
-                     ("Pexels", use_px and (lambda: search_pexels(cfg["pexels"], t, "portrait" if H > W else "landscape", page=page))),
-                     ("Internet Archive", o.get("archive") and (lambda: search_archive(t, page=page))),
-                     ("Wikimedia", o.get("wikimedia") and (lambda: search_wikimedia(t, page=page)))):
-        if not fn:
-            continue
-        try:
-            got, m = fn()
-            for k, x in enumerate(got):                  # Platz in der Trefferliste der Quelle (= deren Relevanz) merken
-                x["rk"] = k + (page - 1) * max(12, len(got))
-            c += got
-            more = more or m
-        except UserError:
-            raise
-        except Exception as e:
-            job.say("  %s nicht erreichbar (%s)" % (name, e))
-    return [x for x in c if x["dur"] >= 2], more
+# ---------------------------------------------------------------- Schnitt
+def even(x):
+    return int(round(x / 2.0)) * 2
 
 
-# v2.43 – Bericht 19.12.: „zu manchen Themen einfach keine coolen Videos, z. B. Rolls-Royce Cullinan – kaum was“. Freie Archive haben
-# selten ein bestimmtes Modell (Markenrecht, kaum jemand lädt so was hoch). Kommt zu wenig, sucht er automatisch eine Stufe allgemeiner
-# mit (Modell → Marke → Kategorie) und zeigt das als eigene Reihe darunter.
-BROADER = {
-    "cullinan": "rolls royce", "phantom": "rolls royce", "wraith": "rolls royce", "spectre": "rolls royce", "ghost rolls": "rolls royce",
-    "rolls royce": "luxury car", "rolls": "luxury car", "rr": "luxury car",
-    "maybach": "mercedes", "s klasse": "mercedes", "s-klasse": "mercedes", "s class": "mercedes", "amg": "mercedes", "g63": "g class",
-    "g wagon": "g class", "g-wagon": "g class", "g klasse": "g class", "g-klasse": "g class", "g class": "suv", "mercedes": "luxury car",
-    "benz": "luxury car", "bentayga": "bentley", "continental gt": "bentley", "bentley": "luxury car",
-    "urus": "lamborghini", "huracan": "lamborghini", "aventador": "lamborghini", "lambo": "lamborghini", "lamborghini": "sports car",
-    "sf90": "ferrari", "f40": "ferrari", "ferrari": "sports car", "911": "porsche", "gt3": "porsche", "cayenne": "porsche",
-    "taycan": "porsche", "porsche": "sports car", "m3": "bmw", "m4": "bmw", "m5": "bmw", "bmw": "car", "rs6": "audi", "r8": "audi",
-    "audi": "car", "tesla": "electric car", "mclaren": "sports car", "bugatti": "sports car", "koenigsegg": "sports car",
-    "aston martin": "sports car", "range rover": "suv", "escalade": "suv", "luxury car": "car", "sports car": "car", "supercar": "sports car",
-    "rolex": "luxury watch", "audemars": "luxury watch", "patek": "luxury watch", "richard mille": "luxury watch", "ap": "luxury watch",
-    "tag heuer": "watch", "luxury watch": "watch", "cartier": "jewelry", "vvs": "diamonds", "cuban link": "gold chain",
-    "louis vuitton": "luxury fashion", "gucci": "luxury fashion", "prada": "luxury fashion", "balenciaga": "fashion",
-    "lv": "luxury fashion", "luxury fashion": "fashion", "jordans": "sneakers", "jordan": "sneakers", "nike": "sneakers",
-    "yeezy": "sneakers", "dior": "luxury fashion", "hennessy": "cognac", "dom perignon": "champagne", "moet": "champagne",
-    "ace of spades": "champagne", "yacht": "boat", "jet": "airplane", "privatjet": "private jet", "private jet": "airplane",
+STYLES = {"calm": "Ruhig (alle 2–4 Takte)", "slow": "Langsam", "mid": "Mittel", "fast": "Schnell", "hook": "Hook (ruhig → Drop → schnell)",
+          "flow": "Fluss (lange, ruhige Einstellungen)", "burst": "Salven (harte schnelle Schnitte)"}
+
+
+def plan_rhythm(total, tempo, bpm, rnd, drop=None):
+    """Schnittrhythmus im Takt. Stile:
+    slow/mid/fast  normale Schnitte, lange Halter, gelegentliche Salven
+    hook           vor dem Drop nur lange Einstellungen, danach schnell mit Salven
+    flow           lange Einstellungen (für Überblendungen)
+    burst          fast nur harte schnelle Schnitte und Salven"""
+    if tempo not in STYLES:
+        tempo = "mid"
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+
+    def fit(base):
+        while base * b < 0.3:
+            base *= 2
+        return base
+
+    if tempo == "hook":
+        # Drop: angegebene Sekunde oder ca. 35 % der Länge, auf den nächsten Takt (4 Schläge) gerundet
+        d = drop if drop and 0 < drop < total else total * 0.35
+        bar = 4 * b
+        d = max(bar, round(d / bar) * bar)
+    L = []
+    while sum(L) < total - 0.05:
+        t = sum(L)
+        r = rnd.random()
+        if tempo == "calm":
+            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)   # 2–4 Takte pro Einstellung, keine Salven
+        elif tempo == "flow":
+            L.append(fit(4) * rnd.choice([2, 2, 3, 4]) * b)
+        elif tempo == "burst":
+            base = fit(1)
+            if r < 0.35 and len(L) > 1:
+                half = base / 2.0 if base * b / 2 >= 0.18 else base
+                L += [half * b] * rnd.choice([4, 6, 8])
+            elif r < 0.45:
+                L.append(base * 4 * b)
+            else:
+                L.append(base * rnd.choice([1, 1, 2]) * b)
+        elif tempo == "hook" and t < d - 0.01:
+            seg = fit(4) * rnd.choice([2, 2, 4]) * b
+            L.append(min(seg, d - t))                    # genau auf den Drop schneiden
+        else:
+            base = fit({"slow": 4, "mid": 2, "fast": 1, "hook": 1}[tempo])
+            if r < (0.25 if tempo == "hook" else 0.15) and len(L) > 1:
+                half = base / 2.0 if base * b / 2 >= 0.2 else base
+                L += [half * b] * 4                      # Salve: 4 schnelle Schnitte
+            elif r < 0.35:
+                L.append(base * 4 * b)                   # langer Halter
+            else:
+                L.append(base * rnd.choice([1, 2, 2]) * b)
+    while len(L) > 1 and sum(L) - L[-1] >= total:
+        L.pop()
+    L[-1] = total - (sum(L) - L[-1])
+    if L[-1] < 0.25 and len(L) > 1:
+        L[-2] += L.pop()
+    return L
+
+
+def plan_lengths(total, tempo, bpm, rnd):
+    L = []
+    if bpm and bpm > 0:
+        b = 60.0 / bpm
+        opts = {"slow": [8, 8, 4], "mid": [4, 4, 2, 8], "fast": [2, 2, 1, 4]}[tempo]
+        while sum(L) < total - 0.05:
+            k = rnd.choice(opts)
+            while k * b < 0.4:
+                k *= 2
+            L.append(k * b)
+    else:
+        lo, hi = {"slow": (2.8, 5.0), "mid": (1.4, 2.8), "fast": (0.6, 1.4)}[tempo]
+        while sum(L) < total - 0.05:
+            L.append(rnd.uniform(lo, hi))
+    over = sum(L) - total
+    if over > 0:
+        L[-1] -= over
+        if L[-1] < 0.35 and len(L) > 1:
+            L[-2] += L.pop()
+    return L
+
+
+# v2.13 – Bericht 07.12. 01:43: „der lässt eiskalt ein Video nach dem anderen ein paar Sekunden laufen – das ist nicht mal
+# cutten“. Gemessen: „Normal“ hatte im Schnitt 3–5 s pro Einstellung (bei 62 BPM 5 s), weil in TAKTEN gerechnet wurde (2 Takte
+# bei 81 BPM = 5,9 s); „Hart“ 0,5–0,8 s, dazwischen nichts. Jetzt: Puls = Schlag (oder 2 Schläge bei schnellen Songs), so dass
+# er 0,55–1,15 s lang ist → Normal ≈ 1,5–2 s, Weich ≈ 3 s, Hart ≈ 1 s, egal wie schnell der Song ist. Geschnitten wird in
+# Phrasen von 8 Pulsen mit Mustern, wie Cutter sie benutzen (Halten → Aufbauen, schneller werden in die nächste Phrase,
+# Salven). Muster wiederholen sich nicht direkt; vor dem Drop wird beschleunigt, auf dem Drop gehalten.
+PHRASES = {
+    "mid": [([2, 2, 2, 2], 3.0), ([4, 2, 2], 2.0), ([2, 2, 4], 2.0), ([1, 1, 2, 2, 2], 2.0), ([2, 2, 2, 1, 1], 2.5),
+            ([3, 3, 2], 1.5), ([2, 1, 1, 4], 1.5), ([4, 4], 0.6), ([2, 2, 1, 1, 1, 1], 1.0), ([3, 1, 2, 2], 1.0)],
+    "flow": [([4, 4], 3.0), ([5, 3], 1.0), ([4, 2, 2], 1.5), ([2, 2, 4], 1.5), ([6, 2], 1.0), ([3, 5], 0.8), ([4, 3, 1], 0.6)],
+    "burst": [([1, 1, 1, 1, 2, 2], 2.0), ([2, 1, 1, 2, 1, 1], 2.5), ([2, 2, 1, 1, 1, 1], 2.0), ([1, 1, 2, 1, 1, 2], 1.5),
+              ([4, 1, 1, 1, 1], 1.0), ([0.5, 0.5, 0.5, 0.5, 1, 1, 2, 2], 0.8), ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], 0.8),
+              ([1, 1, 1, 1, 1, 1, 1, 1], 0.7)],
 }
-SEARCH_FEW = 8
+PHRASE_ACCEL = {"mid": ([2, 2, 2, 1, 1], [2, 2, 1, 1, 1, 1], [4, 2, 1, 1]), "flow": ([4, 2, 2], [6, 1, 1]),
+                "burst": ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], [1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 1])}
+PHRASE_HOLD = {"mid": ([4, 2, 2], [4, 4], [3, 1, 2, 2]), "flow": ([6, 2], [5, 3]), "burst": ([4, 1, 1, 1, 1], [2, 2, 1, 1, 1, 1])}
+SHOT_MAX = 5.5      # v2.14: längste geplante Einstellung (Sekunden)
+ASL_TARGET = {"mid": 1.8, "flow": 3.2, "burst": 1.1}
 
 
-def broader_term(t):
-    """Eine Stufe allgemeiner: bekanntes Modell/Marke → nächste Stufe, sonst bei mehreren Wörtern das letzte weglassen."""
-    k = re.sub(r"[-_]+", " ", t.lower()).strip()
-    k = re.sub(r"\s+", " ", k)
-    if k in BROADER:
-        return BROADER[k]
-    ws = k.split()
-    for n in range(len(ws) - 1, 0, -1):              # „schwarzer urus nachts“ → „urus“ (bekanntes Stück im Begriff, hinten zuerst)
-        for i in range(len(ws) - n, -1, -1):
-            sub = " ".join(ws[i:i + n])
-            if sub in BROADER:
-                return sub
-    return ""
+def pulse_len(bpm):
+    """Schnitt-Puls in Sekunden: ein Schlag, bei schnellen Songs zwei (immer auf dem Takt, aber 0,55–1,15 s lang)."""
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    k = 1.0
+    while b * k < 0.55:
+        k *= 2
+    while b * k > 1.15 and k > 0.5:
+        k /= 2
+    return b * k
 
 
-def search_all(job, terms, o, cfg, W, H):
-    use_pb = o.get("pixabay", True) and cfg.get("pixabay")
-    use_px = o.get("pexels", True) and cfg.get("pexels")
-    use_ia = bool(o.get("archive"))
-    use_wm = bool(o.get("wikimedia"))
-    if not (use_pb or use_px or use_ia or use_wm):
-        raise UserError("Trag deinen Pixabay-Schlüssel ein (oben unter „Schlüssel“) "
-                        "oder hak Internet Archive / Wikimedia an.")
-    pools, job.more = {}, {}
-    for i, t in enumerate(terms):
-        job.say("Suche „%s“ …" % t, 2 + 8.0 * i / len(terms))
-        pools[t], job.more[t] = search_term(job, t, o, cfg, W, H, 1)
-        job.say("  %d Clips gefunden" % len(pools[t]))
-        if not pools[t]:                                 # Tippfehler/Zusammengeschrieben („Streetrace“): nächstbester Begriff
-            b1 = broader_term(t)                         # v2.43: erst allgemeiner (Cullinan → Rolls-Royce), dann ähnliche Begriffe
-            for alt in [x for x in (b1, b1 and broader_term(b1)) if x] + related_terms(t, [], 3):
-                got, more = search_term(job, alt, o, cfg, W, H, 1)
-                if got:
-                    job.say("  Nichts zu „%s“ – ich zeige stattdessen „%s“ (%d Clips)" % (t, alt, len(got)))
-                    del pools[t], job.more[t]
-                    pools[alt], job.more[alt] = got, more
-                    break
-    for t in list(pools):                                # v2.43: wenig gefunden → eine Stufe allgemeiner dazu (höchstens 2 Stufen)
-        if len(pools[t]) >= SEARCH_FEW:
+def phrase_lengths(total, bpm, style, rnd, drop=0):
+    """Einstellungslängen in Phrasen à 8 Pulsen (siehe PHRASES). Gesamtlänge stimmt genau, Drop liegt auf einem Schnitt."""
+    st = style if style in PHRASES else "mid"
+    P = pulse_len(bpm)
+    pats, w = [x[0] for x in PHRASES[st]], [x[1] for x in PHRASES[st]]
+    secs = [total]
+    if drop and 2 * P < drop < total - 2 * P:
+        d = round(drop / P) * P
+        secs = [d, total - d]
+    out, last = [], None
+    for si, sec in enumerate(secs):
+        n = sec / P                                       # Pulse in diesem Abschnitt (der Rest landet im letzten Schnitt)
+        got, k = 0.0, 0
+        while got < n - 0.25:
+            left = n - got
+            if si == 1 and k == 0:
+                pat = list(rnd.choice(PHRASE_HOLD[st]))   # auf dem Drop: erst mal stehen lassen
+            elif left <= 8.01 and len(secs) == 2 and si == 0 and n >= 6:
+                pat = list(rnd.choice(PHRASE_ACCEL[st]))  # in den Drop hinein schneller werden
+            else:
+                cand = [(p_, w_) for p_, w_ in zip(pats, w) if p_ != last] or list(zip(pats, w))
+                pat = list(rnd.choices([c[0] for c in cand], [c[1] for c in cand])[0])
+            last = pat
+            if sum(pat) > left:                           # letzte, angeschnittene Phrase: hinten abschneiden
+                if left < 8 and len(secs) == 2 and si == 0:
+                    acc, keep = 0.0, []                   # vor dem Drop das ENDE behalten (die Beschleunigung)
+                    for x in reversed(pat):
+                        if acc + x > left + 0.01:
+                            break
+                        keep.insert(0, x)
+                        acc += x
+                    if left - acc > 0.25:
+                        keep.insert(0, left - acc)
+                    pat = keep or [left]
+                else:
+                    keep, acc = [], 0.0
+                    for x in pat:
+                        if acc + x > left + 0.01:
+                            break
+                        keep.append(x)
+                        acc += x
+                    if left - acc > 0.25:
+                        keep.append(left - acc)
+                    pat = keep or [left]
+            for x in pat:                                 # v2.14: keine Einstellung über ~5,5 s (8 Pulse = bis 9 s)
+                while x * P > SHOT_MAX and x >= 2:
+                    h_ = math.ceil(x / 2.0)
+                    out.append(h_ * P)
+                    x -= h_
+                out.append(x * P)
+            got += sum(pat)
+            k += 1
+        if out:
+            out[-1] += sum(secs[:si + 1]) - sum(out)      # Rundung: Abschnitt endet genau auf dem Drop / am Ende
+    while len(out) > 1 and out[-1] < 0.3:
+        out[-2] += out.pop()
+    return [round(x, 4) for x in out if x > 0.01]
+
+
+def hook_lengths(lengths, bar, drop=0):
+    """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
+    if len(lengths) < 3 or sum(lengths) < 8:
+        return lengths
+    nb = 2 if bar <= 2.3 else 1
+    target = min(4.6, max(2.0, nb * bar))
+    if drop and drop < target + 1.0:
+        return lengths
+    L = list(lengths)
+    while L[0] < target - 0.05 and len(L) > 2:
+        L[0] += L.pop(1)
+    return L
+
+
+# v2.23 – Bericht 10.12. 22:30: „die Reihenfolge und Sinnhaftigkeit – Tunnel ganz kurz, dann Medieval, so kurz, dass man nichts
+# checkt, dann wieder Tunnel … so würde ein Mensch nie entscheiden“. Vorher wurde für JEDEN Takt-Schnitt neu gewürfelt, welcher Clip
+# kommt (bei 3 Clips: 15 Szenenwechsel in 19 s). Jetzt zwei Ebenen wie beim Cutter: SZENEN (welcher Clip läuft, 2–4 s bei Normal,
+# erster Auftritt ≥ READ_MIN, Clips in deiner Reihenfolge eingeführt, zurück nur zum am längsten nicht gesehenen) und darin der
+# RHYTHMUS (die Takt-Schnitte bleiben, werden aber zu Ranschnitten im selben Clip – scene_split() beim Rendern, Zeit läuft weiter).
+SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
+READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
+SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
+
+
+def scene_blocks(lens, at, drop, style, rnd):
+    """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
+    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
+    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
+    first = (at + 1) if at is not None else 0
+    out = [(L, []) for L in lens[:first]]
+    cur, T = [], sum(lens[:first])
+    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else 1.0)
+    target, t0 = None, T
+    for L in lens[first:]:
+        at_drop = bool(drop) and abs(T - drop) < 0.06
+        if cur and (at_drop or sum(cur) >= target):
+            out.append((sum(cur), cur))
+            cur = []
+        if not cur:
+            t0 = T
+            target = max(READ_MIN, tgt(t0))
+        cur.append(L)
+        T += L
+    if cur:
+        if out and sum(cur) < 0.9 and len(out) > first and not (drop and abs(t0 - drop) < 0.06):
+            pl, pg = out.pop()
+            cur = pg + cur if pg else [pl] + cur
+        out.append((sum(cur), cur))
+    res = []
+    for L, parts in out:
+        offs, acc = [], 0.0
+        for x in parts[:-1]:
+            acc += x
+            offs.append(round(acc, 3))
+        res.append((round(L, 4), offs))
+    return res
+
+
+def scene_split(picks, style, rnd):
+    """Szenen auf ihren Takt-Schnitten teilen: gleiche Zeit im Clip, abwechselnd weit/nah (Ranschnitt). → (Liste, Anzahl)."""
+    pr, out, n = SPLIT_P.get(style, 0.5), [], 0
+    for p in picks:
+        offs = p.get("grid") or []
+        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None:
+            out.append(p)
             continue
-        alt, n_have = t, len(pools[t])
-        for _ in range(2):
-            alt = broader_term(alt)
-            if not alt or alt in pools or alt.lower() in (x.lower() for x in terms):
-                break
-            got, more = search_term(job, alt, o, cfg, W, H, 1)
-            if got:
-                job.say("  Wenig zu „%s“ (%d) – dazu allgemeiner: „%s“ (%d Clips)" % (t, n_have, alt, len(got)))
-                pools[alt], job.more[alt] = got, more
-                if len(got) >= SEARCH_FEW:
-                    break
-    active = [t for t in pools if pools[t]]
-    if not active:
-        raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
-                        "z. B. „purple sky“, „crows“, „city lights night“.")
-
-    return pools
-
-
-def build(job):
-    o, cfg = job.opts, load_json(CFG, {})
-    if os.environ.get("REELGEN_NO_CLIP") != "1":
-        clip_start(job.say)
-        msg = {"ready": "Bild-KI aktiv: Texttafeln, Abspann und Logos werden gemieden, der Hook passt zum Begriff",
-               "loading": "Bild-KI lädt noch im Hintergrund – dieses Video noch ohne"}.get(CLIP_STATE["state"])
-        if msg:
-            job.say(msg)
-    terms = [t.strip() for t in re.split(r"[,\n;]+", o.get("terms", "")) if t.strip()][:12]
-    fmt = o.get("format", "wide")
-    W, H = FORMATS.get(fmt, FORMATS["wide"])[:2]
-    total = None if str(o.get("length") or "auto") == "auto" else max(5.0, min(120.0, float(o.get("length"))))
-    song = o.get("song") or None
-    if song:
-        song["path"] = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
-        if not os.path.isfile(song["path"]):
-            raise UserError("Song-Datei nicht gefunden. Bitte den Song nochmal reinziehen.")
-        song["start"] = max(0.0, float(song.get("start") or 0))
-        song["end"] = float(song.get("end") or 0)
-        total = max(3.0, min(180.0, song["end"] - song["start"]))
-        job.say("Song-Ausschnitt: %.1f s ab %d:%04.1f" % (total, song["start"] // 60, song["start"] % 60))
-    tempo = o.get("tempo") if o.get("tempo") in STYLES else "mid"
-    try:
-        drop = float(o.get("drop") or 0)
-    except ValueError:
-        drop = 0
-    try:
-        bpm = float(o.get("bpm") or 0)
-    except ValueError:
-        bpm = 0
-    grid = beat_grid(song, total) if song else None
-    if grid:
-        if not bpm or abs(bpm - grid["bpm"]) <= 1.5 or o.get("bpm_auto", True):
-            bpm = grid["bpm"]
-        drop = snap_drop(drop, grid)
-        job.say("Takt (KI): %.1f BPM, %d Schläge im Ausschnitt – Schnitte rasten auf die echten Beats ein" % (grid["bpm"], len(grid["beats"])))
-    look = o.get("look", "vhs")
-    rnd = random.Random()
-    mode = o.get("mode")
-    nsel = len([c for c in (o.get("selected") or []) if isinstance(c, dict)])
-    if mode == "auto":
-        # Anzahl der Clips entscheidet: 1 Clip = eine durchgehende Einstellung, ab 2 = Schnitte im Takt
-        mode = "eins" if nsel == 1 else "multi"
-        o["mode"] = mode
-        tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
-        # v2.17: neue Videos wählen den Look selbst nach dem Material („auto“); nur ein ausdrücklich gesetzter Look bleibt
-        look = o.get("look") if o.get("lookFix") and o.get("look") in PICK_LOOKS else "auto"
-        job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or (int(o["clips"]) if str(o.get("clips") or "").isdigit() else 5), CUT_NAMES.get(o.get("cut"), "Normal")),
-                                    "wird nach deinem Material gewählt" if look == "auto" else LOOK_NAMES.get(look, look)))
-    elif mode in MODES:
-        look, tempo, fx = MODES[mode]
-    else:
-        fx = o.get("fx") or ("on" if o.get("chaos") else "off")
-    chaos = {"on": "on", "light": "light"}.get(fx, 0)
-    slowmo = bool(o.get("slowmo"))
-    # Varianten: (Look, Schnitt-Stil, Chaos, Name)
-    if o.get("variants"):
-        variants = choose_variants(look, tempo, fx, rnd)
-    elif fx == "both":
-        variants = [(look, tempo, 0, "Normal"), (look, tempo, "on", "Chaos")]
-    else:
-        variants = [(look, tempo, chaos, "")]
-
-    sel = [c for c in (o.get("selected") or []) if isinstance(c, dict) and c.get("var") and c.get("id")]
-    if sel:
-        for c in sel:
-            c["dur"] = float(c.get("dur") or 0)
-            c["var"] = [tuple(v) for v in c["var"]]
-            c["id"] = re.sub(r"[^\w-]", "_", str(c["id"]))[:80]
-        if mode == "eins" and len(sel) > 1:
-            job.say("Eine Einstellung: nehme nur deinen ersten Clip (%s)" % sel[0].get("term", ""), 10)
-            sel = sel[:1]
-        job.say("%d ausgewählte Clips" % len(sel), 10)
-        nsrc, inter = len(sel), sel
-    else:
-        if not terms:
-            raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
-        pools = search_all(job, terms, o, cfg, W, H)
-        active = [t for t in pools if pools[t]]
-        if not active:
-            raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
-                            "z. B. „purple sky“, „crows“, „city lights night“.")
-
-        # 2) Wenige Quellclips auswählen (abwechselnd aus allen Suchbegriffen)
-        nsrc = max(2, min(12, int(o.get("clips") or 5)))
-        used = set(load_json(USED, []))
-        order = active[:]
-        rnd.shuffle(order)
-        if clip_ready():                                 # Bild-KI: Vorschaubilder prüfen, bevor geladen wird
-            clip_score_thumbs([c for t in order for c in pools[t][:24]], limit=96)
-            cs_ = load_json(CLIP_SCORES, {})
-            drop = 0
-            for t in order:                              # Archiv-Vorschaubilder sind oft die Titelkarte → dort nur weich
-                keep = [c for c in pools[t] if src_key(c) == "Internet" or clip_penalty((cs_.get(c["id"]) or [0, 0, 0])[2]) < 0.8]
-                if len(keep) >= 3:
-                    drop += len(pools[t]) - len(keep)
-                    pools[t] = keep
-            if drop:
-                job.say("  Bild-KI: %d Treffer mit Text/Screenshot/Abspann im Vorschaubild aussortiert" % drop)
-        for t in order:
-            pools[t] = rank(pools[t])
-            pools[t].sort(key=lambda c: c["id"] in used)
-        iters = {t: iter([c for c in pools[t] if c["dur"] >= 3]) for t in order}
-        inter, ids = [], set()
-        while len(inter) < nsrc + 8 and iters:
-            for t in list(iters):
-                c = next(iters[t], None)
-                if c is None:
-                    del iters[t]
-                elif c["id"] not in ids:
-                    ids.add(c["id"])
-                    inter.append(c)
-        if not inter:
-            raise UserError("Keine passenden Clips gefunden. Probier andere Suchbegriffe.")
-
-    # 3) Laden (fehlgeschlagene Clips werden durch Reserve ersetzt)
-    def dl(c):
-        if str(c.get("id") or "").startswith("own_"):    # v2.20: eigener Clip liegt schon da
-            p = own_path(c["id"])
-            if not p:
-                raise UserError("Eigener Clip „%s“ ist nicht mehr da." % (c.get("term") or c["id"]))
-            os.utime(p)
-            return p
-        v = pick_variant(c, W, H)
-        path = os.path.join(CLIPS, "%s_%dx%d.mp4" % (c["id"], v[0], v[1]))
-        download(v[2], path)
-        return path
-
-    job.say("Lade %d Clips …" % min(nsrc, len(inter)), 12)
-    sources, queue = [], inter[:]
-    while len(sources) < nsrc and queue:
-        batch = [queue.pop(0) for _ in range(min(nsrc - len(sources), len(queue)))]
-        with ThreadPoolExecutor(4) as ex:
-            futs = [(c, ex.submit(dl, c)) for c in batch]
-        for c, f in futs:
-            try:
-                c = dict(c)
-                c["path"] = f.result()
-                sources.append(c)
-            except Exception as e:
-                job.say("  Clip übersprungen (%s): %s" % (c["src"], str(e)[:90]))
-                logline("Download-Fehler %s: %r" % (c.get("page"), e))
-        job.progress = 12 + 38.0 * len(sources) / nsrc
-    if not sources:
-        raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
-    def analyze(s):
-        s["crop"] = detect_crop(s["path"], s["dur"])
-        bar = bool(s["crop"])
-        s["crop"], said = fix_chain(s["path"], s["crop"])
-        if said:
-            job.say("  %s: %s" % (s["term"], ", ".join(said)))
-        if fmt == "squash":                              # v2.22: hochkant ins Breitbild → in die Breite ziehen statt Streifen
-            k = squash_stretch(s["path"], s["crop"])
+        cuts, last = [], 0.0
+        for o in offs:
+            if o - last >= 0.55 and p["L"] - o >= 0.55 and rnd.random() < pr:
+                cuts.append(o)
+                last = o
+        if not cuts:
+            out.append(p)
+            continue
+        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid")}
+        tight, prev, dur, sp = rnd.random() < 0.3, 0.0, float(p["c"].get("dur") or 0), p["speed"]
+        for k, o in enumerate(cuts + [p["L"]]):
+            st = round(p["start"] + prev * sp, 3)
+            L = round(o - prev, 3)
+            q = dict(keep, L=L, start=st, need=round(min(L * sp + 0.3, max(0.3, dur - st)), 3), tight=tight)
             if k:
-                s["crop"] = (s["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
-                job.say("  %s: hochkant → in die Breite gezogen (×%.1f), damit alles drauf ist" % (s["term"], k))
-        if bar:
-            job.say("  Balken am Rand entfernt (%s)" % s["term"])
-        s["cuts"] = []
-        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
-        if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
-            s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
-        if s["cuts"]:
-            job.say("  %s: %d harte Schnitte im Material erkannt – Einstellungen werden nicht darüber gelegt" % (s["term"], len(s["cuts"])))
-        if s["act"]:
-            dead = sum(1 for x in s["act"] if x < 1.2) / 4.0
-            if dead >= 1.5:
-                job.say("  %s: ca. %.0f s ohne viel Bewegung – die Stellen werden gemieden" % (s["term"], dead))
-        if clip_ready():
-            bad = apply_clip_scan(s, clip_scan(s, s.get("term") or ""))
-            if bad >= 1:
-                job.say("  %s: ca. %.0f s Texttafel/Abspann/Screenshot/Schwarzbild erkannt (Bild-KI) – die Stellen werden gemieden"
-                        % (s["term"], bad))
-    for s in sources:
-        analyze(s)
-    swaps = 0                                            # Clips, die fast nur aus Text/Abspann bestehen, gegen Reserve tauschen
-    for k, s in enumerate(list(sources)):
-        if s.get("clean", 1.0) >= 0.35 or sel or swaps >= 3:
-            continue
-        while queue and swaps < 3:
-            c = dict(queue.pop(0))
-            try:
-                c["path"] = dl(c)
-            except Exception:
-                continue
-            analyze(c)
-            swaps += 1
-            if c.get("clean", 1.0) >= 0.35:
-                job.say("  Bild-KI: Clip „%s“ war fast nur Text/Abspann/Screenshot – durch einen anderen ersetzt" % s["term"])
-                sources[sources.index(s)] = c
-                break
-    if not sel and len(sources) > 1:                     # bleibt einer fast unbrauchbar: lieber weglassen, wenn genug andere da sind
-        good = [s for s in sources if s.get("clean", 1.0) >= 0.35]
-        if len(good) < 2:                                # sonst nur, was praktisch ganz Abspann/Schwarzbild ist
-            good = [s for s in sources if s.get("clean", 1.0) > 0.15]
-        if good and len(good) < len(sources):
-            job.say("  Bild-KI: %d Clip(s) mit fast nur Text/Abspann weggelassen" % (len(sources) - len(good)))
-            sources = good
-    for s in sources:
-        s["mixlook"] = rnd.choice(MIX_LOOKS)
-        s["last"] = None
-    job.say("  %d Clips: %s" % (len(sources), ", ".join(s["term"] for s in sources)))
-    if mode == "eins" and len(sources) == 1 and total and sources[0]["dur"] < total * 0.8:
-        s0 = sources[0]
-        reps = max(1, int(math.ceil(total / (2 * max(1.0, s0["dur"] - 0.2)))))
-        boom = os.path.join(TMP, "boom_%s.mp4" % re.sub(r"\W", "", str(s0.get("id", "x")))[:40])
-        try:
-            run_ff(["-i", s0["path"], "-filter_complex",
-                    "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=%d:32767:0,setpts=N/FRAME_RATE/TB[v]" % (reps - 1),
-                    "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", boom])
-            s0["path"], s0["dur"] = boom, s0["dur"] * 2 * reps
-            job.say("  Clip kürzer als dein Ausschnitt → läuft vor und zurück (Bumerang) statt in Zeitlupe")
-        except Exception as e:
-            logline("Bumerang fehlgeschlagen: %r" % e)
+                q["punch"] = True
+            out.append(q)
+            tight, prev = not tight, o
+        n += len(cuts)
+    return out, n
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
-    job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
-    job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
-    plans = {}
-    alook = None
-    say_wishes(job, sources, set_wishes(sources, clean_caps(o.get("captions")), first=bool(sel)), bool(sel))
-    for vi, (vlook, vstyle, vchaos, vname) in enumerate(variants):
-        if vstyle not in plans:   # gleicher Stil = gleiche Schnitte (fairer Vergleich Normal/Chaos)
-            vtotal = total or organic_length(sources, vstyle, bpm, rnd)
-            if not total:
-                job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
-            intro = pick_intro(rnd, vtotal, vstyle, len(sources))
-            plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
-                                      grid, cap_starts(o), job)
-            say_intro(job, plans[vstyle])
-        if vlook == "auto":
-            # v2.17: bewertet genau die Stellen, die im Video landen (die längsten Einstellungen) – nicht irgendwo im Clip
-            if not alook:
-                big = sorted(plans[vstyle], key=lambda q: -q["L"])[:6]
-                alook, why = auto_look(sources, W, H, pts=[(q["c"], q["start"] + q["L"] * q.get("speed", 1.0) * 0.5) for q in big])
-                job.say("Look automatisch: %s (%s)" % (LOOK_NAMES.get(alook, alook), why))
-                o["_autolook"] = alook                   # v2.43: steht im Rezept → „gleich wieder weggemacht“ zählt gegen den Look
-            vlook = alook
-        render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
-                       vlook, vstyle, vname)
-    _finish_build(job, [p for pl in plans.values() for p in pl])
+
+# v2.2: Der Anfang darf nicht bei jedem Video gleich sein (sonst merkt man sofort das Programm). Mehrere Arten
+# zu starten + Hook-Kamera, gewichtet zufällig; was in den letzten Videos dran war, wird seltener (intros.json).
+INTROS = {"hold_move": ("Langer Hook + Kamera-Übergang", 2.5), "hold_cut": ("Langer Hook + harter Schnitt", 2.0),
+          "short": ("Kurzer Hook", 2.0), "cold": ("Kaltstart: schnelle Schnitte, dann Hook", 2.0),
+          "build": ("Ohne Hook, direkt im Takt", 1.2)}
+HOOK_CAMS = {"push": ("fährt langsam rein", 3.0), "pull": ("zieht langsam raus", 2.0),
+             "drift": ("gleitet seitlich", 2.0), "still": ("steht ruhig", 1.2)}
+INTRO_MEM = os.path.join(HOME, "intros.json")
+
+
+def intro_memory():
+    m = load_json(INTRO_MEM, [])
+    return m if isinstance(m, list) else []
+
+
+def remember_intro(entry):
+    m = intro_memory()[-19:] + [entry]
+    try:
+        save_json(INTRO_MEM, m)
+    except Exception:
+        pass
+
+
+def fresh_weight(key, base, field, mem):
+    """Basisgewicht, aber seltener, wenn es eben erst dran war."""
+    last = [x.get(field) for x in mem[-3:]]
+    if last and last[-1] == key:
+        return base * 0.12
+    return base * (0.5 if key in last else 1.0)
+
+
+def pick_intro(rnd, total, style, nsrc=3):
+    mem = intro_memory()
+    kinds = [k for k in INTROS
+             if not (k == "cold" and (total < 12 or style in ("calm", "flow", "slow") or nsrc < 2))
+             and not (k in ("hold_move", "hold_cut") and total < 9)]
+    base = {k: INTROS[k][1] * (1.6 if k == "cold" and style in ("fast", "burst", "hook") else 1.0) for k in kinds}
+    try:
+        tab = perf_table()                               # echte Zahlen: was bei deinem Publikum lief, kommt öfter
+    except Exception:
+        tab = {}
+    kind = rnd.choices(kinds, [fresh_weight(k, base[k], "intro", mem) * perf_factor("Anfang", INTROS[k][0], tab) for k in kinds])[0]
+    cams = list(HOOK_CAMS)
+    cam = rnd.choices(cams, [fresh_weight(k, HOOK_CAMS[k][1], "cam", mem) * perf_factor("Hook-Kamera", HOOK_CAMS[k][0], tab) for k in cams])[0]
+    return {"kind": kind, "cam": cam}
+
+
+HOOK_MAX = 5.0       # v2.14: so lang darf der Hook nach dem Zusammenlegen höchstens werden (geplant: ≤ 4,8 s)
+
+
+def shape_intro(lens, bar, intro, rnd, drop=0):
+    """Längen am Anfang je nach Intro umbauen. Rückgabe: (neue Längen, Index der Hook-Einstellung oder None).
+    Die Schnitte danach bleiben, wo sie waren (sie liegen ja schon auf dem Takt)."""
+    kind = (intro or {}).get("kind") or "hold_move"
+    total = sum(lens)
+    if len(lens) < 3 or total < 8 or kind == "build":
+        return list(lens), (0 if kind == "build" else None)
+    beat = bar / 4.0
+    pick = lambda opts, lo, hi, dflt: rnd.choice([k * bar for k in opts if lo <= k * bar <= hi] or [dflt])
+    if kind in ("hold_move", "hold_cut"):
+        prefix, at = [pick((1, 1.5, 2, 3), 2.4, 4.8, min(4.6, 2 * bar))], 0   # v2.13: max 4,8 s (vorher 7,2 – bei 81 BPM 6,3 s Hook)
+    elif kind == "short":
+        prefix, at = [pick((0.5, 1), 1.3, 3.4, bar)], 0
+    else:                                                # Kaltstart: 2–4 schnelle Bilder auf den Schlägen, dann der Hook
+        unit = beat * (2 if beat < 0.42 else 1)
+        quick = [u * unit for u in rnd.choice([[1, 1, 2], [2, 1, 1], [1, 1, 1, 1], [2, 2], [1, 2, 1]])]
+        prefix = quick + [pick((1, 1.5, 2), 2.2, 4.8, min(4.6, 2 * bar))]
+        at = len(quick)
+    T0 = sum(prefix)
+    if T0 > total - 2.0 or (drop and drop < T0 + 0.5):
+        return list(lens), 0                             # passt nicht (zu kurz / Drop zu früh) → wie gehabt
+    cuts, acc = [], 0.0
+    for x in lens[:-1]:
+        acc += x
+        cuts.append(acc)
+    rest = [c for c in cuts if c > T0 + 0.45]
+    pts = [T0] + rest + [total]
+    return prefix + [pts[i + 1] - pts[i] for i in range(len(pts) - 1)], at
+
+
+def say_intro(job, picks):
+    h = next((i for i, p in enumerate(picks[:6]) if p.get("hookat")), None)
+    if h is None or len(picks) < 2:
+        return
+    p = picks[h]
+    txt = "  Anfang: %s" % INTROS.get(p.get("intro"), ("?",))[0]
+    if p.get("hook"):
+        txt += " · Hook %.1f s, Kamera %s (%s)%s" % (p["L"], HOOK_CAMS.get(p.get("hookcam"), ("?",))[0], p["c"]["term"],
+                                                       " · Bild-Ästhetik %.2f" % p["aesth"] if p.get("aesth") is not None else "")
+    job.say(txt)
+
+
+def mark_intro(picks, at, intro):
+    """Merkt sich am Clip, wo der Hook sitzt und wie der Anfang gebaut ist (steht so auch im Rezept)."""
+    if at is not None and 0 <= at < len(picks):
+        picks[at] = dict(picks[at], hookat=True, intro=(intro or {}).get("kind") or "hold_move",
+                         hookcam=(intro or {}).get("cam") or "push")
+    return picks
+
+
+# v2.19 – Bericht 10.12.: „wenn ich Clip 1 und 2 auswähle, soll er mit Clip 1 anfangen – das ist meistens, was ich zuerst sage“
+# und „am liebsten erkennt er, was im Bild ist, und passt es an den Text an“. Jeder Clip bekommt Wünsche `wish` =
+# [(von, bis, stärke)] in Video-Zeit; der Schnittplan nimmt dort bevorzugt diesen Clip (plan_phrase/plan_picks), der Hook
+# auch (choose_hook), plan_score belohnt Treffer, match_order tauscht sie nicht weg.
+# Text → Bild: Wörter werden ins Englische übersetzt (LYRIC_EN, CLIP versteht kein Deutsch – „Handy“ landete beim Auto),
+# dann mit CLIP gegen den Suchbegriff des Clips (stärkstes Signal, gemessen: richtiger Begriff z ≈ 2,7–5, andere ≈ 0,5–1,9)
+# und gegen Bilder aus dem Clip verglichen (je Clip gegen IDEA_VOCAB normiert – sonst gewinnt immer derselbe Clip).
+LYRIC_EN = {
+    "handy": "phone", "handys": "phone", "telefon": "phone", "iphone": "phone", "smartphone": "phone", "phone": "phone",
+    "geld": "money", "guap": "money", "cash": "money", "kohle": "money", "knete": "money", "para": "money", "racks": "money",
+    "bands": "money", "scheine": "money", "euro": "money", "euros": "money", "money": "money", "patte": "money", "flous": "money",
+    "auto": "car", "autos": "car", "wagen": "car", "karre": "car", "benz": "car", "mercedes": "car", "bmw": "car", "audi": "car",
+    "porsche": "sports car", "lambo": "sports car", "ferrari": "sports car", "bentley": "luxury car", "rolls": "luxury car",
+    "maybach": "luxury car", "car": "car", "whip": "car", "lane": "highway", "autobahn": "highway", "highway": "highway",
+    "rennen": "race", "race": "race", "racing": "race", "drift": "drift", "motorrad": "motorcycle", "bike": "motorcycle",
+    "himmel": "sky", "sky": "sky", "stern": "star", "sterne": "stars", "star": "star", "stars": "stars", "mond": "moon",
+    "moon": "moon", "sonne": "sun", "sun": "sun", "sonnenuntergang": "sunset", "sunset": "sunset", "wolke": "cloud",
+    "wolken": "clouds", "regen": "rain", "rain": "rain", "gewitter": "lightning", "blitz": "lightning", "sturm": "storm",
+    "polarlicht": "aurora", "nordlicht": "aurora", "polarisierst": "aurora", "meer": "ocean", "ozean": "ocean", "ocean": "ocean",
+    "see": "lake", "wasser": "water", "water": "water", "welle": "wave", "wellen": "waves", "strand": "beach", "beach": "beach",
+    "insel": "island", "palme": "palm tree", "palmen": "palm trees", "pool": "pool", "feuer": "fire", "fire": "fire",
+    "flamme": "flame", "flammen": "flames", "rauch": "smoke", "smoke": "smoke", "nebel": "fog", "schnee": "snow", "snow": "snow",
+    "eis": "ice", "berg": "mountain", "berge": "mountains", "wald": "forest", "baum": "tree", "blume": "flower",
+    "blumen": "flowers", "rose": "rose", "rosen": "roses", "wüste": "desert", "nacht": "night", "night": "night",
+    "stadt": "city", "city": "city", "straße": "street", "strasse": "street", "street": "street", "brücke": "bridge",
+    "bridge": "bridge", "hood": "street", "block": "street", "club": "club", "party": "party", "bühne": "stage",
+    "tanzen": "dancing", "tanz": "dance", "dance": "dance", "herz": "heart", "heart": "heart", "kuss": "kiss", "kiss": "kiss",
+    "tränen": "tears", "träne": "tear", "blut": "blood", "augen": "eyes", "auge": "eye", "eyes": "eyes", "lippen": "lips",
+    "haare": "hair", "hair": "hair", "gesicht": "face", "hand": "hand", "hände": "hands", "mädchen": "girl", "girl": "girl",
+    "baby": "girl", "frau": "woman", "bh": "lingerie", "dessous": "lingerie", "kleid": "dress", "gold": "gold",
+    "kette": "gold chain", "chain": "gold chain", "uhr": "watch", "rolex": "luxury watch", "diamant": "diamond",
+    "diamanten": "diamonds", "diamond": "diamond", "diamonds": "diamonds", "ice": "diamonds", "schmuck": "jewelry",
+    "ring": "ring", "safe": "safe", "tresor": "safe", "champagner": "champagne", "flasche": "bottle", "wein": "wine",
+    "lean": "purple drink", "becher": "cup", "zigarette": "cigarette", "kippe": "cigarette", "joint": "smoke", "weed": "weed",
+    "flugzeug": "airplane", "jet": "private jet", "privatjet": "private jet", "boot": "boat", "yacht": "yacht",
+    "zug": "train", "bahn": "train", "train": "train", "hund": "dog", "dog": "dog", "katze": "cat", "pferd": "horse",
+    "vogel": "bird", "vögel": "birds", "fisch": "fish", "hai": "shark", "löwe": "lion", "tiger": "tiger", "wolf": "wolf",
+    "schlange": "snake", "snake": "snake", "hirsch": "deer", "reh": "deer", "ball": "ball", "fußball": "soccer",
+    "fussball": "soccer", "basketball": "basketball", "skate": "skateboard", "longboard": "skateboard", "gym": "gym",
+    "schuhe": "sneakers", "sneaker": "sneakers", "sneakers": "sneakers", "spiegel": "mirror", "kamera": "camera",
+    "fernseher": "television", "laptop": "laptop", "macbook": "laptop", "computer": "computer", "kerze": "candle",
+    "licht": "light", "lichter": "lights", "neon": "neon lights", "laser": "laser", "tempel": "temple", "kirche": "church",
+    "haus": "house", "villa": "villa", "penthouse": "penthouse", "fenster": "window", "bett": "bed", "dach": "rooftop",
+}
+
+
+def _word_set(text):
+    return [w.replace("*", "") for w in re.findall(r"[a-zäöüß*]+", str(text or "").lower()) if len(w.replace("*", "")) >= 2]
+
+
+_WISH_BASE = {}
+
+
+def _clip_wish_scores(sources, queries):
+    """CLIP: pro Anfrage (englisches Bildwort) und Clip ein z-Wert = Begriff + 0,6 × Bild, je Clip gegen IDEA_VOCAB normiert.
+    → {anfrage: [z je Clip]} oder None ohne Bild-KI."""
+    m = clip_ready()
+    if not m or not queries:
+        return None
+    try:
+        with _CLIP_LOCK:
+            B = m.texts(["a photo of a %s" % v for v in IDEA_VOCAB])
+            T = m.texts(["a photo of a %s" % (s_.get("term") or "thing") for s_ in sources])
+            ims = []
+            for s_ in sources:
+                key = (s_.get("path"), round(float(s_.get("dur") or 0), 1))
+                if key not in _WISH_BASE:
+                    d = float(s_.get("dur") or 0)
+                    fr = [f for f in clip_frames(s_["path"], [d * q for q in (0.15, 0.35, 0.55, 0.75)], s_.get("crop")) if f is not None]
+                    e = m.images(fr).mean(0) if fr else None
+                    _WISH_BASE[key] = None if e is None else e / e.norm()
+                ims.append(_WISH_BASE[key])
+            Q = m.texts(["a photo of a %s" % q for q in queries])
+
+            def z(E):
+                bb = E @ B.T
+                return ((E @ Q.T) - bb.mean(1, keepdim=True)) / bb.std(1, keepdim=True)
+            zt = z(T)                                    # Clips × Anfragen
+            out = {}
+            ok = [i for i, e in enumerate(ims) if e is not None]
+            zi = z(m.torch.stack([ims[i] for i in ok])) if ok else None
+            for qi, q in enumerate(queries):
+                row = []
+                for ci in range(len(sources)):
+                    v = float(zt[ci, qi])
+                    if zi is not None and ci in ok:
+                        v += 0.6 * float(zi[ok.index(ci), qi])
+                    row.append(v)
+                out[q] = row
+            return out
+    except Exception as e:
+        logline("Text ↔ Bild: %r" % e)
+        return None
+
+
+def set_wishes(sources, caps, first=True):
+    """Wünsche an die Clips hängen (siehe oben). caps = [(text, von, bis)] in Video-Zeit. → Liste (zeile, clip) fürs Log."""
+    for s_ in sources:
+        s_["wish"] = []
+        s_.pop("first", None)
+    if len(sources) < 2:
+        return []
+    if first:                                            # Anfang = dein erster Clip (Reihenfolge der Auswahl)
+        sources[0]["wish"].append((0.0, 0.01, 1.0))
+        sources[0]["first"] = True                       # v2.23: hat am Anfang Vorrang vor Textzeilen-Wünschen
+    lines = [(t, a, e, [LYRIC_EN[w] for w in _word_set(t) if w in LYRIC_EN]) for t, a, e in caps or []]
+    tw = [set(_word_set(s_.get("term"))) for s_ in sources]
+    sc = _clip_wish_scores(sources, sorted({q for *_, qs in lines for q in qs}))
+    hits = []
+    for t, a, e, qs in lines:
+        best = None
+        for w in _word_set(t):                           # Wort steht wörtlich im Suchbegriff („Longboard“, „Bentley“)
+            if len(w) >= 4:
+                ks = [i for i, ws in enumerate(tw) if any(x.startswith(w) or w.startswith(x) for x in ws if len(x) >= 4)]
+                if len(ks) == 1:
+                    best = (9.0, ks[0])
+        for q in qs:
+            if sc:
+                row = sc[q]
+                o = sorted(range(len(row)), key=lambda i: -row[i])
+                if row[o[0]] >= 2.4 and row[o[0]] - row[o[1]] >= 0.9 and (best is None or row[o[0]] > best[0]):
+                    best = (row[o[0]], o[0])
+            else:                                        # ohne Bild-KI: Übersetzung steckt im Suchbegriff („phone“ ⊂ „smartphone“)
+                ks = [i for i, ws in enumerate(tw) if any(q.split()[-1] in x for x in ws)]
+                if len(ks) == 1 and best is None:
+                    best = (5.0, ks[0])
+        if best:
+            sources[best[1]]["wish"].append((a, e, 0.85))
+            hits.append((t, sources[best[1]].get("term") or "?"))
+    return hits
+
+
+def say_wishes(job, sources, hits, first):
+    if len(sources) < 2:
+        return
+    if first:
+        job.say("  Anfang mit deinem ersten Clip (%s)" % (sources[0].get("term") or "Clip 1"))
+    if hits:
+        job.say("  Text ↔ Bild: " + " · ".join("„%s“ → %s" % (t[:28], c) for t, c in hits[:6]) + (" …" if len(hits) > 6 else ""))
+
+
+def wish_of(s_, T, L):
+    """Wie sehr soll Clip s_ im Zeitraum T … T+L laufen? 0 … 1 (Anteil des kürzeren Stücks × Stärke)."""
+    best = 0.0
+    for a, b, w in s_.get("wish") or ():
+        ov = min(b, T + L) - max(a, T)
+        if ov > 0:
+            best = max(best, w * min(1.0, ov / max(0.01, min(b - a, L))))
+    return best
+
+
+def wish_score(picks):
+    """Für plan_score: je Einstellung +1, wenn der gewünschte Clip läuft, −1, wenn ein anderer gewünscht war."""
+    cs = list({id(p["c"]): p["c"] for p in picks}.values())
+    if not any(c.get("wish") for c in cs):
+        return 0.0
+    T, sc = 0.0, 0.0
+    for p in picks:
+        own = wish_of(p["c"], T, p["L"])
+        other = max([wish_of(c, T, p["L"]) for c in cs if c is not p["c"]] or [0.0])
+        sc += own - other
+        T += p["L"]
+    return sc
+
+
+def mark_wished(picks):
+    T = 0.0
+    for p in picks:
+        if wish_of(p["c"], T, p["L"]) >= 0.5:
+            p["wished"] = True
+        T += p["L"]
+    return picks
 
 
 # v2.22 – Bericht 10.12. 21:58: „vertikales Video für die Smash-Geschichte – hat es gar nicht gescheit verzerrt. Der kann es ja in
@@ -4400,51 +4737,6 @@ def polish_picks(picks, rnd, job=None):
     return picks
 
 
-def pack_all(picks, sources, rnd):
-    """Letzter sauberer Ausweg (v2.6, „am Ende wiederholt sich bisschen“): Wenn Schritt für Schritt kein Platz mehr frei
-    ist, obwohl insgesamt genug Material da ist, ALLE Einstellungen neu verteilen – größte zuerst in die Abschnitte
-    zwischen harten Schnitten (aller Clips), darin in Video-Reihenfolge. Reicht es nicht, laufen alle gleichmäßig
-    etwas langsamer (nie unter halbe Geschwindigkeit). Gibt die Anzahl gebremster Einstellungen zurück, sonst None."""
-    segs0 = []
-    for s_ in sources:
-        dur = float(s_.get("dur") or 0)
-        lead = min(12.0, dur * 0.03) if dur > 120 else 0.15
-        b = sorted(set([lead, dur - 0.05] + [c for c in s_.get("cuts") or () if lead < c < dur - 0.05]))
-        segs0 += [(s_, a_, b_) for a_, b_ in zip(b, b[1:]) if b_ - a_ > 0.4]
-    for f in (1.0, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55):
-        sp = [max(0.5, p["speed"] * f) for p in picks]
-        w = [p["L"] * sp[i] + 0.12 for i, p in enumerate(picks)]
-        segs = [[s_, a_, b_, []] for s_, a_, b_ in segs0]
-        ok = True
-        for i in sorted(range(len(picks)), key=lambda i: -w[i]):
-            home = picks[i]["path"]
-            fit = [g for g in segs if (g[2] - g[1]) - sum(w[k] for k in g[3]) >= w[i] - 0.001]
-            if not fit:
-                ok = False
-                break
-            # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
-            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
-            g[3].append(i)
-        if not ok:
-            continue
-        slowed = 0
-        for s_, a_, b_, js in segs:
-            js.sort()
-            slack = (b_ - a_) - sum(w[k] for k in js)
-            x = a_ + slack * rnd.uniform(0.1, 0.9) / max(1, len(js)) if js else a_
-            for k in js:
-                p = picks[k]
-                slowed += sp[k] < p["speed"] - 1e-6
-                dur = float(s_.get("dur") or 0)
-                q = {kk: v for kk, v in p.items() if not (kk in ("mot", "cstat") and (s_ is not p["c"] or sp[k] != p["speed"]))}
-                picks[k] = dict(q, c=s_, path=s_["path"], speed=round(sp[k], 3), start=round(x, 3),
-                                need=min(max(p["need"], w[k]), dur - x))
-                x += w[k] + slack * rnd.uniform(0.1, 0.9) / max(1, len(js))
-                x = min(x, b_ - sum(w[j] for j in js[js.index(k) + 1:]))
-        return slowed
-    return None
-
-
 def remember_look(look, mode=None):
     """v2.8 – Bericht 20:16: „den organischen Look mach ich immer weg“. Neue Videos starteten mit dem Look vom letzten
     BAUEN – auch wenn du danach jedes Mal umgestellt hast. Jetzt merkt sich das Programm den Look, den du zuletzt
@@ -4527,6 +4819,221 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
     return mark_wished(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job))
+
+
+def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid"):
+    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
+    Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
+    bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
+    lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
+    lens, at = shape_intro(lens, bar, intro, rnd, drop)
+    order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
+    for s in order:
+        s["pos"], s["usedw"] = None, []
+    # v2.8: Wenig Material (Bericht 20:16: 10 s + 16 s für 20,6 s) → EIN Tempo für alles, leicht langsamer. Vorher wurden
+    # einzelne Einstellungen zufällig bis ×0,55 gebremst, damit alles reinpasst – das wirkte zusammengeschustert.
+    mat = sum(max(0.0, float(x.get("dur") or 0) - 0.6) for x in order) or 1.0
+    uni = 1.0
+    if slowmo and total / mat > 0.55:
+        uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
+    picks, prev, T = [], None, 0.0
+    solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd)   # v2.23: Szenen statt Einzelschnitte
+    first = (solo + 1) if solo is not None else 0
+    seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
+    for bi, (L, offs) in enumerate(blocks):
+        pool = [x for x in order if x is not prev] or order
+        if bi == 0 and any(x.get("first") for x in pool):     # v2.23: Clip 1 macht immer den Anfang
+            pool = [x for x in pool if x.get("first")]
+        fresh = [x for x in intro_q if x in pool and id(x) not in seen]
+        if bi >= first and fresh and (L >= READ_MIN - 0.05 or len(seen) < 1) and \
+                not any(wish_of(x, T, L) >= 0.5 for x in pool if x not in fresh):
+            s = fresh[0]                                 # noch nicht gezeigt → jetzt einführen
+        elif len(pool) == 1:
+            s = pool[0]
+        else:                                            # zurück zum am längsten nicht gesehenen (mit etwas Zufall + Wünschen)
+            if L < READ_MIN - 0.05 and bi >= first:      # kurze Szene: nur Bekanntes, nichts Neues einführen
+                pool = [x for x in pool if id(x) in seen] or pool
+            left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
+            age = [bi - seen.get(id(x), -3) for x in pool]
+            s = rnd.choices(pool, [(a ** 2) * min(1.0, lf / 3.0) * rnd.uniform(0.8, 1.25) * (1 + 30 * wish_of(x, T, L))
+                                   for a, lf, x in zip(age, left, pool)])[0]
+        seen[id(s)] = bi
+        T += L
+        prev = s
+        speed = uni if uni < 1.0 else (0.8 if slowmo and style != "burst" and L >= 2.5 and rnd.random() < 0.25 else 1.0)
+        need = L * speed + 0.6
+        if need > s["dur"] - 0.2:
+            speed = max(0.6, (s["dur"] - 0.8) / L)
+            need = L * speed + 0.4
+        st = s["pos"]
+        if st is None or st + need > s["dur"] - 0.2 or crosses_cut(s, st, need):
+            st = best_start(s, need, rnd, s["usedw"])     # Anfang bzw. neuer Abschnitt mit viel Bewegung
+        st = max(0.0, min(st, s["dur"] - need - 0.1))
+        s["usedw"].append(st)
+        s["pos"] = st + L * speed                       # nächstes Mal geht's dort weiter
+        q = {"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True, "scene": True}
+        if offs:
+            q["grid"] = offs
+        picks.append(q)
+    return mark_intro(picks, (min(at, len(picks) - 1) if at is not None else None), intro)
+
+
+def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
+    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
+        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style)
+    """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
+    außer als bewusster Rücksprung (Stotterer)."""
+    for s in sources:
+        s["last"], s["usedw"] = None, []
+    rstyle = style
+    if len(sources) <= 2 and style in ("mid", "fast"):
+        rstyle = {"mid": "slow", "fast": "mid"}[style]   # wenig Material → weniger, längere Schnitte
+    raw = (phrase_lengths(total, bpm, style, rnd, drop) if style in PHRASES      # v2.13: auch bei 1 oder 5+ Clips
+           else plan_rhythm(total, rstyle, bpm, rnd, drop))
+    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    cap = max(2 * 4 * b, 3.0)                     # höchstens ~2 Takte am Stück
+    if style != "flow":
+        r2 = []
+        for x in raw:
+            while x > cap + 0.01:
+                r2.append(cap); x -= cap
+            r2.append(x)
+        raw = r2
+    raw, at = shape_intro(raw, 4 * b, intro, rnd, drop) if intro else (hook_lengths(raw, 4 * b, drop), 0)
+    if len(sources) == 1 and style in ("calm", "slow", "flow"):
+        raw, at = [total], 0   # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
+    cuts, acc = [0], 0.0
+    for x in raw:
+        acc += x
+        cuts.append(int(round(acc * 30)))
+    lengths = [(cuts[i + 1] - cuts[i]) / 30.0 for i in range(len(raw)) if cuts[i + 1] > cuts[i]]
+    picks, prev, T = [], None, 0.0
+    for L in lengths:
+        T0, T = T, T + L
+        # v2.7: „zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“.
+        # Absichtliche Sprünge/Stotterer im selben Clip gibt es nur noch, wenn es nur einen Clip gibt.
+        stutter = len(sources) == 1 and style != "flow" and prev is not None and prev["last"] is not None and rnd.random() < 0.12
+        if stutter:
+            s = prev
+        else:
+            pool = [x for x in sources if x is not prev] or sources
+            s = rnd.choices(pool, [min(30.0, max(3.0, float(x.get("dur") or 10))) * x.get("clean", 1.0) * (1 + 30 * wish_of(x, T0, L))
+                                   for x in pool])[0]   # lange Clips öfter, Abspann-Rollen seltener; v2.19: Wunsch (Clip 1, Text)
+        speed = rnd.choice([0.5, 0.6, 0.75]) if slowmo and L >= 1.0 and rnd.random() < 0.4 else 1.0
+        if speedups and rnd.random() < 0.2:
+            speed = rnd.choice([1.6, 2.0])
+        need = L * speed + 1.0
+        if s["dur"] < need + 0.6:
+            speed = max(0.25, (s["dur"] - 1.4) / L)
+            need = L * speed + 0.9
+        vis = L * speed + 0.4                # tatsächlich sichtbarer Teil (need enthält Reserve)
+        if stutter and s.get("act"):
+            st0 = max(0.0, min(s["last"], s["dur"] - need - 0.3))
+            top = sorted(s["act"])[int(len(s["act"]) * 0.75)] or 1.0
+            if window_activity(s["act"], st0, max(0.5, need - 0.9)) < 0.45 * top:
+                stutter = False          # Rücksprung würde in eine tote Stelle laufen
+        if stutter and crosses_cut(s, max(0.0, min(s["last"], s["dur"] - need - 0.3)), vis):
+            stutter = False
+        if stutter:
+            start = max(0.0, min(s["last"], s["dur"] - need - 0.3))
+        else:
+            hi = max(0.3, s["dur"] - need - 0.3)
+            cands = [rnd.uniform(0.3, hi) for _ in range(24)]
+            cands += [c + 0.05 for c in s.get("cuts") or () if 0.3 <= c + 0.05 <= hi]
+            act = s.get("act")
+            if act:
+                top = sorted(act)[int(len(act) * 0.75)] or 1.0
+                capped = [min(v, top * 1.5) for v in act]      # harte Schnitte im Clip nicht überbewerten
+                def score(x):
+                    fresh = min(1.0, min([abs(x - u) for u in s["usedw"]] or [99]) / max(2.0, need))
+                    rep = 0.45 if fresh < 0.5 else 0.0             # fast gleiche Stelle wie schon benutzt
+                    return (min(1.0, window_activity(capped, x, max(0.5, need - 0.9)) / top) + 0.25 * fresh - rep
+                            - (1.5 if crosses_cut(s, x, vis) else 0.0))
+                start = max(cands, key=score)
+            else:
+                start = max(cands, key=lambda x: min([abs(x - u) for u in s["usedw"]] or [999]) - (999 if crosses_cut(s, x, vis) else 0))
+            s["usedw"].append(start)
+        s["last"] = start
+        picks.append({"c": s, "L": L, "speed": speed, "need": need, "path": s["path"], "start": start})
+        prev = s
+    return mark_intro(picks, at, intro)
+
+
+FX_NAMES = {"light": " · Effekte leicht", "on": " · Chaos", True: " · Chaos"}
+FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus")
+CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
+CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
+MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
+LOOK_NAMES = {"roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
+              "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
+              "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
+
+
+def choose_variants(look, tempo, fx, rnd):
+    """A = dein Modus. B = gleicher Schnitt, anderer Look. C = gleicher Look, anderer Schnitt bzw. andere
+    Effekt-Stärke. So siehst du genau, was eine einzelne Änderung bewirkt. Gewichtet nach deinen Favoriten."""
+    P = load_json(PREFS, {})
+
+    def w(dim, key):
+        sh, se = P.get(dim, {}).get(key, [0, 0])
+        return (se + 1.0) / (sh + 2.0)
+
+    chaos = {"on": "on", "light": "light"}.get(fx, 0)
+    looks = [l for l in PICK_LOOKS if l != look]
+    styles = [t for t in ("mid", "fast", "hook", "burst", "flow", "slow") if t != tempo]
+    lk = rnd.choices(looks, [w("v_look", l) for l in looks])[0]
+    if rnd.random() < 0.5:
+        st, ch = rnd.choices(styles, [w("v_style", t) for t in styles])[0], chaos
+    else:
+        levels = [c for c in (0, "light", "on") if c != chaos]
+        st, ch = tempo, rnd.choices(levels, [w("v_chaos", FX_KEY(c)) for c in levels])[0]
+    return [(look, tempo, chaos, "A"), (lk, tempo, chaos, "B"), (look, st, ch, "C")]
+
+
+def pack_all(picks, sources, rnd):
+    """Letzter sauberer Ausweg (v2.6, „am Ende wiederholt sich bisschen“): Wenn Schritt für Schritt kein Platz mehr frei
+    ist, obwohl insgesamt genug Material da ist, ALLE Einstellungen neu verteilen – größte zuerst in die Abschnitte
+    zwischen harten Schnitten (aller Clips), darin in Video-Reihenfolge. Reicht es nicht, laufen alle gleichmäßig
+    etwas langsamer (nie unter halbe Geschwindigkeit). Gibt die Anzahl gebremster Einstellungen zurück, sonst None."""
+    segs0 = []
+    for s_ in sources:
+        dur = float(s_.get("dur") or 0)
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.15
+        b = sorted(set([lead, dur - 0.05] + [c for c in s_.get("cuts") or () if lead < c < dur - 0.05]))
+        segs0 += [(s_, a_, b_) for a_, b_ in zip(b, b[1:]) if b_ - a_ > 0.4]
+    for f in (1.0, 0.92, 0.85, 0.78, 0.7, 0.62, 0.55):
+        sp = [max(0.5, p["speed"] * f) for p in picks]
+        w = [p["L"] * sp[i] + 0.12 for i, p in enumerate(picks)]
+        segs = [[s_, a_, b_, []] for s_, a_, b_ in segs0]
+        ok = True
+        for i in sorted(range(len(picks)), key=lambda i: -w[i]):
+            home = picks[i]["path"]
+            fit = [g for g in segs if (g[2] - g[1]) - sum(w[k] for k in g[3]) >= w[i] - 0.001]
+            if not fit:
+                ok = False
+                break
+            # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
+            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
+            g[3].append(i)
+        if not ok:
+            continue
+        slowed = 0
+        for s_, a_, b_, js in segs:
+            js.sort()
+            slack = (b_ - a_) - sum(w[k] for k in js)
+            x = a_ + slack * rnd.uniform(0.1, 0.9) / max(1, len(js)) if js else a_
+            for k in js:
+                p = picks[k]
+                slowed += sp[k] < p["speed"] - 1e-6
+                dur = float(s_.get("dur") or 0)
+                q = {kk: v for kk, v in p.items() if not (kk in ("mot", "cstat") and (s_ is not p["c"] or sp[k] != p["speed"]))}
+                picks[k] = dict(q, c=s_, path=s_["path"], speed=round(sp[k], 3), start=round(x, 3),
+                                need=min(max(p["need"], w[k]), dur - x))
+                x += w[k] + slack * rnd.uniform(0.1, 0.9) / max(1, len(js))
+                x = min(x, b_ - sum(w[j] for j in js[js.index(k) + 1:]))
+        return slowed
+    return None
 
 
 def same_clip_jump(a, b):
@@ -5085,629 +5592,6 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
     return picks
 
 
-# v2.2: Der Anfang darf nicht bei jedem Video gleich sein (sonst merkt man sofort das Programm). Mehrere Arten
-# zu starten + Hook-Kamera, gewichtet zufällig; was in den letzten Videos dran war, wird seltener (intros.json).
-INTROS = {"hold_move": ("Langer Hook + Kamera-Übergang", 2.5), "hold_cut": ("Langer Hook + harter Schnitt", 2.0),
-          "short": ("Kurzer Hook", 2.0), "cold": ("Kaltstart: schnelle Schnitte, dann Hook", 2.0),
-          "build": ("Ohne Hook, direkt im Takt", 1.2)}
-HOOK_CAMS = {"push": ("fährt langsam rein", 3.0), "pull": ("zieht langsam raus", 2.0),
-             "drift": ("gleitet seitlich", 2.0), "still": ("steht ruhig", 1.2)}
-INTRO_MEM = os.path.join(HOME, "intros.json")
-
-
-def intro_memory():
-    m = load_json(INTRO_MEM, [])
-    return m if isinstance(m, list) else []
-
-
-def remember_intro(entry):
-    m = intro_memory()[-19:] + [entry]
-    try:
-        save_json(INTRO_MEM, m)
-    except Exception:
-        pass
-
-
-def fresh_weight(key, base, field, mem):
-    """Basisgewicht, aber seltener, wenn es eben erst dran war."""
-    last = [x.get(field) for x in mem[-3:]]
-    if last and last[-1] == key:
-        return base * 0.12
-    return base * (0.5 if key in last else 1.0)
-
-
-def pick_intro(rnd, total, style, nsrc=3):
-    mem = intro_memory()
-    kinds = [k for k in INTROS
-             if not (k == "cold" and (total < 12 or style in ("calm", "flow", "slow") or nsrc < 2))
-             and not (k in ("hold_move", "hold_cut") and total < 9)]
-    base = {k: INTROS[k][1] * (1.6 if k == "cold" and style in ("fast", "burst", "hook") else 1.0) for k in kinds}
-    try:
-        tab = perf_table()                               # echte Zahlen: was bei deinem Publikum lief, kommt öfter
-    except Exception:
-        tab = {}
-    kind = rnd.choices(kinds, [fresh_weight(k, base[k], "intro", mem) * perf_factor("Anfang", INTROS[k][0], tab) for k in kinds])[0]
-    cams = list(HOOK_CAMS)
-    cam = rnd.choices(cams, [fresh_weight(k, HOOK_CAMS[k][1], "cam", mem) * perf_factor("Hook-Kamera", HOOK_CAMS[k][0], tab) for k in cams])[0]
-    return {"kind": kind, "cam": cam}
-
-
-HOOK_MAX = 5.0       # v2.14: so lang darf der Hook nach dem Zusammenlegen höchstens werden (geplant: ≤ 4,8 s)
-
-
-def shape_intro(lens, bar, intro, rnd, drop=0):
-    """Längen am Anfang je nach Intro umbauen. Rückgabe: (neue Längen, Index der Hook-Einstellung oder None).
-    Die Schnitte danach bleiben, wo sie waren (sie liegen ja schon auf dem Takt)."""
-    kind = (intro or {}).get("kind") or "hold_move"
-    total = sum(lens)
-    if len(lens) < 3 or total < 8 or kind == "build":
-        return list(lens), (0 if kind == "build" else None)
-    beat = bar / 4.0
-    pick = lambda opts, lo, hi, dflt: rnd.choice([k * bar for k in opts if lo <= k * bar <= hi] or [dflt])
-    if kind in ("hold_move", "hold_cut"):
-        prefix, at = [pick((1, 1.5, 2, 3), 2.4, 4.8, min(4.6, 2 * bar))], 0   # v2.13: max 4,8 s (vorher 7,2 – bei 81 BPM 6,3 s Hook)
-    elif kind == "short":
-        prefix, at = [pick((0.5, 1), 1.3, 3.4, bar)], 0
-    else:                                                # Kaltstart: 2–4 schnelle Bilder auf den Schlägen, dann der Hook
-        unit = beat * (2 if beat < 0.42 else 1)
-        quick = [u * unit for u in rnd.choice([[1, 1, 2], [2, 1, 1], [1, 1, 1, 1], [2, 2], [1, 2, 1]])]
-        prefix = quick + [pick((1, 1.5, 2), 2.2, 4.8, min(4.6, 2 * bar))]
-        at = len(quick)
-    T0 = sum(prefix)
-    if T0 > total - 2.0 or (drop and drop < T0 + 0.5):
-        return list(lens), 0                             # passt nicht (zu kurz / Drop zu früh) → wie gehabt
-    cuts, acc = [], 0.0
-    for x in lens[:-1]:
-        acc += x
-        cuts.append(acc)
-    rest = [c for c in cuts if c > T0 + 0.45]
-    pts = [T0] + rest + [total]
-    return prefix + [pts[i + 1] - pts[i] for i in range(len(pts) - 1)], at
-
-
-def say_intro(job, picks):
-    h = next((i for i, p in enumerate(picks[:6]) if p.get("hookat")), None)
-    if h is None or len(picks) < 2:
-        return
-    p = picks[h]
-    txt = "  Anfang: %s" % INTROS.get(p.get("intro"), ("?",))[0]
-    if p.get("hook"):
-        txt += " · Hook %.1f s, Kamera %s (%s)%s" % (p["L"], HOOK_CAMS.get(p.get("hookcam"), ("?",))[0], p["c"]["term"],
-                                                       " · Bild-Ästhetik %.2f" % p["aesth"] if p.get("aesth") is not None else "")
-    job.say(txt)
-
-
-def mark_intro(picks, at, intro):
-    """Merkt sich am Clip, wo der Hook sitzt und wie der Anfang gebaut ist (steht so auch im Rezept)."""
-    if at is not None and 0 <= at < len(picks):
-        picks[at] = dict(picks[at], hookat=True, intro=(intro or {}).get("kind") or "hold_move",
-                         hookcam=(intro or {}).get("cam") or "push")
-    return picks
-
-
-# v2.13 – Bericht 07.12. 01:43: „der lässt eiskalt ein Video nach dem anderen ein paar Sekunden laufen – das ist nicht mal
-# cutten“. Gemessen: „Normal“ hatte im Schnitt 3–5 s pro Einstellung (bei 62 BPM 5 s), weil in TAKTEN gerechnet wurde (2 Takte
-# bei 81 BPM = 5,9 s); „Hart“ 0,5–0,8 s, dazwischen nichts. Jetzt: Puls = Schlag (oder 2 Schläge bei schnellen Songs), so dass
-# er 0,55–1,15 s lang ist → Normal ≈ 1,5–2 s, Weich ≈ 3 s, Hart ≈ 1 s, egal wie schnell der Song ist. Geschnitten wird in
-# Phrasen von 8 Pulsen mit Mustern, wie Cutter sie benutzen (Halten → Aufbauen, schneller werden in die nächste Phrase,
-# Salven). Muster wiederholen sich nicht direkt; vor dem Drop wird beschleunigt, auf dem Drop gehalten.
-PHRASES = {
-    "mid": [([2, 2, 2, 2], 3.0), ([4, 2, 2], 2.0), ([2, 2, 4], 2.0), ([1, 1, 2, 2, 2], 2.0), ([2, 2, 2, 1, 1], 2.5),
-            ([3, 3, 2], 1.5), ([2, 1, 1, 4], 1.5), ([4, 4], 0.6), ([2, 2, 1, 1, 1, 1], 1.0), ([3, 1, 2, 2], 1.0)],
-    "flow": [([4, 4], 3.0), ([5, 3], 1.0), ([4, 2, 2], 1.5), ([2, 2, 4], 1.5), ([6, 2], 1.0), ([3, 5], 0.8), ([4, 3, 1], 0.6)],
-    "burst": [([1, 1, 1, 1, 2, 2], 2.0), ([2, 1, 1, 2, 1, 1], 2.5), ([2, 2, 1, 1, 1, 1], 2.0), ([1, 1, 2, 1, 1, 2], 1.5),
-              ([4, 1, 1, 1, 1], 1.0), ([0.5, 0.5, 0.5, 0.5, 1, 1, 2, 2], 0.8), ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], 0.8),
-              ([1, 1, 1, 1, 1, 1, 1, 1], 0.7)],
-}
-PHRASE_ACCEL = {"mid": ([2, 2, 2, 1, 1], [2, 2, 1, 1, 1, 1], [4, 2, 1, 1]), "flow": ([4, 2, 2], [6, 1, 1]),
-                "burst": ([2, 2, 2, 0.5, 0.5, 0.5, 0.5], [1, 1, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 1])}
-PHRASE_HOLD = {"mid": ([4, 2, 2], [4, 4], [3, 1, 2, 2]), "flow": ([6, 2], [5, 3]), "burst": ([4, 1, 1, 1, 1], [2, 2, 1, 1, 1, 1])}
-SHOT_MAX = 5.5      # v2.14: längste geplante Einstellung (Sekunden)
-ASL_TARGET = {"mid": 1.8, "flow": 3.2, "burst": 1.1}
-
-
-def pulse_len(bpm):
-    """Schnitt-Puls in Sekunden: ein Schlag, bei schnellen Songs zwei (immer auf dem Takt, aber 0,55–1,15 s lang)."""
-    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
-    k = 1.0
-    while b * k < 0.55:
-        k *= 2
-    while b * k > 1.15 and k > 0.5:
-        k /= 2
-    return b * k
-
-
-def phrase_lengths(total, bpm, style, rnd, drop=0):
-    """Einstellungslängen in Phrasen à 8 Pulsen (siehe PHRASES). Gesamtlänge stimmt genau, Drop liegt auf einem Schnitt."""
-    st = style if style in PHRASES else "mid"
-    P = pulse_len(bpm)
-    pats, w = [x[0] for x in PHRASES[st]], [x[1] for x in PHRASES[st]]
-    secs = [total]
-    if drop and 2 * P < drop < total - 2 * P:
-        d = round(drop / P) * P
-        secs = [d, total - d]
-    out, last = [], None
-    for si, sec in enumerate(secs):
-        n = sec / P                                       # Pulse in diesem Abschnitt (der Rest landet im letzten Schnitt)
-        got, k = 0.0, 0
-        while got < n - 0.25:
-            left = n - got
-            if si == 1 and k == 0:
-                pat = list(rnd.choice(PHRASE_HOLD[st]))   # auf dem Drop: erst mal stehen lassen
-            elif left <= 8.01 and len(secs) == 2 and si == 0 and n >= 6:
-                pat = list(rnd.choice(PHRASE_ACCEL[st]))  # in den Drop hinein schneller werden
-            else:
-                cand = [(p_, w_) for p_, w_ in zip(pats, w) if p_ != last] or list(zip(pats, w))
-                pat = list(rnd.choices([c[0] for c in cand], [c[1] for c in cand])[0])
-            last = pat
-            if sum(pat) > left:                           # letzte, angeschnittene Phrase: hinten abschneiden
-                if left < 8 and len(secs) == 2 and si == 0:
-                    acc, keep = 0.0, []                   # vor dem Drop das ENDE behalten (die Beschleunigung)
-                    for x in reversed(pat):
-                        if acc + x > left + 0.01:
-                            break
-                        keep.insert(0, x)
-                        acc += x
-                    if left - acc > 0.25:
-                        keep.insert(0, left - acc)
-                    pat = keep or [left]
-                else:
-                    keep, acc = [], 0.0
-                    for x in pat:
-                        if acc + x > left + 0.01:
-                            break
-                        keep.append(x)
-                        acc += x
-                    if left - acc > 0.25:
-                        keep.append(left - acc)
-                    pat = keep or [left]
-            for x in pat:                                 # v2.14: keine Einstellung über ~5,5 s (8 Pulse = bis 9 s)
-                while x * P > SHOT_MAX and x >= 2:
-                    h_ = math.ceil(x / 2.0)
-                    out.append(h_ * P)
-                    x -= h_
-                out.append(x * P)
-            got += sum(pat)
-            k += 1
-        if out:
-            out[-1] += sum(secs[:si + 1]) - sum(out)      # Rundung: Abschnitt endet genau auf dem Drop / am Ende
-    while len(out) > 1 and out[-1] < 0.3:
-        out[-2] += out.pop()
-    return [round(x, 4) for x in out if x > 0.01]
-
-
-# v2.19 – Bericht 10.12.: „wenn ich Clip 1 und 2 auswähle, soll er mit Clip 1 anfangen – das ist meistens, was ich zuerst sage“
-# und „am liebsten erkennt er, was im Bild ist, und passt es an den Text an“. Jeder Clip bekommt Wünsche `wish` =
-# [(von, bis, stärke)] in Video-Zeit; der Schnittplan nimmt dort bevorzugt diesen Clip (plan_phrase/plan_picks), der Hook
-# auch (choose_hook), plan_score belohnt Treffer, match_order tauscht sie nicht weg.
-# Text → Bild: Wörter werden ins Englische übersetzt (LYRIC_EN, CLIP versteht kein Deutsch – „Handy“ landete beim Auto),
-# dann mit CLIP gegen den Suchbegriff des Clips (stärkstes Signal, gemessen: richtiger Begriff z ≈ 2,7–5, andere ≈ 0,5–1,9)
-# und gegen Bilder aus dem Clip verglichen (je Clip gegen IDEA_VOCAB normiert – sonst gewinnt immer derselbe Clip).
-LYRIC_EN = {
-    "handy": "phone", "handys": "phone", "telefon": "phone", "iphone": "phone", "smartphone": "phone", "phone": "phone",
-    "geld": "money", "guap": "money", "cash": "money", "kohle": "money", "knete": "money", "para": "money", "racks": "money",
-    "bands": "money", "scheine": "money", "euro": "money", "euros": "money", "money": "money", "patte": "money", "flous": "money",
-    "auto": "car", "autos": "car", "wagen": "car", "karre": "car", "benz": "car", "mercedes": "car", "bmw": "car", "audi": "car",
-    "porsche": "sports car", "lambo": "sports car", "ferrari": "sports car", "bentley": "luxury car", "rolls": "luxury car",
-    "maybach": "luxury car", "car": "car", "whip": "car", "lane": "highway", "autobahn": "highway", "highway": "highway",
-    "rennen": "race", "race": "race", "racing": "race", "drift": "drift", "motorrad": "motorcycle", "bike": "motorcycle",
-    "himmel": "sky", "sky": "sky", "stern": "star", "sterne": "stars", "star": "star", "stars": "stars", "mond": "moon",
-    "moon": "moon", "sonne": "sun", "sun": "sun", "sonnenuntergang": "sunset", "sunset": "sunset", "wolke": "cloud",
-    "wolken": "clouds", "regen": "rain", "rain": "rain", "gewitter": "lightning", "blitz": "lightning", "sturm": "storm",
-    "polarlicht": "aurora", "nordlicht": "aurora", "polarisierst": "aurora", "meer": "ocean", "ozean": "ocean", "ocean": "ocean",
-    "see": "lake", "wasser": "water", "water": "water", "welle": "wave", "wellen": "waves", "strand": "beach", "beach": "beach",
-    "insel": "island", "palme": "palm tree", "palmen": "palm trees", "pool": "pool", "feuer": "fire", "fire": "fire",
-    "flamme": "flame", "flammen": "flames", "rauch": "smoke", "smoke": "smoke", "nebel": "fog", "schnee": "snow", "snow": "snow",
-    "eis": "ice", "berg": "mountain", "berge": "mountains", "wald": "forest", "baum": "tree", "blume": "flower",
-    "blumen": "flowers", "rose": "rose", "rosen": "roses", "wüste": "desert", "nacht": "night", "night": "night",
-    "stadt": "city", "city": "city", "straße": "street", "strasse": "street", "street": "street", "brücke": "bridge",
-    "bridge": "bridge", "hood": "street", "block": "street", "club": "club", "party": "party", "bühne": "stage",
-    "tanzen": "dancing", "tanz": "dance", "dance": "dance", "herz": "heart", "heart": "heart", "kuss": "kiss", "kiss": "kiss",
-    "tränen": "tears", "träne": "tear", "blut": "blood", "augen": "eyes", "auge": "eye", "eyes": "eyes", "lippen": "lips",
-    "haare": "hair", "hair": "hair", "gesicht": "face", "hand": "hand", "hände": "hands", "mädchen": "girl", "girl": "girl",
-    "baby": "girl", "frau": "woman", "bh": "lingerie", "dessous": "lingerie", "kleid": "dress", "gold": "gold",
-    "kette": "gold chain", "chain": "gold chain", "uhr": "watch", "rolex": "luxury watch", "diamant": "diamond",
-    "diamanten": "diamonds", "diamond": "diamond", "diamonds": "diamonds", "ice": "diamonds", "schmuck": "jewelry",
-    "ring": "ring", "safe": "safe", "tresor": "safe", "champagner": "champagne", "flasche": "bottle", "wein": "wine",
-    "lean": "purple drink", "becher": "cup", "zigarette": "cigarette", "kippe": "cigarette", "joint": "smoke", "weed": "weed",
-    "flugzeug": "airplane", "jet": "private jet", "privatjet": "private jet", "boot": "boat", "yacht": "yacht",
-    "zug": "train", "bahn": "train", "train": "train", "hund": "dog", "dog": "dog", "katze": "cat", "pferd": "horse",
-    "vogel": "bird", "vögel": "birds", "fisch": "fish", "hai": "shark", "löwe": "lion", "tiger": "tiger", "wolf": "wolf",
-    "schlange": "snake", "snake": "snake", "hirsch": "deer", "reh": "deer", "ball": "ball", "fußball": "soccer",
-    "fussball": "soccer", "basketball": "basketball", "skate": "skateboard", "longboard": "skateboard", "gym": "gym",
-    "schuhe": "sneakers", "sneaker": "sneakers", "sneakers": "sneakers", "spiegel": "mirror", "kamera": "camera",
-    "fernseher": "television", "laptop": "laptop", "macbook": "laptop", "computer": "computer", "kerze": "candle",
-    "licht": "light", "lichter": "lights", "neon": "neon lights", "laser": "laser", "tempel": "temple", "kirche": "church",
-    "haus": "house", "villa": "villa", "penthouse": "penthouse", "fenster": "window", "bett": "bed", "dach": "rooftop",
-}
-
-
-def _word_set(text):
-    return [w.replace("*", "") for w in re.findall(r"[a-zäöüß*]+", str(text or "").lower()) if len(w.replace("*", "")) >= 2]
-
-
-_WISH_BASE = {}
-
-
-def _clip_wish_scores(sources, queries):
-    """CLIP: pro Anfrage (englisches Bildwort) und Clip ein z-Wert = Begriff + 0,6 × Bild, je Clip gegen IDEA_VOCAB normiert.
-    → {anfrage: [z je Clip]} oder None ohne Bild-KI."""
-    m = clip_ready()
-    if not m or not queries:
-        return None
-    try:
-        with _CLIP_LOCK:
-            B = m.texts(["a photo of a %s" % v for v in IDEA_VOCAB])
-            T = m.texts(["a photo of a %s" % (s_.get("term") or "thing") for s_ in sources])
-            ims = []
-            for s_ in sources:
-                key = (s_.get("path"), round(float(s_.get("dur") or 0), 1))
-                if key not in _WISH_BASE:
-                    d = float(s_.get("dur") or 0)
-                    fr = [f for f in clip_frames(s_["path"], [d * q for q in (0.15, 0.35, 0.55, 0.75)], s_.get("crop")) if f is not None]
-                    e = m.images(fr).mean(0) if fr else None
-                    _WISH_BASE[key] = None if e is None else e / e.norm()
-                ims.append(_WISH_BASE[key])
-            Q = m.texts(["a photo of a %s" % q for q in queries])
-
-            def z(E):
-                bb = E @ B.T
-                return ((E @ Q.T) - bb.mean(1, keepdim=True)) / bb.std(1, keepdim=True)
-            zt = z(T)                                    # Clips × Anfragen
-            out = {}
-            ok = [i for i, e in enumerate(ims) if e is not None]
-            zi = z(m.torch.stack([ims[i] for i in ok])) if ok else None
-            for qi, q in enumerate(queries):
-                row = []
-                for ci in range(len(sources)):
-                    v = float(zt[ci, qi])
-                    if zi is not None and ci in ok:
-                        v += 0.6 * float(zi[ok.index(ci), qi])
-                    row.append(v)
-                out[q] = row
-            return out
-    except Exception as e:
-        logline("Text ↔ Bild: %r" % e)
-        return None
-
-
-def set_wishes(sources, caps, first=True):
-    """Wünsche an die Clips hängen (siehe oben). caps = [(text, von, bis)] in Video-Zeit. → Liste (zeile, clip) fürs Log."""
-    for s_ in sources:
-        s_["wish"] = []
-        s_.pop("first", None)
-    if len(sources) < 2:
-        return []
-    if first:                                            # Anfang = dein erster Clip (Reihenfolge der Auswahl)
-        sources[0]["wish"].append((0.0, 0.01, 1.0))
-        sources[0]["first"] = True                       # v2.23: hat am Anfang Vorrang vor Textzeilen-Wünschen
-    lines = [(t, a, e, [LYRIC_EN[w] for w in _word_set(t) if w in LYRIC_EN]) for t, a, e in caps or []]
-    tw = [set(_word_set(s_.get("term"))) for s_ in sources]
-    sc = _clip_wish_scores(sources, sorted({q for *_, qs in lines for q in qs}))
-    hits = []
-    for t, a, e, qs in lines:
-        best = None
-        for w in _word_set(t):                           # Wort steht wörtlich im Suchbegriff („Longboard“, „Bentley“)
-            if len(w) >= 4:
-                ks = [i for i, ws in enumerate(tw) if any(x.startswith(w) or w.startswith(x) for x in ws if len(x) >= 4)]
-                if len(ks) == 1:
-                    best = (9.0, ks[0])
-        for q in qs:
-            if sc:
-                row = sc[q]
-                o = sorted(range(len(row)), key=lambda i: -row[i])
-                if row[o[0]] >= 2.4 and row[o[0]] - row[o[1]] >= 0.9 and (best is None or row[o[0]] > best[0]):
-                    best = (row[o[0]], o[0])
-            else:                                        # ohne Bild-KI: Übersetzung steckt im Suchbegriff („phone“ ⊂ „smartphone“)
-                ks = [i for i, ws in enumerate(tw) if any(q.split()[-1] in x for x in ws)]
-                if len(ks) == 1 and best is None:
-                    best = (5.0, ks[0])
-        if best:
-            sources[best[1]]["wish"].append((a, e, 0.85))
-            hits.append((t, sources[best[1]].get("term") or "?"))
-    return hits
-
-
-def say_wishes(job, sources, hits, first):
-    if len(sources) < 2:
-        return
-    if first:
-        job.say("  Anfang mit deinem ersten Clip (%s)" % (sources[0].get("term") or "Clip 1"))
-    if hits:
-        job.say("  Text ↔ Bild: " + " · ".join("„%s“ → %s" % (t[:28], c) for t, c in hits[:6]) + (" …" if len(hits) > 6 else ""))
-
-
-def wish_of(s_, T, L):
-    """Wie sehr soll Clip s_ im Zeitraum T … T+L laufen? 0 … 1 (Anteil des kürzeren Stücks × Stärke)."""
-    best = 0.0
-    for a, b, w in s_.get("wish") or ():
-        ov = min(b, T + L) - max(a, T)
-        if ov > 0:
-            best = max(best, w * min(1.0, ov / max(0.01, min(b - a, L))))
-    return best
-
-
-def wish_score(picks):
-    """Für plan_score: je Einstellung +1, wenn der gewünschte Clip läuft, −1, wenn ein anderer gewünscht war."""
-    cs = list({id(p["c"]): p["c"] for p in picks}.values())
-    if not any(c.get("wish") for c in cs):
-        return 0.0
-    T, sc = 0.0, 0.0
-    for p in picks:
-        own = wish_of(p["c"], T, p["L"])
-        other = max([wish_of(c, T, p["L"]) for c in cs if c is not p["c"]] or [0.0])
-        sc += own - other
-        T += p["L"]
-    return sc
-
-
-def mark_wished(picks):
-    T = 0.0
-    for p in picks:
-        if wish_of(p["c"], T, p["L"]) >= 0.5:
-            p["wished"] = True
-        T += p["L"]
-    return picks
-
-
-def hook_lengths(lengths, bar, drop=0):
-    """Erste Einstellung länger halten (1–2 Takte, ca. 2–4,5 s): ein Bild, das hookt – danach baut es sich auf."""
-    if len(lengths) < 3 or sum(lengths) < 8:
-        return lengths
-    nb = 2 if bar <= 2.3 else 1
-    target = min(4.6, max(2.0, nb * bar))
-    if drop and drop < target + 1.0:
-        return lengths
-    L = list(lengths)
-    while L[0] < target - 0.05 and len(L) > 2:
-        L[0] += L.pop(1)
-    return L
-
-
-# v2.23 – Bericht 10.12. 22:30: „die Reihenfolge und Sinnhaftigkeit – Tunnel ganz kurz, dann Medieval, so kurz, dass man nichts
-# checkt, dann wieder Tunnel … so würde ein Mensch nie entscheiden“. Vorher wurde für JEDEN Takt-Schnitt neu gewürfelt, welcher Clip
-# kommt (bei 3 Clips: 15 Szenenwechsel in 19 s). Jetzt zwei Ebenen wie beim Cutter: SZENEN (welcher Clip läuft, 2–4 s bei Normal,
-# erster Auftritt ≥ READ_MIN, Clips in deiner Reihenfolge eingeführt, zurück nur zum am längsten nicht gesehenen) und darin der
-# RHYTHMUS (die Takt-Schnitte bleiben, werden aber zu Ranschnitten im selben Clip – scene_split() beim Rendern, Zeit läuft weiter).
-SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
-READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
-SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
-
-
-def scene_blocks(lens, at, drop, style, rnd):
-    """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
-    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
-    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
-    first = (at + 1) if at is not None else 0
-    out = [(L, []) for L in lens[:first]]
-    cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else 1.0)
-    target, t0 = None, T
-    for L in lens[first:]:
-        at_drop = bool(drop) and abs(T - drop) < 0.06
-        if cur and (at_drop or sum(cur) >= target):
-            out.append((sum(cur), cur))
-            cur = []
-        if not cur:
-            t0 = T
-            target = max(READ_MIN, tgt(t0))
-        cur.append(L)
-        T += L
-    if cur:
-        if out and sum(cur) < 0.9 and len(out) > first and not (drop and abs(t0 - drop) < 0.06):
-            pl, pg = out.pop()
-            cur = pg + cur if pg else [pl] + cur
-        out.append((sum(cur), cur))
-    res = []
-    for L, parts in out:
-        offs, acc = [], 0.0
-        for x in parts[:-1]:
-            acc += x
-            offs.append(round(acc, 3))
-        res.append((round(L, 4), offs))
-    return res
-
-
-def scene_split(picks, style, rnd):
-    """Szenen auf ihren Takt-Schnitten teilen: gleiche Zeit im Clip, abwechselnd weit/nah (Ranschnitt). → (Liste, Anzahl)."""
-    pr, out, n = SPLIT_P.get(style, 0.5), [], 0
-    for p in picks:
-        offs = p.get("grid") or []
-        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None:
-            out.append(p)
-            continue
-        cuts, last = [], 0.0
-        for o in offs:
-            if o - last >= 0.55 and p["L"] - o >= 0.55 and rnd.random() < pr:
-                cuts.append(o)
-                last = o
-        if not cuts:
-            out.append(p)
-            continue
-        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid")}
-        tight, prev, dur, sp = rnd.random() < 0.3, 0.0, float(p["c"].get("dur") or 0), p["speed"]
-        for k, o in enumerate(cuts + [p["L"]]):
-            st = round(p["start"] + prev * sp, 3)
-            L = round(o - prev, 3)
-            q = dict(keep, L=L, start=st, need=round(min(L * sp + 0.3, max(0.3, dur - st)), 3), tight=tight)
-            if k:
-                q["punch"] = True
-            out.append(q)
-            tight, prev = not tight, o
-        n += len(cuts)
-    return out, n
-
-
-def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid"):
-    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
-    Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
-    bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
-    lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
-    lens, at = shape_intro(lens, bar, intro, rnd, drop)
-    order = sorted(sources, key=lambda x: -float(x.get("dur") or 0))
-    for s in order:
-        s["pos"], s["usedw"] = None, []
-    # v2.8: Wenig Material (Bericht 20:16: 10 s + 16 s für 20,6 s) → EIN Tempo für alles, leicht langsamer. Vorher wurden
-    # einzelne Einstellungen zufällig bis ×0,55 gebremst, damit alles reinpasst – das wirkte zusammengeschustert.
-    mat = sum(max(0.0, float(x.get("dur") or 0) - 0.6) for x in order) or 1.0
-    uni = 1.0
-    if slowmo and total / mat > 0.55:
-        uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
-    picks, prev, T = [], None, 0.0
-    solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
-    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd)   # v2.23: Szenen statt Einzelschnitte
-    first = (solo + 1) if solo is not None else 0
-    seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
-    for bi, (L, offs) in enumerate(blocks):
-        pool = [x for x in order if x is not prev] or order
-        if bi == 0 and any(x.get("first") for x in pool):     # v2.23: Clip 1 macht immer den Anfang
-            pool = [x for x in pool if x.get("first")]
-        fresh = [x for x in intro_q if x in pool and id(x) not in seen]
-        if bi >= first and fresh and (L >= READ_MIN - 0.05 or len(seen) < 1) and \
-                not any(wish_of(x, T, L) >= 0.5 for x in pool if x not in fresh):
-            s = fresh[0]                                 # noch nicht gezeigt → jetzt einführen
-        elif len(pool) == 1:
-            s = pool[0]
-        else:                                            # zurück zum am längsten nicht gesehenen (mit etwas Zufall + Wünschen)
-            if L < READ_MIN - 0.05 and bi >= first:      # kurze Szene: nur Bekanntes, nichts Neues einführen
-                pool = [x for x in pool if id(x) in seen] or pool
-            left = [max(0.5, float(x.get("dur") or 0) - (x["pos"] or 0)) for x in pool]
-            age = [bi - seen.get(id(x), -3) for x in pool]
-            s = rnd.choices(pool, [(a ** 2) * min(1.0, lf / 3.0) * rnd.uniform(0.8, 1.25) * (1 + 30 * wish_of(x, T, L))
-                                   for a, lf, x in zip(age, left, pool)])[0]
-        seen[id(s)] = bi
-        T += L
-        prev = s
-        speed = uni if uni < 1.0 else (0.8 if slowmo and style != "burst" and L >= 2.5 and rnd.random() < 0.25 else 1.0)
-        need = L * speed + 0.6
-        if need > s["dur"] - 0.2:
-            speed = max(0.6, (s["dur"] - 0.8) / L)
-            need = L * speed + 0.4
-        st = s["pos"]
-        if st is None or st + need > s["dur"] - 0.2 or crosses_cut(s, st, need):
-            st = best_start(s, need, rnd, s["usedw"])     # Anfang bzw. neuer Abschnitt mit viel Bewegung
-        st = max(0.0, min(st, s["dur"] - need - 0.1))
-        s["usedw"].append(st)
-        s["pos"] = st + L * speed                       # nächstes Mal geht's dort weiter
-        q = {"c": s, "L": round(L, 3), "speed": speed, "need": need, "path": s["path"], "start": st, "phrase": True, "scene": True}
-        if offs:
-            q["grid"] = offs
-        picks.append(q)
-    return mark_intro(picks, (min(at, len(picks) - 1) if at is not None else None), intro)
-
-
-def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
-    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
-        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style)
-    """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
-    außer als bewusster Rücksprung (Stotterer)."""
-    for s in sources:
-        s["last"], s["usedw"] = None, []
-    rstyle = style
-    if len(sources) <= 2 and style in ("mid", "fast"):
-        rstyle = {"mid": "slow", "fast": "mid"}[style]   # wenig Material → weniger, längere Schnitte
-    raw = (phrase_lengths(total, bpm, style, rnd, drop) if style in PHRASES      # v2.13: auch bei 1 oder 5+ Clips
-           else plan_rhythm(total, rstyle, bpm, rnd, drop))
-    b = 60.0 / (bpm if bpm and bpm > 0 else 120)
-    cap = max(2 * 4 * b, 3.0)                     # höchstens ~2 Takte am Stück
-    if style != "flow":
-        r2 = []
-        for x in raw:
-            while x > cap + 0.01:
-                r2.append(cap); x -= cap
-            r2.append(x)
-        raw = r2
-    raw, at = shape_intro(raw, 4 * b, intro, rnd, drop) if intro else (hook_lengths(raw, 4 * b, drop), 0)
-    if len(sources) == 1 and style in ("calm", "slow", "flow"):
-        raw, at = [total], 0   # nur ein Clip gewählt: eine durchgehende Einstellung ohne Schnitt
-    cuts, acc = [0], 0.0
-    for x in raw:
-        acc += x
-        cuts.append(int(round(acc * 30)))
-    lengths = [(cuts[i + 1] - cuts[i]) / 30.0 for i in range(len(raw)) if cuts[i + 1] > cuts[i]]
-    picks, prev, T = [], None, 0.0
-    for L in lengths:
-        T0, T = T, T + L
-        # v2.7: „zeigt beim ersten Schnitt das gleiche Video ein paar Sekunden später – macht keinen Sinn, wirkt KI“.
-        # Absichtliche Sprünge/Stotterer im selben Clip gibt es nur noch, wenn es nur einen Clip gibt.
-        stutter = len(sources) == 1 and style != "flow" and prev is not None and prev["last"] is not None and rnd.random() < 0.12
-        if stutter:
-            s = prev
-        else:
-            pool = [x for x in sources if x is not prev] or sources
-            s = rnd.choices(pool, [min(30.0, max(3.0, float(x.get("dur") or 10))) * x.get("clean", 1.0) * (1 + 30 * wish_of(x, T0, L))
-                                   for x in pool])[0]   # lange Clips öfter, Abspann-Rollen seltener; v2.19: Wunsch (Clip 1, Text)
-        speed = rnd.choice([0.5, 0.6, 0.75]) if slowmo and L >= 1.0 and rnd.random() < 0.4 else 1.0
-        if speedups and rnd.random() < 0.2:
-            speed = rnd.choice([1.6, 2.0])
-        need = L * speed + 1.0
-        if s["dur"] < need + 0.6:
-            speed = max(0.25, (s["dur"] - 1.4) / L)
-            need = L * speed + 0.9
-        vis = L * speed + 0.4                # tatsächlich sichtbarer Teil (need enthält Reserve)
-        if stutter and s.get("act"):
-            st0 = max(0.0, min(s["last"], s["dur"] - need - 0.3))
-            top = sorted(s["act"])[int(len(s["act"]) * 0.75)] or 1.0
-            if window_activity(s["act"], st0, max(0.5, need - 0.9)) < 0.45 * top:
-                stutter = False          # Rücksprung würde in eine tote Stelle laufen
-        if stutter and crosses_cut(s, max(0.0, min(s["last"], s["dur"] - need - 0.3)), vis):
-            stutter = False
-        if stutter:
-            start = max(0.0, min(s["last"], s["dur"] - need - 0.3))
-        else:
-            hi = max(0.3, s["dur"] - need - 0.3)
-            cands = [rnd.uniform(0.3, hi) for _ in range(24)]
-            cands += [c + 0.05 for c in s.get("cuts") or () if 0.3 <= c + 0.05 <= hi]
-            act = s.get("act")
-            if act:
-                top = sorted(act)[int(len(act) * 0.75)] or 1.0
-                capped = [min(v, top * 1.5) for v in act]      # harte Schnitte im Clip nicht überbewerten
-                def score(x):
-                    fresh = min(1.0, min([abs(x - u) for u in s["usedw"]] or [99]) / max(2.0, need))
-                    rep = 0.45 if fresh < 0.5 else 0.0             # fast gleiche Stelle wie schon benutzt
-                    return (min(1.0, window_activity(capped, x, max(0.5, need - 0.9)) / top) + 0.25 * fresh - rep
-                            - (1.5 if crosses_cut(s, x, vis) else 0.0))
-                start = max(cands, key=score)
-            else:
-                start = max(cands, key=lambda x: min([abs(x - u) for u in s["usedw"]] or [999]) - (999 if crosses_cut(s, x, vis) else 0))
-            s["usedw"].append(start)
-        s["last"] = start
-        picks.append({"c": s, "L": L, "speed": speed, "need": need, "path": s["path"], "start": start})
-        prev = s
-    return mark_intro(picks, at, intro)
-
-
-FX_NAMES = {"light": " · Effekte leicht", "on": " · Chaos", True: " · Chaos"}
-FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus")
-CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
-CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
-MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
-LOOK_NAMES = {"roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
-              "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
-              "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
-
-
-def choose_variants(look, tempo, fx, rnd):
-    """A = dein Modus. B = gleicher Schnitt, anderer Look. C = gleicher Look, anderer Schnitt bzw. andere
-    Effekt-Stärke. So siehst du genau, was eine einzelne Änderung bewirkt. Gewichtet nach deinen Favoriten."""
-    P = load_json(PREFS, {})
-
-    def w(dim, key):
-        sh, se = P.get(dim, {}).get(key, [0, 0])
-        return (se + 1.0) / (sh + 2.0)
-
-    chaos = {"on": "on", "light": "light"}.get(fx, 0)
-    looks = [l for l in PICK_LOOKS if l != look]
-    styles = [t for t in ("mid", "fast", "hook", "burst", "flow", "slow") if t != tempo]
-    lk = rnd.choices(looks, [w("v_look", l) for l in looks])[0]
-    if rnd.random() < 0.5:
-        st, ch = rnd.choices(styles, [w("v_style", t) for t in styles])[0], chaos
-    else:
-        levels = [c for c in (0, "light", "on") if c != chaos]
-        st, ch = tempo, rnd.choices(levels, [w("v_chaos", FX_KEY(c)) for c in levels])[0]
-    return [(look, tempo, chaos, "A"), (lk, tempo, chaos, "B"), (look, st, ch, "C")]
-
-
 def cut_times(picks):
     t, out = 0.0, []
     for p in picks[:-1]:
@@ -5989,127 +5873,248 @@ def accent_filters(cur, acc, W, H, total, look):
     return fc, out
 
 
-def slim_clips(cs):
-    keep = ("id", "dur", "var", "term", "src", "page", "thumb", "preview")
-    return [{k: c.get(k, "") for k in keep} for c in rank([c for c in cs if c["dur"] >= 3])]
+def build(job):
+    o, cfg = job.opts, load_json(CFG, {})
+    if os.environ.get("REELGEN_NO_CLIP") != "1":
+        clip_start(job.say)
+        msg = {"ready": "Bild-KI aktiv: Texttafeln, Abspann und Logos werden gemieden, der Hook passt zum Begriff",
+               "loading": "Bild-KI lädt noch im Hintergrund – dieses Video noch ohne"}.get(CLIP_STATE["state"])
+        if msg:
+            job.say(msg)
+    terms = [t.strip() for t in re.split(r"[,\n;]+", o.get("terms", "")) if t.strip()][:12]
+    fmt = o.get("format", "wide")
+    W, H = FORMATS.get(fmt, FORMATS["wide"])[:2]
+    total = None if str(o.get("length") or "auto") == "auto" else max(5.0, min(120.0, float(o.get("length"))))
+    song = o.get("song") or None
+    if song:
+        song["path"] = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+        if not os.path.isfile(song["path"]):
+            raise UserError("Song-Datei nicht gefunden. Bitte den Song nochmal reinziehen.")
+        song["start"] = max(0.0, float(song.get("start") or 0))
+        song["end"] = float(song.get("end") or 0)
+        total = max(3.0, min(180.0, song["end"] - song["start"]))
+        job.say("Song-Ausschnitt: %.1f s ab %d:%04.1f" % (total, song["start"] // 60, song["start"] % 60))
+    tempo = o.get("tempo") if o.get("tempo") in STYLES else "mid"
+    try:
+        drop = float(o.get("drop") or 0)
+    except ValueError:
+        drop = 0
+    try:
+        bpm = float(o.get("bpm") or 0)
+    except ValueError:
+        bpm = 0
+    grid = beat_grid(song, total) if song else None
+    if grid:
+        if not bpm or abs(bpm - grid["bpm"]) <= 1.5 or o.get("bpm_auto", True):
+            bpm = grid["bpm"]
+        drop = snap_drop(drop, grid)
+        job.say("Takt (KI): %.1f BPM, %d Schläge im Ausschnitt – Schnitte rasten auf die echten Beats ein" % (grid["bpm"], len(grid["beats"])))
+    look = o.get("look", "vhs")
+    rnd = random.Random()
+    mode = o.get("mode")
+    nsel = len([c for c in (o.get("selected") or []) if isinstance(c, dict)])
+    if mode == "auto":
+        # Anzahl der Clips entscheidet: 1 Clip = eine durchgehende Einstellung, ab 2 = Schnitte im Takt
+        mode = "eins" if nsel == 1 else "multi"
+        o["mode"] = mode
+        tempo, fx = ("calm", "off") if mode == "eins" else CUTS.get(o.get("cut"), CUTS["normal"])
+        # v2.17: neue Videos wählen den Look selbst nach dem Material („auto“); nur ein ausdrücklich gesetzter Look bleibt
+        look = o.get("look") if o.get("lookFix") and o.get("look") in PICK_LOOKS else "auto"
+        job.say("%s · Look: %s" % ("Eine Einstellung (1 Clip)" if mode == "eins" else "%d Clips, Schnitt: %s" % (nsel or (int(o["clips"]) if str(o.get("clips") or "").isdigit() else 5), CUT_NAMES.get(o.get("cut"), "Normal")),
+                                    "wird nach deinem Material gewählt" if look == "auto" else LOOK_NAMES.get(look, look)))
+    elif mode in MODES:
+        look, tempo, fx = MODES[mode]
+    else:
+        fx = o.get("fx") or ("on" if o.get("chaos") else "off")
+    chaos = {"on": "on", "light": "light"}.get(fx, 0)
+    slowmo = bool(o.get("slowmo"))
+    # Varianten: (Look, Schnitt-Stil, Chaos, Name)
+    if o.get("variants"):
+        variants = choose_variants(look, tempo, fx, rnd)
+    elif fx == "both":
+        variants = [(look, tempo, 0, "Normal"), (look, tempo, "on", "Chaos")]
+    else:
+        variants = [(look, tempo, chaos, "")]
 
+    sel = [c for c in (o.get("selected") or []) if isinstance(c, dict) and c.get("var") and c.get("id")]
+    if sel:
+        for c in sel:
+            c["dur"] = float(c.get("dur") or 0)
+            c["var"] = [tuple(v) for v in c["var"]]
+            c["id"] = re.sub(r"[^\w-]", "_", str(c["id"]))[:80]
+        if mode == "eins" and len(sel) > 1:
+            job.say("Eine Einstellung: nehme nur deinen ersten Clip (%s)" % sel[0].get("term", ""), 10)
+            sel = sel[:1]
+        job.say("%d ausgewählte Clips" % len(sel), 10)
+        nsrc, inter = len(sel), sel
+    else:
+        if not terms:
+            raise UserError("Bitte mindestens einen Suchbegriff eingeben.")
+        pools = search_all(job, terms, o, cfg, W, H)
+        active = [t for t in pools if pools[t]]
+        if not active:
+            raise UserError("Zu den Suchbegriffen wurde nichts gefunden. Probier englische Begriffe, "
+                            "z. B. „purple sky“, „crows“, „city lights night“.")
 
-# v2.4: Begriffs-Ideen. Datamuse (englische Wortassoziationen) lieferte Unsinn („race“ → households, laps;
-# „purple“ → anthers, centimeter). Jetzt: eigene Liste von Suchbegriffen, die bei Stock-Footage für Musikvideos
-# wirklich gute Treffer bringen – mit Bild-KI nach Bedeutungsnähe sortiert, sonst über Themen (auch deutsche Wörter).
-IDEA_THEMES = {
-    "nacht": ("night nacht city stadt neon dark dunkel club street straße urban tokyo light licht",
-              ["neon signs", "city lights at night", "rain on window", "night highway", "tunnel lights", "car interior at night",
-               "light trails", "rooftop at night", "empty parking garage", "street lamp", "subway train", "taxi at night",
-               "night drive", "skyline at night", "gas station at night", "tokyo street", "wet street reflections"]),
-    "auto": ("car auto race rennen racing drift speed tempo highway autobahn street motor fahren drive lane wagen bmw porsche",
-             ["drifting car", "burnout smoke", "sports car", "speedometer", "race track", "motorcycle", "drag race",
-              "tire smoke", "car headlights", "supercar", "highway timelapse", "car chase", "steering wheel",
-              "street racing", "night race", "exhaust flames", "car wheel spinning", "dashboard at night"]),
-    "luxus": ("money geld cash rich reich gold diamond diamant luxury luxus jewelry schmuck chain kette watch uhr ice safe bling earring ohrring",
-              ["money", "cash counting", "gold chain", "diamonds", "jewelry", "luxury watch", "champagne", "yacht",
-               "private jet", "penthouse", "designer sneakers", "gold bars", "sparkling diamond", "earrings close up"]),
-    "stimmung": ("sad traurig alone allein lonely rain regen smoke rauch fog nebel dream traum mood melancholy emotional heart herz cry",
-                 ["smoke", "cigarette smoke", "fog", "rain", "lonely man", "silhouette", "slow motion water", "rain drops",
-                  "foggy forest", "dark clouds", "candle flame", "empty room", "window light"]),
-    "himmel": ("sky himmel star stern stars sterne space weltall galaxy moon mond sun sonne sunset cloud wolke polar aurora nordlicht",
-               ["stars timelapse", "milky way", "aurora borealis", "moon", "sunset", "golden hour", "clouds timelapse",
-                "galaxy", "nebula", "planet earth from space", "rocket launch", "astronaut", "lightning storm", "pink sky", "blue hour"]),
-    "abstrakt": ("abstract abstrakt dreamy trippy psychedelic color farbe purple lila pink vapor vaporwave glitch magic magie liquid flüssig",
-                 ["ink in water", "light leaks", "bokeh", "lens flare", "glitch", "kaleidoscope", "liquid metal", "holographic",
-                  "prism light", "particles", "lava lamp", "colored smoke", "purple smoke", "neon purple", "chrome liquid", "oil and water"]),
-    "party": ("party club dance tanzen concert konzert crowd menge stage bühne festival laser rave bass",
-              ["laser lights", "stage lights", "disco ball", "crowd at concert", "club dancing", "strobe lights", "dj mixing",
-               "confetti", "fireworks", "pool party", "smoke machine"]),
-    "natur": ("nature natur mountain berg berge water wasser ocean meer sea see waterfall wasserfall desert wüste volcano vulkan lava ice eis snow schnee forest wald earth erde deep tief",
-              ["mountains", "waterfall", "desert", "volcano", "lava", "glacier", "ice cave", "jungle", "ocean waves",
-               "underwater", "jellyfish", "storm waves", "canyon", "drone shot mountains", "crystal cave", "deep sea"]),
-    "tiere": ("animal tier wolf lion löwe tiger snake schlange eagle adler shark hai horse pferd dog hund bird vogel",
-              ["wolf", "lion", "tiger", "snake", "eagle", "shark", "black panther", "horse running", "birds flying", "butterfly"]),
-    "strasse": ("street straße hood ghetto graffiti skate basketball sport ball court training gym sweat schweiß fitness bridge brücke concrete beton",
-                ["graffiti", "skateboard", "basketball court", "street basketball", "street dance", "breakdance", "train station",
-                 "bridge at night", "concrete", "brutalist architecture", "stairs", "alley", "boxing", "gym workout", "sweat close up"]),
-    "retro": ("retro vintage old alt vhs 80s 90s film analog tv fernseher arcade cassette kassette y2k",
-              ["vhs footage", "old film", "retro arcade", "tv static", "film burn", "vintage car", "cassette tape", "old tv",
-               "polaroid", "1990s home video"]),
-    "feuer": ("fire feuer flame flamme hot heiß burn brennen explosion spark funken energy energie hell hölle",
-              ["fire", "flames", "sparks", "explosion", "smoke bomb", "burning paper", "fire in slow motion", "embers"]),
-    "reise": ("travel reise country land asia asien cambodia kambodscha thailand vietnam japan beach strand palm palme island insel temple tempel miami",
-              ["temple", "jungle temple", "rice fields", "tuk tuk", "street food market", "palm trees", "beach", "tropical island",
-               "drone shot city", "airplane window", "boat on river", "floating market", "monks walking"]),
-}
-IDEA_VOCAB = sorted({t for _, (_, ts) in IDEA_THEMES.items() for t in ts})
-_IDEA_HUB = {}
-IDEA_STOP = set("""video videos footage background backgrounds stock 4k hd uhd free nature landscape abstract
-beautiful view scene shot clip motion movement outdoor outdoors day light color colors blue green red white black
-the and of a in on with people person man woman men women slow""".split())
+        # 2) Wenige Quellclips auswählen (abwechselnd aus allen Suchbegriffen)
+        nsrc = max(2, min(12, int(o.get("clips") or 5)))
+        used = set(load_json(USED, []))
+        order = active[:]
+        rnd.shuffle(order)
+        if clip_ready():                                 # Bild-KI: Vorschaubilder prüfen, bevor geladen wird
+            clip_score_thumbs([c for t in order for c in pools[t][:24]], limit=96)
+            cs_ = load_json(CLIP_SCORES, {})
+            drop = 0
+            for t in order:                              # Archiv-Vorschaubilder sind oft die Titelkarte → dort nur weich
+                keep = [c for c in pools[t] if src_key(c) == "Internet" or clip_penalty((cs_.get(c["id"]) or [0, 0, 0])[2]) < 0.8]
+                if len(keep) >= 3:
+                    drop += len(pools[t]) - len(keep)
+                    pools[t] = keep
+            if drop:
+                job.say("  Bild-KI: %d Treffer mit Text/Screenshot/Abspann im Vorschaubild aussortiert" % drop)
+        for t in order:
+            pools[t] = rank(pools[t])
+            pools[t].sort(key=lambda c: c["id"] in used)
+        iters = {t: iter([c for c in pools[t] if c["dur"] >= 3]) for t in order}
+        inter, ids = [], set()
+        while len(inter) < nsrc + 8 and iters:
+            for t in list(iters):
+                c = next(iters[t], None)
+                if c is None:
+                    del iters[t]
+                elif c["id"] not in ids:
+                    ids.add(c["id"])
+                    inter.append(c)
+        if not inter:
+            raise UserError("Keine passenden Clips gefunden. Probier andere Suchbegriffe.")
 
+    # 3) Laden (fehlgeschlagene Clips werden durch Reserve ersetzt)
+    def dl(c):
+        if str(c.get("id") or "").startswith("own_"):    # v2.20: eigener Clip liegt schon da
+            p = own_path(c["id"])
+            if not p:
+                raise UserError("Eigener Clip „%s“ ist nicht mehr da." % (c.get("term") or c["id"]))
+            os.utime(p)
+            return p
+        v = pick_variant(c, W, H)
+        path = os.path.join(CLIPS, "%s_%dx%d.mp4" % (c["id"], v[0], v[1]))
+        download(v[2], path)
+        return path
 
-def related_terms(term, hits, n=3):
-    """2–6 Suchbegriffe, die zum Begriff passen UND gutes Material liefern: kuratierte Liste + Schlagwörter der Treffer
-    (nur, was mehrfach vorkommt). Mit Bild-KI nach Bedeutungsnähe (CLIP-Text) und abwechslungsreich ausgewählt."""
-    term = (term or "").strip()
-    words = set(re.findall(r"\w+", term.lower()))
-    if not words:
-        return []
-
-    def ok(w):
-        w = w.strip().lower()
-        ws = set(w.split())
-        return len(w) >= 3 and w not in IDEA_STOP and not ws <= words and w != term.lower() and len(ws) <= 3
-    cnt = {}
-    for c in hits or []:
-        for tag in str(c.get("tags") or "").lower().split(","):
-            tag = tag.strip()
-            if ok(tag):
-                cnt[tag] = cnt.get(tag, 0) + 1
-    tags = [t for t, k in sorted(cnt.items(), key=lambda x: -x[1]) if k >= 2][:15]
-    cands = list(dict.fromkeys([t for t in IDEA_VOCAB if ok(t)] + tags))
-    def match(w, trig):                                  # „autorennen“ → auto, „streetrace“ → race; nicht „diamond“ → mond
-        return w in trig or any(len(t) >= 4 and (w.startswith(t) or w.endswith(t)) for t in trig)
-    score = {th: sum(1 for w in words if match(w, trig.split())) for th, (trig, _) in IDEA_THEMES.items()}
-    hit = sorted((th for th in score if score[th]), key=lambda th: -score[th])
-    themed = {t for th in hit for t in IDEA_THEMES[th][1]}
-    m = clip_ready()
-    if m and cands:
+    job.say("Lade %d Clips …" % min(nsrc, len(inter)), 12)
+    sources, queue = [], inter[:]
+    while len(sources) < nsrc and queue:
+        batch = [queue.pop(0) for _ in range(min(nsrc - len(sources), len(queue)))]
+        with ThreadPoolExecutor(4) as ex:
+            futs = [(c, ex.submit(dl, c)) for c in batch]
+        for c, f in futs:
+            try:
+                c = dict(c)
+                c["path"] = f.result()
+                sources.append(c)
+            except Exception as e:
+                job.say("  Clip übersprungen (%s): %s" % (c["src"], str(e)[:90]))
+                logline("Download-Fehler %s: %r" % (c.get("page"), e))
+        job.progress = 12 + 38.0 * len(sources) / nsrc
+    if not sources:
+        raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
+    def analyze(s):
+        s["crop"] = detect_crop(s["path"], s["dur"])
+        bar = bool(s["crop"])
+        s["crop"], said = fix_chain(s["path"], s["crop"])
+        if said:
+            job.say("  %s: %s" % (s["term"], ", ".join(said)))
+        if fmt == "squash":                              # v2.22: hochkant ins Breitbild → in die Breite ziehen statt Streifen
+            k = squash_stretch(s["path"], s["crop"])
+            if k:
+                s["crop"] = (s["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
+                job.say("  %s: hochkant → in die Breite gezogen (×%.1f), damit alles drauf ist" % (s["term"], k))
+        if bar:
+            job.say("  Balken am Rand entfernt (%s)" % s["term"])
+        s["cuts"] = []
+        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
+            s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
+        if s["cuts"]:
+            job.say("  %s: %d harte Schnitte im Material erkannt – Einstellungen werden nicht darüber gelegt" % (s["term"], len(s["cuts"])))
+        if s["act"]:
+            dead = sum(1 for x in s["act"] if x < 1.2) / 4.0
+            if dead >= 1.5:
+                job.say("  %s: ca. %.0f s ohne viel Bewegung – die Stellen werden gemieden" % (s["term"], dead))
+        if clip_ready():
+            bad = apply_clip_scan(s, clip_scan(s, s.get("term") or ""))
+            if bad >= 1:
+                job.say("  %s: ca. %.0f s Texttafel/Abspann/Screenshot/Schwarzbild erkannt (Bild-KI) – die Stellen werden gemieden"
+                        % (s["term"], bad))
+    for s in sources:
+        analyze(s)
+    swaps = 0                                            # Clips, die fast nur aus Text/Abspann bestehen, gegen Reserve tauschen
+    for k, s in enumerate(list(sources)):
+        if s.get("clean", 1.0) >= 0.35 or sel or swaps >= 3:
+            continue
+        while queue and swaps < 3:
+            c = dict(queue.pop(0))
+            try:
+                c["path"] = dl(c)
+            except Exception:
+                continue
+            analyze(c)
+            swaps += 1
+            if c.get("clean", 1.0) >= 0.35:
+                job.say("  Bild-KI: Clip „%s“ war fast nur Text/Abspann/Screenshot – durch einen anderen ersetzt" % s["term"])
+                sources[sources.index(s)] = c
+                break
+    if not sel and len(sources) > 1:                     # bleibt einer fast unbrauchbar: lieber weglassen, wenn genug andere da sind
+        good = [s for s in sources if s.get("clean", 1.0) >= 0.35]
+        if len(good) < 2:                                # sonst nur, was praktisch ganz Abspann/Schwarzbild ist
+            good = [s for s in sources if s.get("clean", 1.0) > 0.15]
+        if good and len(good) < len(sources):
+            job.say("  Bild-KI: %d Clip(s) mit fast nur Text/Abspann weggelassen" % (len(sources) - len(good)))
+            sources = good
+    for s in sources:
+        s["mixlook"] = rnd.choice(MIX_LOOKS)
+        s["last"] = None
+    job.say("  %d Clips: %s" % (len(sources), ", ".join(s["term"] for s in sources)))
+    if mode == "eins" and len(sources) == 1 and total and sources[0]["dur"] < total * 0.8:
+        s0 = sources[0]
+        reps = max(1, int(math.ceil(total / (2 * max(1.0, s0["dur"] - 0.2)))))
+        boom = os.path.join(TMP, "boom_%s.mp4" % re.sub(r"\W", "", str(s0.get("id", "x")))[:40])
         try:
-            with _CLIP_LOCK:
-                q = m.texts([term])[0]
-                E = m.texts(cands)
-                if _IDEA_HUB.get("_k") != tuple(cands):
-                    S = E @ E.T                                  # „Allerwelts“-Wörter (money, fire …) sind jedem nah:
-                    S.fill_diagonal_(-1.0)                       # um ihre mittlere Nähe zu den Nachbarn bereinigen (CSLS)
-                    _IDEA_HUB.clear()
-                    _IDEA_HUB.update({t: float(v) for t, v in zip(cands, S.topk(min(10, len(cands) - 1), dim=1).values.mean(1))})
-                    _IDEA_HUB["_k"] = tuple(cands)
-            sim = [2 * float(x) - _IDEA_HUB.get(t, 0.0) for t, x in zip(cands, E @ q)]
-            out = []
-            while len(out) < n:                              # nah am Begriff, aber nicht fünfmal dasselbe
-                best, bv = None, -9.0
-                for k, t in enumerate(cands):
-                    if t in out:
-                        continue
-                    red = max((float(E[k] @ E[cands.index(o)]) for o in out), default=0.0)
-                    v = sim[k] + (0.12 if t in themed else 0.0) + (0.04 if t in tags else 0.0) - 0.5 * max(0.0, red - 0.75)
-                    if v > bv:
-                        best, bv = t, v
-                if best is None:
-                    break
-                out.append(best)
-            return out
+            run_ff(["-i", s0["path"], "-filter_complex",
+                    "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=%d:32767:0,setpts=N/FRAME_RATE/TB[v]" % (reps - 1),
+                    "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", boom])
+            s0["path"], s0["dur"] = boom, s0["dur"] * 2 * reps
+            job.say("  Clip kürzer als dein Ausschnitt → läuft vor und zurück (Bumerang) statt in Zeitlupe")
         except Exception as e:
-            logline("Begriffs-Ideen (Bild-KI): %r" % e)
-    rnd = random.Random(term.lower())
-    pool = []
-    for th in hit:                                       # bestes Thema zuerst, darin gemischt
-        ms = [t for t in IDEA_THEMES[th][1] if ok(t) and t not in pool]
-        rnd.shuffle(ms)
-        pool += ms
-    out = list(dict.fromkeys(tags[:1] + pool + tags[1:]))
-    if not out:
-        out = [t for t in IDEA_VOCAB if ok(t)]
-        rnd.shuffle(out)
-    return out[:n]
+            logline("Bumerang fehlgeschlagen: %r" % e)
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
+    job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
+    job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
+    plans = {}
+    alook = None
+    say_wishes(job, sources, set_wishes(sources, clean_caps(o.get("captions")), first=bool(sel)), bool(sel))
+    for vi, (vlook, vstyle, vchaos, vname) in enumerate(variants):
+        if vstyle not in plans:   # gleicher Stil = gleiche Schnitte (fairer Vergleich Normal/Chaos)
+            vtotal = total or organic_length(sources, vstyle, bpm, rnd)
+            if not total:
+                job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
+            intro = pick_intro(rnd, vtotal, vstyle, len(sources))
+            plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
+                                      grid, cap_starts(o), job)
+            say_intro(job, plans[vstyle])
+        if vlook == "auto":
+            # v2.17: bewertet genau die Stellen, die im Video landen (die längsten Einstellungen) – nicht irgendwo im Clip
+            if not alook:
+                big = sorted(plans[vstyle], key=lambda q: -q["L"])[:6]
+                alook, why = auto_look(sources, W, H, pts=[(q["c"], q["start"] + q["L"] * q.get("speed", 1.0) * 0.5) for q in big])
+                job.say("Look automatisch: %s (%s)" % (LOOK_NAMES.get(alook, alook), why))
+                o["_autolook"] = alook                   # v2.43: steht im Rezept → „gleich wieder weggemacht“ zählt gegen den Look
+            vlook = alook
+        render_variant(job, plans[vstyle], W, H, o, terms, vchaos, stamp, vi, len(variants),
+                       vlook, vstyle, vname)
+    _finish_build(job, [p for pl in plans.values() for p in pl])
 
 
 PUNCH_P = {"flow": 0.45, "mid": 0.32, "burst": 0.12, "hook": 0.25, "fast": 0.2, "slow": 0.4}
@@ -6594,6 +6599,60 @@ def relook(job):
     logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
 
 
+def look_previews(name):
+    """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
+    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
+    rec = load_json(recipe_path(name), None)
+    if not rec:
+        return None
+    W, H = rec["W"], rec["H"]
+    w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2
+    p = max(rec["picks"], key=lambda q: q["L"])
+    src = rec["sources"][p["c"]]
+    if not os.path.isfile(src["path"]):
+        return None
+    t = p["start"] + min(p["L"] * p["speed"] * 0.4, 2.0)
+    key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
+    out = {}
+
+    vids = {}
+    clip_len = max(1.2, min(2.5, p["L"] * p["speed"]))
+
+    def one(lk):
+        f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
+        if not os.path.isfile(f):
+            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
+            try:
+                run_ff(["-ss", "%.2f" % t, "-i", src["path"], "-vf", vf, "-frames:v", "1", "-q:v", "3", f])
+            except Exception as e:
+                logline("Look-Vorschau %s: %s" % (lk, str(e)[-200:]))
+                return
+        out[lk] = os.path.basename(f)
+        v = os.path.join(TMP, "lp_%d_%s.mp4" % (key, lk))
+        if not os.path.isfile(v):
+            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
+            try:
+                run_ff(["-ss", "%.2f" % p["start"], "-i", src["path"], "-t", "%.2f" % clip_len, "-vf", vf, "-an", "-r", "24",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", v])
+            except Exception as e:
+                logline("Look-Vorschau (bewegt) %s: %s" % (lk, str(e)[-200:]))
+                return
+        vids[lk] = os.path.basename(v)
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, PICK_LOOKS))
+    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
+            "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
+            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
+            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
+
+
+def _finish_build(job, picks):
+    used =list(load_json(USED, [])) + [p["c"]["id"] for p in picks]
+    save_json(USED, used[-3000:])
+
+
 # v2.4: „bei den Looks gerne reduzieren, dafür paar krasse unterschiedliche“ – 8 statt 12. Deine Favoriten (Dusk,
 # Organisch, VHS) + ein Film-Look + vier neue, die sich deutlich unterscheiden. Alte Looks rendern weiter (alte Rezepte).
 # v2.15 – Bericht 08.12. 19:15: „nur 3, 4 richtig gute Stile für das Video“. Ausgesucht nach deinen Daten: Wahl-Quote
@@ -6815,140 +6874,6 @@ def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
     return look, "passt zu %s" % AUTO_LOOK_WHY[look] + (" · " + " · ".join(why) if why else "")
 
 
-def look_previews(name):
-    """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
-    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
-    rec = load_json(recipe_path(name), None)
-    if not rec:
-        return None
-    W, H = rec["W"], rec["H"]
-    w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2
-    p = max(rec["picks"], key=lambda q: q["L"])
-    src = rec["sources"][p["c"]]
-    if not os.path.isfile(src["path"]):
-        return None
-    t = p["start"] + min(p["L"] * p["speed"] * 0.4, 2.0)
-    key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
-    out = {}
-
-    vids = {}
-    clip_len = max(1.2, min(2.5, p["L"] * p["speed"]))
-
-    def one(lk):
-        f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
-        if not os.path.isfile(f):
-            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
-            try:
-                run_ff(["-ss", "%.2f" % t, "-i", src["path"], "-vf", vf, "-frames:v", "1", "-q:v", "3", f])
-            except Exception as e:
-                logline("Look-Vorschau %s: %s" % (lk, str(e)[-200:]))
-                return
-        out[lk] = os.path.basename(f)
-        v = os.path.join(TMP, "lp_%d_%s.mp4" % (key, lk))
-        if not os.path.isfile(v):
-            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
-            try:
-                run_ff(["-ss", "%.2f" % p["start"], "-i", src["path"], "-t", "%.2f" % clip_len, "-vf", vf, "-an", "-r", "24",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", v])
-            except Exception as e:
-                logline("Look-Vorschau (bewegt) %s: %s" % (lk, str(e)[-200:]))
-                return
-        vids[lk] = os.path.basename(v)
-    with ThreadPoolExecutor(4) as ex:
-        list(ex.map(one, PICK_LOOKS))
-    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
-            "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
-            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
-            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
-                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
-
-
-def _finish_build(job, picks):
-    used =list(load_json(USED, [])) + [p["c"]["id"] for p in picks]
-    save_json(USED, used[-3000:])
-
-
-# ---------------------------------------------------------------- Text: Erkennung + Untertitel
-FONTS_DIR = os.path.join(HOME, "fonts")
-FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (variable Schriften), Größenfaktor
-    "anton":   ("Anton", "ofl/anton/Anton-Regular.ttf", 1.5, 0, 1.0),
-    "bebas":   ("Bebas Neue", "ofl/bebasneue/BebasNeue-Regular.ttf", 1.55, 0, 1.1),      # schmal → etwas größer
-    "archivo": ("Archivo Black", "ofl/archivoblack/ArchivoBlack-Regular.ttf", 1.2, 0, 0.82),
-    "inter":   ("Inter", "ofl/inter/Inter[opsz,wght].ttf", 1.0, 600, 0.8),            # clean, modern
-    "serif":   ("Instrument Serif", "ofl/instrumentserif/InstrumentSerif-Italic.ttf", 1.0, 0, 1.05),  # editorial
-    "mono":    ("Space Mono", "ofl/spacemono/SpaceMono-Bold.ttf", 1.0, 0, 0.7),       # Schreibmaschine
-    "arimo":   ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 400, 1.0),                  # v2.15: wie Arial/Helvetica
-    "marker":  ("Covered By Your Grace", "ofl/coveredbyyourgrace/CoveredByYourGrace.ttf", 1.0, 0, 1.0),  # Edding-Handschrift
-    # v2.26 – Schrift-Profile nach den Beispielbildern (alle OFL). Gewicht als dict = mehrere Achsen.
-    "shoulders": ("Big Shoulders Display", "ofl/bigshouldersdisplay/BigShouldersDisplay[wght].ttf", 1.0, 900, 1.0),  # Röhre
-    "archivoc": ("Archivo Condensed", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 900, "Width": 62}, 1.0),  # Plakat
-    "bagel":   ("Bagel Fat One", "ofl/bagelfatone/BagelFatOne-Regular.ttf", 1.0, 0, 1.0),                 # Sticker
-    "grenze":  ("Grenze Gotisch", "ofl/grenzegotisch/GrenzeGotisch[wght].ttf", 1.0, 800, 1.0),           # Gotik
-    "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
-    # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
-    "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
-    "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
-    "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
-    "courier": ("Courier Prime", "ofl/courierprime/CourierPrime-Bold.ttf", 1.0, 0, 1.0),
-    "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
-    # v2.44 Collage (TikTok-Beispiele 19.12.): schmale Grotesk, gestreckt + eine breite für gedehnte Wörter („waaaater.“)
-    "archivon": ("Archivo Narrow", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 560, "Width": 62}, 1.0),
-    "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
-}
-FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
-                 "/System/Library/Fonts/Supplemental/Arial Black.ttf",
-                 "/Library/Fonts/Arial Black.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
-CAP_BASE = 0.1           # Schriftgröße bei 100 % (Anteil der Videobreite) – v2.3: 0.08 war auf dem Handy zu klein
-CAP_FILL = 0.5           # kurze Zeilen wachsen, bis sie etwa die halbe Bildbreite füllen …
-CAP_GROW = 1.3           # … aber höchstens um 30 %
-CAP_FLASH_BASE = "#ff62b4"   # hell genug, dass jede Farbe der Drehung (gleiche Helligkeit) gut lesbar bleibt
-CAP_COLORS = ["#c8fff4", "#4b4bff", "#ff3b1f", "#ff3cf0", "#b8ff1a", "#c9a8ff", "#e01b1b", "#3fe0ff"]
-# v2.4 „richtig neon“: volle Sättigung (vorher z. T. leicht entsättigt), Reihenfolge so, dass Nachbarn sich beißen
-CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", "#8a2bff", "#ff7a00"],
-                "pastell": ["#ffd1dc", "#c1f0dc", "#fdfd96", "#d9c2f0", "#aed8ef", "#ffdac1"]}
-CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
-CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
-CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
-CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "film", "filmgelb", "filmclean", "filmbox", "filmmono")
-# v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
-# weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
-# v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
-# Profil = Schrift + Satz (align) + Effekt (fx). per = höchstens Wörter/Zeichen je Zeile, maxw = Blockbreite (Anteil W),
-# cap = größte Schrift (Anteil W), gap = Abstand zwischen den Zeilen (Anteil der Schriftgröße), sy = Höhe strecken.
-CAP_PROF = {
-    "soft":    {"font": "arimo", "case": "lower", "per": (3, 16), "maxw": 0.66, "cap": 0.13, "gap": 0.22, "align": "justify", "fx": "soft"},
-    "marker":  {"font": "marker", "case": "marker", "per": (3, 16), "maxw": 0.66, "cap": 0.15, "gap": 0.2, "align": "center", "fx": "marker"},
-    "copy":    {"font": "anton", "case": "upper", "per": (3, 13), "maxw": 0.68, "cap": 0.16, "gap": 0.1, "align": "center", "fx": "copy"},
-    "crt":     {"font": "shoulders", "case": "upper", "per": (3, 14), "maxw": 0.66, "cap": 0.15, "gap": 0.1, "sy": 1.3, "ws": 1.3, "align": "center", "fx": "crt"},
-    "plakat":  {"font": "archivoc", "case": "upper", "per": (2, 11), "maxw": 0.72, "cap": 0.28, "gap": 0.06, "ws": 1.7, "align": "stack", "fx": "solid"},
-    "sticker": {"font": "bagel", "case": "lower", "per": (3, 13), "maxw": 0.66, "cap": 0.15, "gap": 0.16, "tilt": 4.0, "align": "center", "fx": "sticker"},
-    "gotik":   {"font": "grenze", "case": "title", "per": (3, 15), "maxw": 0.68, "cap": 0.15, "gap": 0.18, "arch": 0.05, "align": "center", "fx": "gotik"},
-    "mix":     {"font": "archivoc", "font2": "dafoe", "case": "upper", "per": (2, 11), "maxw": 0.7, "cap": 0.24, "cap2": 0.42, "gap": 0.06, "ws": 1.7, "align": "mix", "fx": "mix"},
-    # v2.27 Mini-Musikvideo: schlicht wie ein Film-Untertitel, unten, immer gleich groß (Größe nach der kurzen Bildseite)
-    # Beispiele 12.12.: klein, dezent, Unterkante knapp über dem Rand – Netflix-artig, gelbe Serifen-Kursive, clean linksbündig
-    "film":    {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.86, "cap": 0.042, "gap": 0.2, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
-    "filmgelb": {"font": "garamondi", "case": "keep", "per": (12, 66), "maxw": 0.9, "cap": 0.047, "gap": 0.16, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
-    "filmclean": {"font": "manrope", "case": "keep", "per": (6, 34), "maxw": 0.8, "cap": 0.04, "gap": 0.22, "minref": True, "align": "left", "fx": "sub", "maxl": 2},
-    # v2.28 – „alle sehen gleich aus“: zwei klar andere dazu – Kasten (wie YouTube/Doku) und Schreibmaschine
-    "filmbox": {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.84, "cap": 0.04, "gap": 0.42, "minref": True, "align": "center", "fx": "box", "maxl": 2, "pad": 1.05},
-    "filmmono": {"font": "courier", "case": "keep", "per": (7, 38), "maxw": 0.84, "cap": 0.042, "gap": 0.24, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
-    "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
-    # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
-    "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
-    "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
-                "align": "center", "fx": "soft"},   # v2.44 Collage: eigener Weg (burn_streu), Eintrag nur für Vorschau/Schriften
-}
-CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
-CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
-CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
-CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
-                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
-CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
-# v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
-CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
-CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
 WHISPER_MODELS = {}
 
@@ -6971,29 +6896,6 @@ def lazy_import(mod, pkgs, job=None, msg=None):
         pass
     importlib.invalidate_caches()
     return importlib.import_module(mod)
-
-
-def font_path(key):
-    name, rel = FONTS.get(key, FONTS["anton"])[:2]
-    os.makedirs(FONTS_DIR, exist_ok=True)
-    dst = os.path.join(FONTS_DIR, os.path.basename(rel))
-    if os.path.isfile(dst) and os.path.getsize(dst) > 10000:
-        return dst
-    for local in (os.path.expanduser("~/Library/Fonts/" + os.path.basename(rel)),
-                  "/Library/Fonts/" + os.path.basename(rel),
-                  "/usr/share/fonts/truetype/google-fonts/" + rel):
-        if os.path.isfile(local):
-            shutil.copyfile(local, dst)
-            return dst
-    for base in ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/"):
-        try:
-            return download(base + urllib.parse.quote(rel), dst)
-        except Exception as e:
-            logline("Schrift %s nicht ladbar über %s: %r" % (name, base, e))
-    for f in FONT_FALLBACK:
-        if os.path.isfile(f):
-            return f
-    raise UserError("Schrift „%s“ konnte nicht geladen werden (Internet?)." % name)
 
 
 def norm_word(w):
@@ -7972,6 +7874,111 @@ def split_two(words):
         if best is None or c < best:
             best, bi = c, i
     return [" ".join(words[:bi]), " ".join(words[bi:])]
+
+
+# ---------------------------------------------------------------- Text: Erkennung + Untertitel
+FONTS_DIR = os.path.join(HOME, "fonts")
+FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (variable Schriften), Größenfaktor
+    "anton":   ("Anton", "ofl/anton/Anton-Regular.ttf", 1.5, 0, 1.0),
+    "bebas":   ("Bebas Neue", "ofl/bebasneue/BebasNeue-Regular.ttf", 1.55, 0, 1.1),      # schmal → etwas größer
+    "archivo": ("Archivo Black", "ofl/archivoblack/ArchivoBlack-Regular.ttf", 1.2, 0, 0.82),
+    "inter":   ("Inter", "ofl/inter/Inter[opsz,wght].ttf", 1.0, 600, 0.8),            # clean, modern
+    "serif":   ("Instrument Serif", "ofl/instrumentserif/InstrumentSerif-Italic.ttf", 1.0, 0, 1.05),  # editorial
+    "mono":    ("Space Mono", "ofl/spacemono/SpaceMono-Bold.ttf", 1.0, 0, 0.7),       # Schreibmaschine
+    "arimo":   ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 400, 1.0),                  # v2.15: wie Arial/Helvetica
+    "marker":  ("Covered By Your Grace", "ofl/coveredbyyourgrace/CoveredByYourGrace.ttf", 1.0, 0, 1.0),  # Edding-Handschrift
+    # v2.26 – Schrift-Profile nach den Beispielbildern (alle OFL). Gewicht als dict = mehrere Achsen.
+    "shoulders": ("Big Shoulders Display", "ofl/bigshouldersdisplay/BigShouldersDisplay[wght].ttf", 1.0, 900, 1.0),  # Röhre
+    "archivoc": ("Archivo Condensed", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 900, "Width": 62}, 1.0),  # Plakat
+    "bagel":   ("Bagel Fat One", "ofl/bagelfatone/BagelFatOne-Regular.ttf", 1.0, 0, 1.0),                 # Sticker
+    "grenze":  ("Grenze Gotisch", "ofl/grenzegotisch/GrenzeGotisch[wght].ttf", 1.0, 800, 1.0),           # Gotik
+    "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
+    # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
+    "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
+    "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
+    "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
+    "courier": ("Courier Prime", "ofl/courierprime/CourierPrime-Bold.ttf", 1.0, 0, 1.0),
+    "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
+    # v2.44 Collage (TikTok-Beispiele 19.12.): schmale Grotesk, gestreckt + eine breite für gedehnte Wörter („waaaater.“)
+    "archivon": ("Archivo Narrow", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 560, "Width": 62}, 1.0),
+    "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
+}
+FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
+                 "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+                 "/Library/Fonts/Arial Black.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+CAP_BASE = 0.1           # Schriftgröße bei 100 % (Anteil der Videobreite) – v2.3: 0.08 war auf dem Handy zu klein
+CAP_FILL = 0.5           # kurze Zeilen wachsen, bis sie etwa die halbe Bildbreite füllen …
+CAP_GROW = 1.3           # … aber höchstens um 30 %
+CAP_FLASH_BASE = "#ff62b4"   # hell genug, dass jede Farbe der Drehung (gleiche Helligkeit) gut lesbar bleibt
+CAP_COLORS = ["#c8fff4", "#4b4bff", "#ff3b1f", "#ff3cf0", "#b8ff1a", "#c9a8ff", "#e01b1b", "#3fe0ff"]
+# v2.4 „richtig neon“: volle Sättigung (vorher z. T. leicht entsättigt), Reihenfolge so, dass Nachbarn sich beißen
+CAP_PALETTES = {"neon": ["#ff00d4", "#00f0ff", "#39ff14", "#ffe600", "#ff2a2a", "#8a2bff", "#ff7a00"],
+                "pastell": ["#ffd1dc", "#c1f0dc", "#fdfd96", "#d9c2f0", "#aed8ef", "#ffdac1"]}
+CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
+CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
+CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
+CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "film", "filmgelb", "filmclean", "filmbox", "filmmono")
+# v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
+# weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
+# v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
+# Profil = Schrift + Satz (align) + Effekt (fx). per = höchstens Wörter/Zeichen je Zeile, maxw = Blockbreite (Anteil W),
+# cap = größte Schrift (Anteil W), gap = Abstand zwischen den Zeilen (Anteil der Schriftgröße), sy = Höhe strecken.
+CAP_PROF = {
+    "soft":    {"font": "arimo", "case": "lower", "per": (3, 16), "maxw": 0.66, "cap": 0.13, "gap": 0.22, "align": "justify", "fx": "soft"},
+    "marker":  {"font": "marker", "case": "marker", "per": (3, 16), "maxw": 0.66, "cap": 0.15, "gap": 0.2, "align": "center", "fx": "marker"},
+    "copy":    {"font": "anton", "case": "upper", "per": (3, 13), "maxw": 0.68, "cap": 0.16, "gap": 0.1, "align": "center", "fx": "copy"},
+    "crt":     {"font": "shoulders", "case": "upper", "per": (3, 14), "maxw": 0.66, "cap": 0.15, "gap": 0.1, "sy": 1.3, "ws": 1.3, "align": "center", "fx": "crt"},
+    "plakat":  {"font": "archivoc", "case": "upper", "per": (2, 11), "maxw": 0.72, "cap": 0.28, "gap": 0.06, "ws": 1.7, "align": "stack", "fx": "solid"},
+    "sticker": {"font": "bagel", "case": "lower", "per": (3, 13), "maxw": 0.66, "cap": 0.15, "gap": 0.16, "tilt": 4.0, "align": "center", "fx": "sticker"},
+    "gotik":   {"font": "grenze", "case": "title", "per": (3, 15), "maxw": 0.68, "cap": 0.15, "gap": 0.18, "arch": 0.05, "align": "center", "fx": "gotik"},
+    "mix":     {"font": "archivoc", "font2": "dafoe", "case": "upper", "per": (2, 11), "maxw": 0.7, "cap": 0.24, "cap2": 0.42, "gap": 0.06, "ws": 1.7, "align": "mix", "fx": "mix"},
+    # v2.27 Mini-Musikvideo: schlicht wie ein Film-Untertitel, unten, immer gleich groß (Größe nach der kurzen Bildseite)
+    # Beispiele 12.12.: klein, dezent, Unterkante knapp über dem Rand – Netflix-artig, gelbe Serifen-Kursive, clean linksbündig
+    "film":    {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.86, "cap": 0.042, "gap": 0.2, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    "filmgelb": {"font": "garamondi", "case": "keep", "per": (12, 66), "maxw": 0.9, "cap": 0.047, "gap": 0.16, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    "filmclean": {"font": "manrope", "case": "keep", "per": (6, 34), "maxw": 0.8, "cap": 0.04, "gap": 0.22, "minref": True, "align": "left", "fx": "sub", "maxl": 2},
+    # v2.28 – „alle sehen gleich aus“: zwei klar andere dazu – Kasten (wie YouTube/Doku) und Schreibmaschine
+    "filmbox": {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.84, "cap": 0.04, "gap": 0.42, "minref": True, "align": "center", "fx": "box", "maxl": 2, "pad": 1.05},
+    "filmmono": {"font": "courier", "case": "keep", "per": (7, 38), "maxw": 0.84, "cap": 0.042, "gap": 0.24, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
+    # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
+    "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
+    "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
+                "align": "center", "fx": "soft"},   # v2.44 Collage: eigener Weg (burn_streu), Eintrag nur für Vorschau/Schriften
+}
+CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
+CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
+CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
+CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
+                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
+# v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
+CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
+CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
+
+
+def font_path(key):
+    name, rel = FONTS.get(key, FONTS["anton"])[:2]
+    os.makedirs(FONTS_DIR, exist_ok=True)
+    dst = os.path.join(FONTS_DIR, os.path.basename(rel))
+    if os.path.isfile(dst) and os.path.getsize(dst) > 10000:
+        return dst
+    for local in (os.path.expanduser("~/Library/Fonts/" + os.path.basename(rel)),
+                  "/Library/Fonts/" + os.path.basename(rel),
+                  "/usr/share/fonts/truetype/google-fonts/" + rel):
+        if os.path.isfile(local):
+            shutil.copyfile(local, dst)
+            return dst
+    for base in ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/"):
+        try:
+            return download(base + urllib.parse.quote(rel), dst)
+        except Exception as e:
+            logline("Schrift %s nicht ladbar über %s: %r" % (name, base, e))
+    for f in FONT_FALLBACK:
+        if os.path.isfile(f):
+            return f
+    raise UserError("Schrift „%s“ konnte nicht geladen werden (Internet?)." % name)
 
 
 SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # (bis v2.45) Hochformat: oben Kopfzeile, unten Beschreibung – jetzt TEXT_FRAME
@@ -8960,1646 +8967,6 @@ def caption_colors(n, style, rnd):
     return out
 
 
-def video_size(path):
-    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-    m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
-    return (int(m.group(1)), int(m.group(2))) if m else FORMATS["reel"][:2]
-
-
-LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
-
-
-def clean_caps(captions, words=False):
-    """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
-    caps = []
-    for c in captions or []:
-        try:
-            t, s_, e = str(c.get("t") or "").strip(), float(c.get("s")), float(c.get("e"))
-        except (TypeError, ValueError, AttributeError):
-            continue
-        if t and e > s_ + 0.05:
-            if words:
-                ws = None
-                try:
-                    ws = [float(x) for x in (c.get("w") or [])][:40] or None
-                except (TypeError, ValueError):
-                    pass
-                try:                                    # v2.30: Start der 2. Zeile bei „2 Zeilen zusammen“
-                    r2 = float(c["r2"]) if c.get("r2") is not None else None
-                except (TypeError, ValueError):
-                    r2 = None
-                caps.append((t[:240], s_, e, ws, r2))
-            else:
-                caps.append((t[:120], s_, e))
-    # v2.49: nie zwei Zeilen gleichzeitig – überlappt eine die nächste, macht sie Platz (sonst „blieb sie hängen“)
-    caps.sort(key=lambda c: c[1])
-    return [c if k + 1 >= len(caps) or c[2] <= caps[k + 1][1] or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
-            for k, c in enumerate(caps)]
-
-
-def lofi_pass(src, dst, level, W, H):
-    """Leicht pixelig / low quality wie abgefilmt: klein rechnen, grob komprimieren, wieder hochskalieren."""
-    f, q = LOFI[level]
-    lw, lh = int(W / f) // 2 * 2, int(H / f) // 2 * 2
-    low = os.path.join(TMP, "lofi_%s.avi" % uuid.uuid4().hex[:6])
-    try:
-        run_ff(["-i", src, "-vf", "scale=%d:%d:flags=area,format=yuv420p" % (lw, lh), "-c:v", "mpeg4", "-q:v", str(q), "-an", low])
-        run_ff(["-i", low, "-i", src, "-map", "0:v", "-map", "1:a?", "-vf",
-                "scale=%d:%d:flags=bicubic,unsharp=5:5:0.45,setsar=1,format=yuv420p" % (W, H),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", dst])
-    finally:
-        try:
-            os.remove(low)
-        except OSError:
-            pass
-
-
-def base_paths(video):
-    b = os.path.join(TMP, "base_" + os.path.basename(video))
-    return b, b[:-4] + ".json"
-
-
-def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
-    """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
-    damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
-    base, meta = base_paths(video)
-    if not os.path.isfile(base):
-        shutil.copyfile(video, base)
-    m = {}
-    try:
-        m = json.load(open(meta, encoding="utf-8"))
-    except Exception:
-        pass
-    if captions is not None:
-        m["captions"] = captions
-    if capstyle is not None:
-        m["capstyle"] = capstyle
-    if lofi is not None:
-        m["lofi"] = lofi if lofi in LOFI else "aus"
-    if seed is not None or "seed" not in m:
-        m["seed"] = seed if seed is not None else random.randint(0, 99999)
-    W, H = video_size(base)
-    cur, tmps = base, []
-    caps = clean_caps(m.get("captions"), words=True)
-    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
-        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
-        lofi_pass(cur, t2, m["lofi"], W, H)
-        cur = t2
-    if caps:
-        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
-        info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
-        cur = t1
-    try:
-        if cur == base:
-            shutil.copyfile(base, video)
-        else:
-            os.replace(cur, video)
-    finally:
-        for t in tmps:
-            if os.path.isfile(t):
-                os.remove(t)
-    json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
-    return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
-
-
-# ---------------------------------------------------------------- Mini-Musikvideo (v2.27, umgebaut v2.29)
-# v2.27 hatte den Ton der Aufnahme als Song genommen. Bericht 14.12. 19:06: „Totalschaden/Missverständnis – ich konnte gar keinen
-# Song auswählen. Die Videos sollen ohne Ton ablaufen, und wie bei dem anderen Modul wird der Song draufgelegt an der Stelle und dann
-# der Text dazu.“ Jetzt: Aufnahme (Bild) → Song + Stelle → Text (wie Reel) → Clips in 5:4 (oder 4:5) mit deinem Song drunter.
-# Läuft der Song beim Dreh im Hintergrund (Playback), findet audio_sync() die Stelle im Take → lippensynchron. Mehrere Takes
-# (harte Schnitte im Video) → je Take, der die Stelle abdeckt, ein eigenes Video („Video mit 4 möglichen Clips → gleich die 4“).
-MINI_FMT = {"45": (1080, 1350, "4:5 hochkant"), "54": (1350, 1080, "5:4 quer"), "169": (1920, 1080, "16:9 quer"),
-            "239": (1920, 804, "2,39:1 Cinemascope"), "11": (1080, 1080, "1:1 Quadrat"), "916": (1080, 1920, "9:16 Reel")}
-MINI_MAX = 6
-
-
-def audio_env(path, a0=0.0, dur=None, sr=8000, hop=80):
-    """Einsatz-Kurve (spektraler Fluss) mit 100 Werten pro Sekunde – robust gegen Hall/Lautstärke, gut zum Synchronisieren."""
-    import wave
-    np = lazy_import("numpy", ["numpy"])
-    wav = os.path.join(TMP, "env_%s.wav" % uuid.uuid4().hex[:8])
-    try:
-        run_ff((["-ss", "%.3f" % a0] if a0 else []) + (["-t", "%.3f" % dur] if dur else []) +
-               ["-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-c:a", "pcm_s16le", wav])
-        with wave.open(wav, "rb") as wf:
-            x = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
-    finally:
-        try:
-            os.remove(wav)
-        except OSError:
-            pass
-    n = 256
-    if len(x) < n * 4:
-        return np.zeros(0, np.float32)
-    k = (len(x) - n) // hop
-    idx = np.arange(n)[None, :] + hop * np.arange(k)[:, None]
-    S = np.log1p(30 * np.abs(np.fft.rfft(x[idx] * np.hanning(n)[None, :], axis=1)))
-    flux = np.maximum(0, np.diff(S, axis=0)).sum(axis=1)
-    flux = flux - np.convolve(flux, np.ones(31) / 31, mode="same")          # langsame Lautstärke-Änderungen raus
-    return ((flux - flux.mean()) / (flux.std() + 1e-6)).astype(np.float32)
-
-
-def audio_sync(foot_env, song_env):
-    """Wo im Song liegt dieser Take? → (Versatz in s: Songzeit = Takezeit + Versatz, Sicherheit z)."""
-    np = lazy_import("numpy", ["numpy"])
-    if len(foot_env) < 300 or len(song_env) < len(foot_env):
-        return None, 0.0
-    n = 1 << int(np.ceil(np.log2(len(song_env) + len(foot_env))))
-    c = np.fft.irfft(np.fft.rfft(song_env, n) * np.conj(np.fft.rfft(foot_env, n)), n)[:len(song_env) - len(foot_env) // 2]
-    i = int(np.argmax(c))
-    z = float((c[i] - np.median(c)) / (c.std() + 1e-6))
-    return i / 100.0, z
-
-
-def sync_runs(foot_env, song_env, chunk=6.0, hop=2.0, zmin=6.5):
-    """Läuft der Song im Video mit? 6-s-Stücke einzeln suchen, Stücke mit gleichem Versatz (±0,12 s) zu Läufen zusammenfassen.
-    Unabhängig von Bildschnitten (Kamera-Schnitte mitten im Playback stören nicht). → [(von, bis, Versatz)], Songzeit = Videozeit + Versatz."""
-    hits = []
-    n, h = int(chunk * 100), int(hop * 100)
-    for i in range(0, max(1, len(foot_env) - n + 1), h):
-        off, z = audio_sync(foot_env[i:i + n], song_env)
-        if off is not None and z >= zmin:
-            hits.append((i / 100.0, off - i / 100.0, z))
-    runs = []
-    for t, off, z in hits:
-        if runs and abs(runs[-1]["off"] - off) <= 0.12 and t - runs[-1]["b"] <= hop + 0.01:
-            r = runs[-1]
-            r["b"], r["offs"] = t + chunk, r["offs"] + [off]
-        else:
-            runs.append({"a": t, "b": t + chunk, "off": off, "offs": [off]})
-    out = []
-    for r in runs:
-        if len(r["offs"]) >= 2 or (r["b"] - r["a"]) >= len(foot_env) / 100.0 - 0.5:   # ein einzelner Treffer allein zählt nur, wenn das ganze Video so kurz ist
-            o = sorted(r["offs"])[len(r["offs"]) // 2]
-            out.append((round(r["a"], 2), round(r["b"], 2), round(o, 3)))
-    return out
-
-
-def mini_runs(rec, sp, cuts=None):
-    """Song-Läufe im Video [(von, bis, Versatz)] (Songzeit = Videozeit + Versatz), Grenzen an Bildschnitte gelegt."""
-    try:
-        runs = sync_runs(audio_env(rec), audio_env(sp))
-    except Exception as e:
-        logline("Mini: Synchronisieren ging nicht (%r)" % e)
-        return []
-    if cuts is None:
-        cuts = []
-        try:
-            measure_activity(rec, None, 4, cuts)
-        except Exception:
-            pass
-    snap = []                                           # Lauf-Grenzen sind grob (6-s-Stücke) → an echte Bildschnitte in der Nähe legen
-    for a, b, off in runs:
-        ca = [c for c in cuts if a - 0.5 <= c <= a + 4.5]
-        cb = [c for c in cuts if b - 4.5 <= c <= b + 0.5]
-        snap.append((min(ca, key=lambda c: abs(c - a)) if ca else a, min(cb) if cb else b, off))
-    runs = [(a, b, off) for a, b, off in snap if b - a >= 2]
-    for a, b, off in runs:
-        logline("Mini Sync: Video %.1f–%.1f ↔ Song %.1f–%.1f" % (a, b, a + off, b + off))
-    return runs
-
-
-def mini_takes(dur, cuts):
-    """Takes = Abschnitte zwischen harten Schnitten (mind. 1,5 s)."""
-    pts = [0.0] + [c for c in sorted(cuts) if 0.5 < c < dur - 0.5] + [dur]
-    out = []
-    for a, b in zip(pts, pts[1:]):
-        if b - a >= 1.5:
-            out.append((round(a, 3), round(b, 3)))
-        elif out:
-            out[-1] = (out[-1][0], round(b, 3))
-    return out or [(0.0, dur)]
-
-
-def mini_plan(dur, takes, L, s0, syncs, n="auto"):
-    """Je Take ein Fenster der Länge L. syncs[i] = Versatz (Song = Take + Versatz) oder None.
-    Gibt [{"segs": [(a, b, rückwärts)], "sync": bool, "take": i}] zurück."""
-    plans = []
-    for i, (a, b) in enumerate(takes):
-        off = syncs[i] if i < len(syncs) else None
-        if off is not None:
-            fa = s0 - off                               # Stelle im Take, an der der Song-Ausschnitt beginnt
-            if fa >= a - 0.08 and fa + L <= b + 0.08:
-                plans.append({"segs": [(max(a, fa), min(b, fa + L), False)], "sync": True, "take": i})
-                continue
-        if b - a >= L:
-            st = a + min(0.6, (b - a - L) / 2) + max(0.0, (b - a - L - 1.2) / 2) * 0.5   # nicht den Anfang (Kamera läuft an)
-            plans.append({"segs": [(st, st + L, False)], "sync": False, "take": i})
-    plans.sort(key=lambda p: (not p["sync"], p["take"]))
-    if not plans:                                       # kein Take lang genug → der Reihe nach füllen, zur Not Bumerang
-        segs, t = [], 0.0
-        for a, b in takes:
-            if t >= L:
-                break
-            d = min(b - a, L - t)
-            segs.append((a, a + d, False))
-            t += d
-        while t < L - 0.05 and segs:
-            a, b, r = segs[-1]
-            d = min(b - a, L - t)
-            segs.append((b - d, b, not r) if not r else (a, a + d, False))
-            t += d
-        plans = [{"segs": segs, "sync": False, "take": 0}]
-    return plans[:1] if n == "1" else plans[:MINI_MAX]
-
-
-def mini_crop(path, a, L, sw, sh, ratio):
-    """Fester Ausschnitt (ruhig, kein Schwenk) im Seitenverhältnis ratio, so dass das Motiv drin ist – eher Richtung Mitte."""
-    x, y = 0.5, 0.45
-    try:
-        tr = subject_track(path, a, L, None, fps=2)
-        if tr and tr.get("conf", 0) >= 0.1 and tr.get("pts"):
-            xs = sorted(p[1] for p in tr["pts"])
-            ys = sorted(p[2] for p in tr["pts"])
-            x, y = 0.5 + (xs[len(xs) // 2] - 0.5) * 0.75, ys[len(ys) // 2]
-    except Exception as e:
-        logline("Mini: Motiv nicht gefunden (%r)" % e)
-    if sw / sh > ratio:                                 # zu breit → links/rechts weg
-        cw, ch = int(sh * ratio) // 2 * 2, sh // 2 * 2
-        cx, cy = int(max(0, min(sw - cw, x * sw - cw / 2))), 0
-    else:                                               # zu hoch → oben/unten weg, Motiv etwas über der Mitte (Platz für Text)
-        cw, ch = sw // 2 * 2, int(sw / ratio) // 2 * 2
-        cx, cy = 0, int(max(0, min(sh - ch, y * sh - ch * 0.42)))
-    return cw, ch, cx, cy
-
-
-# v2.32 – Bericht 15.12.: „minimaler Zoom rein oder raus, dass ein Standbild sich minimalst bewegt anfühlt – cinematisch ganz leicht“.
-# 3,5 % über die ganze Stelle, weich ein- und ausklingend (Kosinus). Gerechnet in doppelter Größe und danach verkleinert: so wandert
-# das Bild in halben Pixeln statt in ganzen – kein Ruckeln bei so langsamer Bewegung.
-# v2.35 – Bericht 15.12. 18:54: „man sieht einfach nicht, dass das reinzoomt“. Gemessen: 3,5 % über 19 s = 0,2 % pro Sekunde,
-# und der Kosinus stand am Anfang/Ende fast still → unsichtbar. Jetzt nach Länge: ~0,42 %/s, 6–10 % gesamt (19 s → 8 %), und
-# 60 % linear + 40 % Kosinus – die Bewegung ist ab dem ersten Bild da, klingt nur weich aus. JS-Probe rechnet genauso (zoomAt).
-MINI_MOVES = {"aus": 0.0, "rein": 1.0, "raus": -1.0}
-
-
-def mini_zoom(L):
-    return min(0.10, max(0.06, 0.0042 * L))
-
-
-def mini_move(OW, OH, L, move, fps=("30", 30.0)):
-    A = MINI_MOVES.get(move, 0.0) * mini_zoom(L)
-    if not A:
-        return "scale=%d:%d:flags=lanczos" % (OW, OH)
-    # v2.35: vorher scale(eval=frame)+crop – crop rechnete die Mitte mit der Größe vom Start (iw ändert sich nicht mit), der Zoom
-    # lief also aus der Ecke oben links (gemessen: Kante links der Mitte wanderte nach innen statt nach außen). Jetzt perspective
-    # (pro Bild, Bruchteil-Pixel, kubisch): mittig, Unruhe Ø 0,13 px/Bild (zoompan 0,21 – kennt nur ganze Pixel), schneller als vorher.
-    # Fehlt perspective im ffmpeg → zoompan in 1,5-facher Größe.
-    u = "min(1\\,in/%.3f)" % (max(0.5, L) * fps[1])
-    e = "(0.6*%s+0.4*(0.5-0.5*cos(PI*%s)))" % (u, u)
-    z = "(1+%.4f*%s)" % (A, e) if A > 0 else "(1+%.4f*(1-%s))" % (-A, e)
-    if ff_has("filters", "perspective"):
-        m = "(0.5-0.5/%s)" % z
-        lo, hi = "%s*" + m, "%s*(1-" + m + ")"
-        pts = [(lo, lo), (hi, lo), (lo, hi), (hi, hi)]
-        corner = ":".join("x%d='%s':y%d='%s'" % (k, px % "W", k, py % "H") for k, (px, py) in enumerate(pts))
-        return "scale=%d:%d:flags=lanczos,perspective=%s:interpolation=cubic:sense=source:eval=frame" % (OW, OH, corner)
-    W2, H2 = 2 * int(OW * 0.75), 2 * int(OH * 0.75)
-    return ("scale=%d:%d:flags=bicubic,zoompan=z='%s':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=%dx%d:fps=%s"
-            % (W2, H2, z, OW, OH, fps[0]))
-
-
-def mini_keep(at, L, cuts, dur, own=False):
-    """v2.38 – „ab hier kommt eine Stelle, Cut setzen, nochmal Cut, das rauslöschen, dann klippt es nach vorne“: Stücke des Videos ab `at`
-    ohne die rausgeschnittenen Bereiche. Mit Song: so lange weiter, bis die Song-Stelle (L) voll ist. Mit Ton aus dem Video (own): Ton und
-    Bild verlieren dieselben Stücke, das Video wird kürzer."""
-    cs = sorted((max(at, float(a)), float(b)) for a, b in cuts if float(b) - float(a) > 0.04)
-    segs, t, need = [], at, L
-    stop = at + L if own else dur
-    for a, b in cs:
-        if a >= stop or (not own and need <= 1e-3):
-            break
-        if a > t:
-            take = (a - t) if own else min(a - t, need)
-            segs.append((t, t + take))
-            need -= take
-        t = max(t, b)
-    if own and t < at + L:
-        segs.append((t, at + L))
-    elif not own and need > 1e-3 and t < dur:
-        segs.append((t, min(dur, t + need)))
-    return [(a, b, False) for a, b in segs if b - a > 0.04]
-
-
-def crop_chain(cw, ch, cx, cy, rot=0.0):
-    """Zuschnitt cw×ch ab (cx, cy); v2.42 mit Neigung: der Rahmen ist um `rot` Grad (im Uhrzeigersinn) um seine Mitte gedreht –
-    Bild gegen den Uhrzeigersinn drehen, damit er gerade steht. Rand außerhalb des Videos wird schwarz."""
-    if abs(rot) < 0.05:
-        return "crop=%d:%d:%d:%d" % (cw, ch, cx, cy)
-    D = int(math.ceil(math.hypot(cw, ch) / 2.0)) * 2 + 4
-    mx, my = cx + cw / 2.0, cy + ch / 2.0
-    return ("pad=iw+%d:ih+%d:%d:%d:color=black,crop=%d:%d:%d:%d,rotate=%.6f:ow=%d:oh=%d:c=black,crop=%d:%d:%d:%d"
-            % (2 * D, 2 * D, D, D, D, D, int(round(mx + D - D / 2.0)), int(round(my + D - D / 2.0)), -math.radians(rot), D, D,
-               cw, ch, (D - cw) // 2, (D - ch) // 2))
-
-
-def mini_edl(raw, dur):
-    """v2.41: Timeline vom Schnittplatz = [[von, bis], …] (Zeit im Video), höchstens 200 Stücke (v2.47: auch kurze Reste zwischen V1 und V2)."""
-    out = []
-    for c_ in (raw or [])[:200]:
-        try:
-            a_, b_ = max(0.0, float(c_[0])), min(float(dur), float(c_[1]))
-        except (TypeError, ValueError, IndexError):
-            continue
-        fx = c_[2] if len(c_) > 2 and isinstance(c_[2], dict) and c_[2].get("m") in FX_MODES else None   # v2.42: Effekt je Stück
-        if b_ - a_ >= 0.01:
-            out.append((round(a_, 3), round(b_, 3), fx))
-    return out
-
-
-def mini_fill(edl, L, dur, own):
-    """Mit Song: Timeline genau L lang – zu lang wird hinten gekappt, zu kurz läuft das letzte Stück weiter (wie die Vorschau zeigt),
-    reicht das Video nicht, kommt die Timeline nochmal von vorn. Mit Ton aus dem Video: so lang wie die Stücke zusammen."""
-    if own:
-        return [(a, b, False) for a, b, _ in edl], round(sum(b - a for a, b, _ in edl), 3), \
-            [(a, b, False, fx) for a, b, fx in edl]
-    segs, t = [], 0.0
-    for a, b, fx in edl:
-        if t >= L - 1e-3:
-            break
-        take = min(b - a, L - t)
-        segs.append((a, a + take, fx))
-        t += take
-    if t < L - 1e-3:
-        a, b, fx = segs[-1]
-        ext = min(dur, b + (L - t)) - b
-        if ext > 0.02:
-            segs[-1] = (a, b + ext, fx)
-            t += ext
-        k = 0
-        while t < L - 1e-3 and k < 400:
-            a, b, fx = edl[k % len(edl)]
-            take = min(b - a, L - t)
-            segs.append((a, a + take, fx))
-            t += take
-            k += 1
-    segs = [x for x in segs if x[1] - x[0] > 0.02]
-    return [(a, b, False) for a, b, _ in segs], L, [(a, b, False, fx) for a, b, fx in segs]
-
-
-def mini_frames(segs, fps):
-    """v2.49 – „ich hab das Gefühl, die Cuts springen“: gemessen lag der Bildschnitt bis zu 2 Bilder neben der Stelle, an der der Effekt
-    umschaltet (jedes Stück brachte seinen Rundungsrest mit, `fps` rundete danach nochmal). Jetzt steht für jedes Stück fest, welche Bilder
-    ihm gehören. Rückgabe [(erstes Bild, Ende-Bild, Startzeit im Video, geht nahtlos weiter?)]."""
-    out, t = [], 0.0
-    for j, (a, b, rev) in enumerate(segs):
-        f0, f1 = int(round(t * fps)), int(round((t + b - a) * fps))
-        cont = bool(j and not rev and not segs[j - 1][2] and abs(segs[j - 1][1] - a) < 0.02)
-        a_ = a + f0 / fps - t                             # genau auf dem Bildraster ablesen → nahtlose Stücke laufen ohne Ruck durch
-        t += b - a
-        if f1 > f0:
-            out.append((f0, f1, max(0.0, a_), cont, j))
-    return out
-
-
-def mini_cut_graph(segs, frames, fps_txt):
-    """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen)."""
-    fc = []
-    for i, (f0, f1, a, _, j) in enumerate(frames):
-        b, rev, n = segs[j][1], segs[j][2], f1 - f0
-        fc.append("[0:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS[s%d]"
-                  % (max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", i))
-    fc.append("%sconcat=n=%d:v=1:a=0[cat]" % ("".join("[s%d]" % i for i in range(len(frames))), len(frames)))
-    return fc
-
-
-def build_mini(job):
-    o = job.opts
-    rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
-    if not os.path.isfile(rec):
-        raise UserError("Erst dein Video reinziehen (Schritt Aufnahme).")
-    song = o.get("song") or {}
-    sp = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
-    if not os.path.isfile(sp):
-        raise UserError("Erst einen Song wählen und die Stelle ziehen (Schritt Song).")
-    s0, s1 = float(song.get("start") or 0), float(song.get("end") or 0)
-    L = s1 - s0
-    if L < 2:
-        raise UserError("Die Stelle im Song ist zu kurz.")
-    pr = media_probe(rec)
-    if not pr:
-        raise UserError("In dieser Datei finde ich kein Video.")
-    sw, sh, dur, _, rot = pr
-    if rot in (90, 270):
-        sw, sh = sh, sw
-    fmt = o.get("fmt") if o.get("fmt") in MINI_FMT or o.get("fmt") == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
-    crop = None                                         # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
-    try:
-        c_ = o.get("crop") or {}
-        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_[k]))) for k in ("x", "y", "w", "h")]
-        if w_ > 0.05 and h_ > 0.05:
-            cw_, ch_ = int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2
-            crop = (cw_, ch_, int(x_ * sw), int(y_ * sh))
-    except (KeyError, TypeError, ValueError):
-        crop = None
-    try:                                                # v2.42: Neigung des Rahmens (Grad, im Uhrzeigersinn)
-        rot = max(-45.0, min(45.0, float((o.get("crop") or {}).get("r") or 0)))
-    except (TypeError, ValueError, AttributeError):
-        rot = 0.0
-    if fmt in MINI_FMT:
-        OW, OH, fname = MINI_FMT[fmt]
-    else:                                               # frei: kurze Seite 1080, lange höchstens 1920
-        r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)
-        OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
-        k_ = min(1.0, 1920.0 / max(OW, OH))
-        OW, OH, fname = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2, "frei"
-        fname = "frei %d×%d" % (OW, OH)
-    caps = clean_caps(o.get("captions"), words=True)
-    style = dict(o.get("capstyle") or {})
-    if not style.get("look"):
-        style = {"look": "film", "color": "auto", "size": 1.0, "pos": "untertitel", "contrast": "auto", "anim": "aus"}
-    job.say("Aufnahme %d×%d, %.1f s · Song-Stelle %.1f–%.1f s (%.1f s) · %d Textzeilen · %s"
-            % (sw, sh, dur, s0, s1, L, len(caps), fname), 5)
-    at = o.get("at")
-    own = os.path.basename(rec) == os.path.basename(sp)  # v2.38: Ton aus dem Video selbst
-    edl = mini_edl(o.get("edl"), dur)
-    segfx = []
-    if edl:                                             # v2.41: Timeline aus dem Schnittplatz – Stücke in deiner Reihenfolge
-        segs_, L, segfx = mini_fill(edl, L, dur, own)
-        plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
-        at = segs_[0][0]
-        job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
-                                               ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b, _ in edl[:8])), 15)
-    elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
-        at = max(0.0, min(float(at), max(0.0, dur - L)))
-        plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
-            [{"segs": [(at, at + L, False)], "sync": bool(o.get("sync")), "take": 0}]
-        job.say("Stelle im Video: %s–%s%s" % (fmt_t(at), fmt_t(min(dur, at + L)), " (lippensynchron)" if o.get("sync") else ""), 15)
-        xcut = []
-        for c_ in (o.get("cut") or [])[:40]:
-            try:
-                a_, b_ = float(c_[0]), float(c_[1])
-            except (TypeError, ValueError, IndexError):
-                continue
-            if b_ - a_ > 0.04:
-                xcut.append((a_, b_))
-        if xcut and dur >= L:
-            segs_ = mini_keep(at, L, xcut, dur, own)
-            if segs_:
-                plans = [{"segs": segs_, "sync": bool(o.get("sync")) and own, "take": 0}]
-                if own:
-                    L = round(sum(b - a for a, b, _ in segs_), 3)
-                job.say("Rausgeschnitten: %s" % ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b in xcut), 16)
-    else:
-        cuts = []
-        try:
-            measure_activity(rec, None, 4, cuts)
-        except Exception as e:
-            logline("Mini: Bewegung nicht messbar (%r)" % e)
-        takes = mini_takes(dur, cuts)
-        job.say("%d Take%s im Video" % (len(takes), "" if len(takes) == 1 else "s"), 12)
-        runs = mini_runs(rec, sp, cuts)
-        if runs:
-            job.say("Song im Video erkannt – %d Take%s laufen lippensynchron" % (len(runs), "" if len(runs) == 1 else "s"), 18)
-        # Takes = Song-Läufe + der Rest zwischen ihnen (nach Bildschnitten); Läufe bringen ihren Versatz mit
-        rest, t = [], 0.0
-        for a, b, _ in runs:
-            if a - t >= 1.5:
-                rest += [(max(x, t), min(y, a)) for x, y in takes if min(y, a) - max(x, t) >= 1.5]
-            t = max(t, b)
-        rest += [(max(x, t), y) for x, y in takes if y - max(x, t) >= 1.5]
-        allt = sorted([(a, min(b, dur), off) for a, b, off in runs] + [(a, b, None) for a, b in rest])
-        takes, syncs = [(a, b) for a, b, _ in allt], [off for _, _, off in allt]
-        plans = mini_plan(dur, takes, L, s0, syncs, o.get("n") or "auto")
-    job.say("Plan: %d Video%s" % (len(plans), "" if len(plans) == 1 else "s"), 20)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    base = slug(re.sub(r"^\d{8}-\d{6}_", "", os.path.splitext(os.path.basename(rec))[0]))
-    seed = int(o.get("seed") or random.randint(1, 99999))
-    lut = film_lut("kino") if o.get("grade") == "kino" else None
-    move = o.get("move") if o.get("move") in MINI_MOVES else "aus"
-    fps = media_fps(rec)
-    for k, pl in enumerate(plans):
-        p0 = 20 + 78 * k / len(plans)
-        name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
-        out = os.path.join(OUT, name)
-        segs = pl["segs"]
-        job.say("Video %d/%d: Ausschnitt suchen …" % (k + 1, len(plans)), p0)
-        cw, ch, cx, cy = crop or mini_crop(rec, segs[0][0], min(L, segs[0][1] - segs[0][0]), sw, sh, OW / OH)
-        vf = "%s,%s,setsar=1" % (crop_chain(cw, ch, cx, cy, rot), mini_move(OW, OH, L, move, fps))
-        if lut:                                         # „Kino“: Film-Farben zu 70 % + leichte Vignette
-            vf += ",split[g0][g1];[g1]lut3d=file=%s:interp=tetrahedral[g2];[g0][g2]blend=all_mode=normal:all_opacity=0.7,vignette=PI/5" % ff_quote(lut)
-        job.say("Video %d/%d: %s%s …" % (k + 1, len(plans), " + ".join("%s–%s%s" % (fmt_t(a), fmt_t(b), " rückwärts" if r else "")
-                                                                         for a, b, r in segs), " (lippensynchron)" if pl["sync"] else ""),
-                p0 + 25 / len(plans))
-        frames = mini_frames(segs, fps[1])
-        fc = mini_cut_graph(segs, frames, fps[0])
-        fc.append("[cat]%s,format=yuv420p[v]" % vf)
-        fade = "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
-        if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
-            aud = [(a, b, False) for a, b, _ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
-            for j, (a, b, r) in enumerate(aud):
-                fc.append("[1:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (a, b, j))
-            fc.append("%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), fade))
-            fcs = ";".join(fc)
-            ff_h264(["-i", rec, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
-                    ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], q="out")
-        else:
-            fcs = ";".join(fc)
-            ff_h264(["-i", rec, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "1:a",
-                     "-t", "%.3f" % L],
-                    ["-c:a", "aac", "-b:a", "256k", "-af", fade, "-movflags", "+faststart", out], q="out")
-        _, meta = base_paths(out)
-        save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
-                                  "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
-        pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
-        fxl = [(FX_MODES[p_[2]["m"]], p_[0] / fps[1], p_[1] / fps[1]) for p_ in pieces if p_[2]]
-        if fxl:                                         # v2.41/2.42: Effekte mit Personen-Maske, je Stück ein eigener
-            job.say("Video %d/%d: Effekte – %s …" % (k + 1, len(plans), ", ".join("%s %s–%s" % (m_, fmt_t(a_), fmt_t(b_)) for m_, a_, b_ in fxl[:6])),
-                    p0 + 30 / len(plans))
-            fx_video(out, out, pieces, fps, job.say, p0 + 30 / len(plans), p0 + 55 / len(plans))
-        if caps:
-            job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
-        finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
-        job.files.append({"file": name, "name": "Video %d" % (k + 1),
-                          "label": "ab %s im Video%s" % (fmt_t(segs[0][0]), " · lippensynchron" if pl["sync"] else ""), "a": segs[0][0]})
-    job.file = job.files[0]["file"]
-    record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": fmt,
-                  "at": at, "synced": sum(1 for p_ in plans if p_["sync"]), "videos": len(job.files), "capstyle": style.get("look")})
-    job.say("Fertig: %d Video%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)
-
-
-# ---------- v2.41 Effekte mit Personen-Maske (Bericht 18.12. + 11 Beispielbilder: leuchtende Gestalten, Wärmebild,
-# Schattenriss, Person als Fenster in ein anderes Bild, Personen aus Lichtpunkten) ----------
-# v2.48: Schattenriss + Doppelbild raus („trash“ – im Doppelbild lag die Person auf sich selbst), dafür Nachzieher und Strahlen.
-# Personen-Erkennung: DeepLabV3 + MobileNetV3-Large (torchvision, BSD-3, Klasse 15 = Person) in reinem PyTorch nachgebaut –
-# torchvision gibt es nicht passend zu jeder torch-Version (Mac/Python 3.14), die Gewichte (42 MB) lädt download() selbst.
-# Gegen torchvision geprüft (v241/segcheck.py): gleiche Ausgabe bis auf Rundung.
-SEG_URL = "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth"
-_SEG = []
-SEG_LOCK = threading.Lock()
-FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen"}
-# v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
-FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
-           "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],
-           "waerme": [("regenbogen", None), ("glut", None), ("nacht", None)],
-           "echo": [("szene", None), ("bunt", None), ("blau", (0.25, 0.55, 1.0)), ("rot", (1.0, 0.25, 0.2)), ("weiss", (1.0, 0.95, 0.88)), ("gruen", (0.3, 1.0, 0.5))],
-           "strahlen": [("lila", (0.68, 0.36, 1.0)), ("blau", (0.32, 0.6, 1.0)), ("gold", (1.0, 0.74, 0.3)), ("rot", (1.0, 0.28, 0.2)), ("weiss", (1.0, 0.95, 0.88))]}
-
-
-def fx_col(mode, key):
-    cols = FX_COLS.get(mode) or [(None, None)]
-    for k, v in cols:
-        if k == key:
-            return k, v
-    return cols[0]
-
-
-def _fx_glut(x):
-    """Glut-Skala: schwarz → lila → rot → orange → gelb → weiß."""
-    np = lazy_import("numpy", ["numpy"])
-    st = np.array([0, 0.25, 0.5, 0.72, 0.9, 1.0], np.float32)
-    cs = np.array([[0.02, 0.0, 0.06], [0.35, 0.05, 0.55], [0.85, 0.15, 0.3], [1.0, 0.5, 0.05], [1.0, 0.85, 0.2], [1.0, 1.0, 0.9]], np.float32)
-    x = np.clip(x, 0, 1)
-    return np.stack([np.interp(x, st, cs[:, c]) for c in range(3)], -1).astype(np.float32)
-
-
-def _seg_build(torch):
-    nn = torch.nn
-
-    def cna(i, o, k=3, s=1, g=1, d=1, act="hs", eps=0.001):
-        L = [nn.Conv2d(i, o, k, s, (k - 1) // 2 * d, dilation=d, groups=g, bias=False), nn.BatchNorm2d(o, eps=eps)]
-        if act == "hs":
-            L.append(nn.Hardswish())
-        elif act == "re":
-            L.append(nn.ReLU())
-        return nn.Sequential(*L)
-
-    def mkdiv(v, d=8):
-        n = max(d, int(v + d / 2) // d * d)
-        return n + d if n < 0.9 * v else n
-
-    class SE(nn.Module):
-        def __init__(self, c):
-            super().__init__()
-            sq = mkdiv(c // 4)
-            self.fc1, self.fc2 = nn.Conv2d(c, sq, 1), nn.Conv2d(sq, c, 1)
-
-        def forward(self, x):
-            s = torch.nn.functional.adaptive_avg_pool2d(x, 1)
-            s = torch.nn.functional.hardsigmoid(self.fc2(torch.relu(self.fc1(s))))
-            return x * s
-
-    class IR(nn.Module):
-        def __init__(self, i, k, e, o, se, act, s, d):
-            super().__init__()
-            L = []
-            if e != i:
-                L.append(cna(i, e, 1, act=act))
-            L.append(cna(e, e, k, 1 if d > 1 else s, g=e, d=d, act=act))
-            if se:
-                L.append(SE(e))
-            L.append(cna(e, o, 1, act=None))
-            self.block = nn.Sequential(*L)
-            self.res = s == 1 and i == o
-
-        def forward(self, x):
-            y = self.block(x)
-            return x + y if self.res else y
-
-    cfg = [(16, 3, 16, 16, 0, "re", 1, 1), (16, 3, 64, 24, 0, "re", 2, 1), (24, 3, 72, 24, 0, "re", 1, 1),
-           (24, 5, 72, 40, 1, "re", 2, 1), (40, 5, 120, 40, 1, "re", 1, 1), (40, 5, 120, 40, 1, "re", 1, 1),
-           (40, 3, 240, 80, 0, "hs", 2, 1), (80, 3, 200, 80, 0, "hs", 1, 1), (80, 3, 184, 80, 0, "hs", 1, 1),
-           (80, 3, 184, 80, 0, "hs", 1, 1), (80, 3, 480, 112, 1, "hs", 1, 1), (112, 3, 672, 112, 1, "hs", 1, 1),
-           (112, 5, 672, 160, 1, "hs", 2, 2), (160, 5, 960, 160, 1, "hs", 1, 2), (160, 5, 960, 160, 1, "hs", 1, 2)]
-
-    class ASPP(nn.Module):
-        def __init__(self, i=960, o=256, rates=(12, 24, 36)):
-            super().__init__()
-            m = [nn.Sequential(nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU())]
-            for r in rates:
-                m.append(nn.Sequential(nn.Conv2d(i, o, 3, padding=r, dilation=r, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
-            m.append(nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
-            self.convs = nn.ModuleList(m)
-            self.project = nn.Sequential(nn.Conv2d(5 * o, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU(), nn.Dropout(0.5))
-
-        def forward(self, x):
-            r = [c(x) for c in self.convs[:-1]]
-            p = self.convs[-1](x)
-            r.append(torch.nn.functional.interpolate(p, size=x.shape[-2:], mode="bilinear", align_corners=False))
-            return self.project(torch.cat(r, 1))
-
-    class Net(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.backbone = nn.Sequential(cna(3, 16, 3, 2), *[IR(*c) for c in cfg], cna(160, 960, 1))
-            self.classifier = nn.Sequential(ASPP(), nn.Conv2d(256, 256, 3, padding=1, bias=False), nn.BatchNorm2d(256), nn.ReLU(),
-                                            nn.Conv2d(256, 21, 1))
-
-        def forward(self, x):
-            y = self.classifier(self.backbone(x))
-            return torch.nn.functional.interpolate(y, size=x.shape[-2:], mode="bilinear", align_corners=False)
-
-    return Net()
-
-
-def seg_model(say=lambda m, *a: None):
-    """(torch, Netz, Gerät) – lädt beim ersten Mal die Gewichte (42 MB)."""
-    if _SEG:
-        return _SEG[0]
-    import importlib
-    try:
-        importlib.import_module("torch")
-    except ImportError:
-        say("Einmalig: installiere PyTorch (ca. 140 MB) …")
-        if not pip_install(["torch", "numpy"]):
-            raise UserError("PyTorch ließ sich nicht installieren – Effekte gehen ohne nicht")
-        _user_site_refresh()
-    import torch
-    os.makedirs(MODELS, exist_ok=True)
-    ck = os.path.join(MODELS, "deeplabv3_mbv3l-fc3c493d.pth")
-    if not os.path.isfile(ck) or os.path.getsize(ck) < 1000000:
-        say("Einmalig: lade die Personen-Erkennung (ca. 42 MB) …")
-        download(SEG_URL, ck)
-    net = _seg_build(torch)
-    sd = torch.load(ck, map_location="cpu", weights_only=True)
-    net.load_state_dict({k: v for k, v in sd.items() if not k.startswith("aux_classifier")})
-    net.eval()
-    dev = "cpu"
-    try:
-        if torch.backends.mps.is_available():
-            dev = "mps"
-    except Exception:
-        pass
-    net.to(dev)
-    _SEG.append((torch, net, dev))
-    return _SEG[0]
-
-
-def seg_person(rgb, short=384):
-    """rgb uint8 H×W×3 → Personen-Wahrscheinlichkeit float32 H'×W' (kleiner gerechnet, kurze Seite `short`)."""
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
-    torch, net, dev = seg_model()
-    H, W = rgb.shape[:2]
-    k = short / float(min(H, W))
-    w, h = max(32, int(round(W * k))), max(32, int(round(H * k)))
-    x = np.asarray(Image.fromarray(rgb).resize((w, h), Image.BILINEAR), np.float32) / 255.0
-    x = (x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
-    t = torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)))[None].to(dev)
-    with SEG_LOCK, torch.no_grad():
-        o = net(t)
-        p = torch.softmax(o, 1)[0, 15]
-    return p.float().cpu().numpy()
-
-
-# ---- Bildbausteine (numpy, float32 0..1)
-def _fx_resize(a, w, h):
-    from PIL import Image
-    np = lazy_import("numpy", ["numpy"])
-    if a.ndim == 2:
-        return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((w, h), Image.BILINEAR), np.float32)
-    return np.stack([_fx_resize(a[..., c], w, h) for c in range(a.shape[2])], -1)
-
-
-def _fx_box(x, r):
-    """Kastenfilter Radius r in beide Richtungen (Summen, Rand wiederholt)."""
-    np = lazy_import("numpy", ["numpy"])
-    for ax in (0, 1):
-        pad = [(0, 0), (0, 0)]
-        pad[ax] = (r + 1, r)
-        c = np.cumsum(np.pad(x, pad, mode="edge"), ax)
-        n = x.shape[ax]
-        x = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), ax) - np.take(c, range(0, n), ax)) / float(2 * r + 1)
-    return x
-
-
-def _fx_blur(a, r):
-    """Weichzeichnen mit Radius r (px): klein rechnen, dreimal Kastenfilter (≈ Gauß), wieder groß – schnell auch für große Radien."""
-    np = lazy_import("numpy", ["numpy"])
-    if r < 0.5:
-        return a
-    H, W = a.shape[:2]
-    f = max(1, int(r // 4))
-    w, h = max(8, W // f), max(8, H // f)
-
-    def one(x):
-        y = _fx_resize(x, w, h) if f > 1 else x
-        rr = max(1, int(round(r / f * 0.58)))
-        for _ in range(3):
-            y = _fx_box(y, rr)
-        return _fx_resize(y, W, H) if f > 1 else y
-    if a.ndim == 2:
-        return one(a).astype(np.float32)
-    return np.stack([one(a[..., c]) for c in range(a.shape[2])], -1).astype(np.float32)
-
-
-def _fx_guided(I, p, r, eps=2e-3):
-    """Guided Filter (He et al. 2010) – zieht die grobe Maske an die Kanten im Bild. I, p: H×W float."""
-    np = lazy_import("numpy", ["numpy"])
-
-    def box(x):
-        c = np.cumsum(np.cumsum(np.pad(x, ((r + 1, r), (r + 1, r)), mode="edge"), 0), 1)
-        s = c[2 * r + 1:, 2 * r + 1:] - c[:-2 * r - 1, 2 * r + 1:] - c[2 * r + 1:, :-2 * r - 1] + c[:-2 * r - 1, :-2 * r - 1]
-        return s / float((2 * r + 1) ** 2)
-    mI, mp = box(I), box(p)
-    a = (box(I * p) - mI * mp) / (box(I * I) - mI * mI + eps)
-    b = mp - a * mI
-    return box(a) * I + box(b)
-
-
-def _fx_turbo(x):
-    """Google-Turbo-Farbskala (Polynom-Näherung, Mikhailov 2019): 0 = dunkelblau … 1 = dunkelrot."""
-    np = lazy_import("numpy", ["numpy"])
-    x = np.clip(x, 0, 1)
-    r = 0.13572138 + x * (4.61539260 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943))))
-    g = 0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604))))
-    b = 0.10667330 + x * (12.64194608 + x * (-60.58204836 + x * (110.36276771 + x * (-89.90310912 + x * 27.34824973))))
-    return np.clip(np.stack([r, g, b], -1), 0, 1)
-
-
-def _fx_luma(img):
-    return img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
-
-
-def _fx_relief(Y, m, S):
-    """Innenzeichnung der Person, −1 … 1: Helligkeit gegen die Umgebung IN der Person – Arme, Falten, Gesicht, egal wie dunkel gefilmt."""
-    np = lazy_import("numpy", ["numpy"])
-    a = _fx_blur(m, S * 0.05) + 1e-3
-    lo = _fx_blur(Y * m, S * 0.05) / a
-    y = _fx_blur(Y, S * 0.0025)
-    return np.clip((y - lo) / (0.35 * lo + 0.05), -1, 1)
-
-
-_FXF = {}
-
-
-def _fx_field(H, W):
-    """Feste Zufallsfelder je Größe (Punkt ja/nein, Tempo, Takt) – bleiben über die Bilder gleich, damit es funkelt statt rauscht."""
-    np = lazy_import("numpy", ["numpy"])
-    if (H, W) not in _FXF:
-        if len(_FXF) > 6:
-            _FXF.clear()
-        g = np.random.default_rng(48)
-        c = 2 if min(H, W) > 700 else 1                     # Punkte 2×2 px im fertigen Video, sonst frisst die Kompression sie
-        h, w = -(-H // c), -(-W // c)
-        up = (lambda a: np.repeat(np.repeat(a, c, 0), c, 1)[:H, :W])
-        _FXF[(H, W)] = tuple(up(x) for x in (g.random((h, w), np.float32), g.random((h, w), np.float32), g.random((h, w), np.float32) * 6.2832))
-    return _FXF[(H, W)]
-
-
-def _fx_nebula(H, W, k):
-    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
-    np = lazy_import("numpy", ["numpy"])
-    key = ("neb", H, W)
-    if key not in _FXF:
-        g = np.random.default_rng(5)
-        n = 256
-
-        def cloud():
-            a = np.zeros((n, n), np.float32)
-            for o, w in ((4, 1.0), (8, 0.6), (16, 0.35), (32, 0.2), (64, 0.1)):
-                q = g.random((o, o), np.float32)
-                q = np.pad(q, ((0, 1), (0, 1)), mode="wrap")                     # nahtlos, damit das Wandern nicht springt
-                t = np.arange(n) * o / float(n)
-                i, f = t.astype(int), (t - t.astype(int)).astype(np.float32)
-                f = f * f * (3 - 2 * f)
-                r = q[i][:, i] * (1 - f) + q[i][:, i + 1] * f
-                r2 = q[i + 1][:, i] * (1 - f) + q[i + 1][:, i + 1] * f
-                a += w * (r * (1 - f[:, None]) + r2 * f[:, None])
-            a = (a - a.min()) / (a.max() - a.min())
-            return a
-        _FXF[key] = (cloud(), cloud(), cloud())
-    A, B, D = _FXF[key]
-    n = A.shape[0]
-    L = float(max(H, W))
-    sh = lambda a, vx, vy: _fx_shift(a, k * vx, k * vy)
-    a = np.clip((sh(A, 0.10, 0.04) + sh(B, -0.07, 0.05) - 0.62) * 1.7, 0, 1)
-    h, w = max(2, int(n * H / L)), max(2, int(n * W / L))
-    return np.clip(_fx_resize(a[:h, :w], W, H), 0, 1), np.clip(_fx_resize((np.clip((sh(D, 0.05, -0.06) - 0.35) * 2.2, 0, 1))[:h, :w], W, H), 0, 1)
-
-
-def _fx_shift(a, dx, dy):
-    """a um dx/dy Pixel (auch Bruchteile) im Kreis verschieben."""
-    np = lazy_import("numpy", ["numpy"])
-    ix, iy = int(np.floor(dx)), int(np.floor(dy))
-    fx, fy = float(dx - ix), float(dy - iy)
-    r = lambda x, y: np.roll(a, (iy + y, ix + x), (0, 1))
-    return (r(0, 0) * (1 - fx) + r(1, 0) * fx) * (1 - fy) + (r(0, 1) * (1 - fx) + r(1, 1) * fx) * fy
-
-
-def fx_palette(img, m):
-    """Zwei Farben aus der Szene: die stärkste an der Person, dazu die stärkste andere im Bild (sonst ein Nachbarton). RGB 0..1, 2×3."""
-    np = lazy_import("numpy", ["numpy"])
-    st = max(1, min(img.shape[:2]) // 180)
-    a, w = img[::st, ::st].reshape(-1, 3), m[::st, ::st].reshape(-1)
-    mx, mn = a.max(1), a.min(1)
-    ch = mx - mn
-    sat = ch / (mx + 1e-4)
-    r, g, b = a[:, 0], a[:, 1], a[:, 2]
-    d = np.where(ch < 1e-4, 1, ch)
-    hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60.0
-    wt = ch * np.clip((mx - 0.06) / 0.2, 0, 1)
-
-    def hist(ww):
-        h = np.bincount((hue / 10).astype(int) % 36, ww, 36)
-        return sum(np.roll(h, q) * v for q, v in ((-2, 0.4), (-1, 0.8), (0, 1.0), (1, 0.8), (2, 0.4)))
-    hp, hb = hist(wt * w), hist(wt * (1 - w))
-    h1 = int(np.argmax(hp / (hp.sum() + 1e-6) + 0.35 * hb / (hb.sum() + 1e-6)))
-    al = hp / (hp.sum() + 1e-6) + 0.9 * hb / (hb.sum() + 1e-6)
-    far = np.array([min(abs(q - h1), 36 - abs(q - h1)) >= 5 for q in range(36)])
-    h2 = int(np.argmax(al * far))
-    if al[h2] < 0.18 * al[h1]:
-        h2 = (h1 + (3 if h1 < 18 else -3)) % 36
-
-    def rgb(hh):
-        sel = np.abs((hue / 10 - hh - 0.5 + 18) % 36 - 18) < 2.5
-        s_ = float((sat * wt * sel).sum() / ((wt * sel).sum() + 1e-6))
-        s_ = min(0.8, max(0.3, s_ * 1.35))                 # etwas kräftiger als gefilmt, aber nie knallig
-        x = ((hh + 0.5) * 10 / 60.0) % 6
-        c_ = [abs(x - 3) - 1, 2 - abs(x - 2), 2 - abs(x - 4)]
-        return [1 - s_ + s_ * min(1.0, max(0.0, v)) for v in c_]
-    return np.array([rgb(h1), rgb(h2)], np.float32)
-
-
-def _fx_stars(H, W, m, k, S):
-    """Einzelne große Glitzer-Sterne (vier Zacken), die kurz aufblitzen."""
-    np = lazy_import("numpy", ["numpy"])
-    out = np.zeros((H, W), np.float32)
-    L0 = max(5, int(S * 0.045))
-    ks = []
-    for L in (L0, int(L0 * 0.62), int(L0 * 0.4)):           # drei Größen
-        ax = np.arange(-L, L + 1, dtype=np.float32)
-        arm = (1 - np.abs(ax) / L) ** 3
-        thin = np.exp(-(ax / max(0.8, S * 0.0014 * (0.5 + 0.5 * L / L0))) ** 2)
-        ks.append((L, np.maximum(arm[:, None] * thin[None, :], thin[:, None] * arm[None, :])))
-    g = np.random.default_rng(99)
-    R = g.random((1100, 5))
-    for q, (a, b, p, v, f) in enumerate(R):
-        L, kern = ks[0 if q % 7 == 0 else 1 if q % 3 == 0 else 2]
-        t = np.sin(p * 6.2832 + k * (0.1 + 0.14 * v))
-        y, x = int(L + a * (H - 2 * L - 2)), int(L + b * (W - 2 * L - 2))
-        if t < 0.75 or y < L or x < L or m[y, x] < 0.6:
-            continue
-        out[y - L:y + L + 1, x - L:x + L + 1] += kern * float((t - 0.75) / 0.25 * (0.5 + 0.6 * f))
-    return np.clip(out, 0, 1.3)
-
-
-def _fx_zoom(a, z, cx, cy):
-    """a um den Punkt (cx, cy) um z vergrößern, gleiche Größe."""
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
-    H, W = a.shape
-    return np.asarray(Image.fromarray(a.astype(np.float32)).transform((W, H), Image.AFFINE, (1 / z, 0, cx - cx / z, 0, 1 / z, cy - cy / z), Image.BILINEAR), np.float32)
-
-
-FX_ECHO = [(0.2, 0.95, 1.0), (0.2, 0.55, 1.0), (0.45, 0.3, 1.0), (0.85, 0.25, 0.95), (1.0, 0.25, 0.55), (1.0, 0.45, 0.2)]   # Farben der Nachzieher, neu → alt
-FX_EGAP = 4                                                 # alle 4 Bilder ein Echo (0,13 s)
-
-
-def fx_frame(img, m, mode, rng, k=0, echo=None, col=None, pal2=None):
-    """Ein Bild: img H×W×3 (0..1), m Maske H×W (0..1, 1 = Person). Gibt das fertige Bild zurück."""
-    np = lazy_import("numpy", ["numpy"])
-    H, W = m.shape
-    S = float(min(W, H))
-    Y = _fx_luma(img)
-    grain = rng.standard_normal((H, W)).astype(np.float32)
-    M = m[..., None]
-    ck, cv = fx_col(mode, col)
-    C = np.array(cv, np.float32) if cv is not None else None
-    if mode == "leuchten":                               # deckend weiße Gestalt, satter Farbrand, Umgebung dunkel und eingefärbt (Bilder 24, 32, 33)
-        # v2.48: „man sieht mich da noch ordentlich durch“ – Körper ist zu 100 % deckend, innen nur ein Hauch der tiefsten Falten
-        fold = np.clip(-_fx_blur(_fx_relief(Y, m, S), S * 0.007) - 0.4, 0, 0.6)[..., None]
-        core = 1.0 - fold * (1.0 - C) * 0.18
-        g1, g2, g3 = _fx_blur(m, S * 0.008), _fx_blur(m, S * 0.028), _fx_blur(m, S * 0.1)
-        sat = np.clip(C ** 1.8, 0, 1)                      # Rand kräftiger als die Farbe selbst
-        bg = (0.45 * img + 0.55 * Y[..., None] * (0.25 + 1.0 * sat)) * 0.42
-        halo = np.clip(1.0 * g1[..., None] * (0.5 * C + 0.5 * sat) + 0.95 * g2[..., None] * sat + 0.55 * g3[..., None] * sat, 0, 1)
-        out = 1 - (1 - bg) * (1 - halo)
-        out = out * (1 - M) + core * M
-        out += grain[..., None] * (0.05 - 0.03 * M)
-    elif mode == "partikel":                             # Galaxie: Nebel und schwebende Sterne im Körper, sanftes Leuchten (Bilder 31, 33)
-        sat = np.clip(C ** 1.8, 0, 1)
-        f1, f2, ph = _fx_field(H, W)
-        rel = _fx_blur(_fx_relief(Y, m, S), S * 0.006)
-        rim = np.clip((m - _fx_blur(m, S * 0.02)) * 2.0, 0, 1)
-        neb, neb2 = _fx_nebula(H, W, k)
-        neb = np.clip(neb * (0.85 + 0.3 * rel), 0, 1)
-        c2 = np.clip(sat * 0.55 + np.array([0.45, 0.12, 0.5], np.float32) * float(sat.max()), 0, 1)     # zweite Nebelfarbe Richtung Violett
-        mix = neb2[..., None]
-        body = (sat * 0.10 + (sat * (1 - mix) + c2 * mix) * (0.62 * neb ** 1.5)[..., None] + C * (0.30 * neb ** 4)[..., None])
-        body = body + (0.42 * rim)[..., None] * (0.5 * sat + 0.5 * C)                  # Kante leuchtet, damit die Gestalt klar bleibt
-        light = np.zeros((H, W), np.float32)
-        for q, (th, sp, pw, gain) in enumerate(((0.030, 0.10, 2, 0.75), (0.010, 0.22, 3, 1.0), (0.0035, 0.42, 4, 1.3))):     # drei Tiefen: hinten klein + langsam
-            dx, dy = int(k * sp * S / 1080.0), int(-k * sp * 0.6 * S / 1080.0)          # sie schweben
-            f, p = np.roll(f1, (dy + 131 * q, dx + 257 * q), (0, 1)), np.roll(ph, (dy + 131 * q, dx + 257 * q), (0, 1))
-            tw = 0.35 + 0.65 * np.clip(np.sin(p + k * (0.05 + 0.03 * q)), 0, 1) ** pw   # ruhiges Funkeln
-            d = ((f < th) * tw * gain).astype(np.float32)
-            light += np.clip(_fx_blur(d, 1.2 + 0.7 * q) * (4 + 7 * q), 0, 1.5) if q else d
-        light = np.clip(light * (0.55 + 0.75 * neb) + _fx_stars(H, W, m, k, S), 0, 1.6) * m
-        glow = _fx_blur(light, S * 0.005) * 0.9 + _fx_blur(light, S * 0.02) * 0.9
-        aura = _fx_blur(m, S * 0.012) * 0.38 + _fx_blur(m, S * 0.05) * 0.34             # leuchtet, aber nicht so stark wie „Leuchten“
-        bg = (0.25 * img + 0.75 * Y[..., None] * (0.5 + 0.6 * sat)) * 0.3
-        out = 1 - (1 - bg) * (1 - np.clip(aura[..., None] * (0.7 * sat + 0.3 * C), 0, 1))
-        out = out * (1 - M) + (body + light[..., None] * (0.72 + 0.28 * C)) * M
-        out = 1 - (1 - np.clip(out, 0, 1)) * (1 - np.clip(glow[..., None] * (0.55 * sat + 0.45 * C) * 0.75, 0, 1))
-        out += grain[..., None] * 0.025
-    elif mode == "waerme":                               # Wärmebild: glatter Verlauf über die Person, Raum kühl blau (Reel „treads“, Bilder 28, 29)
-        inner = _fx_blur(m, S * 0.05)
-        yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
-        ys = np.nonzero(m.max(1) > 0.5)[0]                 # Kopf kühler (grün/gelb), unten heißer (rot) – wie im Beispiel
-        y0, y1 = (ys[0] / float(H), ys[-1] / float(H)) if len(ys) else (0.0, 1.0)
-        yp = np.clip((yy - y0) / max(0.05, y1 - y0), 0, 1)
-        soft = _fx_blur(_fx_relief(Y, m, S), S * 0.018)    # nur große Formen (Arm, Kapuze), kein Hemdmuster
-        heat = np.clip(0.36 + 0.24 * inner + 0.36 * yp + 0.05 * soft, 0.3, 1)
-        person = _fx_glut(heat) if ck == "glut" else (np.array([0.1, 1.0, 0.25], np.float32) * (0.35 + 0.75 * heat[..., None])) if ck == "nacht" else _fx_turbo(heat)
-        cv_ = np.clip(0.05 + 0.1 * (1 - yy) + 0.16 * _fx_blur(Y, S * 0.05), 0.02, 0.27)
-        cool = (_fx_glut(cv_ * 0.9) if ck == "glut" else (np.array([0.05, 0.4, 0.1], np.float32) * (0.25 + 1.2 * cv_[..., None])) if ck == "nacht"
-                else _fx_turbo(cv_))
-        edge = np.clip(_fx_blur(m, S * 0.003) * 1.3 - 0.15, 0, 1)[..., None]
-        out = cool * (1 - edge) + person * edge
-        if ck == "nacht":
-            out = out + grain[..., None] * np.array([0.02, 0.06, 0.02], np.float32)
-    elif mode == "echo":                                 # Nachzieher: farbige Echos der letzten Bewegungen hinter dir, du selbst normal
-        h, w = H // 2, W // 2                                # Echos sind weich: halbe Größe reicht und ist viel schneller
-        out = np.stack([_fx_resize(img[..., c], w, h) for c in range(3)], -1)
-        out = (0.55 * out + 0.45 * _fx_luma(out)[..., None]) * 0.36
-        S2 = S / 2
-        es = list(echo or [])
-        ys, xs = np.nonzero(m[::8, ::8] > 0.5)
-        cx, cy = (xs.mean() * 4, ys.mean() * 4) if len(xs) else (w / 2.0, h / 2.0)
-        n = 6
-        pal = None
-        if ck == "szene":
-            pal = fx_palette(img, m) if pal2 is None else pal2
-        for q in range(n, 0, -1):                          # ältestes zuerst, neuere liegen drüber
-            e = es[min(q, len(es)) - 1] if es else m
-            e = _fx_zoom(_fx_resize(e, w, h), 1 + 0.035 * q, cx, cy)         # wächst nach außen – auch wer stillsteht, bekommt Ringe
-            t_ = (q - 1) / float(n - 1)
-            c_ = ((pal[0] * (1 - t_) + pal[1] * t_) * (1.05 - 0.3 * t_)) if pal is not None else np.array(FX_ECHO[q - 1], np.float32) if C is None else np.clip(C * (1.05 - 0.1 * q) + 0.12 * (n - q) / n, 0, 1)
-            a = 0.92 - 0.1 * q
-            soft = _fx_blur(e, S2 * 0.004)
-            line = np.clip((soft - _fx_blur(e, S2 * 0.022)) * 2.6, 0, 1)
-            out = out * (1 - (soft * a * 0.8)[..., None]) + (soft * a * 0.62 + line * a * 0.55)[..., None] * c_
-        out = np.stack([_fx_resize(out[..., c], W, H) for c in range(3)], -1) + grain[..., None] * 0.035
-        shade = np.clip((_fx_blur(m, S * 0.02) - m) * 1.2, 0, 1)[..., None]
-        out = out * (1 - 0.55 * shade)
-        out = out * (1 - M) + np.clip((img - 0.5) * 1.12 + 0.54, 0, 1) * M
-    elif mode == "strahlen":                             # Lichtstrahlen schießen aus der Gestalt (Bild 33 unten rechts)
-        sat = np.clip(C ** 1.8, 0, 1)
-        q = 3
-        h, w = H // q, W // q
-        ms = _fx_resize(m, w, h)
-        ys, xs = np.nonzero(ms > 0.5)
-        cx, cy = (xs.mean(), ys.min() + 0.42 * (ys.max() - ys.min())) if len(xs) else (w / 2.0, h / 2.0)
-        f1, f2, ph = _fx_field(h, w)
-        tw = 0.35 + 0.65 * np.clip(np.sin(ph + k * (0.07 + 0.1 * f2)), 0, 1)
-        r = ((f1 < 0.035) * tw * ms * 3.2 + 0.05 * ms).astype(np.float32)             # Funken in der Gestalt …
-        for z in (0.02, 0.04, 0.08, 0.16, 0.32, 0.6):                                # … zu Strahlen nach außen gezogen
-            r = 0.55 * r + 0.55 * _fx_zoom(r, 1 + z, cx, cy)
-        r = _fx_resize(np.clip(r, 0, 3), W, H)
-        rays = 1 - np.exp(-2.4 * r)
-        bg = (0.35 * img + 0.65 * Y[..., None] * (0.3 + 0.9 * sat)) * 0.3
-        halo = _fx_blur(m, S * 0.012)[..., None] * C * 0.7 + _fx_blur(m, S * 0.06)[..., None] * sat * 0.5
-        out = 1 - (1 - bg) * (1 - np.clip(rays[..., None] * (0.35 * C + 0.75 * sat) + halo, 0, 1))
-        rel = _fx_relief(Y, m, S)[..., None]
-        body = 1 - (1 - C) * (0.2 + 0.14 * np.clip(-_fx_blur(rel[..., 0], S * 0.007) - 0.2, 0, 0.8)[..., None])      # Gestalt fast weiß, deckend
-        out = out * (1 - M) + body * M
-        out += grain[..., None] * 0.045
-    else:
-        out = img
-    return np.clip(out, 0, 1)
-
-
-FX_SEG_SHORT = 512          # v2.42: Netz bei kurzer Seite 512 statt 384 (Finger/Hände), Kanten auf ~640 px
-FX_GUIDE_PX = 640
-FX_TH = (0.42, 0.22)        # weiche Schwelle: ab 0,42 sichtbar, ab 0,64 ganz
-
-
-def fx_mask(rgb, prev=None):
-    """Maske eines Bilds: Netz → hochrechnen → an die Bildkanten ziehen (Guided Filter, Farbe statt nur Helligkeit) → weiche Schwelle.
-    prev = Maske des Bilds davor (gegen Flackern 25 % mitnehmen)."""
-    np = lazy_import("numpy", ["numpy"])
-    H, W = rgb.shape[:2]
-    p = seg_person(rgb, FX_SEG_SHORT)
-    small = min(1.0, FX_GUIDE_PX / float(max(H, W)))
-    w, h = max(16, int(W * small)), max(16, int(H * small))
-    img = _fx_resize(rgb.astype(np.float32) / 255.0, w, h)
-    pp = _fx_resize(p, w, h)
-    r = max(2, int(w / 110))
-    q = sum(_fx_guided(img[..., c], pp, r, 1e-3) for c in range(3)) / 3.0   # je Farbkanal geführt, dann gemittelt
-    q = np.clip((q - FX_TH[0]) / FX_TH[1], 0, 1)
-    m = _fx_resize(q, W, H) if (w, h) != (W, H) else q
-    if prev is not None:
-        m = 0.75 * m + 0.25 * prev
-    return m.astype(np.float32)
-
-
-# v2.48 – Bericht 22.12. 19:57: „der erkennt die immer noch nicht gut genug“ + 3 Bilder aus dem eigenen Clip. DeepLab kennt nur
-# grobe Klötze (Schrittweite 16): Finger, Brille, Haare, Kragen weg. Jetzt „Robust Video Matting“ (Lin u. a. 2021, MobileNetV3,
-# 15 MB ONNX, GPL-3.0 – die App lädt es selbst): gibt echte Deckkraft je Pixel und merkt sich die Bilder davor (halb so viel Flackern).
-# Zwei Maßstäbe, der gröbere hell gezogen, davon das Maximum – einzeln fehlte die dunkle Hose vor heller Wand oder das Shirt vor
-# der Wand. Läuft über onnxruntime (kommt mit faster-whisper), ohne PyTorch. Geht das nicht, bleibt DeepLab als Rückfall.
-RVM_URL = "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
-RVM_MIN = 14000000
-RVM_LONG = (338, 506)       # lange Seite, auf der das Netz die Person sucht (danach verfeinert es in voller Größe)
-_RVM = []
-
-
-def rvm_model(say=lambda m, *a: None):
-    """onnxruntime-Sitzung oder None (dann DeepLab)."""
-    if _RVM:
-        return _RVM[0]
-    ses = None
-    try:
-        ort = lazy_import("onnxruntime", ["onnxruntime"])
-        os.makedirs(MODELS, exist_ok=True)
-        ck = os.path.join(MODELS, "rvm_mobilenetv3_fp32.onnx")
-        if not os.path.isfile(ck) or os.path.getsize(ck) < RVM_MIN:
-            say("Einmalig: lade die Personen-Erkennung (15 MB) …")
-            if os.path.exists(ck):
-                os.remove(ck)
-            download(RVM_URL, ck)
-        ses = ort.InferenceSession(ck, providers=["CPUExecutionProvider"])
-    except Exception as e:  # noqa
-        logline("Feine Personen-Erkennung geht nicht (%s) – nehme die alte" % str(e)[:160])
-        return None                                      # nicht merken: beim nächsten Mal nochmal versuchen
-    _RVM.append(ses)
-    return ses
-
-
-class Matte:
-    """Personen-Maske Bild für Bild: m = Matte(); m(rgb) → H×W float32 0..1. Merkt sich die Bilder davor."""
-
-    def __init__(self, say=lambda m, *a: None):
-        self.ses = rvm_model(say)
-        if self.ses is None:
-            seg_model(say)
-        self.reset()
-
-    def reset(self):
-        self.rec, self.prev, self.g, self.th = None, None, None, None
-
-    def _run(self, k, x, ds):
-        np = lazy_import("numpy", ["numpy"])
-        r = self.rec[k]
-        o = self.ses.run(None, {"src": x, "r1i": r[0], "r2i": r[1], "r3i": r[2], "r4i": r[3], "downsample_ratio": np.array([ds], np.float32)})
-        self.rec[k] = o[2:]
-        return o[1][0, 0]
-
-    def __call__(self, rgb):
-        np = lazy_import("numpy", ["numpy"])
-        self.cut = False
-        if self.ses is None:
-            self.prev = fx_mask(rgb, self.prev)
-            return self.prev
-        H, W = rgb.shape[:2]
-        x = rgb.astype(np.float32) / 255.0
-        th = _fx_luma(x[::24, ::24])                      # harter Schnitt → Gedächtnis leeren, sonst hängt die alte Gestalt nach
-        if self.th is not None and (th.shape != self.th.shape or float(np.abs(th - self.th).mean()) > 0.1):
-            self.reset()
-        self.cut = self.th is None
-        self.th = th
-        med = max(0.02, float(np.median(_fx_luma(x[::4, ::4]))))
-        g = min(1.0, max(0.45, float(np.log(0.42) / np.log(min(0.9, med)))))    # dunkles Bild → aufhellen, helles bleibt
-        self.g = g if self.g is None else 0.9 * self.g + 0.1 * g
-        n = 1
-        if self.rec is None:                             # erstes Bild: dreimal zeigen, damit das Gedächtnis eingeschwungen ist
-            self.rec, n = [[np.zeros((1, 1, 1, 1), np.float32)] * 4 for _ in RVM_LONG], 3
-        a = np.ascontiguousarray(x.transpose(2, 0, 1))[None]
-        b = a if self.g > 0.98 else a ** np.float32(self.g)
-        for _ in range(n):
-            m = np.maximum(self._run(0, a, min(1.0, RVM_LONG[0] / float(max(H, W)))), self._run(1, b, min(1.0, RVM_LONG[1] / float(max(H, W)))))
-        return np.clip((m - 0.06) / 0.86, 0, 1).astype(np.float32)
-
-
-# v2.49 – „die 2 sind gut, aber 2 bis 3 mehr wären noch geil, vielleicht so ein Reinflackern“: Übergänge in/aus dem Effekt, Dauer in s
-FX_TRANS = {"weich": 0.35, "hart": 0.0, "flackern": 0.5, "scan": 0.5, "glitch": 0.4}
-
-
-def fx_trans(fx):
-    u = (fx or {}).get("u")
-    return u if u in FX_TRANS else ("hart" if (fx or {}).get("h") else "weich")    # bis v2.48: nur h = hart ja/nein
-
-
-def fx_plan(pieces, fps):
-    """pieces = [(erstes Bild, Ende-Bild, fx oder None, nahtlos?)] → Übergangs-Fenster [(von, bis, Effekt vorher, Effekt nachher, Art)].
-    Echter Schnitt (anderes Bild): der Übergang bleibt IM Effekt-Stück, sonst hing der Effekt noch 0,35 s in der fremden Szene.
-    Nahtlos (nur geteilt): er liegt vor bzw. hinter dem Effekt, an deiner Schnittstelle ist er voll da. Gleicher Effekt: kein Übergang."""
-    key = lambda fx: (fx["m"], fx.get("c")) if fx else None
-    out, n = [], len(pieces)
-    for i in range(n + 1):
-        L, R = pieces[i - 1] if i else None, pieces[i] if i < n else None
-        fl, fr = L and L[2], R and R[2]
-        if L and R and key(fl) == key(fr) or not (fl or fr):
-            continue
-        kind, t = fx_trans(fr or fl), (R[0] if R else L[1])
-        d = int(round(FX_TRANS[kind] * fps))
-        if not d:
-            continue
-        room = lambda p_: (p_[1] - p_[0]) // 2           # jedes Stück gibt je Seite höchstens seine Hälfte her
-        if not L or not R:                                # Anfang/Ende des Videos: weich = gleich voll da, die anderen spielen sich ein/aus
-            if kind != "weich":
-                e = min(d, room(R or L))
-                out.append((t, t + e, None, fr, kind) if R else (t - e, t, fl, None, kind))
-        elif fl and fr:
-            if R[3]:
-                out.append((t - min(d // 2, room(L)), t + min(d - d // 2, room(R)), fl, fr, kind))
-        elif bool(fr) != bool(R[3]):                      # hinein nach echtem Schnitt / hinaus ohne Schnitt → rechts von der Grenze
-            out.append((t, t + min(d, room(R)), fl, fr, kind))
-        else:
-            out.append((t - min(d, room(L)), t, fl, fr, kind))
-    return [w for w in out if w[1] > w[0]]
-
-
-def fx_mix(kind, A, B, p, m, k, tint):
-    """Ein Bild des Übergangs von A nach B, p = 0…1. „E“ ist die Seite mit (neuem) Effekt, q wie weit er da ist."""
-    np = lazy_import("numpy", ["numpy"])
-    H, W = A.shape[:2]
-    if kind == "flackern":                                # wie eine Röhre, die anspringt: zweimal kurz an, dann bleibt er
-        # höchstens drei Wechsel an/aus pro Übergang (Lichtempfindlichkeit, wie beim Text-Flackern)
-        on = 0.7 if 0.12 <= p < 0.26 else 0.9 if 0.46 <= p < 0.62 else 1.0 if p >= 0.8 else 0.0
-        w = max(on, 0.1 * p)
-        return A * (1 - w) + np.clip(B * (1.0 + 0.18 * (0 < on < 1)), 0, 1) * w
-    if kind == "scan":                                    # Lichtlinie fährt von unten nach oben durchs Bild, dahinter ist der Effekt an
-        q = p * p * (3 - 2 * p)
-        y = np.arange(H, dtype=np.float32)[:, None] / H
-        yl = 1.06 - 1.12 * q
-        w = np.clip((y - yl) / 0.02 + 0.5, 0, 1)[..., None]
-        d = np.abs(y - yl)
-        gl = (np.exp(-(d / 0.0035) ** 2) + 0.42 * np.exp(-(d / 0.03) ** 2)) * (0.3 + 0.7 * m)   # auf dir heller als auf dem Raum
-        return np.clip(A * (1 - w) + B * w + gl[..., None] * (0.45 + 0.55 * np.asarray(tint, np.float32)), 0, 1)
-    if kind == "glitch":                                  # Bildstreifen springen einzeln um, verrutscht und mit Farbsaum
-        rng = np.random.default_rng(911 + k // 2)
-        amp = 1 - abs(2 * p - 1)
-        out = np.empty_like(A)
-        y = 0
-        while y < H:
-            h = max(6, int(H * rng.uniform(0.015, 0.11)))
-            src = B if rng.random() < p * 1.15 - 0.05 else A
-            dx = int(W * amp * rng.uniform(-0.09, 0.09)) if rng.random() < 0.45 else 0
-            out[y:y + h] = np.roll(src[y:y + h], dx, axis=1) if dx else src[y:y + h]
-            y += h
-        c = int(round(W * 0.008 * amp))
-        if c:
-            out[..., 0], out[..., 2] = np.roll(out[..., 0], c, axis=1), np.roll(out[..., 2], -c, axis=1)
-        return out
-    w = p * p * (3 - 2 * p)
-    return A * (1 - w) + B * w
-
-
-def fx_video(src, dst, pieces, fps=("30", 30.0), say=lambda m, p=None: None, p0=0, p1=100):
-    """Effekte aufs fertige Video (vor dem Text). pieces = [(erstes Bild, Ende-Bild, {m: Modus, c: Farbe, u: Übergang} oder None, nahtlos?)].
-    ffmpeg liest Bilder → Maske → Effekt → ffmpeg schreibt (Ton bleibt)."""
-    np = lazy_import("numpy", ["numpy"])
-    pr = media_probe(src)
-    W, H, dur = pr[0], pr[1], pr[2]
-    wins = fx_plan(pieces, fps[1])
-    real = {p_[0] for p_ in pieces if not p_[3]}           # echte Schnitte: hier fängt die Personen-Erkennung neu an
-    if not any(p_[2] for p_ in pieces):
-        return 0
-    matte = Matte(say)
-    n_all = int(round(dur * fps[1]))
-    rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
-    # v2.49: ist das Video als Rec. 709 markiert, muss der Rückweg auch 709 sein – sonst verschob der Effekt-Durchlauf die Farben im ganzen Video
-    r7 = re.search(r"Video: [^\n]*bt709", subprocess.run([FFMPEG, "-hide_banner", "-i", src], capture_output=True).stderr.decode("utf-8", "ignore"))
-    c7 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"] if r7 else []
-    tmp = dst + ".fx.mp4"
-    wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", fps[0], "-i", "-",
-                           "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
-                           "-pix_fmt", "yuv420p"] + c7 + ["-c:a", "copy", tmp], stdin=subprocess.PIPE)
-    from concurrent.futures import ThreadPoolExecutor
-    from collections import deque
-    pool, todo = ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) - 1))), deque()   # v2.48: Masken der Reihe nach, Effekte nebeneinander
-    k, t0, last = 0, time.time(), -1
-    fsz = W * H * 3
-    pal = None
-    hist = deque(maxlen=6 * FX_EGAP)                      # Masken der letzten 0,8 s für den Nachzieher
-
-    def pick(k):                                          # Bild k: (Effekt vorher, Effekt nachher, wie weit, Art)
-        for f0, f1, fa, fb, kind in wins:
-            if f0 <= k < f1:
-                return fa, fb, (k - f0 + 1.0) / (f1 - f0 + 1.0), kind
-        fx = next((p_[2] for p_ in pieces if p_[0] <= k < p_[1]), pieces[-1][2])
-        return fx, fx, 1.0, None
-
-    def paint(buf, m, how, k, es, pal):
-        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32) / 255.0
-        fa, fb, p, kind = how
-        one = lambda fx: fx_frame(img, m, fx["m"], np.random.default_rng(7000 + k), k, es, fx.get("c"), pal) if fx else img
-        if kind is None:
-            out = one(fb)
-        else:                                             # hinaus = hinein rückwärts
-            e = fb or fa
-            tint = fx_col(e["m"], e.get("c"))[1] or (1.0, 0.95, 0.9)
-            out = fx_mix(kind, one(fa), one(fb), p, m, k, tint) if fb else fx_mix(kind, img, one(fa), 1 - p, m, k, tint)
-        return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes()
-
-    def flush(n):
-        while len(todo) > n:
-            x = todo.popleft()
-            wr.stdin.write(x if isinstance(x, bytes) else x.result())
-    try:
-        while True:
-            buf = rd.stdout.read(fsz)
-            if len(buf) < fsz:
-                break
-            how = pick(k)
-            if k in real:
-                matte.reset()
-                hist.clear()
-                pal = None
-            if how[0] or how[1]:
-                fr = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
-                m = matte(fr)
-                if matte.cut:
-                    hist.clear()
-                    pal = None
-                hist.append(m)
-                echo = any(f_ and f_["m"] == "echo" for f_ in how[:2])
-                es = [hist[-1 - FX_EGAP * q] for q in range(1, 7) if FX_EGAP * q < len(hist)] if echo else None
-                if echo and (pal is None or k % 3 == 0):
-                    np_ = fx_palette(fr[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
-                    pal = np_ if pal is None else 0.85 * pal + 0.15 * np_
-                todo.append(pool.submit(paint, buf, m, how, k, es, pal))
-            else:
-                matte.reset()
-                hist.clear()
-                todo.append(buf)
-            flush(6)
-            k += 1
-            pc = int(100 * k / max(1, n_all)) // 10 * 10        # v2.42: nur alle 10 % melden (Log war voll davon)
-            if pc != last:
-                last = pc
-                say("Effekte: %d %% …" % min(99, pc), p0 + (p1 - p0) * min(1.0, k / max(1, n_all)))
-        flush(0)
-        wr.stdin.close()
-        if wr.wait() != 0:
-            raise UserError("Effekt ließ sich nicht schreiben")
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-        try:
-            rd.kill()
-        except Exception:
-            pass
-    os.replace(tmp, dst)
-    logline("Effekte %s auf %s: %d Bilder in %.1f s" % (", ".join("%s/%s %s–%s" % (r[2]["m"], fx_trans(r[2]), fmt_t(r[0] / fps[1]), fmt_t(r[1] / fps[1]))
-                                                                   for r in pieces if r[2]),
-                                                         os.path.basename(dst), k, time.time() - t0))
-    return k
-
-
-def fx_preview(frames, mode, col=None):
-    """Standbild-Vorschau (JPEG-Bytes) für den Bild-Schritt. frames = Bilder bis zur Stelle (0,13 s Abstand), das letzte wird gezeigt."""
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
-    import io
-    matte, ms = Matte(), []
-    for f in frames:
-        m = matte(f)
-        ms = [m] if matte.cut else ms + [m]
-    out = fx_frame(frames[-1].astype(np.float32) / 255.0, m, mode, np.random.default_rng(3), 7, ms[-2::-1], col)
-    bio = io.BytesIO()
-    Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(bio, "JPEG", quality=85)
-    return bio.getvalue()
-
-
-def fx_trans_preview(frames, mode, col, kind, fps=15.0):
-    """v2.49: der Übergang als kurze Animation (WebP, läuft zweimal und bleibt auf dem Effekt stehen)."""
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
-    import io
-    matte, ms, out = Matte(), [], []
-    d = max(2, int(round(FX_TRANS[kind] * fps)))
-    n0 = 3
-    tint = fx_col(mode, col)[1] or (1.0, 0.95, 0.9)
-    for k, f in enumerate(frames):
-        img = f.astype(np.float32) / 255.0
-        p = (k - n0 + 1.0) / (d + 1.0)
-        if p > 0:
-            m = matte(f)
-            ms.append(m)
-            fx = fx_frame(img, m, mode, np.random.default_rng(3 + k), 2 * k, ms[-3::-2] if mode == "echo" else None, col)
-            img = np.clip(fx if p >= 1 else fx_mix(kind, img, fx, p, m, 2 * k, tint), 0, 1)
-        out.append(Image.fromarray((img * 255 + 0.5).astype(np.uint8)))
-    bio = io.BytesIO()
-    out[0].save(bio, "WEBP", save_all=True, append_images=out[1:], duration=[int(1000 / fps)] * (len(out) - 1) + [900], loop=2, quality=80, method=2)
-    return bio.getvalue()
-
-
-def fmt_t(t):
-    return "%d:%04.1f" % (int(t) // 60, t - 60 * (int(t) // 60))
-
-
-def run_mini(job):
-    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
-    try:
-        build_mini(job)
-        job.state, job.progress = "done", 100
-    except JobCancel:
-        job.state, job.error = "cancelled", "Abgebrochen."
-    except UserError as e:
-        job.state, job.error = "error", str(e)
-    except Exception as e:  # noqa
-        import traceback
-        logline(traceback.format_exc())
-        job.state, job.error = "error", "Fehler: %s" % e
-    logline("ERGEBNIS: " + (job.error or "Fertig: %s" % ", ".join(f["file"] for f in job.files)))
-
-
-# v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
-# die etwas älteren wegmachen“. Beim Start (und per Knopf in den Einstellungen): nicht gesendete Videos, die älter als
-# KEEP_DAYS sind, gehen in den Papierkorb (wiederherstellbar). Heruntergeladene Clips, die KEIN noch vorhandenes Video
-# braucht und die CLIP_KEEP_DAYS nicht benutzt wurden, und alte Vorschau-/Zwischendateien werden gelöscht (lädt bei Bedarf neu).
-# Rezepte, Text/Stil-Dateien, Song-Gedächtnis, Statistik und Quellenlisten bleiben (klein, für Lernen/Statistik).
-KEEP_DAYS = 3
-CLIP_KEEP_DAYS = 14
-
-
-def to_trash(path):
-    """In den Papierkorb (Mac, mit „Zurücklegen“), sonst löschen. Gibt die frei gewordenen Bytes zurück."""
-    try:
-        n = os.path.getsize(path)
-    except OSError:
-        return 0
-    if sys.platform == "darwin":
-        try:
-            from Foundation import NSFileManager, NSURL
-            ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(NSURL.fileURLWithPath_(path), None, None)
-            if (ok[0] if isinstance(ok, tuple) else ok) and not os.path.exists(path):
-                return n
-        except Exception:
-            pass
-        try:
-            trash = os.path.expanduser("~/.Trash")
-            dst = os.path.join(trash, os.path.basename(path))
-            if os.path.exists(dst):
-                dst = "%s %s%s" % (dst[:-4], time.strftime("%H-%M-%S"), dst[-4:])
-            shutil.move(path, dst)
-            return n
-        except Exception:
-            pass
-    try:
-        os.remove(path)
-        return n
-    except OSError:
-        return 0
-
-
-def _old(p, days, now):
-    try:
-        st = os.stat(p)
-        return now - max(st.st_mtime, st.st_atime if days > 5 else 0) > days * 86400
-    except OSError:
-        return False
-
-
-def cleanup_files(say=None):
-    """Räumt auf (siehe KEEP_DAYS). Gibt {videos, clips, tmp, freed} zurück."""
-    now, res = time.time(), {"videos": 0, "clips": 0, "tmp": 0, "freed": 0}
-    if any(j.state == "running" for j in JOBS.values()):
-        return res
-    vids = [f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")]
-    for f in vids:
-        p = os.path.join(OUT, f)
-        if _old(p, KEEP_DAYS, now):
-            b = to_trash(p)
-            if b:
-                res["videos"] += 1
-                res["freed"] += b
-                drop_base(p, keep_meta=True)
-    alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
-    need = set()
-    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch
-    for f in alive | {n for t, n in sent_videos() if now - t < KEEP_DAYS * 86400}:
-        rec = load_json(recipe_path(rec_name(f)), None) or {}
-        for s_ in rec.get("sources") or []:
-            if s_.get("path"):
-                need.add(os.path.abspath(s_["path"]))
-    for f in (os.listdir(TMP) if os.path.isdir(TMP) else []):
-        p = os.path.join(TMP, f)
-        if not f.endswith((".mp4", ".jpg", ".png", ".wav")) or os.path.abspath(p) in need:
-            continue
-        if (f.startswith("base_") and f[5:] in alive) or not _old(p, 1, now):
-            continue
-        try:
-            b = os.path.getsize(p)
-            os.remove(p)
-            res["tmp"] += 1
-            res["freed"] += b
-        except OSError:
-            pass
-    for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
-        p = os.path.join(CLIPS, f)
-        if os.path.abspath(p) in need or not os.path.isfile(p) or not _old(p, CLIP_KEEP_DAYS, now):
-            continue
-        try:
-            b = os.path.getsize(p)
-            os.remove(p)
-            res["clips"] += 1
-            res["freed"] += b
-        except OSError:
-            pass
-    if res["videos"] or res["clips"] or res["tmp"]:
-        logline("AUFGERÄUMT: %d alte Videos in den Papierkorb, %d Clips, %d Zwischendateien – %.1f GB frei"
-                % (res["videos"], res["clips"], res["tmp"], res["freed"] / 1e9))
-    return res
-
-
-def sent_videos(limit=40):
-    """v2.19: Gesendete Videos (im iCloud-Ordner), die hier gebaut wurden (es gibt ein Rezept) – neueste zuerst.
-    Bericht 10.12.: „da sind die letzten Videos nicht drin“ – gesendete lagen nicht mehr in videos/ und fehlten im Verlauf."""
-    d = export_dir()
-    if d == OUT or not os.path.isdir(d):
-        return []
-    out = []
-    for f in os.listdir(d):
-        p = os.path.join(d, f)
-        if f.endswith(".mp4") and os.path.isfile(p) and os.path.isfile(recipe_path(rec_name(f))):
-            try:
-                out.append((os.path.getmtime(p), f))
-            except OSError:
-                pass
-    return sorted(out, reverse=True)[:limit]
-
-
-def video_path(name):
-    """Wo liegt das Video? Erst videos/, dann der iCloud-Ordner (gesendet). None, wenn nirgends."""
-    name = os.path.basename(name or "")
-    for d in (OUT, export_dir()):
-        p = os.path.join(d, name)
-        if name.endswith(".mp4") and os.path.isfile(p):
-            return p
-    return None
-
-
-def storage_info():
-    def size(d, ext=None):
-        n = c = 0
-        for f in (os.listdir(d) if os.path.isdir(d) else []):
-            p = os.path.join(d, f)
-            if os.path.isfile(p) and (not ext or f.endswith(ext)):
-                n += os.path.getsize(p)
-                c += 1
-        return n, c
-    v, vc = size(OUT, ".mp4")
-    cl, cc = size(CLIPS)
-    t, _ = size(TMP)
-    ow = sum(os.path.getsize(os.path.join(OWN, e["file"])) for e in own_list() if os.path.isfile(os.path.join(OWN, e["file"])))
-    return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "own": ow, "own_n": len(own_list()), "keep_days": KEEP_DAYS,
-            "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
-
-
-def drop_base(video, keep_meta=False):
-    """Basis-Video (+ Text/Stil-Datei) löschen. keep_meta: die kleine Datei mit Text, Stil und Lo-Fi bleibt –
-    v2.6: nach dem Senden kam beim Neu-Rendern sonst kein Text mehr (die Datei war mit weg)."""
-    for f in base_paths(video)[:1 if keep_meta else 2]:
-        try:
-            os.remove(f)
-        except OSError:
-            pass
-
-
-def bg_frames(src, W, H, fps=3):
-    """Das Video ganz klein (54 px breit, 3 Bilder/s) als Zahlen – für die Kontrast-Messung unter dem Text."""
-    np = lazy_import("numpy", ["numpy"])
-    aw = 54
-    ah = max(8, int(round(aw * H / float(W))))
-    try:
-        r = subprocess.run([FFMPEG, "-v", "error", "-i", src, "-vf", "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, aw, ah),
-                            "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
-    except Exception:
-        return None
-    n = aw * ah * 3
-    k = len(r.stdout) // n
-    if k < 1:
-        return None
-    a = np.frombuffer(r.stdout[:k * n], dtype=np.uint8).reshape(k, ah, aw, 3).astype(np.float32) / 255.0
-    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)          # sRGB → linear
-    return {"L": lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), "fps": fps, "aw": aw, "ah": ah}
-
-
-def rel_lum(hexcol):
-    def ch(v):
-        v /= 255.0
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-    r_, g_, b_ = (int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
-    return 0.2126 * ch(r_) + 0.7152 * ch(g_) + 0.0722 * ch(b_)
-
-
-def legibility_boost(bg, png, box, a, b, color, look, W, H):
-    """Wie schlecht ist die Zeile auf genau diesem Hintergrund lesbar? 0 = gut, 1 = kaum.
-    Gemessen wird der Kontrast (WCAG-Verhältnis) zwischen Schriftfarbe und dem Bild direkt unter und neben
-    den Buchstaben, über die ganze Zeit der Zeile, plus wie unruhig das Bild dort ist (Muster frisst Schrift)."""
-    if not bg:
-        return 0.0
-    np = lazy_import("numpy", ["numpy"])
-    from PIL import Image, ImageFilter
-    aw, ah, L = bg["aw"], bg["ah"], bg["L"]
-    i0, i1 = int(a * bg["fps"]), int(math.ceil(b * bg["fps"]))
-    fr = L[max(0, min(i0, len(L) - 1)):max(1, min(i1, len(L)))]
-    if not len(fr):
-        return 0.0
-    try:
-        al = Image.open(png).getchannel("A")
-    except Exception:
-        return 0.0
-    if al.size != (W, H):                               # v2.26: Profile speichern nur den Kasten
-        full = Image.new("L", (W, H), 0)
-        full.paste(al, (int(box[0]), int(box[1])))
-        al = full
-    cov = al.resize((aw, ah), Image.BOX)
-    ring = np.asarray(cov.filter(ImageFilter.MaxFilter(3)), dtype=np.float32) / 255.0   # Buchstaben + direkter Rand
-    if ring.sum() < 0.5:
-        return 0.0
-    wgt = ring / ring.sum()
-    if look == "neon":                                  # sichtbar ist vor allem der fast weiße Kern
-        color = "#%02x%02x%02x" % tuple(int(int(color[i:i + 2], 16) * 0.22 + 255 * 0.78) for i in (1, 3, 5))
-    tl = rel_lum(color)
-    hi, lo = np.maximum(fr, tl), np.minimum(fr, tl)
-    cr = (hi + 0.05) / (lo + 0.05)
-    bad = float((np.clip((4.5 - cr) / 3.0, 0, 1) * wgt).sum(axis=(1, 2)).mean())   # Anteil mit Kontrast < 4,5:1
-    m = (fr * wgt).sum(axis=(1, 2))
-    busy = float(np.sqrt((((fr - m[:, None, None]) ** 2) * wgt).sum(axis=(1, 2))).mean())   # Unruhe (Std. der Helligkeit)
-    thin = 1.35 if look in ("outline", "spaced") else 1.0                                  # dünne Striche brauchen mehr
-    return float(max(0.0, min(1.0, (1.25 * bad + 1.6 * max(0.0, busy - 0.1)) * thin - 0.12)))
-
-
-def flicker_offs(a, b, rnd):
-    """Neon-Flackern: beim Einschalten zweimal kurz aus (wie eine anspringende Röhre), danach ab und zu ein
-    Aussetzer von 1–2 Bildern. Höchstens 3 Aussetzer pro Sekunde – Grenze für Lichtempfindliche (WCAG 2.3.1)."""
-    offs = []
-    f = 1 / 30.0
-    if b - a >= 1.2:                                   # Zünden: kurzes Doppel-Zucken, nach ≤ 0,25 s ist sie an
-        t = a + 2 * f
-        offs.append((t, t + 2 * f))
-        t = offs[-1][1] + 2 * f
-        offs.append((t, t + rnd.choice((2, 3)) * f))
-    elif b - a >= 0.5:                                 # kurze Rap-Zeile: nur ein Zucken, sonst fehlt zu viel
-        t = a + 2 * f
-        offs.append((t, t + 2 * f))
-    t = a + 1.0 + rnd.uniform(0.0, 0.6)
-    while t < b - 0.3:
-        if rnd.random() < 0.65:
-            offs.append((t, t + rnd.choice((1, 2)) / 30.0))
-            if rnd.random() < 0.3:                     # Doppel-Zucker
-                t2 = offs[-1][1] + 2 / 30.0
-                offs.append((t2, t2 + 1 / 30.0))
-        t += rnd.uniform(0.9, 2.0)
-    out = []
-    for o in offs:
-        if sum(1 for x in out if o[0] - x[0] < 1.0) < 3:
-            out.append(o)
-    return out
-
-
-CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
-CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
-
-
-def caps_norm(caps):
-    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
-    caps = sorted(caps, key=lambda c: c[1])
-    out = []
-    for i, c in enumerate(caps):
-        t, s_, e = c[0], c[1], c[2]
-        nx = caps[i + 1][1] if i + 1 < len(caps) else None
-        if e - s_ < CAP_MIN_DUR:
-            e = s_ + CAP_MIN_DUR if nx is None else max(e, min(s_ + CAP_MIN_DUR, nx - CAP_GAP))
-        if nx is not None and e > nx - CAP_GAP:
-            e = max(s_ + 0.2, nx - CAP_GAP)
-        out.append((t, s_, e) + tuple(c[3:]))
-    return out
-
-
 # v2.38 – Nachricht 17.12. + 2 Beispielbilder (TikTok, „xoxo404 – schülerVZ“): „ein Modus, der den Text so groß hinschreibt, oben anfängt
 # und die Seite langsam vollschreibt – pam, pam, pam – und sich dadurch die Abstände verschieben. Nicht mit Swoosh, die Worte kommen einfach
 # rein.“ + „gerne variieren: ein bisschen größer, ein bisschen kleiner – den Bildschirm gut füllen“.
@@ -11258,6 +9625,220 @@ def streu_preview(text, style, W, H, dur, ws=None):
     return [(t0 - p["a"], streu_frame(p["chunks"], t0, W, H, col, bst)) for t0 in streu_steps(p)]
 
 
+def video_size(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", r.stderr.decode("utf-8", "ignore"))
+    return (int(m.group(1)), int(m.group(2))) if m else FORMATS["reel"][:2]
+
+
+LOFI = {"aus": None, "leicht": (3.0, 7), "stark": (4.2, 12)}
+
+
+def clean_caps(captions, words=False):
+    """[(Text, Start, Ende)] – mit words=True zusätzlich die Wort-Anfänge aus der Erkennung (oder None)."""
+    caps = []
+    for c in captions or []:
+        try:
+            t, s_, e = str(c.get("t") or "").strip(), float(c.get("s")), float(c.get("e"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if t and e > s_ + 0.05:
+            if words:
+                ws = None
+                try:
+                    ws = [float(x) for x in (c.get("w") or [])][:40] or None
+                except (TypeError, ValueError):
+                    pass
+                try:                                    # v2.30: Start der 2. Zeile bei „2 Zeilen zusammen“
+                    r2 = float(c["r2"]) if c.get("r2") is not None else None
+                except (TypeError, ValueError):
+                    r2 = None
+                caps.append((t[:240], s_, e, ws, r2))
+            else:
+                caps.append((t[:120], s_, e))
+    # v2.49: nie zwei Zeilen gleichzeitig – überlappt eine die nächste, macht sie Platz (sonst „blieb sie hängen“)
+    caps.sort(key=lambda c: c[1])
+    return [c if k + 1 >= len(caps) or c[2] <= caps[k + 1][1] or caps[k + 1][1] - c[1] < 0.05 else (c[0], c[1], caps[k + 1][1]) + tuple(c[3:])
+            for k, c in enumerate(caps)]
+
+
+def lofi_pass(src, dst, level, W, H):
+    """Leicht pixelig / low quality wie abgefilmt: klein rechnen, grob komprimieren, wieder hochskalieren."""
+    f, q = LOFI[level]
+    lw, lh = int(W / f) // 2 * 2, int(H / f) // 2 * 2
+    low = os.path.join(TMP, "lofi_%s.avi" % uuid.uuid4().hex[:6])
+    try:
+        run_ff(["-i", src, "-vf", "scale=%d:%d:flags=area,format=yuv420p" % (lw, lh), "-c:v", "mpeg4", "-q:v", str(q), "-an", low])
+        run_ff(["-i", low, "-i", src, "-map", "0:v", "-map", "1:a?", "-vf",
+                "scale=%d:%d:flags=bicubic,unsharp=5:5:0.45,setsar=1,format=yuv420p" % (W, H),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", dst])
+    finally:
+        try:
+            os.remove(low)
+        except OSError:
+            pass
+
+
+def base_paths(video):
+    b = os.path.join(TMP, "base_" + os.path.basename(video))
+    return b, b[:-4] + ".json"
+
+
+def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
+    """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
+    damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
+    base, meta = base_paths(video)
+    if not os.path.isfile(base):
+        shutil.copyfile(video, base)
+    m = {}
+    try:
+        m = json.load(open(meta, encoding="utf-8"))
+    except Exception:
+        pass
+    if captions is not None:
+        m["captions"] = captions
+    if capstyle is not None:
+        m["capstyle"] = capstyle
+    if lofi is not None:
+        m["lofi"] = lofi if lofi in LOFI else "aus"
+    if seed is not None or "seed" not in m:
+        m["seed"] = seed if seed is not None else random.randint(0, 99999)
+    W, H = video_size(base)
+    cur, tmps = base, []
+    caps = clean_caps(m.get("captions"), words=True)
+    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
+        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
+        lofi_pass(cur, t2, m["lofi"], W, H)
+        cur = t2
+    if caps:
+        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
+        info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
+        cur = t1
+    try:
+        if cur == base:
+            shutil.copyfile(base, video)
+        else:
+            os.replace(cur, video)
+    finally:
+        for t in tmps:
+            if os.path.isfile(t):
+                os.remove(t)
+    json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
+    return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
+
+
+def bg_frames(src, W, H, fps=3):
+    """Das Video ganz klein (54 px breit, 3 Bilder/s) als Zahlen – für die Kontrast-Messung unter dem Text."""
+    np = lazy_import("numpy", ["numpy"])
+    aw = 54
+    ah = max(8, int(round(aw * H / float(W))))
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-i", src, "-vf", "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, aw, ah),
+                            "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    except Exception:
+        return None
+    n = aw * ah * 3
+    k = len(r.stdout) // n
+    if k < 1:
+        return None
+    a = np.frombuffer(r.stdout[:k * n], dtype=np.uint8).reshape(k, ah, aw, 3).astype(np.float32) / 255.0
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)          # sRGB → linear
+    return {"L": lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32), "fps": fps, "aw": aw, "ah": ah}
+
+
+def rel_lum(hexcol):
+    def ch(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r_, g_, b_ = (int(hexcol[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * ch(r_) + 0.7152 * ch(g_) + 0.0722 * ch(b_)
+
+
+def legibility_boost(bg, png, box, a, b, color, look, W, H):
+    """Wie schlecht ist die Zeile auf genau diesem Hintergrund lesbar? 0 = gut, 1 = kaum.
+    Gemessen wird der Kontrast (WCAG-Verhältnis) zwischen Schriftfarbe und dem Bild direkt unter und neben
+    den Buchstaben, über die ganze Zeit der Zeile, plus wie unruhig das Bild dort ist (Muster frisst Schrift)."""
+    if not bg:
+        return 0.0
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageFilter
+    aw, ah, L = bg["aw"], bg["ah"], bg["L"]
+    i0, i1 = int(a * bg["fps"]), int(math.ceil(b * bg["fps"]))
+    fr = L[max(0, min(i0, len(L) - 1)):max(1, min(i1, len(L)))]
+    if not len(fr):
+        return 0.0
+    try:
+        al = Image.open(png).getchannel("A")
+    except Exception:
+        return 0.0
+    if al.size != (W, H):                               # v2.26: Profile speichern nur den Kasten
+        full = Image.new("L", (W, H), 0)
+        full.paste(al, (int(box[0]), int(box[1])))
+        al = full
+    cov = al.resize((aw, ah), Image.BOX)
+    ring = np.asarray(cov.filter(ImageFilter.MaxFilter(3)), dtype=np.float32) / 255.0   # Buchstaben + direkter Rand
+    if ring.sum() < 0.5:
+        return 0.0
+    wgt = ring / ring.sum()
+    if look == "neon":                                  # sichtbar ist vor allem der fast weiße Kern
+        color = "#%02x%02x%02x" % tuple(int(int(color[i:i + 2], 16) * 0.22 + 255 * 0.78) for i in (1, 3, 5))
+    tl = rel_lum(color)
+    hi, lo = np.maximum(fr, tl), np.minimum(fr, tl)
+    cr = (hi + 0.05) / (lo + 0.05)
+    bad = float((np.clip((4.5 - cr) / 3.0, 0, 1) * wgt).sum(axis=(1, 2)).mean())   # Anteil mit Kontrast < 4,5:1
+    m = (fr * wgt).sum(axis=(1, 2))
+    busy = float(np.sqrt((((fr - m[:, None, None]) ** 2) * wgt).sum(axis=(1, 2))).mean())   # Unruhe (Std. der Helligkeit)
+    thin = 1.35 if look in ("outline", "spaced") else 1.0                                  # dünne Striche brauchen mehr
+    return float(max(0.0, min(1.0, (1.25 * bad + 1.6 * max(0.0, busy - 0.1)) * thin - 0.12)))
+
+
+def flicker_offs(a, b, rnd):
+    """Neon-Flackern: beim Einschalten zweimal kurz aus (wie eine anspringende Röhre), danach ab und zu ein
+    Aussetzer von 1–2 Bildern. Höchstens 3 Aussetzer pro Sekunde – Grenze für Lichtempfindliche (WCAG 2.3.1)."""
+    offs = []
+    f = 1 / 30.0
+    if b - a >= 1.2:                                   # Zünden: kurzes Doppel-Zucken, nach ≤ 0,25 s ist sie an
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
+        t = offs[-1][1] + 2 * f
+        offs.append((t, t + rnd.choice((2, 3)) * f))
+    elif b - a >= 0.5:                                 # kurze Rap-Zeile: nur ein Zucken, sonst fehlt zu viel
+        t = a + 2 * f
+        offs.append((t, t + 2 * f))
+    t = a + 1.0 + rnd.uniform(0.0, 0.6)
+    while t < b - 0.3:
+        if rnd.random() < 0.65:
+            offs.append((t, t + rnd.choice((1, 2)) / 30.0))
+            if rnd.random() < 0.3:                     # Doppel-Zucker
+                t2 = offs[-1][1] + 2 / 30.0
+                offs.append((t2, t2 + 1 / 30.0))
+        t += rnd.uniform(0.9, 2.0)
+    out = []
+    for o in offs:
+        if sum(1 for x in out if o[0] - x[0] < 1.0) < 3:
+            out.append(o)
+    return out
+
+
+CAP_MIN_DUR = 5 / 6.0      # v2.28 Untertitel-Regeln (Netflix Timed Text Style Guide): jede Einblendung mind. 5/6 s …
+CAP_GAP = 2 / 30.0         # … und 2 Bilder Pause zwischen zwei Zeilen, sonst „klebt“ der Wechsel
+
+
+def caps_norm(caps):
+    """Gleiche Regeln für alle Stile: Reihenfolge, Mindestdauer (wenn Platz bis zur nächsten Zeile), 2 Bilder Abstand."""
+    caps = sorted(caps, key=lambda c: c[1])
+    out = []
+    for i, c in enumerate(caps):
+        t, s_, e = c[0], c[1], c[2]
+        nx = caps[i + 1][1] if i + 1 < len(caps) else None
+        if e - s_ < CAP_MIN_DUR:
+            e = s_ + CAP_MIN_DUR if nx is None else max(e, min(s_ + CAP_MIN_DUR, nx - CAP_GAP))
+        if nx is not None and e > nx - CAP_GAP:
+            e = max(s_ + 0.2, nx - CAP_GAP)
+        out.append((t, s_, e) + tuple(c[3:]))
+    return out
+
+
 def burn_captions(src, dst, caps, style, W, H, seed=0):
     """Text ins Video. caps = [(Text, Start, Ende[, Wort-Anfänge])]. Profile (CAP_PROF) kommen als Kasten-PNG an ihren
     Platz; Anzeige-Muster (Wort für Wort, Tippen, Pop) als Bildfolge je Zeile (ffconcat mit Dauer je Stufe)."""
@@ -11379,6 +9960,1432 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
+
+
+# ---------------------------------------------------------------- Mini-Musikvideo (v2.27, umgebaut v2.29)
+# v2.27 hatte den Ton der Aufnahme als Song genommen. Bericht 14.12. 19:06: „Totalschaden/Missverständnis – ich konnte gar keinen
+# Song auswählen. Die Videos sollen ohne Ton ablaufen, und wie bei dem anderen Modul wird der Song draufgelegt an der Stelle und dann
+# der Text dazu.“ Jetzt: Aufnahme (Bild) → Song + Stelle → Text (wie Reel) → Clips in 5:4 (oder 4:5) mit deinem Song drunter.
+# Läuft der Song beim Dreh im Hintergrund (Playback), findet audio_sync() die Stelle im Take → lippensynchron. Mehrere Takes
+# (harte Schnitte im Video) → je Take, der die Stelle abdeckt, ein eigenes Video („Video mit 4 möglichen Clips → gleich die 4“).
+MINI_FMT = {"45": (1080, 1350, "4:5 hochkant"), "54": (1350, 1080, "5:4 quer"), "169": (1920, 1080, "16:9 quer"),
+            "239": (1920, 804, "2,39:1 Cinemascope"), "11": (1080, 1080, "1:1 Quadrat"), "916": (1080, 1920, "9:16 Reel")}
+MINI_MAX = 6
+
+
+def audio_env(path, a0=0.0, dur=None, sr=8000, hop=80):
+    """Einsatz-Kurve (spektraler Fluss) mit 100 Werten pro Sekunde – robust gegen Hall/Lautstärke, gut zum Synchronisieren."""
+    import wave
+    np = lazy_import("numpy", ["numpy"])
+    wav = os.path.join(TMP, "env_%s.wav" % uuid.uuid4().hex[:8])
+    try:
+        run_ff((["-ss", "%.3f" % a0] if a0 else []) + (["-t", "%.3f" % dur] if dur else []) +
+               ["-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-c:a", "pcm_s16le", wav])
+        with wave.open(wav, "rb") as wf:
+            x = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    finally:
+        try:
+            os.remove(wav)
+        except OSError:
+            pass
+    n = 256
+    if len(x) < n * 4:
+        return np.zeros(0, np.float32)
+    k = (len(x) - n) // hop
+    idx = np.arange(n)[None, :] + hop * np.arange(k)[:, None]
+    S = np.log1p(30 * np.abs(np.fft.rfft(x[idx] * np.hanning(n)[None, :], axis=1)))
+    flux = np.maximum(0, np.diff(S, axis=0)).sum(axis=1)
+    flux = flux - np.convolve(flux, np.ones(31) / 31, mode="same")          # langsame Lautstärke-Änderungen raus
+    return ((flux - flux.mean()) / (flux.std() + 1e-6)).astype(np.float32)
+
+
+def audio_sync(foot_env, song_env):
+    """Wo im Song liegt dieser Take? → (Versatz in s: Songzeit = Takezeit + Versatz, Sicherheit z)."""
+    np = lazy_import("numpy", ["numpy"])
+    if len(foot_env) < 300 or len(song_env) < len(foot_env):
+        return None, 0.0
+    n = 1 << int(np.ceil(np.log2(len(song_env) + len(foot_env))))
+    c = np.fft.irfft(np.fft.rfft(song_env, n) * np.conj(np.fft.rfft(foot_env, n)), n)[:len(song_env) - len(foot_env) // 2]
+    i = int(np.argmax(c))
+    z = float((c[i] - np.median(c)) / (c.std() + 1e-6))
+    return i / 100.0, z
+
+
+def sync_runs(foot_env, song_env, chunk=6.0, hop=2.0, zmin=6.5):
+    """Läuft der Song im Video mit? 6-s-Stücke einzeln suchen, Stücke mit gleichem Versatz (±0,12 s) zu Läufen zusammenfassen.
+    Unabhängig von Bildschnitten (Kamera-Schnitte mitten im Playback stören nicht). → [(von, bis, Versatz)], Songzeit = Videozeit + Versatz."""
+    hits = []
+    n, h = int(chunk * 100), int(hop * 100)
+    for i in range(0, max(1, len(foot_env) - n + 1), h):
+        off, z = audio_sync(foot_env[i:i + n], song_env)
+        if off is not None and z >= zmin:
+            hits.append((i / 100.0, off - i / 100.0, z))
+    runs = []
+    for t, off, z in hits:
+        if runs and abs(runs[-1]["off"] - off) <= 0.12 and t - runs[-1]["b"] <= hop + 0.01:
+            r = runs[-1]
+            r["b"], r["offs"] = t + chunk, r["offs"] + [off]
+        else:
+            runs.append({"a": t, "b": t + chunk, "off": off, "offs": [off]})
+    out = []
+    for r in runs:
+        if len(r["offs"]) >= 2 or (r["b"] - r["a"]) >= len(foot_env) / 100.0 - 0.5:   # ein einzelner Treffer allein zählt nur, wenn das ganze Video so kurz ist
+            o = sorted(r["offs"])[len(r["offs"]) // 2]
+            out.append((round(r["a"], 2), round(r["b"], 2), round(o, 3)))
+    return out
+
+
+def mini_runs(rec, sp, cuts=None):
+    """Song-Läufe im Video [(von, bis, Versatz)] (Songzeit = Videozeit + Versatz), Grenzen an Bildschnitte gelegt."""
+    try:
+        runs = sync_runs(audio_env(rec), audio_env(sp))
+    except Exception as e:
+        logline("Mini: Synchronisieren ging nicht (%r)" % e)
+        return []
+    if cuts is None:
+        cuts = []
+        try:
+            measure_activity(rec, None, 4, cuts)
+        except Exception:
+            pass
+    snap = []                                           # Lauf-Grenzen sind grob (6-s-Stücke) → an echte Bildschnitte in der Nähe legen
+    for a, b, off in runs:
+        ca = [c for c in cuts if a - 0.5 <= c <= a + 4.5]
+        cb = [c for c in cuts if b - 4.5 <= c <= b + 0.5]
+        snap.append((min(ca, key=lambda c: abs(c - a)) if ca else a, min(cb) if cb else b, off))
+    runs = [(a, b, off) for a, b, off in snap if b - a >= 2]
+    for a, b, off in runs:
+        logline("Mini Sync: Video %.1f–%.1f ↔ Song %.1f–%.1f" % (a, b, a + off, b + off))
+    return runs
+
+
+def mini_takes(dur, cuts):
+    """Takes = Abschnitte zwischen harten Schnitten (mind. 1,5 s)."""
+    pts = [0.0] + [c for c in sorted(cuts) if 0.5 < c < dur - 0.5] + [dur]
+    out = []
+    for a, b in zip(pts, pts[1:]):
+        if b - a >= 1.5:
+            out.append((round(a, 3), round(b, 3)))
+        elif out:
+            out[-1] = (out[-1][0], round(b, 3))
+    return out or [(0.0, dur)]
+
+
+def mini_plan(dur, takes, L, s0, syncs, n="auto"):
+    """Je Take ein Fenster der Länge L. syncs[i] = Versatz (Song = Take + Versatz) oder None.
+    Gibt [{"segs": [(a, b, rückwärts)], "sync": bool, "take": i}] zurück."""
+    plans = []
+    for i, (a, b) in enumerate(takes):
+        off = syncs[i] if i < len(syncs) else None
+        if off is not None:
+            fa = s0 - off                               # Stelle im Take, an der der Song-Ausschnitt beginnt
+            if fa >= a - 0.08 and fa + L <= b + 0.08:
+                plans.append({"segs": [(max(a, fa), min(b, fa + L), False)], "sync": True, "take": i})
+                continue
+        if b - a >= L:
+            st = a + min(0.6, (b - a - L) / 2) + max(0.0, (b - a - L - 1.2) / 2) * 0.5   # nicht den Anfang (Kamera läuft an)
+            plans.append({"segs": [(st, st + L, False)], "sync": False, "take": i})
+    plans.sort(key=lambda p: (not p["sync"], p["take"]))
+    if not plans:                                       # kein Take lang genug → der Reihe nach füllen, zur Not Bumerang
+        segs, t = [], 0.0
+        for a, b in takes:
+            if t >= L:
+                break
+            d = min(b - a, L - t)
+            segs.append((a, a + d, False))
+            t += d
+        while t < L - 0.05 and segs:
+            a, b, r = segs[-1]
+            d = min(b - a, L - t)
+            segs.append((b - d, b, not r) if not r else (a, a + d, False))
+            t += d
+        plans = [{"segs": segs, "sync": False, "take": 0}]
+    return plans[:1] if n == "1" else plans[:MINI_MAX]
+
+
+def mini_crop(path, a, L, sw, sh, ratio):
+    """Fester Ausschnitt (ruhig, kein Schwenk) im Seitenverhältnis ratio, so dass das Motiv drin ist – eher Richtung Mitte."""
+    x, y = 0.5, 0.45
+    try:
+        tr = subject_track(path, a, L, None, fps=2)
+        if tr and tr.get("conf", 0) >= 0.1 and tr.get("pts"):
+            xs = sorted(p[1] for p in tr["pts"])
+            ys = sorted(p[2] for p in tr["pts"])
+            x, y = 0.5 + (xs[len(xs) // 2] - 0.5) * 0.75, ys[len(ys) // 2]
+    except Exception as e:
+        logline("Mini: Motiv nicht gefunden (%r)" % e)
+    if sw / sh > ratio:                                 # zu breit → links/rechts weg
+        cw, ch = int(sh * ratio) // 2 * 2, sh // 2 * 2
+        cx, cy = int(max(0, min(sw - cw, x * sw - cw / 2))), 0
+    else:                                               # zu hoch → oben/unten weg, Motiv etwas über der Mitte (Platz für Text)
+        cw, ch = sw // 2 * 2, int(sw / ratio) // 2 * 2
+        cx, cy = 0, int(max(0, min(sh - ch, y * sh - ch * 0.42)))
+    return cw, ch, cx, cy
+
+
+# v2.32 – Bericht 15.12.: „minimaler Zoom rein oder raus, dass ein Standbild sich minimalst bewegt anfühlt – cinematisch ganz leicht“.
+# 3,5 % über die ganze Stelle, weich ein- und ausklingend (Kosinus). Gerechnet in doppelter Größe und danach verkleinert: so wandert
+# das Bild in halben Pixeln statt in ganzen – kein Ruckeln bei so langsamer Bewegung.
+# v2.35 – Bericht 15.12. 18:54: „man sieht einfach nicht, dass das reinzoomt“. Gemessen: 3,5 % über 19 s = 0,2 % pro Sekunde,
+# und der Kosinus stand am Anfang/Ende fast still → unsichtbar. Jetzt nach Länge: ~0,42 %/s, 6–10 % gesamt (19 s → 8 %), und
+# 60 % linear + 40 % Kosinus – die Bewegung ist ab dem ersten Bild da, klingt nur weich aus. JS-Probe rechnet genauso (zoomAt).
+MINI_MOVES = {"aus": 0.0, "rein": 1.0, "raus": -1.0}
+
+
+def mini_zoom(L):
+    return min(0.10, max(0.06, 0.0042 * L))
+
+
+def mini_move(OW, OH, L, move, fps=("30", 30.0)):
+    A = MINI_MOVES.get(move, 0.0) * mini_zoom(L)
+    if not A:
+        return "scale=%d:%d:flags=lanczos" % (OW, OH)
+    # v2.35: vorher scale(eval=frame)+crop – crop rechnete die Mitte mit der Größe vom Start (iw ändert sich nicht mit), der Zoom
+    # lief also aus der Ecke oben links (gemessen: Kante links der Mitte wanderte nach innen statt nach außen). Jetzt perspective
+    # (pro Bild, Bruchteil-Pixel, kubisch): mittig, Unruhe Ø 0,13 px/Bild (zoompan 0,21 – kennt nur ganze Pixel), schneller als vorher.
+    # Fehlt perspective im ffmpeg → zoompan in 1,5-facher Größe.
+    u = "min(1\\,in/%.3f)" % (max(0.5, L) * fps[1])
+    e = "(0.6*%s+0.4*(0.5-0.5*cos(PI*%s)))" % (u, u)
+    z = "(1+%.4f*%s)" % (A, e) if A > 0 else "(1+%.4f*(1-%s))" % (-A, e)
+    if ff_has("filters", "perspective"):
+        m = "(0.5-0.5/%s)" % z
+        lo, hi = "%s*" + m, "%s*(1-" + m + ")"
+        pts = [(lo, lo), (hi, lo), (lo, hi), (hi, hi)]
+        corner = ":".join("x%d='%s':y%d='%s'" % (k, px % "W", k, py % "H") for k, (px, py) in enumerate(pts))
+        return "scale=%d:%d:flags=lanczos,perspective=%s:interpolation=cubic:sense=source:eval=frame" % (OW, OH, corner)
+    W2, H2 = 2 * int(OW * 0.75), 2 * int(OH * 0.75)
+    return ("scale=%d:%d:flags=bicubic,zoompan=z='%s':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=%dx%d:fps=%s"
+            % (W2, H2, z, OW, OH, fps[0]))
+
+
+def mini_keep(at, L, cuts, dur, own=False):
+    """v2.38 – „ab hier kommt eine Stelle, Cut setzen, nochmal Cut, das rauslöschen, dann klippt es nach vorne“: Stücke des Videos ab `at`
+    ohne die rausgeschnittenen Bereiche. Mit Song: so lange weiter, bis die Song-Stelle (L) voll ist. Mit Ton aus dem Video (own): Ton und
+    Bild verlieren dieselben Stücke, das Video wird kürzer."""
+    cs = sorted((max(at, float(a)), float(b)) for a, b in cuts if float(b) - float(a) > 0.04)
+    segs, t, need = [], at, L
+    stop = at + L if own else dur
+    for a, b in cs:
+        if a >= stop or (not own and need <= 1e-3):
+            break
+        if a > t:
+            take = (a - t) if own else min(a - t, need)
+            segs.append((t, t + take))
+            need -= take
+        t = max(t, b)
+    if own and t < at + L:
+        segs.append((t, at + L))
+    elif not own and need > 1e-3 and t < dur:
+        segs.append((t, min(dur, t + need)))
+    return [(a, b, False) for a, b in segs if b - a > 0.04]
+
+
+def crop_chain(cw, ch, cx, cy, rot=0.0):
+    """Zuschnitt cw×ch ab (cx, cy); v2.42 mit Neigung: der Rahmen ist um `rot` Grad (im Uhrzeigersinn) um seine Mitte gedreht –
+    Bild gegen den Uhrzeigersinn drehen, damit er gerade steht. Rand außerhalb des Videos wird schwarz."""
+    if abs(rot) < 0.05:
+        return "crop=%d:%d:%d:%d" % (cw, ch, cx, cy)
+    D = int(math.ceil(math.hypot(cw, ch) / 2.0)) * 2 + 4
+    mx, my = cx + cw / 2.0, cy + ch / 2.0
+    return ("pad=iw+%d:ih+%d:%d:%d:color=black,crop=%d:%d:%d:%d,rotate=%.6f:ow=%d:oh=%d:c=black,crop=%d:%d:%d:%d"
+            % (2 * D, 2 * D, D, D, D, D, int(round(mx + D - D / 2.0)), int(round(my + D - D / 2.0)), -math.radians(rot), D, D,
+               cw, ch, (D - cw) // 2, (D - ch) // 2))
+
+
+def mini_edl(raw, dur):
+    """v2.41: Timeline vom Schnittplatz = [[von, bis], …] (Zeit im Video), höchstens 200 Stücke (v2.47: auch kurze Reste zwischen V1 und V2)."""
+    out = []
+    for c_ in (raw or [])[:200]:
+        try:
+            a_, b_ = max(0.0, float(c_[0])), min(float(dur), float(c_[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        fx = c_[2] if len(c_) > 2 and isinstance(c_[2], dict) and c_[2].get("m") in FX_MODES else None   # v2.42: Effekt je Stück
+        if b_ - a_ >= 0.01:
+            out.append((round(a_, 3), round(b_, 3), fx))
+    return out
+
+
+def mini_fill(edl, L, dur, own):
+    """Mit Song: Timeline genau L lang – zu lang wird hinten gekappt, zu kurz läuft das letzte Stück weiter (wie die Vorschau zeigt),
+    reicht das Video nicht, kommt die Timeline nochmal von vorn. Mit Ton aus dem Video: so lang wie die Stücke zusammen."""
+    if own:
+        return [(a, b, False) for a, b, _ in edl], round(sum(b - a for a, b, _ in edl), 3), \
+            [(a, b, False, fx) for a, b, fx in edl]
+    segs, t = [], 0.0
+    for a, b, fx in edl:
+        if t >= L - 1e-3:
+            break
+        take = min(b - a, L - t)
+        segs.append((a, a + take, fx))
+        t += take
+    if t < L - 1e-3:
+        a, b, fx = segs[-1]
+        ext = min(dur, b + (L - t)) - b
+        if ext > 0.02:
+            segs[-1] = (a, b + ext, fx)
+            t += ext
+        k = 0
+        while t < L - 1e-3 and k < 400:
+            a, b, fx = edl[k % len(edl)]
+            take = min(b - a, L - t)
+            segs.append((a, a + take, fx))
+            t += take
+            k += 1
+    segs = [x for x in segs if x[1] - x[0] > 0.02]
+    return [(a, b, False) for a, b, _ in segs], L, [(a, b, False, fx) for a, b, fx in segs]
+
+
+def mini_frames(segs, fps):
+    """v2.49 – „ich hab das Gefühl, die Cuts springen“: gemessen lag der Bildschnitt bis zu 2 Bilder neben der Stelle, an der der Effekt
+    umschaltet (jedes Stück brachte seinen Rundungsrest mit, `fps` rundete danach nochmal). Jetzt steht für jedes Stück fest, welche Bilder
+    ihm gehören. Rückgabe [(erstes Bild, Ende-Bild, Startzeit im Video, geht nahtlos weiter?)]."""
+    out, t = [], 0.0
+    for j, (a, b, rev) in enumerate(segs):
+        f0, f1 = int(round(t * fps)), int(round((t + b - a) * fps))
+        cont = bool(j and not rev and not segs[j - 1][2] and abs(segs[j - 1][1] - a) < 0.02)
+        a_ = a + f0 / fps - t                             # genau auf dem Bildraster ablesen → nahtlose Stücke laufen ohne Ruck durch
+        t += b - a
+        if f1 > f0:
+            out.append((f0, f1, max(0.0, a_), cont, j))
+    return out
+
+
+def mini_cut_graph(segs, frames, fps_txt):
+    """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen)."""
+    fc = []
+    for i, (f0, f1, a, _, j) in enumerate(frames):
+        b, rev, n = segs[j][1], segs[j][2], f1 - f0
+        fc.append("[0:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS[s%d]"
+                  % (max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", i))
+    fc.append("%sconcat=n=%d:v=1:a=0[cat]" % ("".join("[s%d]" % i for i in range(len(frames))), len(frames)))
+    return fc
+
+
+def build_mini(job):
+    o = job.opts
+    rec = os.path.join(SONGS, os.path.basename(str(o.get("rec") or "")))
+    if not os.path.isfile(rec):
+        raise UserError("Erst dein Video reinziehen (Schritt Aufnahme).")
+    song = o.get("song") or {}
+    sp = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+    if not os.path.isfile(sp):
+        raise UserError("Erst einen Song wählen und die Stelle ziehen (Schritt Song).")
+    s0, s1 = float(song.get("start") or 0), float(song.get("end") or 0)
+    L = s1 - s0
+    if L < 2:
+        raise UserError("Die Stelle im Song ist zu kurz.")
+    pr = media_probe(rec)
+    if not pr:
+        raise UserError("In dieser Datei finde ich kein Video.")
+    sw, sh, dur, _, rot = pr
+    if rot in (90, 270):
+        sw, sh = sh, sw
+    fmt = o.get("fmt") if o.get("fmt") in MINI_FMT or o.get("fmt") == "frei" else "54"   # Nachricht 12.12.: „horizontal 5:4, cinematic“
+    crop = None                                         # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
+    try:
+        c_ = o.get("crop") or {}
+        x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_[k]))) for k in ("x", "y", "w", "h")]
+        if w_ > 0.05 and h_ > 0.05:
+            cw_, ch_ = int(min(w_, 1 - x_) * sw) // 2 * 2, int(min(h_, 1 - y_) * sh) // 2 * 2
+            crop = (cw_, ch_, int(x_ * sw), int(y_ * sh))
+    except (KeyError, TypeError, ValueError):
+        crop = None
+    try:                                                # v2.42: Neigung des Rahmens (Grad, im Uhrzeigersinn)
+        rot = max(-45.0, min(45.0, float((o.get("crop") or {}).get("r") or 0)))
+    except (TypeError, ValueError, AttributeError):
+        rot = 0.0
+    if fmt in MINI_FMT:
+        OW, OH, fname = MINI_FMT[fmt]
+    else:                                               # frei: kurze Seite 1080, lange höchstens 1920
+        r_ = (crop[0] / float(crop[1])) if crop else sw / float(sh)
+        OW, OH = (1080 * r_, 1080) if r_ >= 1 else (1080, 1080 / r_)
+        k_ = min(1.0, 1920.0 / max(OW, OH))
+        OW, OH, fname = int(OW * k_) // 2 * 2, int(OH * k_) // 2 * 2, "frei"
+        fname = "frei %d×%d" % (OW, OH)
+    caps = clean_caps(o.get("captions"), words=True)
+    style = dict(o.get("capstyle") or {})
+    if not style.get("look"):
+        style = {"look": "film", "color": "auto", "size": 1.0, "pos": "untertitel", "contrast": "auto", "anim": "aus"}
+    job.say("Aufnahme %d×%d, %.1f s · Song-Stelle %.1f–%.1f s (%.1f s) · %d Textzeilen · %s"
+            % (sw, sh, dur, s0, s1, L, len(caps), fname), 5)
+    at = o.get("at")
+    own = os.path.basename(rec) == os.path.basename(sp)  # v2.38: Ton aus dem Video selbst
+    edl = mini_edl(o.get("edl"), dur)
+    segfx = []
+    if edl:                                             # v2.41: Timeline aus dem Schnittplatz – Stücke in deiner Reihenfolge
+        segs_, L, segfx = mini_fill(edl, L, dur, own)
+        plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
+        at = segs_[0][0]
+        job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
+                                               ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b, _ in edl[:8])), 15)
+    elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
+        at = max(0.0, min(float(at), max(0.0, dur - L)))
+        plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
+            [{"segs": [(at, at + L, False)], "sync": bool(o.get("sync")), "take": 0}]
+        job.say("Stelle im Video: %s–%s%s" % (fmt_t(at), fmt_t(min(dur, at + L)), " (lippensynchron)" if o.get("sync") else ""), 15)
+        xcut = []
+        for c_ in (o.get("cut") or [])[:40]:
+            try:
+                a_, b_ = float(c_[0]), float(c_[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if b_ - a_ > 0.04:
+                xcut.append((a_, b_))
+        if xcut and dur >= L:
+            segs_ = mini_keep(at, L, xcut, dur, own)
+            if segs_:
+                plans = [{"segs": segs_, "sync": bool(o.get("sync")) and own, "take": 0}]
+                if own:
+                    L = round(sum(b - a for a, b, _ in segs_), 3)
+                job.say("Rausgeschnitten: %s" % ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b in xcut), 16)
+    else:
+        cuts = []
+        try:
+            measure_activity(rec, None, 4, cuts)
+        except Exception as e:
+            logline("Mini: Bewegung nicht messbar (%r)" % e)
+        takes = mini_takes(dur, cuts)
+        job.say("%d Take%s im Video" % (len(takes), "" if len(takes) == 1 else "s"), 12)
+        runs = mini_runs(rec, sp, cuts)
+        if runs:
+            job.say("Song im Video erkannt – %d Take%s laufen lippensynchron" % (len(runs), "" if len(runs) == 1 else "s"), 18)
+        # Takes = Song-Läufe + der Rest zwischen ihnen (nach Bildschnitten); Läufe bringen ihren Versatz mit
+        rest, t = [], 0.0
+        for a, b, _ in runs:
+            if a - t >= 1.5:
+                rest += [(max(x, t), min(y, a)) for x, y in takes if min(y, a) - max(x, t) >= 1.5]
+            t = max(t, b)
+        rest += [(max(x, t), y) for x, y in takes if y - max(x, t) >= 1.5]
+        allt = sorted([(a, min(b, dur), off) for a, b, off in runs] + [(a, b, None) for a, b in rest])
+        takes, syncs = [(a, b) for a, b, _ in allt], [off for _, _, off in allt]
+        plans = mini_plan(dur, takes, L, s0, syncs, o.get("n") or "auto")
+    job.say("Plan: %d Video%s" % (len(plans), "" if len(plans) == 1 else "s"), 20)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = slug(re.sub(r"^\d{8}-\d{6}_", "", os.path.splitext(os.path.basename(rec))[0]))
+    seed = int(o.get("seed") or random.randint(1, 99999))
+    lut = film_lut("kino") if o.get("grade") == "kino" else None
+    move = o.get("move") if o.get("move") in MINI_MOVES else "aus"
+    fps = media_fps(rec)
+    for k, pl in enumerate(plans):
+        p0 = 20 + 78 * k / len(plans)
+        name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
+        out = os.path.join(OUT, name)
+        segs = pl["segs"]
+        job.say("Video %d/%d: Ausschnitt suchen …" % (k + 1, len(plans)), p0)
+        cw, ch, cx, cy = crop or mini_crop(rec, segs[0][0], min(L, segs[0][1] - segs[0][0]), sw, sh, OW / OH)
+        vf = "%s,%s,setsar=1" % (crop_chain(cw, ch, cx, cy, rot), mini_move(OW, OH, L, move, fps))
+        if lut:                                         # „Kino“: Film-Farben zu 70 % + leichte Vignette
+            vf += ",split[g0][g1];[g1]lut3d=file=%s:interp=tetrahedral[g2];[g0][g2]blend=all_mode=normal:all_opacity=0.7,vignette=PI/5" % ff_quote(lut)
+        job.say("Video %d/%d: %s%s …" % (k + 1, len(plans), " + ".join("%s–%s%s" % (fmt_t(a), fmt_t(b), " rückwärts" if r else "")
+                                                                         for a, b, r in segs), " (lippensynchron)" if pl["sync"] else ""),
+                p0 + 25 / len(plans))
+        frames = mini_frames(segs, fps[1])
+        fc = mini_cut_graph(segs, frames, fps[0])
+        fc.append("[cat]%s,format=yuv420p[v]" % vf)
+        fade = "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, L - 0.03)
+        if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
+            aud = [(a, b, False) for a, b, _ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
+            for j, (a, b, r) in enumerate(aud):
+                fc.append("[1:a]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[t%d]" % (a, b, j))
+            fc.append("%sconcat=n=%d:v=0:a=1,%s[aud]" % ("".join("[t%d]" % j for j in range(len(aud))), len(aud), fade))
+            fcs = ";".join(fc)
+            ff_h264(["-i", rec, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
+                    ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], q="out")
+        else:
+            fcs = ";".join(fc)
+            ff_h264(["-i", rec, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "1:a",
+                     "-t", "%.3f" % L],
+                    ["-c:a", "aac", "-b:a", "256k", "-af", fade, "-movflags", "+faststart", out], q="out")
+        _, meta = base_paths(out)
+        save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
+                                  "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
+        pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
+        fxl = [(FX_MODES[p_[2]["m"]], p_[0] / fps[1], p_[1] / fps[1]) for p_ in pieces if p_[2]]
+        if fxl:                                         # v2.41/2.42: Effekte mit Personen-Maske, je Stück ein eigener
+            job.say("Video %d/%d: Effekte – %s …" % (k + 1, len(plans), ", ".join("%s %s–%s" % (m_, fmt_t(a_), fmt_t(b_)) for m_, a_, b_ in fxl[:6])),
+                    p0 + 30 / len(plans))
+            fx_video(out, out, pieces, fps, job.say, p0 + 30 / len(plans), p0 + 55 / len(plans))
+        if caps:
+            job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
+        finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
+        job.files.append({"file": name, "name": "Video %d" % (k + 1),
+                          "label": "ab %s im Video%s" % (fmt_t(segs[0][0]), " · lippensynchron" if pl["sync"] else ""), "a": segs[0][0]})
+    job.file = job.files[0]["file"]
+    record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": fmt,
+                  "at": at, "synced": sum(1 for p_ in plans if p_["sync"]), "videos": len(job.files), "capstyle": style.get("look")})
+    job.say("Fertig: %d Video%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)
+
+
+def fmt_t(t):
+    return "%d:%04.1f" % (int(t) // 60, t - 60 * (int(t) // 60))
+
+
+def run_mini(job):
+    logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions",)}, ensure_ascii=False)[:600])
+    try:
+        build_mini(job)
+        job.state, job.progress = "done", 100
+    except JobCancel:
+        job.state, job.error = "cancelled", "Abgebrochen."
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:  # noqa
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Fehler: %s" % e
+    logline("ERGEBNIS: " + (job.error or "Fertig: %s" % ", ".join(f["file"] for f in job.files)))
+
+
+# ---------- v2.41 Effekte mit Personen-Maske (Bericht 18.12. + 11 Beispielbilder: leuchtende Gestalten, Wärmebild,
+# Schattenriss, Person als Fenster in ein anderes Bild, Personen aus Lichtpunkten) ----------
+# v2.48: Schattenriss + Doppelbild raus („trash“ – im Doppelbild lag die Person auf sich selbst), dafür Nachzieher und Strahlen.
+# Personen-Erkennung: DeepLabV3 + MobileNetV3-Large (torchvision, BSD-3, Klasse 15 = Person) in reinem PyTorch nachgebaut –
+# torchvision gibt es nicht passend zu jeder torch-Version (Mac/Python 3.14), die Gewichte (42 MB) lädt download() selbst.
+# Gegen torchvision geprüft (v241/segcheck.py): gleiche Ausgabe bis auf Rundung.
+SEG_URL = "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth"
+_SEG = []
+SEG_LOCK = threading.Lock()
+FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen"}
+# v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
+FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
+           "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],
+           "waerme": [("regenbogen", None), ("glut", None), ("nacht", None)],
+           "echo": [("szene", None), ("bunt", None), ("blau", (0.25, 0.55, 1.0)), ("rot", (1.0, 0.25, 0.2)), ("weiss", (1.0, 0.95, 0.88)), ("gruen", (0.3, 1.0, 0.5))],
+           "strahlen": [("lila", (0.68, 0.36, 1.0)), ("blau", (0.32, 0.6, 1.0)), ("gold", (1.0, 0.74, 0.3)), ("rot", (1.0, 0.28, 0.2)), ("weiss", (1.0, 0.95, 0.88))]}
+
+
+def fx_col(mode, key):
+    cols = FX_COLS.get(mode) or [(None, None)]
+    for k, v in cols:
+        if k == key:
+            return k, v
+    return cols[0]
+
+
+def _fx_glut(x):
+    """Glut-Skala: schwarz → lila → rot → orange → gelb → weiß."""
+    np = lazy_import("numpy", ["numpy"])
+    st = np.array([0, 0.25, 0.5, 0.72, 0.9, 1.0], np.float32)
+    cs = np.array([[0.02, 0.0, 0.06], [0.35, 0.05, 0.55], [0.85, 0.15, 0.3], [1.0, 0.5, 0.05], [1.0, 0.85, 0.2], [1.0, 1.0, 0.9]], np.float32)
+    x = np.clip(x, 0, 1)
+    return np.stack([np.interp(x, st, cs[:, c]) for c in range(3)], -1).astype(np.float32)
+
+
+def _seg_build(torch):
+    nn = torch.nn
+
+    def cna(i, o, k=3, s=1, g=1, d=1, act="hs", eps=0.001):
+        L = [nn.Conv2d(i, o, k, s, (k - 1) // 2 * d, dilation=d, groups=g, bias=False), nn.BatchNorm2d(o, eps=eps)]
+        if act == "hs":
+            L.append(nn.Hardswish())
+        elif act == "re":
+            L.append(nn.ReLU())
+        return nn.Sequential(*L)
+
+    def mkdiv(v, d=8):
+        n = max(d, int(v + d / 2) // d * d)
+        return n + d if n < 0.9 * v else n
+
+    class SE(nn.Module):
+        def __init__(self, c):
+            super().__init__()
+            sq = mkdiv(c // 4)
+            self.fc1, self.fc2 = nn.Conv2d(c, sq, 1), nn.Conv2d(sq, c, 1)
+
+        def forward(self, x):
+            s = torch.nn.functional.adaptive_avg_pool2d(x, 1)
+            s = torch.nn.functional.hardsigmoid(self.fc2(torch.relu(self.fc1(s))))
+            return x * s
+
+    class IR(nn.Module):
+        def __init__(self, i, k, e, o, se, act, s, d):
+            super().__init__()
+            L = []
+            if e != i:
+                L.append(cna(i, e, 1, act=act))
+            L.append(cna(e, e, k, 1 if d > 1 else s, g=e, d=d, act=act))
+            if se:
+                L.append(SE(e))
+            L.append(cna(e, o, 1, act=None))
+            self.block = nn.Sequential(*L)
+            self.res = s == 1 and i == o
+
+        def forward(self, x):
+            y = self.block(x)
+            return x + y if self.res else y
+
+    cfg = [(16, 3, 16, 16, 0, "re", 1, 1), (16, 3, 64, 24, 0, "re", 2, 1), (24, 3, 72, 24, 0, "re", 1, 1),
+           (24, 5, 72, 40, 1, "re", 2, 1), (40, 5, 120, 40, 1, "re", 1, 1), (40, 5, 120, 40, 1, "re", 1, 1),
+           (40, 3, 240, 80, 0, "hs", 2, 1), (80, 3, 200, 80, 0, "hs", 1, 1), (80, 3, 184, 80, 0, "hs", 1, 1),
+           (80, 3, 184, 80, 0, "hs", 1, 1), (80, 3, 480, 112, 1, "hs", 1, 1), (112, 3, 672, 112, 1, "hs", 1, 1),
+           (112, 5, 672, 160, 1, "hs", 2, 2), (160, 5, 960, 160, 1, "hs", 1, 2), (160, 5, 960, 160, 1, "hs", 1, 2)]
+
+    class ASPP(nn.Module):
+        def __init__(self, i=960, o=256, rates=(12, 24, 36)):
+            super().__init__()
+            m = [nn.Sequential(nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU())]
+            for r in rates:
+                m.append(nn.Sequential(nn.Conv2d(i, o, 3, padding=r, dilation=r, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
+            m.append(nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU()))
+            self.convs = nn.ModuleList(m)
+            self.project = nn.Sequential(nn.Conv2d(5 * o, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU(), nn.Dropout(0.5))
+
+        def forward(self, x):
+            r = [c(x) for c in self.convs[:-1]]
+            p = self.convs[-1](x)
+            r.append(torch.nn.functional.interpolate(p, size=x.shape[-2:], mode="bilinear", align_corners=False))
+            return self.project(torch.cat(r, 1))
+
+    class Net(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.backbone = nn.Sequential(cna(3, 16, 3, 2), *[IR(*c) for c in cfg], cna(160, 960, 1))
+            self.classifier = nn.Sequential(ASPP(), nn.Conv2d(256, 256, 3, padding=1, bias=False), nn.BatchNorm2d(256), nn.ReLU(),
+                                            nn.Conv2d(256, 21, 1))
+
+        def forward(self, x):
+            y = self.classifier(self.backbone(x))
+            return torch.nn.functional.interpolate(y, size=x.shape[-2:], mode="bilinear", align_corners=False)
+
+    return Net()
+
+
+def seg_model(say=lambda m, *a: None):
+    """(torch, Netz, Gerät) – lädt beim ersten Mal die Gewichte (42 MB)."""
+    if _SEG:
+        return _SEG[0]
+    import importlib
+    try:
+        importlib.import_module("torch")
+    except ImportError:
+        say("Einmalig: installiere PyTorch (ca. 140 MB) …")
+        if not pip_install(["torch", "numpy"]):
+            raise UserError("PyTorch ließ sich nicht installieren – Effekte gehen ohne nicht")
+        _user_site_refresh()
+    import torch
+    os.makedirs(MODELS, exist_ok=True)
+    ck = os.path.join(MODELS, "deeplabv3_mbv3l-fc3c493d.pth")
+    if not os.path.isfile(ck) or os.path.getsize(ck) < 1000000:
+        say("Einmalig: lade die Personen-Erkennung (ca. 42 MB) …")
+        download(SEG_URL, ck)
+    net = _seg_build(torch)
+    sd = torch.load(ck, map_location="cpu", weights_only=True)
+    net.load_state_dict({k: v for k, v in sd.items() if not k.startswith("aux_classifier")})
+    net.eval()
+    dev = "cpu"
+    try:
+        if torch.backends.mps.is_available():
+            dev = "mps"
+    except Exception:
+        pass
+    net.to(dev)
+    _SEG.append((torch, net, dev))
+    return _SEG[0]
+
+
+def seg_person(rgb, short=384):
+    """rgb uint8 H×W×3 → Personen-Wahrscheinlichkeit float32 H'×W' (kleiner gerechnet, kurze Seite `short`)."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    torch, net, dev = seg_model()
+    H, W = rgb.shape[:2]
+    k = short / float(min(H, W))
+    w, h = max(32, int(round(W * k))), max(32, int(round(H * k)))
+    x = np.asarray(Image.fromarray(rgb).resize((w, h), Image.BILINEAR), np.float32) / 255.0
+    x = (x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)
+    t = torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)))[None].to(dev)
+    with SEG_LOCK, torch.no_grad():
+        o = net(t)
+        p = torch.softmax(o, 1)[0, 15]
+    return p.float().cpu().numpy()
+
+
+FX_SEG_SHORT = 512          # v2.42: Netz bei kurzer Seite 512 statt 384 (Finger/Hände), Kanten auf ~640 px
+FX_GUIDE_PX = 640
+FX_TH = (0.42, 0.22)        # weiche Schwelle: ab 0,42 sichtbar, ab 0,64 ganz
+
+
+def fx_mask(rgb, prev=None):
+    """Maske eines Bilds: Netz → hochrechnen → an die Bildkanten ziehen (Guided Filter, Farbe statt nur Helligkeit) → weiche Schwelle.
+    prev = Maske des Bilds davor (gegen Flackern 25 % mitnehmen)."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = rgb.shape[:2]
+    p = seg_person(rgb, FX_SEG_SHORT)
+    small = min(1.0, FX_GUIDE_PX / float(max(H, W)))
+    w, h = max(16, int(W * small)), max(16, int(H * small))
+    img = _fx_resize(rgb.astype(np.float32) / 255.0, w, h)
+    pp = _fx_resize(p, w, h)
+    r = max(2, int(w / 110))
+    q = sum(_fx_guided(img[..., c], pp, r, 1e-3) for c in range(3)) / 3.0   # je Farbkanal geführt, dann gemittelt
+    q = np.clip((q - FX_TH[0]) / FX_TH[1], 0, 1)
+    m = _fx_resize(q, W, H) if (w, h) != (W, H) else q
+    if prev is not None:
+        m = 0.75 * m + 0.25 * prev
+    return m.astype(np.float32)
+
+
+# v2.48 – Bericht 22.12. 19:57: „der erkennt die immer noch nicht gut genug“ + 3 Bilder aus dem eigenen Clip. DeepLab kennt nur
+# grobe Klötze (Schrittweite 16): Finger, Brille, Haare, Kragen weg. Jetzt „Robust Video Matting“ (Lin u. a. 2021, MobileNetV3,
+# 15 MB ONNX, GPL-3.0 – die App lädt es selbst): gibt echte Deckkraft je Pixel und merkt sich die Bilder davor (halb so viel Flackern).
+# Zwei Maßstäbe, der gröbere hell gezogen, davon das Maximum – einzeln fehlte die dunkle Hose vor heller Wand oder das Shirt vor
+# der Wand. Läuft über onnxruntime (kommt mit faster-whisper), ohne PyTorch. Geht das nicht, bleibt DeepLab als Rückfall.
+RVM_URL = "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+RVM_MIN = 14000000
+RVM_LONG = (338, 506)       # lange Seite, auf der das Netz die Person sucht (danach verfeinert es in voller Größe)
+_RVM = []
+
+
+def rvm_model(say=lambda m, *a: None):
+    """onnxruntime-Sitzung oder None (dann DeepLab)."""
+    if _RVM:
+        return _RVM[0]
+    ses = None
+    try:
+        ort = lazy_import("onnxruntime", ["onnxruntime"])
+        os.makedirs(MODELS, exist_ok=True)
+        ck = os.path.join(MODELS, "rvm_mobilenetv3_fp32.onnx")
+        if not os.path.isfile(ck) or os.path.getsize(ck) < RVM_MIN:
+            say("Einmalig: lade die Personen-Erkennung (15 MB) …")
+            if os.path.exists(ck):
+                os.remove(ck)
+            download(RVM_URL, ck)
+        ses = ort.InferenceSession(ck, providers=["CPUExecutionProvider"])
+    except Exception as e:  # noqa
+        logline("Feine Personen-Erkennung geht nicht (%s) – nehme die alte" % str(e)[:160])
+        return None                                      # nicht merken: beim nächsten Mal nochmal versuchen
+    _RVM.append(ses)
+    return ses
+
+
+class Matte:
+    """Personen-Maske Bild für Bild: m = Matte(); m(rgb) → H×W float32 0..1. Merkt sich die Bilder davor."""
+
+    def __init__(self, say=lambda m, *a: None):
+        self.ses = rvm_model(say)
+        if self.ses is None:
+            seg_model(say)
+        self.reset()
+
+    def reset(self):
+        self.rec, self.prev, self.g, self.th = None, None, None, None
+
+    def _run(self, k, x, ds):
+        np = lazy_import("numpy", ["numpy"])
+        r = self.rec[k]
+        o = self.ses.run(None, {"src": x, "r1i": r[0], "r2i": r[1], "r3i": r[2], "r4i": r[3], "downsample_ratio": np.array([ds], np.float32)})
+        self.rec[k] = o[2:]
+        return o[1][0, 0]
+
+    def __call__(self, rgb):
+        np = lazy_import("numpy", ["numpy"])
+        self.cut = False
+        if self.ses is None:
+            self.prev = fx_mask(rgb, self.prev)
+            return self.prev
+        H, W = rgb.shape[:2]
+        x = rgb.astype(np.float32) / 255.0
+        th = _fx_luma(x[::24, ::24])                      # harter Schnitt → Gedächtnis leeren, sonst hängt die alte Gestalt nach
+        if self.th is not None and (th.shape != self.th.shape or float(np.abs(th - self.th).mean()) > 0.1):
+            self.reset()
+        self.cut = self.th is None
+        self.th = th
+        med = max(0.02, float(np.median(_fx_luma(x[::4, ::4]))))
+        g = min(1.0, max(0.45, float(np.log(0.42) / np.log(min(0.9, med)))))    # dunkles Bild → aufhellen, helles bleibt
+        self.g = g if self.g is None else 0.9 * self.g + 0.1 * g
+        n = 1
+        if self.rec is None:                             # erstes Bild: dreimal zeigen, damit das Gedächtnis eingeschwungen ist
+            self.rec, n = [[np.zeros((1, 1, 1, 1), np.float32)] * 4 for _ in RVM_LONG], 3
+        a = np.ascontiguousarray(x.transpose(2, 0, 1))[None]
+        b = a if self.g > 0.98 else a ** np.float32(self.g)
+        for _ in range(n):
+            m = np.maximum(self._run(0, a, min(1.0, RVM_LONG[0] / float(max(H, W)))), self._run(1, b, min(1.0, RVM_LONG[1] / float(max(H, W)))))
+        return np.clip((m - 0.06) / 0.86, 0, 1).astype(np.float32)
+
+
+# ---- Bildbausteine (numpy, float32 0..1)
+def _fx_resize(a, w, h):
+    from PIL import Image
+    np = lazy_import("numpy", ["numpy"])
+    if a.ndim == 2:
+        return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((w, h), Image.BILINEAR), np.float32)
+    return np.stack([_fx_resize(a[..., c], w, h) for c in range(a.shape[2])], -1)
+
+
+def _fx_box(x, r):
+    """Kastenfilter Radius r in beide Richtungen (Summen, Rand wiederholt)."""
+    np = lazy_import("numpy", ["numpy"])
+    for ax in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[ax] = (r + 1, r)
+        c = np.cumsum(np.pad(x, pad, mode="edge"), ax)
+        n = x.shape[ax]
+        x = (np.take(c, range(2 * r + 1, 2 * r + 1 + n), ax) - np.take(c, range(0, n), ax)) / float(2 * r + 1)
+    return x
+
+
+def _fx_blur(a, r):
+    """Weichzeichnen mit Radius r (px): klein rechnen, dreimal Kastenfilter (≈ Gauß), wieder groß – schnell auch für große Radien."""
+    np = lazy_import("numpy", ["numpy"])
+    if r < 0.5:
+        return a
+    H, W = a.shape[:2]
+    f = max(1, int(r // 4))
+    w, h = max(8, W // f), max(8, H // f)
+
+    def one(x):
+        y = _fx_resize(x, w, h) if f > 1 else x
+        rr = max(1, int(round(r / f * 0.58)))
+        for _ in range(3):
+            y = _fx_box(y, rr)
+        return _fx_resize(y, W, H) if f > 1 else y
+    if a.ndim == 2:
+        return one(a).astype(np.float32)
+    return np.stack([one(a[..., c]) for c in range(a.shape[2])], -1).astype(np.float32)
+
+
+def _fx_guided(I, p, r, eps=2e-3):
+    """Guided Filter (He et al. 2010) – zieht die grobe Maske an die Kanten im Bild. I, p: H×W float."""
+    np = lazy_import("numpy", ["numpy"])
+
+    def box(x):
+        c = np.cumsum(np.cumsum(np.pad(x, ((r + 1, r), (r + 1, r)), mode="edge"), 0), 1)
+        s = c[2 * r + 1:, 2 * r + 1:] - c[:-2 * r - 1, 2 * r + 1:] - c[2 * r + 1:, :-2 * r - 1] + c[:-2 * r - 1, :-2 * r - 1]
+        return s / float((2 * r + 1) ** 2)
+    mI, mp = box(I), box(p)
+    a = (box(I * p) - mI * mp) / (box(I * I) - mI * mI + eps)
+    b = mp - a * mI
+    return box(a) * I + box(b)
+
+
+def _fx_turbo(x):
+    """Google-Turbo-Farbskala (Polynom-Näherung, Mikhailov 2019): 0 = dunkelblau … 1 = dunkelrot."""
+    np = lazy_import("numpy", ["numpy"])
+    x = np.clip(x, 0, 1)
+    r = 0.13572138 + x * (4.61539260 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943))))
+    g = 0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604))))
+    b = 0.10667330 + x * (12.64194608 + x * (-60.58204836 + x * (110.36276771 + x * (-89.90310912 + x * 27.34824973))))
+    return np.clip(np.stack([r, g, b], -1), 0, 1)
+
+
+def _fx_luma(img):
+    return img[..., 0] * 0.299 + img[..., 1] * 0.587 + img[..., 2] * 0.114
+
+
+def _fx_relief(Y, m, S):
+    """Innenzeichnung der Person, −1 … 1: Helligkeit gegen die Umgebung IN der Person – Arme, Falten, Gesicht, egal wie dunkel gefilmt."""
+    np = lazy_import("numpy", ["numpy"])
+    a = _fx_blur(m, S * 0.05) + 1e-3
+    lo = _fx_blur(Y * m, S * 0.05) / a
+    y = _fx_blur(Y, S * 0.0025)
+    return np.clip((y - lo) / (0.35 * lo + 0.05), -1, 1)
+
+
+_FXF = {}
+
+
+def _fx_field(H, W):
+    """Feste Zufallsfelder je Größe (Punkt ja/nein, Tempo, Takt) – bleiben über die Bilder gleich, damit es funkelt statt rauscht."""
+    np = lazy_import("numpy", ["numpy"])
+    if (H, W) not in _FXF:
+        if len(_FXF) > 6:
+            _FXF.clear()
+        g = np.random.default_rng(48)
+        c = 2 if min(H, W) > 700 else 1                     # Punkte 2×2 px im fertigen Video, sonst frisst die Kompression sie
+        h, w = -(-H // c), -(-W // c)
+        up = (lambda a: np.repeat(np.repeat(a, c, 0), c, 1)[:H, :W])
+        _FXF[(H, W)] = tuple(up(x) for x in (g.random((h, w), np.float32), g.random((h, w), np.float32), g.random((h, w), np.float32) * 6.2832))
+    return _FXF[(H, W)]
+
+
+def _fx_nebula(H, W, k):
+    """Zwei weiche Wolkenfelder 0..1, die langsam ineinander wandern."""
+    np = lazy_import("numpy", ["numpy"])
+    key = ("neb", H, W)
+    if key not in _FXF:
+        g = np.random.default_rng(5)
+        n = 256
+
+        def cloud():
+            a = np.zeros((n, n), np.float32)
+            for o, w in ((4, 1.0), (8, 0.6), (16, 0.35), (32, 0.2), (64, 0.1)):
+                q = g.random((o, o), np.float32)
+                q = np.pad(q, ((0, 1), (0, 1)), mode="wrap")                     # nahtlos, damit das Wandern nicht springt
+                t = np.arange(n) * o / float(n)
+                i, f = t.astype(int), (t - t.astype(int)).astype(np.float32)
+                f = f * f * (3 - 2 * f)
+                r = q[i][:, i] * (1 - f) + q[i][:, i + 1] * f
+                r2 = q[i + 1][:, i] * (1 - f) + q[i + 1][:, i + 1] * f
+                a += w * (r * (1 - f[:, None]) + r2 * f[:, None])
+            a = (a - a.min()) / (a.max() - a.min())
+            return a
+        _FXF[key] = (cloud(), cloud(), cloud())
+    A, B, D = _FXF[key]
+    n = A.shape[0]
+    L = float(max(H, W))
+    sh = lambda a, vx, vy: _fx_shift(a, k * vx, k * vy)
+    a = np.clip((sh(A, 0.10, 0.04) + sh(B, -0.07, 0.05) - 0.62) * 1.7, 0, 1)
+    h, w = max(2, int(n * H / L)), max(2, int(n * W / L))
+    return np.clip(_fx_resize(a[:h, :w], W, H), 0, 1), np.clip(_fx_resize((np.clip((sh(D, 0.05, -0.06) - 0.35) * 2.2, 0, 1))[:h, :w], W, H), 0, 1)
+
+
+def _fx_shift(a, dx, dy):
+    """a um dx/dy Pixel (auch Bruchteile) im Kreis verschieben."""
+    np = lazy_import("numpy", ["numpy"])
+    ix, iy = int(np.floor(dx)), int(np.floor(dy))
+    fx, fy = float(dx - ix), float(dy - iy)
+    r = lambda x, y: np.roll(a, (iy + y, ix + x), (0, 1))
+    return (r(0, 0) * (1 - fx) + r(1, 0) * fx) * (1 - fy) + (r(0, 1) * (1 - fx) + r(1, 1) * fx) * fy
+
+
+def fx_palette(img, m):
+    """Zwei Farben aus der Szene: die stärkste an der Person, dazu die stärkste andere im Bild (sonst ein Nachbarton). RGB 0..1, 2×3."""
+    np = lazy_import("numpy", ["numpy"])
+    st = max(1, min(img.shape[:2]) // 180)
+    a, w = img[::st, ::st].reshape(-1, 3), m[::st, ::st].reshape(-1)
+    mx, mn = a.max(1), a.min(1)
+    ch = mx - mn
+    sat = ch / (mx + 1e-4)
+    r, g, b = a[:, 0], a[:, 1], a[:, 2]
+    d = np.where(ch < 1e-4, 1, ch)
+    hue = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4)) * 60.0
+    wt = ch * np.clip((mx - 0.06) / 0.2, 0, 1)
+
+    def hist(ww):
+        h = np.bincount((hue / 10).astype(int) % 36, ww, 36)
+        return sum(np.roll(h, q) * v for q, v in ((-2, 0.4), (-1, 0.8), (0, 1.0), (1, 0.8), (2, 0.4)))
+    hp, hb = hist(wt * w), hist(wt * (1 - w))
+    h1 = int(np.argmax(hp / (hp.sum() + 1e-6) + 0.35 * hb / (hb.sum() + 1e-6)))
+    al = hp / (hp.sum() + 1e-6) + 0.9 * hb / (hb.sum() + 1e-6)
+    far = np.array([min(abs(q - h1), 36 - abs(q - h1)) >= 5 for q in range(36)])
+    h2 = int(np.argmax(al * far))
+    if al[h2] < 0.18 * al[h1]:
+        h2 = (h1 + (3 if h1 < 18 else -3)) % 36
+
+    def rgb(hh):
+        sel = np.abs((hue / 10 - hh - 0.5 + 18) % 36 - 18) < 2.5
+        s_ = float((sat * wt * sel).sum() / ((wt * sel).sum() + 1e-6))
+        s_ = min(0.8, max(0.3, s_ * 1.35))                 # etwas kräftiger als gefilmt, aber nie knallig
+        x = ((hh + 0.5) * 10 / 60.0) % 6
+        c_ = [abs(x - 3) - 1, 2 - abs(x - 2), 2 - abs(x - 4)]
+        return [1 - s_ + s_ * min(1.0, max(0.0, v)) for v in c_]
+    return np.array([rgb(h1), rgb(h2)], np.float32)
+
+
+def _fx_stars(H, W, m, k, S):
+    """Einzelne große Glitzer-Sterne (vier Zacken), die kurz aufblitzen."""
+    np = lazy_import("numpy", ["numpy"])
+    out = np.zeros((H, W), np.float32)
+    L0 = max(5, int(S * 0.045))
+    ks = []
+    for L in (L0, int(L0 * 0.62), int(L0 * 0.4)):           # drei Größen
+        ax = np.arange(-L, L + 1, dtype=np.float32)
+        arm = (1 - np.abs(ax) / L) ** 3
+        thin = np.exp(-(ax / max(0.8, S * 0.0014 * (0.5 + 0.5 * L / L0))) ** 2)
+        ks.append((L, np.maximum(arm[:, None] * thin[None, :], thin[:, None] * arm[None, :])))
+    g = np.random.default_rng(99)
+    R = g.random((1100, 5))
+    for q, (a, b, p, v, f) in enumerate(R):
+        L, kern = ks[0 if q % 7 == 0 else 1 if q % 3 == 0 else 2]
+        t = np.sin(p * 6.2832 + k * (0.1 + 0.14 * v))
+        y, x = int(L + a * (H - 2 * L - 2)), int(L + b * (W - 2 * L - 2))
+        if t < 0.75 or y < L or x < L or m[y, x] < 0.6:
+            continue
+        out[y - L:y + L + 1, x - L:x + L + 1] += kern * float((t - 0.75) / 0.25 * (0.5 + 0.6 * f))
+    return np.clip(out, 0, 1.3)
+
+
+def _fx_zoom(a, z, cx, cy):
+    """a um den Punkt (cx, cy) um z vergrößern, gleiche Größe."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    H, W = a.shape
+    return np.asarray(Image.fromarray(a.astype(np.float32)).transform((W, H), Image.AFFINE, (1 / z, 0, cx - cx / z, 0, 1 / z, cy - cy / z), Image.BILINEAR), np.float32)
+
+
+FX_ECHO = [(0.2, 0.95, 1.0), (0.2, 0.55, 1.0), (0.45, 0.3, 1.0), (0.85, 0.25, 0.95), (1.0, 0.25, 0.55), (1.0, 0.45, 0.2)]   # Farben der Nachzieher, neu → alt
+FX_EGAP = 4                                                 # alle 4 Bilder ein Echo (0,13 s)
+
+
+def fx_frame(img, m, mode, rng, k=0, echo=None, col=None, pal2=None):
+    """Ein Bild: img H×W×3 (0..1), m Maske H×W (0..1, 1 = Person). Gibt das fertige Bild zurück."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = m.shape
+    S = float(min(W, H))
+    Y = _fx_luma(img)
+    grain = rng.standard_normal((H, W)).astype(np.float32)
+    M = m[..., None]
+    ck, cv = fx_col(mode, col)
+    C = np.array(cv, np.float32) if cv is not None else None
+    if mode == "leuchten":                               # deckend weiße Gestalt, satter Farbrand, Umgebung dunkel und eingefärbt (Bilder 24, 32, 33)
+        # v2.48: „man sieht mich da noch ordentlich durch“ – Körper ist zu 100 % deckend, innen nur ein Hauch der tiefsten Falten
+        fold = np.clip(-_fx_blur(_fx_relief(Y, m, S), S * 0.007) - 0.4, 0, 0.6)[..., None]
+        core = 1.0 - fold * (1.0 - C) * 0.18
+        g1, g2, g3 = _fx_blur(m, S * 0.008), _fx_blur(m, S * 0.028), _fx_blur(m, S * 0.1)
+        sat = np.clip(C ** 1.8, 0, 1)                      # Rand kräftiger als die Farbe selbst
+        bg = (0.45 * img + 0.55 * Y[..., None] * (0.25 + 1.0 * sat)) * 0.42
+        halo = np.clip(1.0 * g1[..., None] * (0.5 * C + 0.5 * sat) + 0.95 * g2[..., None] * sat + 0.55 * g3[..., None] * sat, 0, 1)
+        out = 1 - (1 - bg) * (1 - halo)
+        out = out * (1 - M) + core * M
+        out += grain[..., None] * (0.05 - 0.03 * M)
+    elif mode == "partikel":                             # Galaxie: Nebel und schwebende Sterne im Körper, sanftes Leuchten (Bilder 31, 33)
+        sat = np.clip(C ** 1.8, 0, 1)
+        f1, f2, ph = _fx_field(H, W)
+        rel = _fx_blur(_fx_relief(Y, m, S), S * 0.006)
+        rim = np.clip((m - _fx_blur(m, S * 0.02)) * 2.0, 0, 1)
+        neb, neb2 = _fx_nebula(H, W, k)
+        neb = np.clip(neb * (0.85 + 0.3 * rel), 0, 1)
+        c2 = np.clip(sat * 0.55 + np.array([0.45, 0.12, 0.5], np.float32) * float(sat.max()), 0, 1)     # zweite Nebelfarbe Richtung Violett
+        mix = neb2[..., None]
+        body = (sat * 0.10 + (sat * (1 - mix) + c2 * mix) * (0.62 * neb ** 1.5)[..., None] + C * (0.30 * neb ** 4)[..., None])
+        body = body + (0.42 * rim)[..., None] * (0.5 * sat + 0.5 * C)                  # Kante leuchtet, damit die Gestalt klar bleibt
+        light = np.zeros((H, W), np.float32)
+        for q, (th, sp, pw, gain) in enumerate(((0.030, 0.10, 2, 0.75), (0.010, 0.22, 3, 1.0), (0.0035, 0.42, 4, 1.3))):     # drei Tiefen: hinten klein + langsam
+            dx, dy = int(k * sp * S / 1080.0), int(-k * sp * 0.6 * S / 1080.0)          # sie schweben
+            f, p = np.roll(f1, (dy + 131 * q, dx + 257 * q), (0, 1)), np.roll(ph, (dy + 131 * q, dx + 257 * q), (0, 1))
+            tw = 0.35 + 0.65 * np.clip(np.sin(p + k * (0.05 + 0.03 * q)), 0, 1) ** pw   # ruhiges Funkeln
+            d = ((f < th) * tw * gain).astype(np.float32)
+            light += np.clip(_fx_blur(d, 1.2 + 0.7 * q) * (4 + 7 * q), 0, 1.5) if q else d
+        light = np.clip(light * (0.55 + 0.75 * neb) + _fx_stars(H, W, m, k, S), 0, 1.6) * m
+        glow = _fx_blur(light, S * 0.005) * 0.9 + _fx_blur(light, S * 0.02) * 0.9
+        aura = _fx_blur(m, S * 0.012) * 0.38 + _fx_blur(m, S * 0.05) * 0.34             # leuchtet, aber nicht so stark wie „Leuchten“
+        bg = (0.25 * img + 0.75 * Y[..., None] * (0.5 + 0.6 * sat)) * 0.3
+        out = 1 - (1 - bg) * (1 - np.clip(aura[..., None] * (0.7 * sat + 0.3 * C), 0, 1))
+        out = out * (1 - M) + (body + light[..., None] * (0.72 + 0.28 * C)) * M
+        out = 1 - (1 - np.clip(out, 0, 1)) * (1 - np.clip(glow[..., None] * (0.55 * sat + 0.45 * C) * 0.75, 0, 1))
+        out += grain[..., None] * 0.025
+    elif mode == "waerme":                               # Wärmebild: glatter Verlauf über die Person, Raum kühl blau (Reel „treads“, Bilder 28, 29)
+        inner = _fx_blur(m, S * 0.05)
+        yy = np.linspace(0, 1, H, dtype=np.float32)[:, None]
+        ys = np.nonzero(m.max(1) > 0.5)[0]                 # Kopf kühler (grün/gelb), unten heißer (rot) – wie im Beispiel
+        y0, y1 = (ys[0] / float(H), ys[-1] / float(H)) if len(ys) else (0.0, 1.0)
+        yp = np.clip((yy - y0) / max(0.05, y1 - y0), 0, 1)
+        soft = _fx_blur(_fx_relief(Y, m, S), S * 0.018)    # nur große Formen (Arm, Kapuze), kein Hemdmuster
+        heat = np.clip(0.36 + 0.24 * inner + 0.36 * yp + 0.05 * soft, 0.3, 1)
+        person = _fx_glut(heat) if ck == "glut" else (np.array([0.1, 1.0, 0.25], np.float32) * (0.35 + 0.75 * heat[..., None])) if ck == "nacht" else _fx_turbo(heat)
+        cv_ = np.clip(0.05 + 0.1 * (1 - yy) + 0.16 * _fx_blur(Y, S * 0.05), 0.02, 0.27)
+        cool = (_fx_glut(cv_ * 0.9) if ck == "glut" else (np.array([0.05, 0.4, 0.1], np.float32) * (0.25 + 1.2 * cv_[..., None])) if ck == "nacht"
+                else _fx_turbo(cv_))
+        edge = np.clip(_fx_blur(m, S * 0.003) * 1.3 - 0.15, 0, 1)[..., None]
+        out = cool * (1 - edge) + person * edge
+        if ck == "nacht":
+            out = out + grain[..., None] * np.array([0.02, 0.06, 0.02], np.float32)
+    elif mode == "echo":                                 # Nachzieher: farbige Echos der letzten Bewegungen hinter dir, du selbst normal
+        h, w = H // 2, W // 2                                # Echos sind weich: halbe Größe reicht und ist viel schneller
+        out = np.stack([_fx_resize(img[..., c], w, h) for c in range(3)], -1)
+        out = (0.55 * out + 0.45 * _fx_luma(out)[..., None]) * 0.36
+        S2 = S / 2
+        es = list(echo or [])
+        ys, xs = np.nonzero(m[::8, ::8] > 0.5)
+        cx, cy = (xs.mean() * 4, ys.mean() * 4) if len(xs) else (w / 2.0, h / 2.0)
+        n = 6
+        pal = None
+        if ck == "szene":
+            pal = fx_palette(img, m) if pal2 is None else pal2
+        for q in range(n, 0, -1):                          # ältestes zuerst, neuere liegen drüber
+            e = es[min(q, len(es)) - 1] if es else m
+            e = _fx_zoom(_fx_resize(e, w, h), 1 + 0.035 * q, cx, cy)         # wächst nach außen – auch wer stillsteht, bekommt Ringe
+            t_ = (q - 1) / float(n - 1)
+            c_ = ((pal[0] * (1 - t_) + pal[1] * t_) * (1.05 - 0.3 * t_)) if pal is not None else np.array(FX_ECHO[q - 1], np.float32) if C is None else np.clip(C * (1.05 - 0.1 * q) + 0.12 * (n - q) / n, 0, 1)
+            a = 0.92 - 0.1 * q
+            soft = _fx_blur(e, S2 * 0.004)
+            line = np.clip((soft - _fx_blur(e, S2 * 0.022)) * 2.6, 0, 1)
+            out = out * (1 - (soft * a * 0.8)[..., None]) + (soft * a * 0.62 + line * a * 0.55)[..., None] * c_
+        out = np.stack([_fx_resize(out[..., c], W, H) for c in range(3)], -1) + grain[..., None] * 0.035
+        shade = np.clip((_fx_blur(m, S * 0.02) - m) * 1.2, 0, 1)[..., None]
+        out = out * (1 - 0.55 * shade)
+        out = out * (1 - M) + np.clip((img - 0.5) * 1.12 + 0.54, 0, 1) * M
+    elif mode == "strahlen":                             # Lichtstrahlen schießen aus der Gestalt (Bild 33 unten rechts)
+        sat = np.clip(C ** 1.8, 0, 1)
+        q = 3
+        h, w = H // q, W // q
+        ms = _fx_resize(m, w, h)
+        ys, xs = np.nonzero(ms > 0.5)
+        cx, cy = (xs.mean(), ys.min() + 0.42 * (ys.max() - ys.min())) if len(xs) else (w / 2.0, h / 2.0)
+        f1, f2, ph = _fx_field(h, w)
+        tw = 0.35 + 0.65 * np.clip(np.sin(ph + k * (0.07 + 0.1 * f2)), 0, 1)
+        r = ((f1 < 0.035) * tw * ms * 3.2 + 0.05 * ms).astype(np.float32)             # Funken in der Gestalt …
+        for z in (0.02, 0.04, 0.08, 0.16, 0.32, 0.6):                                # … zu Strahlen nach außen gezogen
+            r = 0.55 * r + 0.55 * _fx_zoom(r, 1 + z, cx, cy)
+        r = _fx_resize(np.clip(r, 0, 3), W, H)
+        rays = 1 - np.exp(-2.4 * r)
+        bg = (0.35 * img + 0.65 * Y[..., None] * (0.3 + 0.9 * sat)) * 0.3
+        halo = _fx_blur(m, S * 0.012)[..., None] * C * 0.7 + _fx_blur(m, S * 0.06)[..., None] * sat * 0.5
+        out = 1 - (1 - bg) * (1 - np.clip(rays[..., None] * (0.35 * C + 0.75 * sat) + halo, 0, 1))
+        rel = _fx_relief(Y, m, S)[..., None]
+        body = 1 - (1 - C) * (0.2 + 0.14 * np.clip(-_fx_blur(rel[..., 0], S * 0.007) - 0.2, 0, 0.8)[..., None])      # Gestalt fast weiß, deckend
+        out = out * (1 - M) + body * M
+        out += grain[..., None] * 0.045
+    else:
+        out = img
+    return np.clip(out, 0, 1)
+
+
+# v2.49 – „die 2 sind gut, aber 2 bis 3 mehr wären noch geil, vielleicht so ein Reinflackern“: Übergänge in/aus dem Effekt, Dauer in s
+FX_TRANS = {"weich": 0.35, "hart": 0.0, "flackern": 0.5, "scan": 0.5, "glitch": 0.4}
+
+
+def fx_trans(fx):
+    u = (fx or {}).get("u")
+    return u if u in FX_TRANS else ("hart" if (fx or {}).get("h") else "weich")    # bis v2.48: nur h = hart ja/nein
+
+
+def fx_plan(pieces, fps):
+    """pieces = [(erstes Bild, Ende-Bild, fx oder None, nahtlos?)] → Übergangs-Fenster [(von, bis, Effekt vorher, Effekt nachher, Art)].
+    Echter Schnitt (anderes Bild): der Übergang bleibt IM Effekt-Stück, sonst hing der Effekt noch 0,35 s in der fremden Szene.
+    Nahtlos (nur geteilt): er liegt vor bzw. hinter dem Effekt, an deiner Schnittstelle ist er voll da. Gleicher Effekt: kein Übergang."""
+    key = lambda fx: (fx["m"], fx.get("c")) if fx else None
+    out, n = [], len(pieces)
+    for i in range(n + 1):
+        L, R = pieces[i - 1] if i else None, pieces[i] if i < n else None
+        fl, fr = L and L[2], R and R[2]
+        if L and R and key(fl) == key(fr) or not (fl or fr):
+            continue
+        kind, t = fx_trans(fr or fl), (R[0] if R else L[1])
+        d = int(round(FX_TRANS[kind] * fps))
+        if not d:
+            continue
+        room = lambda p_: (p_[1] - p_[0]) // 2           # jedes Stück gibt je Seite höchstens seine Hälfte her
+        if not L or not R:                                # Anfang/Ende des Videos: weich = gleich voll da, die anderen spielen sich ein/aus
+            if kind != "weich":
+                e = min(d, room(R or L))
+                out.append((t, t + e, None, fr, kind) if R else (t - e, t, fl, None, kind))
+        elif fl and fr:
+            if R[3]:
+                out.append((t - min(d // 2, room(L)), t + min(d - d // 2, room(R)), fl, fr, kind))
+        elif bool(fr) != bool(R[3]):                      # hinein nach echtem Schnitt / hinaus ohne Schnitt → rechts von der Grenze
+            out.append((t, t + min(d, room(R)), fl, fr, kind))
+        else:
+            out.append((t - min(d, room(L)), t, fl, fr, kind))
+    return [w for w in out if w[1] > w[0]]
+
+
+def fx_mix(kind, A, B, p, m, k, tint):
+    """Ein Bild des Übergangs von A nach B, p = 0…1. „E“ ist die Seite mit (neuem) Effekt, q wie weit er da ist."""
+    np = lazy_import("numpy", ["numpy"])
+    H, W = A.shape[:2]
+    if kind == "flackern":                                # wie eine Röhre, die anspringt: zweimal kurz an, dann bleibt er
+        # höchstens drei Wechsel an/aus pro Übergang (Lichtempfindlichkeit, wie beim Text-Flackern)
+        on = 0.7 if 0.12 <= p < 0.26 else 0.9 if 0.46 <= p < 0.62 else 1.0 if p >= 0.8 else 0.0
+        w = max(on, 0.1 * p)
+        return A * (1 - w) + np.clip(B * (1.0 + 0.18 * (0 < on < 1)), 0, 1) * w
+    if kind == "scan":                                    # Lichtlinie fährt von unten nach oben durchs Bild, dahinter ist der Effekt an
+        q = p * p * (3 - 2 * p)
+        y = np.arange(H, dtype=np.float32)[:, None] / H
+        yl = 1.06 - 1.12 * q
+        w = np.clip((y - yl) / 0.02 + 0.5, 0, 1)[..., None]
+        d = np.abs(y - yl)
+        gl = (np.exp(-(d / 0.0035) ** 2) + 0.42 * np.exp(-(d / 0.03) ** 2)) * (0.3 + 0.7 * m)   # auf dir heller als auf dem Raum
+        return np.clip(A * (1 - w) + B * w + gl[..., None] * (0.45 + 0.55 * np.asarray(tint, np.float32)), 0, 1)
+    if kind == "glitch":                                  # Bildstreifen springen einzeln um, verrutscht und mit Farbsaum
+        rng = np.random.default_rng(911 + k // 2)
+        amp = 1 - abs(2 * p - 1)
+        out = np.empty_like(A)
+        y = 0
+        while y < H:
+            h = max(6, int(H * rng.uniform(0.015, 0.11)))
+            src = B if rng.random() < p * 1.15 - 0.05 else A
+            dx = int(W * amp * rng.uniform(-0.09, 0.09)) if rng.random() < 0.45 else 0
+            out[y:y + h] = np.roll(src[y:y + h], dx, axis=1) if dx else src[y:y + h]
+            y += h
+        c = int(round(W * 0.008 * amp))
+        if c:
+            out[..., 0], out[..., 2] = np.roll(out[..., 0], c, axis=1), np.roll(out[..., 2], -c, axis=1)
+        return out
+    w = p * p * (3 - 2 * p)
+    return A * (1 - w) + B * w
+
+
+def fx_video(src, dst, pieces, fps=("30", 30.0), say=lambda m, p=None: None, p0=0, p1=100):
+    """Effekte aufs fertige Video (vor dem Text). pieces = [(erstes Bild, Ende-Bild, {m: Modus, c: Farbe, u: Übergang} oder None, nahtlos?)].
+    ffmpeg liest Bilder → Maske → Effekt → ffmpeg schreibt (Ton bleibt)."""
+    np = lazy_import("numpy", ["numpy"])
+    pr = media_probe(src)
+    W, H, dur = pr[0], pr[1], pr[2]
+    wins = fx_plan(pieces, fps[1])
+    real = {p_[0] for p_ in pieces if not p_[3]}           # echte Schnitte: hier fängt die Personen-Erkennung neu an
+    if not any(p_[2] for p_ in pieces):
+        return 0
+    matte = Matte(say)
+    n_all = int(round(dur * fps[1]))
+    rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    # v2.49: ist das Video als Rec. 709 markiert, muss der Rückweg auch 709 sein – sonst verschob der Effekt-Durchlauf die Farben im ganzen Video
+    r7 = re.search(r"Video: [^\n]*bt709", subprocess.run([FFMPEG, "-hide_banner", "-i", src], capture_output=True).stderr.decode("utf-8", "ignore"))
+    c7 = ["-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"] if r7 else []
+    tmp = dst + ".fx.mp4"
+    wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", fps[0], "-i", "-",
+                           "-i", src, "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
+                           "-pix_fmt", "yuv420p"] + c7 + ["-c:a", "copy", tmp], stdin=subprocess.PIPE)
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import deque
+    pool, todo = ThreadPoolExecutor(max(2, min(4, (os.cpu_count() or 4) - 1))), deque()   # v2.48: Masken der Reihe nach, Effekte nebeneinander
+    k, t0, last = 0, time.time(), -1
+    fsz = W * H * 3
+    pal = None
+    hist = deque(maxlen=6 * FX_EGAP)                      # Masken der letzten 0,8 s für den Nachzieher
+
+    def pick(k):                                          # Bild k: (Effekt vorher, Effekt nachher, wie weit, Art)
+        for f0, f1, fa, fb, kind in wins:
+            if f0 <= k < f1:
+                return fa, fb, (k - f0 + 1.0) / (f1 - f0 + 1.0), kind
+        fx = next((p_[2] for p_ in pieces if p_[0] <= k < p_[1]), pieces[-1][2])
+        return fx, fx, 1.0, None
+
+    def paint(buf, m, how, k, es, pal):
+        img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).astype(np.float32) / 255.0
+        fa, fb, p, kind = how
+        one = lambda fx: fx_frame(img, m, fx["m"], np.random.default_rng(7000 + k), k, es, fx.get("c"), pal) if fx else img
+        if kind is None:
+            out = one(fb)
+        else:                                             # hinaus = hinein rückwärts
+            e = fb or fa
+            tint = fx_col(e["m"], e.get("c"))[1] or (1.0, 0.95, 0.9)
+            out = fx_mix(kind, one(fa), one(fb), p, m, k, tint) if fb else fx_mix(kind, img, one(fa), 1 - p, m, k, tint)
+        return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes()
+
+    def flush(n):
+        while len(todo) > n:
+            x = todo.popleft()
+            wr.stdin.write(x if isinstance(x, bytes) else x.result())
+    try:
+        while True:
+            buf = rd.stdout.read(fsz)
+            if len(buf) < fsz:
+                break
+            how = pick(k)
+            if k in real:
+                matte.reset()
+                hist.clear()
+                pal = None
+            if how[0] or how[1]:
+                fr = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+                m = matte(fr)
+                if matte.cut:
+                    hist.clear()
+                    pal = None
+                hist.append(m)
+                echo = any(f_ and f_["m"] == "echo" for f_ in how[:2])
+                es = [hist[-1 - FX_EGAP * q] for q in range(1, 7) if FX_EGAP * q < len(hist)] if echo else None
+                if echo and (pal is None or k % 3 == 0):
+                    np_ = fx_palette(fr[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
+                    pal = np_ if pal is None else 0.85 * pal + 0.15 * np_
+                todo.append(pool.submit(paint, buf, m, how, k, es, pal))
+            else:
+                matte.reset()
+                hist.clear()
+                todo.append(buf)
+            flush(6)
+            k += 1
+            pc = int(100 * k / max(1, n_all)) // 10 * 10        # v2.42: nur alle 10 % melden (Log war voll davon)
+            if pc != last:
+                last = pc
+                say("Effekte: %d %% …" % min(99, pc), p0 + (p1 - p0) * min(1.0, k / max(1, n_all)))
+        flush(0)
+        wr.stdin.close()
+        if wr.wait() != 0:
+            raise UserError("Effekt ließ sich nicht schreiben")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        try:
+            rd.kill()
+        except Exception:
+            pass
+    os.replace(tmp, dst)
+    logline("Effekte %s auf %s: %d Bilder in %.1f s" % (", ".join("%s/%s %s–%s" % (r[2]["m"], fx_trans(r[2]), fmt_t(r[0] / fps[1]), fmt_t(r[1] / fps[1]))
+                                                                   for r in pieces if r[2]),
+                                                         os.path.basename(dst), k, time.time() - t0))
+    return k
+
+
+def fx_preview(frames, mode, col=None):
+    """Standbild-Vorschau (JPEG-Bytes) für den Bild-Schritt. frames = Bilder bis zur Stelle (0,13 s Abstand), das letzte wird gezeigt."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    import io
+    matte, ms = Matte(), []
+    for f in frames:
+        m = matte(f)
+        ms = [m] if matte.cut else ms + [m]
+    out = fx_frame(frames[-1].astype(np.float32) / 255.0, m, mode, np.random.default_rng(3), 7, ms[-2::-1], col)
+    bio = io.BytesIO()
+    Image.fromarray((out * 255 + 0.5).astype(np.uint8)).save(bio, "JPEG", quality=85)
+    return bio.getvalue()
+
+
+def fx_trans_preview(frames, mode, col, kind, fps=15.0):
+    """v2.49: der Übergang als kurze Animation (WebP, läuft zweimal und bleibt auf dem Effekt stehen)."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    import io
+    matte, ms, out = Matte(), [], []
+    d = max(2, int(round(FX_TRANS[kind] * fps)))
+    n0 = 3
+    tint = fx_col(mode, col)[1] or (1.0, 0.95, 0.9)
+    for k, f in enumerate(frames):
+        img = f.astype(np.float32) / 255.0
+        p = (k - n0 + 1.0) / (d + 1.0)
+        if p > 0:
+            m = matte(f)
+            ms.append(m)
+            fx = fx_frame(img, m, mode, np.random.default_rng(3 + k), 2 * k, ms[-3::-2] if mode == "echo" else None, col)
+            img = np.clip(fx if p >= 1 else fx_mix(kind, img, fx, p, m, 2 * k, tint), 0, 1)
+        out.append(Image.fromarray((img * 255 + 0.5).astype(np.uint8)))
+    bio = io.BytesIO()
+    out[0].save(bio, "WEBP", save_all=True, append_images=out[1:], duration=[int(1000 / fps)] * (len(out) - 1) + [900], loop=2, quality=80, method=2)
+    return bio.getvalue()
+
+
+# v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
+# die etwas älteren wegmachen“. Beim Start (und per Knopf in den Einstellungen): nicht gesendete Videos, die älter als
+# KEEP_DAYS sind, gehen in den Papierkorb (wiederherstellbar). Heruntergeladene Clips, die KEIN noch vorhandenes Video
+# braucht und die CLIP_KEEP_DAYS nicht benutzt wurden, und alte Vorschau-/Zwischendateien werden gelöscht (lädt bei Bedarf neu).
+# Rezepte, Text/Stil-Dateien, Song-Gedächtnis, Statistik und Quellenlisten bleiben (klein, für Lernen/Statistik).
+KEEP_DAYS = 3
+CLIP_KEEP_DAYS = 14
+
+
+def to_trash(path):
+    """In den Papierkorb (Mac, mit „Zurücklegen“), sonst löschen. Gibt die frei gewordenen Bytes zurück."""
+    try:
+        n = os.path.getsize(path)
+    except OSError:
+        return 0
+    if sys.platform == "darwin":
+        try:
+            from Foundation import NSFileManager, NSURL
+            ok = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(NSURL.fileURLWithPath_(path), None, None)
+            if (ok[0] if isinstance(ok, tuple) else ok) and not os.path.exists(path):
+                return n
+        except Exception:
+            pass
+        try:
+            trash = os.path.expanduser("~/.Trash")
+            dst = os.path.join(trash, os.path.basename(path))
+            if os.path.exists(dst):
+                dst = "%s %s%s" % (dst[:-4], time.strftime("%H-%M-%S"), dst[-4:])
+            shutil.move(path, dst)
+            return n
+        except Exception:
+            pass
+    try:
+        os.remove(path)
+        return n
+    except OSError:
+        return 0
+
+
+def _old(p, days, now):
+    try:
+        st = os.stat(p)
+        return now - max(st.st_mtime, st.st_atime if days > 5 else 0) > days * 86400
+    except OSError:
+        return False
+
+
+def cleanup_files(say=None):
+    """Räumt auf (siehe KEEP_DAYS). Gibt {videos, clips, tmp, freed} zurück."""
+    now, res = time.time(), {"videos": 0, "clips": 0, "tmp": 0, "freed": 0}
+    if any(j.state == "running" for j in JOBS.values()):
+        return res
+    vids = [f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")]
+    for f in vids:
+        p = os.path.join(OUT, f)
+        if _old(p, KEEP_DAYS, now):
+            b = to_trash(p)
+            if b:
+                res["videos"] += 1
+                res["freed"] += b
+                drop_base(p, keep_meta=True)
+    alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
+    need = set()
+    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch
+    for f in alive | {n for t, n in sent_videos() if now - t < KEEP_DAYS * 86400}:
+        rec = load_json(recipe_path(rec_name(f)), None) or {}
+        for s_ in rec.get("sources") or []:
+            if s_.get("path"):
+                need.add(os.path.abspath(s_["path"]))
+    for f in (os.listdir(TMP) if os.path.isdir(TMP) else []):
+        p = os.path.join(TMP, f)
+        if not f.endswith((".mp4", ".jpg", ".png", ".wav")) or os.path.abspath(p) in need:
+            continue
+        if (f.startswith("base_") and f[5:] in alive) or not _old(p, 1, now):
+            continue
+        try:
+            b = os.path.getsize(p)
+            os.remove(p)
+            res["tmp"] += 1
+            res["freed"] += b
+        except OSError:
+            pass
+    for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
+        p = os.path.join(CLIPS, f)
+        if os.path.abspath(p) in need or not os.path.isfile(p) or not _old(p, CLIP_KEEP_DAYS, now):
+            continue
+        try:
+            b = os.path.getsize(p)
+            os.remove(p)
+            res["clips"] += 1
+            res["freed"] += b
+        except OSError:
+            pass
+    if res["videos"] or res["clips"] or res["tmp"]:
+        logline("AUFGERÄUMT: %d alte Videos in den Papierkorb, %d Clips, %d Zwischendateien – %.1f GB frei"
+                % (res["videos"], res["clips"], res["tmp"], res["freed"] / 1e9))
+    return res
+
+
+def sent_videos(limit=40):
+    """v2.19: Gesendete Videos (im iCloud-Ordner), die hier gebaut wurden (es gibt ein Rezept) – neueste zuerst.
+    Bericht 10.12.: „da sind die letzten Videos nicht drin“ – gesendete lagen nicht mehr in videos/ und fehlten im Verlauf."""
+    d = export_dir()
+    if d == OUT or not os.path.isdir(d):
+        return []
+    out = []
+    for f in os.listdir(d):
+        p = os.path.join(d, f)
+        if f.endswith(".mp4") and os.path.isfile(p) and os.path.isfile(recipe_path(rec_name(f))):
+            try:
+                out.append((os.path.getmtime(p), f))
+            except OSError:
+                pass
+    return sorted(out, reverse=True)[:limit]
+
+
+def video_path(name):
+    """Wo liegt das Video? Erst videos/, dann der iCloud-Ordner (gesendet). None, wenn nirgends."""
+    name = os.path.basename(name or "")
+    for d in (OUT, export_dir()):
+        p = os.path.join(d, name)
+        if name.endswith(".mp4") and os.path.isfile(p):
+            return p
+    return None
+
+
+def storage_info():
+    def size(d, ext=None):
+        n = c = 0
+        for f in (os.listdir(d) if os.path.isdir(d) else []):
+            p = os.path.join(d, f)
+            if os.path.isfile(p) and (not ext or f.endswith(ext)):
+                n += os.path.getsize(p)
+                c += 1
+        return n, c
+    v, vc = size(OUT, ".mp4")
+    cl, cc = size(CLIPS)
+    t, _ = size(TMP)
+    ow = sum(os.path.getsize(os.path.join(OWN, e["file"])) for e in own_list() if os.path.isfile(os.path.join(OWN, e["file"])))
+    return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "own": ow, "own_n": len(own_list()), "keep_days": KEEP_DAYS,
+            "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
+
+
+def drop_base(video, keep_meta=False):
+    """Basis-Video (+ Text/Stil-Datei) löschen. keep_meta: die kleine Datei mit Text, Stil und Lo-Fi bleibt –
+    v2.6: nach dem Senden kam beim Neu-Rendern sonst kein Text mehr (die Datei war mit weg)."""
+    for f in base_paths(video)[:1 if keep_meta else 2]:
+        try:
+            os.remove(f)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- Takt: KI-Beaterkennung (Beat This!)

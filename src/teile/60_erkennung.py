@@ -1,0 +1,829 @@
+HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
+WHISPER_MODELS = {}
+
+
+def lazy_import(mod, pkgs, job=None, msg=None):
+    """Importiert ein Paket; fehlt es, wird es einmalig installiert (ohne Neustart)."""
+    import importlib
+    try:
+        return importlib.import_module(mod)
+    except ImportError:
+        pass
+    if job and msg:
+        job.say(msg)
+    if not pip_install(pkgs):
+        raise UserError("Konnte %s nicht installieren. Schick mir das Terminal-Fenster." % ", ".join(pkgs))
+    import site
+    try:
+        site.addsitedir(site.getusersitepackages())
+    except Exception:
+        pass
+    importlib.invalidate_caches()
+    return importlib.import_module(mod)
+
+
+def norm_word(w):
+    return re.sub(r"[^\w']+", "", w.lower().replace("’", "'"))
+
+
+def align_lyrics(words, lyrics):
+    """Erkannte Wörter (mit Zeiten) auf deinen eingefügten Songtext legen: Schreibweise von dir, Timing von der Erkennung."""
+    import difflib
+    lyr, brk = [], set()
+    for line in lyrics.strip().splitlines():
+        ws = [w for w in line.split() if norm_word(w)]
+        lyr += ws
+        if ws:
+            brk.add(len(lyr) - 1)              # Zeilenende im Songtext = natürliche Pause
+    if not lyr or not words:
+        return words
+    a, b = [norm_word(w["w"]) for w in words], [norm_word(w) for w in lyr]
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    blocks = [m for m in sm.get_matching_blocks() if m.size]
+    if not blocks or sum(m.size for m in blocks) < max(2, len(words) * 0.25):
+        return words                       # passt nicht zusammen → Erkennung behalten
+    # Bereich im Songtext, der im Ausschnitt vorkommt (erste bis letzte Übereinstimmung)
+    j0 = max(0, blocks[0].b - blocks[0].a)
+    j1 = min(len(lyr), blocks[-1].b + blocks[-1].size + (len(a) - blocks[-1].a - blocks[-1].size))
+    times = {}
+    for m in blocks:
+        for k in range(m.size):
+            times[m.b + k] = (words[m.a + k]["s"], words[m.a + k]["e"], m.a + k)
+    t_first, t_last = words[0]["s"], words[-1]["e"]
+    out, j, la = [], j0, -1
+    while j < j1:
+        if j in times:
+            s, e, la = times[j]
+            out.append({"w": lyr[j], "s": s, "e": e, "br": j in brk})
+            j += 1
+            continue
+        k = j
+        while k < j1 and k not in times:
+            k += 1
+        na = times[k][2] if k in times else len(words)
+        # Zeitspanne der erkannten (aber anders geschriebenen) Wörter zwischen den Treffern
+        ps = words[la + 1]["s"] if la + 1 < na else (out[-1]["e"] if out else t_first)
+        ns = words[na - 1]["e"] if na - 1 > la else (times[k][0] if k in times else t_last)
+        n = k - j
+        step = max(0.08, (ns - ps) / max(1, n))
+        for q in range(n):
+            out.append({"w": lyr[j + q], "s": ps + q * step, "e": ps + (q + 1) * step, "br": (j + q) in brk})
+        j = k
+    return out or words
+
+
+def tidy_words(words):
+    """Whisper hängt Pausen gern an ein Wort an (Wort „beginnt“ schon in der Stille oder hört erst
+    viel später auf). Solche überlangen Wörter auf eine realistische Sprechdauer kürzen –
+    und zwar an der Seite, an der das Wort am Nachbarn „klebt“. So erscheint Text nicht in Pausen."""
+    out = [dict(w) for w in words]
+    for i, w in enumerate(out):
+        est = 0.16 + 0.07 * max(1, len(norm_word(w["w"])))
+        d = w["e"] - w["s"]
+        if d <= 2.0 * est:
+            continue
+        prev_e = out[i - 1]["e"] if i else 0.0
+        next_s = out[i + 1]["s"] if i + 1 < len(out) else w["e"] + 9
+        glued_before = w["s"] - prev_e < 0.06
+        glued_after = next_s - w["e"] < 0.06
+        keep = 1.5 * est
+        if glued_before and (not glued_after or (i == 0 and w["s"] < 0.15)):
+            w["s"] = round(w["e"] - keep, 3)      # Start lag zu früh (in der Pause davor)
+        else:
+            w["e"] = round(w["s"] + keep, 3)      # Ende lag zu spät (in der Pause danach)
+    return out
+
+
+# v2.24 – Bericht 11.12.: „bei den Lyrics muss ich immer noch viel Hand anlegen – Slang und Verständlichkeit“. Ausgewertet: 102
+# Korrekturen, fast jede nur einmal („Takoya → Tag Heuer“, „schau dich → shawty“, „meinem → meim“) – eine Ersetzungsliste bringt
+# nichts. Whisper soll stattdessen VORHER wissen, wie du redest: Hotwords = dein Wortschatz (Wörter, die du in Korrekturen neu
+# geschrieben hast, zählen dreifach; dazu Wörter aus allen von dir bearbeiteten Zeilen), und bei neuen Songs deine Zeilen aus anderen
+# Songs als Schreibweise-Vorlage (Whisper übernimmt Stil und Schreibweise des Prompts: „meim“, „spieln“, „is“).
+LEX_SKIP = set("""ich du er sie es wir ihr nicht auch noch schon mal dann jetzt hier da was wer wie so ja nein mehr
+immer alles alle ganz gar nur sein bin bist ist sind war hab habe hat haben mach macht machen geht gehen kommt kommen will kann
+mir dir mich dich uns euch ihm ihn neu neue neues neuer genau viel viele nett davor danach warn musste muss wow yeah okay oh ey
+schwarz weiß gut gute guten heute morgen nacht tag""".split())
+
+
+def lyric_lexicon(limit=36):
+    """Dein Wortschatz für die Erkennung (häufigste zuerst, Schreibweise wie bei dir)."""
+    from collections import Counter
+    cnt, case = Counter(), {}
+
+    def add(text, w8):
+        for raw in re.findall(r"[A-Za-zÄÖÜäöüß*'][\wÄÖÜäöüß*'-]*", str(text or "")):
+            k = raw.lower().strip("'-")
+            if len(k) < 3 or k in LEX_SKIP or k in FUNC_WORDS or k.isdigit():
+                continue
+            cnt[k] += w8
+            case.setdefault(k, Counter())[raw] += 1
+    try:
+        files = [f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")]
+    except OSError:
+        files = []
+    for f in files:
+        for l in load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or []:
+            if l.get("u"):
+                add(re.sub(r"/", " ", l.get("t") or ""), 1)
+    for e in read_events(60000):
+        if e.get("type") == "ui" and e.get("k") == "set" and str(e.get("el") or "").startswith("Textzeile") and " → " in str(e.get("v") or ""):
+            a, b = str(e["v"]).split(" → ", 1)
+            old = {w.lower() for w in a.split()}
+            add(" ".join(w for w in b.split() if w.lower() not in old), 3)     # was Whisper falsch hatte, zählt mehr
+    best = [k for k, n in cnt.most_common() if n >= 2][:limit]
+    return [case[k].most_common(1)[0][0] for k in best]
+
+
+def style_prompt(exclude_key=None, chars=320):
+    """Deine bearbeiteten Zeilen aus ANDEREN Songs (neueste zuerst) – für Songs ohne eigenes Gedächtnis."""
+    out = []
+    try:
+        files = sorted((f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")),
+                       key=lambda f: -os.path.getmtime(os.path.join(LYRICS_DIR, f)))
+    except OSError:
+        files = []
+    for f in files:
+        if exclude_key and f[:-5] == exclude_key:
+            continue
+        for l in sorted(load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or [], key=lambda l: l.get("s", 0)):
+            if l.get("u"):
+                out.append(re.sub(r"\s*/\s*", " ", l.get("t") or ""))
+        if sum(len(x) + 1 for x in out) > chars:
+            break
+    return " ".join(out)[-chars:]
+
+
+def get_whisper(fw, name, say):
+    if name not in WHISPER_MODELS:
+        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
+        try:
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+        except Exception as e:
+            if name == "small":
+                raise
+            logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
+            name = "medium"
+            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+    return WHISPER_MODELS[name]
+
+
+def _norm_tokens(text):
+    return [t for t in (re.sub(r"[^a-zäöüß0-9']", "", w.lower().replace("*", "")) for w in re.sub(r"/", " ", text).split()) if t]
+
+
+def _edits(a, b):
+    """Wort-Editierdistanz (so viele Wörter müsstest du ändern/löschen/ergänzen)."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, y in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y))
+        prev = cur
+    return prev[-1]
+
+
+def sep_windows(maxn=3, span=20.0):
+    """Ausschnitte (≤ span s) aus deinen Songs, in denen ALLE Zeilen von dir korrigiert sind → [(sid, key, a, b, lines)]."""
+    songs = {}
+    for f in os.listdir(SONGS) if os.path.isdir(SONGS) else []:
+        if f.endswith(".json") and not f.endswith(".beats.json"):
+            sid = f[:-5]
+            if os.path.isfile(os.path.join(SONGS, sid)):
+                songs.setdefault(song_key(sid)[0], []).append(sid)
+    out = []
+    try:
+        files = sorted((f for f in os.listdir(LYRICS_DIR) if f.endswith(".json")),
+                       key=lambda f: -os.path.getmtime(os.path.join(LYRICS_DIR, f)))
+    except OSError:
+        files = []
+    for f in files:
+        key = f[:-5]
+        if key not in songs:
+            continue
+        ls = sorted(load_json(os.path.join(LYRICS_DIR, f), {}).get("lines") or [], key=lambda l: l["s"])
+        best = None
+        for i in range(len(ls)):
+            j, words = i, 0
+            while j < len(ls) and ls[j]["e"] - ls[i]["s"] <= span and ls[j].get("u"):
+                words += len(_norm_tokens(ls[j]["t"]))
+                j += 1
+            if j - i >= 4 and words >= 12 and (best is None or words > best[0]):
+                best = (words, ls[i]["s"] - 0.4, ls[j - 1]["e"] + 0.4, ls[i:j])
+        if best:
+            out.append((sorted(songs[key])[-1], key, max(0.0, best[1]), best[2], best[3]))
+        if len(out) >= maxn:
+            break
+    return out
+
+
+class TuneStop(Exception):
+    pass
+
+
+ASR_LOCK = threading.Lock()       # v2.34: Erkennung im Hintergrund-Test und deine Erkennung nie gleichzeitig auf demselben Modell
+
+
+def sep_windows_sig(wins):
+    return "|".join("%s:%.1f-%.1f:%d" % (k, a, b, len(ls)) for _, k, a, b, ls in wins)
+
+
+def asr_tune(say=lambda m, *a: None, stop=lambda: False):
+    """Misst an deinen korrigierten Zeilen (= Musterlösung): wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben,
+    wie lange dauert es – einmal ohne, einmal mit Stimm-Trennung. Nur was messbar besser ist (≥ 10 % oder ≥ 3 Wörter weniger falsch),
+    wird übernommen. stop() → abbrechen (du hast selbst etwas gestartet)."""
+    wins = sep_windows()
+    if not wins:
+        raise UserError("Noch zu wenig korrigierter Text: Ich brauche Ausschnitte mit mindestens 4 Zeilen, die du bearbeitet hast.")
+    fw = lazy_import("faster_whisper", ["faster-whisper"], None, None)
+    model = get_whisper(fw, "large-v3-turbo", say)
+    lex = lyric_lexicon()
+    import inspect
+    import difflib
+    kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
+    sh = timing_shift()
+    res = {False: {"err": 0, "ref": 0, "t": 0.0, "dt": []}, True: {"err": 0, "ref": 0, "t": 0.0, "dt": []}}
+    sep_model(say)                                       # einmal laden, damit das nicht in die Zeit zählt
+    for k, (sid, key, a, b, lines) in enumerate(wins):
+        ref = [t for l in lines for t in _norm_tokens(l["t"])]
+        for use in (False, True):
+            if stop():
+                raise TuneStop()
+            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
+                10 + 80 * (2 * k + use) / (2 * len(wins)))
+            t0 = time.time()
+            audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
+            words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
+            voice = vocal_regions(audio)
+            if voice:
+                words = gate_words(words, voice)
+            words = tidy_words(words)
+            if sh and words:
+                words = shift_words(words, sh, b - a)
+            r = res[use]
+            r["t"] += time.time() - t0
+            hyp = [t for w in words for t in _norm_tokens(w["w"])]
+            r["err"] += _edits(ref, hyp)
+            r["ref"] += len(ref)
+            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]   # Zeilenanfang: erstes Wort wiederfinden
+            sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
+            pos, starts = 0, []
+            for l in lines:
+                starts.append((pos, l["s"]))
+                pos += len(_norm_tokens(l["t"]))
+            mp = {}
+            for blk in sm.get_matching_blocks():
+                for q in range(blk.size):
+                    mp[blk.a + q] = blk.b + q
+            for p_, s_ in starts:
+                if p_ in mp:
+                    r["dt"].append(abs(hw[mp[p_]][1] + a - s_))
+            logline("STIMM-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, "mit" if use else "ohne", _edits(ref, hyp), len(ref),
+                                                                         time.time() - t0))
+    off, on = res[False], res[True]
+    w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
+    dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
+    better = on["err"] < off["err"] and (on["err"] <= off["err"] * 0.9 or off["err"] - on["err"] >= 3)   # gleich gut = aus (nur langsamer)
+    out = {"on": bool(better), "n": len(wins), "words": off["ref"], "err_off": off["err"], "err_on": on["err"],
+           "wer_off": round(w_off, 3), "wer_on": round(w_on, 3), "t_off": round(off["t"] / len(wins), 1),
+           "t_on": round(on["t"] / len(wins), 1), "dt_off": dt(off) and round(dt(off), 2), "dt_on": dt(on) and round(dt(on), 2),
+           "date": time.strftime("%Y-%m-%d %H:%M"), "sig": sep_windows_sig(wins)}
+    c = load_json(CFG, {})
+    c["sep_test"] = out
+    save_json(CFG, c)
+    logline("STIMM-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
+    say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
+        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
+    return out
+
+
+def sep_test(job):
+    job.result = asr_tune(job.say)
+
+
+# v2.34 – „Punkt vier soweit es Sinn macht – bisher hat das Lernen nicht viel gebracht“: Der Test läuft jetzt von selbst im Hintergrund,
+# sobald es neue korrigierte Stellen gibt, nie während du etwas renderst oder erkennst (dann bricht er sofort ab). Er übernimmt nur, was
+# gemessen besser ist, und die Oberfläche zeigt die Zahl („bei deinen Songs 22 % → 16 % Wörter falsch“). REELGEN_NO_TUNE=1 schaltet ab.
+TUNE = {"state": "", "msg": ""}
+
+
+def tune_due():
+    if os.environ.get("REELGEN_NO_TUNE") or (load_json(CFG, {}).get("sep") or "auto") != "auto":
+        return None
+    c = load_json(CFG, {})
+    t = c.get("sep_test") or {}
+    fail = c.get("tune_fail") or {}
+    if fail.get("until", 0) > time.time():
+        return None
+    wins = sep_windows()
+    if len(wins) < 2:
+        return None
+    if t.get("sig") == sep_windows_sig(wins):
+        return None                                      # nichts Neues korrigiert seit dem letzten Test
+    try:
+        last = time.mktime(time.strptime(t.get("date", ""), "%Y-%m-%d %H:%M"))
+    except (ValueError, OverflowError):
+        last = 0
+    return wins if time.time() - last > 6 * 3600 else None
+
+
+def tune_loop():
+    time.sleep(600)                                      # nicht direkt beim Start (da lädt eh schon viel)
+    busy = lambda: any(j.state == "running" for j in JOBS.values())
+    while True:
+        try:
+            if not busy() and tune_due():
+                TUNE.update(state="running", msg="Teste die Erkennung an deinen korrigierten Zeilen …")
+                logline("=== ERKENNUNG SELBST-TEST (Hintergrund) ===")
+                out = asr_tune(lambda m, *a: TUNE.update(msg=m), busy)
+                TUNE.update(state="done", msg="")
+                logline("SELBST-TEST: Stimm-Trennung %s (%d → %d Wörter falsch von %d)" % ("AN" if out["on"] else "aus", out["err_off"],
+                                                                                    out["err_on"], out["words"]))
+        except TuneStop:
+            TUNE.update(state="", msg="")
+            logline("SELBST-TEST abgebrochen – du hast selbst etwas gestartet; später nochmal")
+        except Exception as e:
+            TUNE.update(state="", msg="")
+            logline("SELBST-TEST geht nicht: %s" % str(e)[-200:])
+            c = load_json(CFG, {})
+            c["tune_fail"] = {"until": time.time() + 7 * 86400, "why": str(e)[-200:]}
+            save_json(CFG, c)
+        time.sleep(900)
+
+
+def run_sep_test(job):
+    try:
+        sep_test(job)
+        job.state, job.progress = "done", 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Test fehlgeschlagen: %s" % e
+
+
+def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
+    """Ausschnitt (mit 0,3 s Vorlauf) als 16-kHz-Mono-Zahlen. sep: vorher die Stimme vom Beat trennen (Demucs), sonst nur filtern
+    (Mitte L+R, Bass und Zischen raus). Audio selbst einlesen – so braucht faster-whisper kein PyAV
+    (manche PyAV-Versionen passen nicht → „unexpected keyword argument 'metadata_errors'“)."""
+    import wave
+    np = lazy_import("numpy", ["numpy"])
+    wav = os.path.join(TMP, "asr_%s.wav" % uuid.uuid4().hex[:8])
+    a0, dur = max(0.0, start - 0.3), end - start + 0.6
+    done = False
+    if sep:
+        try:
+            t0 = time.time()
+            separate_vocals(path, a0, dur, wav, say)
+            say("Stimme vom Beat getrennt (%.0f s)" % (time.time() - t0), 40)
+            done = True
+        except Exception as e:
+            logline("STIMM-TRENNUNG FEHLER: %s" % str(e)[-300:])
+            say("Stimm-Trennung ging nicht – erkenne ohne")
+    if not done:
+        run_ff(["-ss", "%.3f" % a0, "-t", "%.3f" % dur, "-i", path,
+                "-af", "pan=mono|c0=0.5*c0+0.5*c1,highpass=f=140,lowpass=f=7500,dynaudnorm", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+    try:
+        with wave.open(wav, "rb") as wf:
+            x = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+        # v2.34: Ausschnitt ab 0:00 hatte KEINEN Vorlauf, asr_words/vocal_regions ziehen aber immer 0,3 s ab → alle Wörter 0,3 s zu früh.
+        # Fehlenden Vorlauf mit Stille auffüllen, damit es immer genau 0,3 s sind.
+        miss = int(round((0.3 - (start - a0)) * 16000))
+        if miss > 0:
+            x = np.concatenate([np.zeros(miss, np.float32), x])
+        return x
+    finally:
+        try:
+            os.remove(wav)
+        except OSError:
+            pass
+
+
+def junk_word(t):
+    """v2.34 – Bruchstücke, die Whisper bei Ton ohne (klare) Stimme erfindet: „-0“, „-128“, „-c“, „-hung“ (Log 14.12. 18:53:
+    „T -Rex -en -hung M | -128 -0 -1 -0 -0 | -0 -0 -n -c -c“). Echte Zahlen wie „300“ oder „100k“ bleiben."""
+    t = t.strip()
+    core = re.sub(r"[^\w]", "", t)
+    if not core:
+        return True
+    if t.startswith("-") and (len(core) <= 4 or core.isdigit()):
+        return True
+    return False
+
+
+def drop_junk(words):
+    """Bruchstücke raus, dazu Wiederholungs-Schleifen (dasselbe Einzelzeichen ≥ 3× hintereinander) und Abschnitte, die zu mehr als
+    40 % aus Bruchstücken bestehen (dann ist der ganze Abschnitt erfunden)."""
+    out, run = [], 0
+    for i, w in enumerate(words):
+        if junk_word(w["w"]):
+            continue
+        same = out and norm_word(out[-1]["w"]) == norm_word(w["w"]) and w["s"] - out[-1]["e"] < 0.3
+        run = run + 1 if same else 0
+        if run >= 2 and len(norm_word(w["w"])) <= 1:     # „c c c“ – aber „ja ja ja ja“ ist echter Rap und bleibt
+            continue
+        out.append(w)
+    return out
+
+
+def asr_words(model, audio, lang, prompt, kw, length):
+    """Whisper laufen lassen → Wörter mit Zeiten relativ zum Ausschnitt (ohne den 0,3-s-Vorlauf), Halluzinationen raus."""
+    with ASR_LOCK:
+        return _asr_words(model, audio, lang, prompt, kw, length)
+
+
+def _asr_words(model, audio, lang, prompt, kw, length):
+    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
+                                  condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
+    words = []
+    for sg in segs:
+        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+            continue
+        sw = [w for w in (sg.words or []) if (w.word or "").strip()]
+        if sw and sum(junk_word(w.word) for w in sw) > 0.4 * len(sw):
+            logline("ERKENNUNG: Abschnitt verworfen (Bruchstücke): %s" % (sg.text or "")[:120])
+            continue
+        for w in sg.words or []:
+            t = (w.word or "").strip()
+            if not t:
+                continue
+            s, e = w.start - 0.3, w.end - 0.3           # wieder auf den Ausschnitt beziehen
+            if e <= 0 or s >= length:
+                continue
+            words.append({"w": t, "s": round(max(0.0, s), 3), "e": round(min(length, e), 3),
+                          "p": round(getattr(w, "probability", 1.0), 2)})
+    return drop_junk(words), info
+
+
+# v2.25 – „wenn die 10–20 Sekunden dazu führen, dass ich deutlich weniger korrigieren muss, dann natürlich – sonst hinfällig.
+# Das müsste man herausfinden können.“ Stimm-Trennung mit Demucs (htdemucs, Meta, MIT-Lizenz, 84 MB) vor der Erkennung. Läuft
+# ohne torchaudio (nur torch, das mit der Takt-KI kommt). Ob es bei DIR hilft, misst sep_test() an deinen korrigierten Zeilen.
+DEMUCS_URL = "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th"
+_SEP = []
+
+
+def sep_wanted():
+    """Einstellung „Stimme trennen“: an / aus / auto (= Testergebnis; ohne Test aus – erst messen, dann warten lassen)."""
+    c = load_json(CFG, {})
+    mode = c.get("sep") or "auto"
+    if mode in ("an", "aus"):
+        return mode == "an"
+    return bool((c.get("sep_test") or {}).get("on"))
+
+
+def sep_model(say=lambda m, *a: None):
+    if _SEP:
+        return _SEP[0]
+    import importlib
+    import platform
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        raise UserError("Die Stimm-Trennung braucht einen Mac mit Apple-Chip")
+    try:
+        importlib.import_module("torch")
+    except ImportError:
+        say("Einmalig: installiere PyTorch (ca. 140 MB) …")
+        if not pip_install(["torch", "numpy", "einops"]):
+            raise UserError("PyTorch ließ sich nicht installieren")
+        _user_site_refresh()
+    import torch
+    try:
+        importlib.import_module("torchaudio")
+    except Exception:                                    # openunmix (von Demucs genutzt) importiert torchaudio – Ersatz reicht
+        ta = _torchaudio_shim(torch)
+        sys.modules.setdefault("torchaudio", ta)
+        sys.modules.setdefault("torchaudio.transforms", ta.transforms)
+    try:
+        importlib.import_module("demucs.apply")
+    except ImportError:
+        say("Einmalig: installiere die Stimm-Trennung (Demucs) …")
+        pip_install(["einops", "tqdm", "pyyaml"])
+        if not pip_install(["demucs", "openunmix", "julius"], opts=["--no-deps"]):   # ohne torchaudio (gibt es für 3.14 nicht)
+            raise UserError("Demucs ließ sich nicht installieren")
+        _user_site_refresh()
+    from demucs.states import load_model
+    os.makedirs(MODELS, exist_ok=True)
+    ck = os.path.join(MODELS, "htdemucs-955717e8.th")
+    if not os.path.isfile(ck) or os.path.getsize(ck) < 1000000:
+        say("Einmalig: lade das Modell zur Stimm-Trennung (ca. 84 MB) …")
+        download(DEMUCS_URL, ck)
+    m = load_model(ck)
+    m.eval()
+    _SEP.append(m)
+    return m
+
+
+def separate_vocals(path, a0, dur, out_wav, say=lambda m, *a: None):
+    """Nur die Stimme aus dem Ausschnitt → 16-kHz-Mono-WAV (Hochpass + dynaudnorm wie sonst)."""
+    with SEP_LOCK:
+        return _separate_vocals(path, a0, dur, out_wav, say)
+
+
+SEP_LOCK = threading.Lock()
+
+
+def _separate_vocals(path, a0, dur, out_wav, say=lambda m, *a: None):
+    np = lazy_import("numpy", ["numpy"])
+    import torch
+    m = sep_model(say)
+    sr = m.samplerate
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % a0, "-t", "%.3f" % dur, "-i", path, "-f", "f32le", "-ac", "2",
+                        "-ar", str(sr), "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    x = torch.from_numpy(np.frombuffer(r.stdout, dtype=np.float32).copy()).view(-1, 2).T
+    if x.shape[1] < sr:
+        raise RuntimeError("Ausschnitt zu kurz")
+    ref = x.mean(0)
+    mu, sd = ref.mean(), ref.std() + 1e-8
+    from demucs.apply import apply_model
+    torch.set_num_threads(max(1, (os.cpu_count() or 4) - 1))
+    with torch.no_grad():
+        out = apply_model(m, ((x - mu) / sd)[None], shifts=0, split=True, overlap=0.1, progress=False)[0]
+    v = (out[m.sources.index("vocals")] * sd + mu).mean(0).clamp(-1, 1).numpy().astype(np.float32)
+    p = subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-",
+                        "-af", "highpass=f=100,lowpass=f=8000,dynaudnorm", "-ar", "16000", "-c:a", "pcm_s16le", out_wav],
+                       input=v.tobytes(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.decode("utf-8", "ignore")[-300:])
+
+
+def align_words(model, audio, words, length, lang=None):
+    """v2.49 – „ich muss beim Text noch sehr viel einstellen“: den FERTIGEN Text (deine Schreibweise, dein Slang) auf den Ton legen. Whisper
+    sucht dafür nicht mehr nach Wörtern, sondern nur noch, wann jedes gesagt wird – so bekommt auch ein Wort, das er nie verstanden hätte,
+    seine echte Zeit. words = [{w, s, e}] mit ungefähren Zeiten; zurück kommen dieselben Wörter mit neuen Zeiten."""
+    from faster_whisper.tokenizer import Tokenizer
+    from faster_whisper.audio import pad_or_trim
+    out, i, sr = [dict(w) for w in words], 0, 16000
+    clean = [re.sub(r"[^\w']+", "", w["w"]) or "a" for w in out]
+    while i < len(out):                                   # Whisper hört höchstens 30 s am Stück → an der größten Pause teilen
+        j = i + 1
+        while j < len(out) and out[j]["e"] - out[i]["s"] < 25:
+            j += 1
+        if j < len(out):
+            lo = i + max(1, (j - i) * 2 // 3)
+            j = max(range(lo, j + 1), key=lambda k: words[k]["s"] - words[k - 1]["e"]) if lo < j else j
+        a = 0.0 if i == 0 else max(0.0, words[i]["s"] - 0.25)
+        b = length + 0.6 if j >= len(out) else min(length + 0.6, words[j]["s"] + 0.35)
+        b = min(b, a + 29.5)
+        x = audio[int(a * sr):int(b * sr)]
+        with ASR_LOCK:
+            f = model.feature_extractor(x)
+            enc = model.encode(pad_or_trim(f, 3000))
+            lg = lang
+            if not lg:
+                lg = re.sub(r"[<|>]", "", model.model.detect_language(enc)[0][0][0]) if model.model.is_multilingual else "en"
+            tk = Tokenizer(model.hf_tokenizer, model.model.is_multilingual, task="transcribe", language=lg)
+            toks = [t for w in clean[i:j] for t in tk.encode(" " + w)]
+            got = model.find_alignment(tk, [toks], enc, min(f.shape[-1] - 1, 3000), 7)[0]
+        # Whisper-Wortgrenzen können anders liegen (R*uch, G's) → über die Buchstaben zuordnen
+        q, need = i, len(clean[i])
+        first = None
+        for g in got:
+            t = g["word"].strip()
+            if not t or q >= j:
+                continue
+            first = float(g["start"]) if first is None else first
+            need -= len(t)
+            if need <= 0:
+                out[q]["s"], out[q]["e"] = round(first + a - 0.3, 3), round(float(g["end"]) + a - 0.3, 3)
+                out[q]["p"], first = round(float(g["probability"]), 2), None
+                q += 1
+                need = len(clean[q]) if q < j else 0
+        i = j
+    t = 0.0
+    for w in out:                                         # Reihenfolge sichern, Ränder kappen
+        w["s"] = round(max(t, min(max(0.0, w["s"]), length - 0.05)), 3)
+        w["e"] = round(min(length, max(w["e"], w["s"] + 0.06)), 3)
+        t = w["s"]
+    return out
+
+
+def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
+    """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nicht extra das Modell laden."""
+    path = os.path.join(SONGS, os.path.basename(str(sid or "")))
+    if not os.path.isfile(path):
+        raise UserError("Song nicht gefunden.")
+    name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS else next(iter(WHISPER_MODELS))
+    if only_loaded and name not in WHISPER_MODELS:
+        return None
+    t0 = time.time()
+    fw = lazy_import("faster_whisper", ["faster-whisper"])
+    length, words, cnt = end - start, [], []
+    for l in lines:
+        ws = [w for w in str(l.get("t") or "").replace("/", " ").split() if w]
+        a, b = float(l.get("s") or 0), float(l.get("e") or 0)
+        step = max(0.05, (b - a) / max(1, len(ws)))
+        words += [{"w": w, "s": a + k * step, "e": a + (k + 1) * step} for k, w in enumerate(ws)]
+        cnt.append(len(ws))
+    if not words:
+        return []
+    audio = asr_audio(path, start, end)
+    words = align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang)
+    voice = vocal_regions(audio)
+    if voice:
+        words = gate_words(words, voice)
+    words = tidy_words(words)
+    sh = timing_shift()
+    if sh:
+        words = shift_words(words, sh, length)
+    k = 0
+    for n in cnt:                                         # unsicheres Wort am Zeilenrand, weit weg vom Rest der Zeile → zurück an die Zeile
+        g = words[k:k + n]
+        for a_, b_ in ((1, 0), (n - 2, n - 1)) if n > 1 else ():
+            if words[k + b_].get("p", 1) < 0.2 and abs(g[a_]["s"] - g[b_]["s"]) > 1.2:
+                d_ = min(0.35, g[b_]["e"] - g[b_]["s"])
+                g[b_]["s"] = g[a_]["s"] - d_ if b_ == 0 else g[a_]["e"]
+                g[b_]["e"] = g[b_]["s"] + d_
+        k += n
+    out, k = [], 0
+    for n in cnt:
+        out.append([{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3), "p": w.get("p", 0)} for w in words[k:k + n]])
+        k += n
+    logline("TIMING NEU: %d Zeilen, %d Wörter in %.1f s – %s" % (len(lines), len(words), time.time() - t0,
+            " ".join("%s@%.2f" % (w["w"], w["s"]) for w in words)[:900]))
+    return out
+
+
+def transcribe(job):
+    o = job.opts
+    song = o.get("song") or {}
+    path = os.path.join(SONGS, os.path.basename(str(song.get("id") or "")))
+    if not os.path.isfile(path):
+        raise UserError("Erst einen Song laden und den Ausschnitt wählen.")
+    start, end = float(song.get("start") or 0), float(song.get("end") or 0)
+    if end - start < 1:
+        raise UserError("Der Ausschnitt ist zu kurz.")
+    fw = lazy_import("faster_whisper", ["faster-whisper"], job,
+                     "Einmalig: installiere die Spracherkennung (faster-whisper) … das dauert 1–3 Minuten.")
+    quality = o.get("quality") or "best"
+    name = "large-v3-turbo" if quality == "best" else "small"
+    job.say("Schneide den Ausschnitt für die Erkennung …", 10)
+    use_sep = sep_wanted()
+    audio = asr_audio(path, start, end, use_sep, job.say)
+    model = get_whisper(fw, name, job.say)
+    job.say("Höre zu und schreibe mit …", 45)
+    lyrics = (o.get("lyrics") or "").strip()
+    lang = o.get("lang") or None
+    prompt = lyrics[-600:]
+    if not lyrics:
+        # Song-Gedächtnis: deine Zeilen rund um den Ausschnitt als Schreibweise-Vorlage (Namen, Slang, Englisch)
+        key, mem = lyrics_load(song.get("id"))
+        near = [l["t"].replace("/", " ") for l in sorted(mem["lines"], key=lambda l: l["s"])
+                if l["e"] > start - 40 and l["s"] < end + 40]
+        prompt = " ".join(near)[-600:]
+        if near:
+            job.say("Nehme %d bekannte Zeilen aus dem Song-Gedächtnis als Vorlage" % len(near), 46)
+        else:                                            # v2.24: neuer Song → deine Schreibweise aus anderen Songs
+            prompt = style_prompt(key)
+    kw = {}
+    try:
+        lex = lyric_lexicon()
+        import inspect
+        if lex and "hotwords" in inspect.signature(model.transcribe).parameters:
+            kw["hotwords"] = " ".join(lex)
+            job.say("Dein Wortschatz als Hilfe: %d Wörter (z. B. %s)" % (len(lex), ", ".join(lex[:5])), 47)
+    except Exception as e:
+        logline("Wortschatz: %r" % e)
+    words, info = asr_words(model, audio, lang, prompt, kw, end - start)
+    voice = vocal_regions(audio)
+    # v2.49: die Hilfen (Wortschatz, Vorlage) können Whisper ganz verstummen lassen (gemessen: 0 statt 41 Wörter) → dann ohne nochmal
+    sung = sum(v[1] - v[0] for v in voice) if voice else (end - start) * 0.5
+    if (kw or prompt) and len(words) < 0.7 * sung:
+        job.say("Kaum etwas verstanden – versuche es ohne Vorlage nochmal …", 60)
+        w2, i2 = asr_words(model, audio, lang, lyrics[:600] if lyrics else None, {}, end - start)
+        if len(w2) <= len(words) and lyrics:
+            w2, i2 = asr_words(model, audio, lang, None, {}, end - start)
+        if len(w2) > len(words):
+            words, info = w2, i2
+    if voice:
+        words = gate_words(words, voice)
+        job.say("Stimme erkannt in %d Abschnitten – Text steht nur, solange gesungen wird" % len(voice))
+    words = tidy_words(words)
+    if lyrics:
+        n0 = len(words)
+        words = align_lyrics(words, lyrics)
+        try:                                              # v2.49: danach echte Zeiten für deine Wörter statt gleichmäßig verteilter
+            words = align_words(model, audio, words, end - start, getattr(info, "language", None))
+            words = tidy_words(gate_words(words, voice) if voice else words)
+        except Exception as e:  # noqa
+            logline("Ausrichten nach Songtext ging nicht: %r" % e)
+        job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
+    sh = timing_shift()
+    if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
+        words = shift_words(words, sh, end - start)
+        job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
+    t_ = load_json(CFG, {}).get("sep_test") or {}
+    if t_.get("words"):                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
+        w_ = t_["wer_on"] if use_sep else t_["wer_off"]
+        job.say("Gemessen an deinen Korrekturen: ca. %d %% der Wörter musst du noch ändern%s"
+                % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
+    job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
+    logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
+    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
+
+
+# v2.22 – Bericht 10.12. 21:58: „die Texterkennung trifft nicht richtig, wann ich das sage“. Im Log: fast jede von Hand
+# verschobene Zeile kam 0,5–0,9 s ZU FRÜH (Whisper legt Wortanfänge bei Gesang über Musik gern vor), Zeilenenden zu kurz.
+# Lernen aus deinen Korrekturen: je Zeile (Sitzung + Text) erster → letzter Stand, Median über alle; ab 6 Zeilen angewendet.
+_TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
+
+
+def timing_shift(min_lines=6):
+    first, last = {}, {}
+    for e in read_events(80000):
+        el = str(e.get("el") or "")
+        if e.get("type") != "ui" or e.get("k") != "set" or not el.startswith("Zeitleiste"):
+            continue
+        m = _TL_RE.match(str(e.get("v") or ""))
+        if not m:
+            continue
+        key = (e.get("sid"), m.group(1).strip())
+        a, b, c, d = (float(m.group(i)) for i in range(2, 6))
+        first.setdefault(key, (a, b))
+        last[key] = (c, d)
+    ds, de = [], []
+    for k, (a, b) in first.items():
+        c, d = last[k]
+        if 0.03 < abs(c - a) < 2.0:
+            ds.append(c - a)
+        if 0.03 < abs(d - b) < 2.5:
+            de.append(d - b)
+    if len(ds) < min_lines:
+        return None
+    med = lambda v: sorted(v)[len(v) // 2]
+    st = max(-0.3, min(0.8, med(ds)))
+    tail = max(0.0, min(0.6, (med(de) if len(de) >= min_lines else st) - st))
+    if abs(st) < 0.05 and tail < 0.05:
+        return None
+    return {"start": round(st, 2), "tail": round(tail, 2), "n": len(ds)}
+
+
+def shift_words(words, sh, dur):
+    """Alle Wörter um sh.start verschieben; das letzte Wort jeder Phrase (danach ≥ 0,3 s Pause) um sh.tail länger."""
+    out = [dict(w, s=round(max(0.0, w["s"] + sh["start"]), 3), e=round(max(0.05, w["e"] + sh["start"]), 3)) for w in words]
+    for i, w in enumerate(out):
+        nxt = out[i + 1]["s"] if i + 1 < len(out) else dur
+        if nxt - w["e"] >= 0.3:
+            w["e"] = round(min(nxt - 0.05, w["e"] + sh["tail"]), 3)
+        w["e"] = round(min(w["e"], dur), 3)
+        if w["e"] <= w["s"]:
+            w["e"] = round(w["s"] + 0.08, 3)
+    return out
+
+
+def vocal_regions(audio, sr=16000, offset=0.3):
+    """Wo wird wirklich gesungen/gerappt? Silero-VAD (kommt mit faster-whisper) auf der vorgefilterten Stimme.
+    Rückgabe: [[start, ende], …] in Sekunden relativ zum Ausschnitt – oder None, wenn das Ergebnis unbrauchbar ist
+    (fast alles oder fast nichts „Stimme“ → bei lauter Musik passiert das, dann lieber nichts beschneiden)."""
+    try:
+        from faster_whisper.vad import get_speech_timestamps, VadOptions
+        ts = get_speech_timestamps(audio, VadOptions(threshold=0.5, min_speech_duration_ms=120,
+                                                     min_silence_duration_ms=200, speech_pad_ms=60), sampling_rate=sr)
+    except Exception as e:
+        logline("Stimm-Erkennung (VAD) nicht verfügbar: %r" % e)
+        return None
+    total = len(audio) / float(sr)
+    reg = [[round(t["start"] / float(sr) - offset, 3), round(t["end"] / float(sr) - offset, 3)] for t in ts]
+    reg = [[max(0.0, a), b] for a, b in reg if b > 0]
+    cover = sum(b - a for a, b in reg) / max(0.1, total)
+    if not reg or cover > 0.93 or cover < 0.04:
+        return None
+    return reg
+
+
+def gate_words(words, reg):
+    """Wörter auf die Stimm-Bereiche begrenzen: Text steht nur, solange wirklich gesungen wird.
+    Ein Wort, das in eine Pause hineinragt, wird gekürzt; eins knapp daneben in den nächsten Bereich geschoben."""
+    if not reg:
+        return words
+    out = []
+    for w in words:
+        s, e = w["s"], w["e"]
+        hit = [r for r in reg if r[0] < e and r[1] > s]
+        if hit:
+            s2, e2 = max(s, hit[0][0] - 0.04), min(e, hit[-1][1] + 0.08)
+        else:
+            r = min(reg, key=lambda r: min(abs(r[0] - e), abs(r[1] - s)))
+            gap = r[0] - e if r[0] >= e else s - r[1]
+            if gap > 0.5:
+                out.append(w)
+                continue
+            ln = min(e - s, r[1] - r[0])
+            s2 = r[0] if r[0] >= e else max(r[0], r[1] - ln)
+            e2 = s2 + ln
+        if e2 - s2 < 0.12:
+            e2 = s2 + 0.12
+        out.append(dict(w, s=round(s2, 3), e=round(e2, 3)))
+    return out
+
+
+def run_transcribe(job):
+    try:
+        transcribe(job)
+        job.state = "done"
+        job.progress = 100
+    except UserError as e:
+        job.state, job.error = "error", str(e)
+    except Exception as e:
+        import traceback
+        logline(traceback.format_exc())
+        job.state, job.error = "error", "Spracherkennung fehlgeschlagen: %s" % e
+    logline("ERKENNUNG: " + (job.error or "ok"))

@@ -1,0 +1,165 @@
+def idle_watch():
+    """Als App: beendet sich von selbst, wenn 15 Minuten kein Browserfenster mehr offen ist."""
+    while True:
+        time.sleep(60)
+        if time.time() - LAST_PING > 900 and not any(j.state == "running" for j in JOBS.values()):
+            logline("Beendet (kein Fenster mehr offen)")
+            os._exit(0)
+
+
+def load_token():
+    """Geheimes Token für die Oberfläche (bleibt gleich, damit offene Tabs nach einem Neustart weiter gehen)."""
+    global TOKEN
+    p = os.path.join(HOME, ".token")
+    try:
+        TOKEN = open(p, encoding="utf-8").read().strip()
+    except OSError:
+        TOKEN = ""
+    if len(TOKEN) < 24:
+        TOKEN = uuid.uuid4().hex + uuid.uuid4().hex
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(TOKEN)
+        try:
+            os.chmod(p, 0o600)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- Eigenes Fenster (v1.9)
+# Statt eines Browser-Tabs: ein richtiges Mac-Fenster (pywebview = WebKit wie Safari, aber ohne Tabs/Adressleiste).
+# Fehlt pywebview, wird es im Hintergrund nachinstalliert; bis dahin öffnet sich Chrome/Edge/Brave im App-Modus
+# (auch ohne Tabs), notfalls der normale Browser. In config.json: "window": "browser" = immer Browser.
+CHROMIUMS = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium", "Vivaldi"]
+
+
+def want_window():
+    return sys.platform == "darwin" and load_json(CFG, {}).get("window", "app") != "browser" \
+        and os.environ.get("REELGEN_BROWSER") != "1"
+
+
+def webview_ready():
+    try:
+        __import__("webview")
+        return True
+    except Exception:
+        return False
+
+
+def install_webview_bg():
+    def run():
+        logline("Fenster-Modus: installiere pywebview im Hintergrund …")
+        ok = pip_install(["pywebview"], ["--use-pep517"])
+        logline("Fenster-Modus: pywebview %s – ab dem nächsten Start eigenes Fenster" % ("installiert" if ok else "NICHT installiert"))
+    threading.Thread(target=run, daemon=True).start()
+
+
+def open_browser_window(url):
+    """Chromium-Browser im App-Modus (eigenes Fenster ohne Tabs), sonst normaler Browser."""
+    if sys.platform == "darwin" and want_window():
+        for name in CHROMIUMS:
+            for base in ("/Applications", os.path.expanduser("~/Applications")):
+                if os.path.isdir(os.path.join(base, name + ".app")):
+                    try:
+                        subprocess.Popen(["open", "-na", os.path.join(base, name + ".app"), "--args", "--app=" + url,
+                                          "--window-size=1440,920"])
+                        return
+                    except OSError:
+                        pass
+    webbrowser.open(url)
+
+
+def run_window(url, own_server):
+    """Eigenes Fenster (läuft im Haupt-Thread). Fenster zu = Programm aus. False, wenn es nicht geht."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    except Exception:
+        pass
+    try:
+        win = webview.create_window("Reelation", url, width=1440, height=920, min_size=(1000, 680),
+                                    background_color="#0b0d14", text_select=True)
+        if own_server:
+            # v2.0: Fenster zu = Prozess sofort weg. Vorher lief Python fensterlos weiter (Cocoa beendet die App nicht
+            # mit dem letzten Fenster) → macOS hat beim nächsten Öffnen nur den unsichtbaren Prozess aktiviert.
+            def closing():
+                if any(j.state == "running" for j in JOBS.values()) and not ask_quit():
+                    return False                          # weiter rendern, Fenster bleibt offen
+            def closed():
+                logline("BEENDET (Fenster geschlossen)")
+                os._exit(0)
+            win.events.closing += closing
+            win.events.closed += closed
+        store = os.path.join(HOME, "fenster")
+        os.makedirs(store, exist_ok=True)
+        def icon():
+            try:                                          # Dock-Symbol: unser Icon statt der Python-Rakete
+                from AppKit import NSApplication, NSImage
+                ic = os.path.join(bundle_arg() or "", "icon.icns")
+                from PyObjCTools import AppHelper
+                if os.path.isfile(ic):
+                    AppHelper.callAfter(lambda: NSApplication.sharedApplication().setApplicationIconImage_(
+                        NSImage.alloc().initWithContentsOfFile_(ic)))
+                def front():                              # normales Programm mit Dock + Menü, Fenster nach vorn
+                    app = NSApplication.sharedApplication()
+                    app.setActivationPolicy_(0)
+                    app.activateIgnoringOtherApps_(True)
+                AppHelper.callAfter(front)
+            except Exception:
+                pass
+        webview.start(icon, private_mode=False, storage_path=store)
+    except Exception as e:
+        logline("Eigenes Fenster ging nicht (%r) → Browser" % e)
+        return False
+    if own_server:
+        if any(j.state == "running" for j in JOBS.values()):
+            logline("Fenster zu – warte, bis der laufende Job fertig ist")
+            while any(j.state == "running" for j in JOBS.values()):
+                time.sleep(2)
+        logline("BEENDET (Fenster geschlossen)")
+        os._exit(0)
+    return True
+
+
+def ask_quit():
+    """Mac-Dialog beim Schließen, wenn noch gerendert wird. True = trotzdem beenden."""
+    try:
+        r = subprocess.run(["osascript", "-e", 'display dialog "Es wird gerade noch gerendert. Wenn du jetzt schließt, '
+                            'ist das Video weg." buttons {"Weiter rendern", "Beenden"} default button 1 '
+                            'with title "Reelation"'], capture_output=True, text=True, timeout=300)
+        return "Beenden" in r.stdout
+    except Exception:
+        return True
+
+
+def show_ui(url, own_server=True):
+    """Oberfläche öffnen: eigenes Fenster, sonst Browser. Blockiert im Fenster-Modus bis zum Schließen."""
+    if want_window():
+        if webview_ready():
+            if run_window(url, own_server):
+                return
+        else:
+            install_webview_bg()
+    threading.Timer(0.8 if own_server else 0, lambda: open_browser_window(url)).start()
+
+
+def stop_old_server():
+    """Läuft noch eine ältere Version (z. B. offener Tab von gestern)? Dann sauber beenden, damit die neue starten kann.
+    Gibt die Version des laufenden Servers zurück (oder "")."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/ping" % PORT, timeout=3) as r:
+            v = json.loads(r.read().decode() or "{}").get("version", "")
+    except Exception:
+        return ""
+    if v and vtuple(v) < vtuple(VERSION):
+        try:
+            tok = open(os.path.join(HOME, ".token"), encoding="utf-8").read().strip()
+            req = urllib.request.Request("http://127.0.0.1:%d/api/quit" % PORT, data=b"{}", method="POST",
+                                         headers={"X-RG-Token": tok, "Content-Type": "application/json", "Host": "localhost"})
+            urllib.request.urlopen(req, timeout=3).read()
+            logline("Alte Version v%s lief noch – beendet, starte v%s" % (v, VERSION))
+        except Exception as e:
+            logline("Alte Version v%s ließ sich nicht beenden: %r" % (v, e))
+    return v

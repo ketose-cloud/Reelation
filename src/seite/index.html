@@ -1,0 +1,177 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Reelation</title>
+<style>
+@@STIL@@
+</style></head><body><div class="wrap">
+<header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
+<div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
+
+<section class="pane" id="p-format"><div class="hero">
+<h2>Was für ein Video machst du?</h2>
+<div class="tabs big" id="tabs">
+<button type="button" data-t="squash"><em class="fr"><i style="--w:236px;--h:50px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
+<button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:98px;--h:174px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
+<button type="button" data-t="mini"><em class="fr"><i style="--w:160px;--h:128px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span><span class="vfgap"></span></button></div></div></section>
+
+<section class="pane" id="p-rec" hidden><div class="lay">
+<div class="card main"><div class="chead"><h2>Dein Video</h2><span class="hint" id="recInfo"></span><div class="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><label class="filebtn" id="recNew" hidden>Anderes Video<input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<div class="recDrop" id="recDrop"><em><svg class="ic" viewBox="0 0 20 20" width="44" height="44" aria-hidden="true"><path d="M10 13.5v-10M6 7.2l4-4 4 4M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg></em><b>Video hier reinziehen</b><span id="recWait">ProRes, 4K, iPhone</span>
+<div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video><video id="recVid2" muted playsinline preload="auto"></video>
+<div class="crop" id="recCrop"><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
+<span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus"><svg class="recSvg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="14" height="14" rx="2"/><path d="M5.7 1v14M10.3 1v14M1 5.7h14M1 10.3h14"/></svg></button></div>
+<div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)"><svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg></button><span class="rtime" id="recTime"></span>
+<span class="recTools"><button type="button" class="chip on" id="recToolV" title="Auswählen + ziehen (V)" aria-label="Auswahl"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 1.5v12l3-3 2 4.3 1.9-.9-2-4.1h4.1z" fill="currentColor"/></svg></button><button type="button" class="chip" id="recToolC" title="Klinge: Klick ins Stück schneidet dort (C)" aria-label="Klinge"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M10.5 1 15 5.5 7 13.5 2.5 9z" fill="currentColor"/><path d="M1.5 10.5 5.5 14.5" stroke="currentColor" stroke-width="1.6"/></svg></button></span>
+<button type="button" class="chip" id="recSplit" title="Am Spielkopf schneiden (S oder ⌘K)">✂ Schneiden</button><button type="button" class="chip" id="recDel" title="Ausgewähltes Stück raus, der Rest rückt nach (⌫)">🗑</button><span class="hint" id="recMsg"></span>
+<button type="button" class="chip zq" id="recZo" title="Rauszoomen (−)">−</button><button type="button" class="chip zq" id="recZf" title="Alles / Song-Länge zeigen (0)">⤢</button><button type="button" class="chip zq" id="recZi" title="Reinzoomen (+)">＋</button><button type="button" class="chip zq" id="recKeys" title="Tasten">⌨</button><button type="button" class="chip zq" id="recReset" title="Von vorn anfangen">↺</button>
+<div class="recKeyBox" id="recKeyBox" hidden><b>S</b><span>am Spielkopf schneiden</span><b>C / V</b><span>Klinge / Auswahl</span><b>⌫</b><span>Stück raus, Rest rückt nach</span><b>Q / W</b><span>links / rechts vom Spielkopf weg</span><b>⌘X ⌘C ⌘V</b><span>ausschneiden, kopieren, einfügen</span><b>⌥ + ziehen</b><span>Stück verdoppeln</span><b>← →</b><span>1 Bild (⇧ 1 s)</span><b>↑ ↓</b><span>zum Schnitt davor / danach</span><b>+ − 0</b><span>Zoom</span><b>⌘Z</b><span>zurück</span></div></div>
+<div class="recTl" id="recTl"><canvas id="recCv"></canvas><i class="ph" id="recTlPh"></i><i class="rz" id="recRz" hidden></i></div>
+<div class="recSb" id="recSb"><i id="recSbT"></i></div>
+<div class="recShelf" id="recShelf" hidden><b>Raus&shy;geschnitten</b><div id="recShelfB"></div></div></div>
+</div>
+<aside class="card side">
+<h3>Zuschnitt</h3><div class="seg" id="recFmt"><button type="button" data-v="54">5:4</button><button type="button" data-v="169">16:9</button><button type="button" data-v="239">2,39:1</button>
+<button type="button" data-v="45">4:5</button><button type="button" data-v="11">1:1</button><button type="button" data-v="916">9:16</button>
+<button type="button" data-v="frei">Frei</button></div>
+<h3>Drehen <b class="fxFor recDeg" id="recDeg" title="Zurück auf 0°">0°</b></h3><div class="recDialR"><button type="button" class="chip" id="recRm" aria-label="Halbes Grad nach links">−</button><canvas id="recDial"></canvas><button type="button" class="chip" id="recRp" aria-label="Halbes Grad nach rechts">＋</button></div>
+<h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
+<h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
+<h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
+<h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Glitzer</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="echo">Nachzieher</button><button type="button" data-v="strahlen">Strahlen</button></div>
+<div class="fxcols" id="recFxCol" hidden></div>
+<div id="recFxTr" hidden><h3>Übergang</h3><div class="seg fxseg" id="recFxHard"><button type="button" data-v="weich" title="Blendet weich rein und raus">Weich</button><button type="button" data-v="hart" title="Schlagartig an der Schnittstelle">Hart</button><button type="button" data-v="flackern" title="Springt an wie eine Röhre">Flackern</button><button type="button" data-v="scan" title="Eine Lichtlinie fährt durchs Bild und schaltet um">Scan</button><button type="button" data-v="glitch" title="Bildstreifen springen einzeln um">Glitch</button></div></div>
+<button type="button" class="chip fxall" id="recFxAll" hidden>Auf alle Stücke</button>
+
+</aside></div></section>
+
+<section class="pane" id="p-song" hidden><div class="card main solo">
+<h2>Song &amp; Ausschnitt</h2>
+<div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
+<div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
+<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<p class="hint" id="songWait"></p>
+<div id="songUI" hidden>
+<div class="wave"><canvas id="wave"></canvas></div>
+<p class="info" id="songInfo"></p>
+<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
+</div></div></section>
+
+<section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
+<div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
+<div class="txtop"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
+<div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div>
+<div class="txgo"><button class="pri" id="txGo">Text aus dem Ausschnitt erkennen</button></div></div>
+<details class="help"><summary>Songtext einfügen (optional)</summary>
+<textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
+<div class="tl" id="tl" title="Ziehen = verschieben · ⇧ dazu = alles ab hier · Ränder = Anfang/Ende · Klick = ab da abspielen"><canvas id="tlc"></canvas></div>
+
+<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button><button id="capRe" title="Legt deinen Text neu auf den Ton. Zeilen, die du selbst geschoben hast, bleiben stehen.">⏱ Timing neu</button>
+<span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="ich" selected>Wie ich schreibe</option><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6">Zweizeilig</option></select>
+<label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
+<div class="caps" id="caps"></div>
+</div>
+<aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
+<h3>Stil</h3><div class="styles3" id="presets"></div>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="digital">Digital</option></select>
+<label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
+<div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
+<details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
+<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
+<label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
+<select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
+<div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
+<div><label for="capPos">Position</label><select id="capPos"><option value="mitte">Mitte</option><option value="unten">Unten</option><option value="oben">Oben</option><option value="untertitel">Ganz unten (Untertitel)</option></select></div></div>
+<label for="capY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="capY" class="capYr" min="-15" max="15" step="0.5" value="0">
+<label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto</option><option value="stark">Schatten</option><option value="aus">Aus</option></select>
+<label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
+<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
+<label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
+</div></div></section>
+
+<section class="pane" id="p-clips" hidden><div class="lay">
+<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? Englisch findet mehr · Enter = suchen"></textarea><button class="pri" id="find">Suchen</button></div>
+<div class="chips" id="typeIdeas"></div>
+<details class="help srcs"><summary>Quellen</summary><div class="srcrow">
+<label class="chk"><input type="checkbox" id="pixabay" checked> Pixabay</label>
+<label class="chk"><input type="checkbox" id="pexels" checked> Pexels (mit Schlüssel)</label>
+<label class="chk"><input type="checkbox" id="archive" checked> Internet Archive (alte Filme)</label>
+<label class="chk"><input type="checkbox" id="wikimedia" checked> Wikimedia Commons</label></div></details>
+<div class="ownAdd"><label class="filebtn" id="ownBtn">+ Eigene Videos<input type="file" id="fOwn" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple></label><button type="button" class="ghost" id="ownRe" title="Ordner jetzt neu einlesen">↻ Neu laden</button><button type="button" class="ghost" id="ownDir" title="Ordner im Finder öffnen">Ordner öffnen</button><button type="button" class="ghost" id="ownAll" hidden title="Alle eigenen Clips in den Papierkorb (zurücklegbar)">🗑 Alle entfernen</button><span class="hint" id="ownMsg"></span></div>
+<div id="pickEmpty" class="empty">Such oben nach Clips.</div>
+<div id="pickBody" hidden><div id="rows"></div></div></div>
+<aside class="card side"><h2>Deine Auswahl</h2><p class="hint" id="selInfo"></p><div class="strip tray" id="tray"></div>
+<button class="pri" id="build" disabled>Video bauen</button>
+<div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></aside>
+</div></section>
+
+<section class="pane" id="p-result" hidden><div class="lay">
+<div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
+<div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
+<div id="vbox"></div></div>
+<aside class="card side" id="post" hidden>
+<div id="txtBox" hidden><h3 id="txtH">Text</h3><div class="presets" id="txtChips"></div>
+<label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
+<div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
+<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
+<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
+<h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
+<p class="hint" id="finMsg"></p>
+<div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
+<label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
+<label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
+<div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
+<button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
+<button id="exportBtn" class="pri">An Clip Transfer senden</button>
+<button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
+<div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
+<h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
+<div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
+</aside></div></section>
+
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navNext" class="pri">Weiter →</button></div>
+
+<input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
+
+<div class="sheet" id="sheet" hidden><div class="sbox">
+<div class="shead"><b id="sheetTitle"></b><button id="sheetClose">✕</button></div>
+<div id="sheetRecent"><div class="recent" id="recent"></div>
+<p class="hint">☁️ = gesendet</p></div>
+<div id="sheetLearn"><div class="btns"><button id="lReport" class="pri">📄 Bericht für Claude speichern</button><button id="lRefresh">↻ Neu auswerten</button></div>
+<p class="hint" id="lMsg">Bleibt auf deinem Mac.</p><div id="learnBody" class="learn"></div></div>
+<div id="sheetStats"><div id="shotDrop" class="drop"><b>📸 Screenshots reinziehen</b>
+<p class="hint">Insights-Screenshots von Instagram oder TikTok.</p>
+<div class="btns"><button type="button" id="shotPick" class="pri">Bilder wählen …</button><button type="button" id="shotInbox">Aus iCloud holen</button></div>
+<p class="hint" id="shotHint">iCloud: <b id="shotInboxName">clip transfer/Zahlen</b> · ⌘V geht auch</p>
+<input type="file" id="shotFile" accept="image/*,.heic" multiple hidden></div>
+<div id="shotReview" hidden></div>
+<div id="statsMd" class="learn"></div><div id="statsList"></div></div>
+<div id="sheetSettings"><div id="keys">
+<h3>Schlüssel</h3>
+<label for="kPix">Pixabay-API-Schlüssel</label><input type="text" id="kPix" autocomplete="off" placeholder="kostenlos auf pixabay.com/api/docs">
+<p class="hint">Bei Pixabay anmelden, dann auf <a href="https://pixabay.com/api/docs/" target="_blank">pixabay.com/api/docs</a> runterscrollen: dort steht dein Key (grün markiert).</p>
+<label for="kPex">Pexels-API-Schlüssel (optional)</label><input type="text" id="kPex" autocomplete="off" placeholder="leer lassen, wenn du keinen hast">
+<div class="btns"><button id="saveKeys">Speichern</button><span class="hint" id="keyMsg"></span></div>
+<h3>Feintuning</h3>
+<div class="row"><div><label for="trans">Übergänge</label><select id="trans"><option value="dezent" selected>Dezent</option><option value="viel">Viele</option><option value="off">Keine</option></select></div>
+<div><label for="length">Länge ohne Song</label><select id="length"><option value="auto" selected>Organisch (15–40 s)</option><option>15</option><option>30</option><option>45</option><option>60</option><option>90</option></select></div></div>
+<div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
+<div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
+<label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
+<label class="chk"><input type="checkbox" id="match" checked> Farben angleichen</label>
+<p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
+<h3>Updates</h3><p class="hint" id="updInfo">Kommen automatisch.</p>
+<ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
+<h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
+<div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
+<button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
+<h3>Speicher</h3><p class="hint" id="storeInfo"></p>
+<div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>
+<h3>Mac-App</h3><p class="hint" id="appInfo"></p>
+<div class="btns"><button id="appInstall">🖥 Als Mac-App installieren</button><button id="appQuit">⏻ Beenden</button></div>
+<h3>Version __VERSION__ – Neu</h3><div id="changelog" class="hint"></div></div></div></div></div>
+</div>
+<div id="modal" hidden><div class="mbox"><div id="mBody"></div><div class="mbar"><span id="mInfo" class="hint"></span>
+<a id="mLink" target="_blank">Quelle ↗</a><button class="pri" id="mSel" style="width:auto;margin:0">Auswählen</button><button id="mClose">Schließen</button></div></div></div>
+<script>
+@@SKRIPT@@
+</script></body></html>

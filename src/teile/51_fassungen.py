@@ -1,0 +1,280 @@
+def rec_name(name):
+    """Gestauchte Fassung (…_squash408.mp4) hat dieselben Schnitte wie das Original → dessen Rezept/Text."""
+    # v2.19: auch …_squash1600x408 und nochmal Gesendetes (…_v2.mp4)
+    return re.sub(r"(_squash[\dx]+)?(_v\d+)?\.mp4$", ".mp4", os.path.basename(str(name)))
+
+
+def recipe_path(name):
+    return os.path.join(TMP, "recipe_" + os.path.basename(name)[:-4] + ".json")
+
+
+def save_recipe(name, rec):
+    try:
+        json.dump(rec, open(recipe_path(name), "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception as e:
+        logline("Rezept nicht gespeichert: %r" % e)
+
+
+# v2.10: „erste Runde brutal nice, Modus gewechselt, zurück – und Schnitt + Effekte waren ganz anders“. Jede Fassung
+# eines Videos (Rezept = Schnitte + Seed + Look) kommt vor dem Neu-Rendern in einen Verlauf. Zurück auf einen Schnitt-Stil,
+# den das Video schon hatte → genau diese Schnitte wieder; „Frühere Fassungen“ holt jede alte Fassung 1:1 zurück.
+HIST_MAX = 8
+
+
+def hist_path(name):
+    return os.path.join(TMP, "hist_" + os.path.basename(name)[:-4] + ".json")
+
+
+def hist_sig(rec):
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"]
+
+
+def hist_id(rec):
+    return "%08x" % zlib.crc32(json.dumps(hist_sig(rec)).encode())
+
+
+# v2.12: Videos von vor v2.10 – beim ersten Rendern lief der Zufall anders als bei jedem „neuen Look“ danach (match_order
+# mischte mit demselben rnd, „avoid“ kam aus intros.json). Die erste Fassung lässt sich trotzdem genau nachbauen: log.txt
+# sagt, welche Übergänge/Akzente/Tempo-Rampen sie hatte → die paar möglichen Zufalls-Zustände durchprobieren (nur planen,
+# nicht rendern), bis dasselbe herauskommt. Gefunden → steht im Rezept (`_pre`, `_avoid`), jeder Look-Wechsel passt dazu.
+_LEGACY = {}
+
+
+def first_render_log(name):
+    """Was beim allerersten Rendern von `name` im Protokoll steht: Look + Übergänge/Akzente/Tempo-Rampe."""
+    try:
+        with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+            lines = [ln.rstrip("\n")[20:] for ln in f]
+    except OSError:
+        return None
+    end = next((i for i, ln in enumerate(lines) if ln == "Fertig: " + name), None)
+    if end is None:
+        return None
+    beg = next((i for i in range(end, -1, -1) if lines[i].startswith("=== NEUES VIDEO ===")), None)
+    if beg is None or any(ln.startswith("Fertig: ") for ln in lines[beg:end]):
+        return None                                      # mehrere Varianten in einem Durchgang → nicht eindeutig
+    blk = lines[beg:end]
+    look = None
+    for ln in blk:
+        m = re.search(r"Schnitt: .* · Look: (.+)$", ln)
+        if m:
+            look = next((k for k, v in LOOK_NAMES.items() if v == m.group(1).strip()), None)
+    keep = [ln for ln in blk if re.match(r"  (\d+ Übergänge|Akzente auf dem Beat|Tempo-Rampe): ", ln)]
+    return {"look": look, "lines": keep}
+
+
+def legacy_fix(name, rec):
+    """Zufalls-Zustand der ersten Fassung eines alten Videos finden → {pre, avoid, look} oder None."""
+    o = rec.get("o") or {}
+    if "_avoid" in o or rec.get("vi") or o.get("mode") == "eins":
+        return None
+    key = (name, rec.get("seed"), json.dumps(rec.get("picks"), sort_keys=True)[:4000])
+    if key in _LEGACY:
+        return _LEGACY[key]
+    res = None
+    try:
+        fr = first_render_log(name)
+        if fr and all(os.path.isfile(s_["path"]) for s_ in rec["sources"]):
+            look = fr["look"] or rec["look"]
+            got = []
+
+            class _Dry:
+                id = "dry"
+
+                def say(self, msg, *a):
+                    got.append(msg)
+            n = len(rec["picks"])
+            pres = [1, 2, 3] if o.get("match", True) and n > 2 else [0]
+            for pre in pres:
+                for av in [None] + list(EDGE_KINDS):
+                    srcs = json.loads(json.dumps(rec["sources"]))
+                    picks = [dict(p, c=srcs[p["c"]]) for p in json.loads(json.dumps(rec["picks"]))]
+                    del got[:]
+                    render_variant(_Dry(), picks, rec["W"], rec["H"], dict(o, _avoid=av, _pre=pre), rec["terms"], rec["chaos"],
+                                   rec["stamp"], 0, 1, look, rec["style"], "", seed=rec.get("seed"), dry=True)
+                    if [g for g in got if re.match(r"  (\d+ Übergänge|Akzente auf dem Beat|Tempo-Rampe): ", g)] == fr["lines"]:
+                        res = {"pre": pre, "avoid": av, "look": look}
+                        break
+                if res:
+                    break
+    except Exception as e:
+        logline("Erste Fassung nicht nachbaubar (%s): %r" % (name, e))
+        res = None
+    _LEGACY[key] = res
+    return res
+
+
+def hist_list(name):
+    """Frühere Fassungen fürs Menü (neueste zuerst), ohne die, die gerade zu sehen ist."""
+    cur = load_json(recipe_path(name), None)
+    out = []
+    fx = legacy_fix(name, cur) if cur else None
+    if fx:
+        out.append({"id": "first", "look": LOOK_NAMES.get(fx["look"], fx["look"]), "cut": CUT_NAMES.get(cur.get("cut") or "normal"),
+                    "t": "Erste", "n": len(cur.get("picks") or [])})
+    for e in reversed(load_json(hist_path(name), [])):
+        r = e.get("rec") or {}
+        if cur and hist_sig(r) == hist_sig(cur):
+            continue
+        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")),
+                    "cut": CUT_NAMES.get(r.get("cut") or "normal", r.get("cut")), "t": time.strftime("%H:%M", time.localtime(e.get("t") or 0)),
+                    "n": len(r.get("picks") or [])})
+    return out
+
+
+def hist_push(name, rec, drop_id=None):
+    h = [e for e in load_json(hist_path(name), []) if e.get("sig") != hist_sig(rec) and e.get("id") != drop_id]
+    h.append({"id": hist_id(rec), "t": time.time(), "sig": hist_sig(rec), "rec": rec})
+    try:
+        save_json(hist_path(name), h[-HIST_MAX:])
+    except Exception as e:
+        logline("Verlauf nicht gespeichert: %r" % e)
+
+
+def relook(job):
+    """Gleiche Clips, gleicher Song – nur neuer Look (gleiche Schnitte) oder neuer Schnitt."""
+    name = os.path.basename(job.opts["_relook"])
+    rec = load_json(recipe_path(name), None)
+    if not rec:
+        raise UserError("Zu diesem Video fehlen die Bau-Infos – bitte einmal neu bauen.")
+    old = json.loads(json.dumps(rec))
+    hist = load_json(hist_path(name), [])
+    want, ent = job.opts.get("restore"), None
+    first = want == "first"
+    if first:
+        want = None
+        if not legacy_fix(name, rec):
+            raise UserError("Die erste Fassung lässt sich nicht mehr nachbauen.")
+    if want:
+        ent = next((e for e in hist if e.get("id") == want), None)
+        if not ent:
+            raise UserError("Diese Fassung ist nicht mehr gespeichert.")
+    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix")
+          and rec["o"].get("mode") != "eins"):
+        ent = next((e for e in reversed(hist) if ((e.get("rec") or {}).get("cut") or "normal") == job.opts["cut"]), None)
+    if ent:                                              # alte Fassung: ihre Schnitte, ihr Seed (= ihre Übergänge/Kamera)
+        er = ent["rec"]
+        if not all(os.path.isfile(s_["path"]) for s_ in er["sources"]):
+            raise UserError("Die Clips dieser Fassung sind nicht mehr da.")
+        o_keep = rec["o"]
+        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal", _avoid=(er.get("o") or {}).get("_avoid"),
+                              _pre=(er.get("o") or {}).get("_pre")))
+        if not want:
+            rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    sources = rec["sources"]
+    if not all(os.path.isfile(s_["path"]) for s_ in sources):
+        raise UserError("Die Clips dazu sind nicht mehr da – bitte neu bauen.")
+    o = rec["o"]
+    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    o["captions"], o["capstyle"], o["lofi"] = m.get("captions") or [], m.get("capstyle") or {}, m.get("lofi") or o.get("lofi") or "leicht"
+    if o.get("song") and not os.path.isfile(o["song"].get("path") or ""):
+        raise UserError("Der Song dazu ist nicht mehr da.")
+    look = job.opts.get("look") if job.opts.get("look") in LOOK_NAMES else rec["look"]
+    if not ent and "_avoid" not in o:                    # altes Video (vor v2.10): Zufall wie beim ersten Rendern
+        fx = legacy_fix(name, rec)
+        o["_avoid"], o["_pre"] = (fx["avoid"], fx["pre"]) if fx else (None, 0)
+        if first:
+            look = fx["look"]
+    style, chaos, cut = rec["style"], rec["chaos"], rec.get("cut") or "normal"
+    picks = [dict(p, c=sources[p["c"]]) for p in rec["picks"]]
+    newcut = None if ent else job.opts.get("cut")
+    remix = bool(job.opts.get("remix")) and not ent
+    if remix and newcut not in CUTS:
+        newcut = cut if cut in CUTS else "normal"
+    fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
+    if fresh and o.get("mode") != "eins":
+        style, fx = CUTS[newcut]
+        chaos = {"on": "on", "light": "light"}.get(fx, 0)
+        cut = o["cut"] = newcut
+        total = sum(p["L"] for p in picks)
+        for s_ in sources:
+            s_["last"], s_["usedw"] = None, []
+        rnd = random.Random()
+        grid = beat_grid(o.get("song"), total)
+        bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
+        drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
+        intro = pick_intro(rnd, total, style, len(sources))
+        say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
+        picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
+                          grid, cap_starts(o), job)
+        say_intro(job, picks)
+        job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+    elif first:
+        job.say("Erste Fassung zurück (aus dem Protokoll nachgebaut): %s · %s" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
+    elif want:
+        job.say("Frühere Fassung zurück: %s · %s (gleiche Schnitte und Effekte wie damals)" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
+    elif ent:
+        job.say("Schnitt „%s“ wie vorhin (gemerkt) · Look: %s – für einen neuen Schnitt: 🎲 Neu mischen"
+                % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
+    else:
+        job.say("Neuer Look: %s (gleiche Schnitte)" % LOOK_NAMES.get(look, look), 5)
+    job.rec_sources = sources
+    job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
+    final = os.path.join(OUT, name)
+    drop_base(final)
+    o["cut"] = cut
+    render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "",
+                   seed=None if fresh else rec.get("seed"))
+    if job.file and job.file != name and os.path.isfile(hist_path(name)):
+        os.replace(hist_path(name), hist_path(job.file))    # Name hat sich geändert → Verlauf zieht mit
+    hist_push(job.file or name, old, drop_id=ent.get("id") if ent else None)
+    if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
+        try:
+            os.remove(final)
+        except OSError:
+            pass
+    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
+
+
+def look_previews(name):
+    """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
+    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
+    rec = load_json(recipe_path(name), None)
+    if not rec:
+        return None
+    W, H = rec["W"], rec["H"]
+    w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2
+    p = max(rec["picks"], key=lambda q: q["L"])
+    src = rec["sources"][p["c"]]
+    if not os.path.isfile(src["path"]):
+        return None
+    t = p["start"] + min(p["L"] * p["speed"] * 0.4, 2.0)
+    key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
+    out = {}
+
+    vids = {}
+    clip_len = max(1.2, min(2.5, p["L"] * p["speed"]))
+
+    def one(lk):
+        f = os.path.join(TMP, "lp_%d_%s.jpg" % (key, lk))
+        if not os.path.isfile(f):
+            vf = seg_filter(w, h, 1.0, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
+            try:
+                run_ff(["-ss", "%.2f" % t, "-i", src["path"], "-vf", vf, "-frames:v", "1", "-q:v", "3", f])
+            except Exception as e:
+                logline("Look-Vorschau %s: %s" % (lk, str(e)[-200:]))
+                return
+        out[lk] = os.path.basename(f)
+        v = os.path.join(TMP, "lp_%d_%s.mp4" % (key, lk))
+        if not os.path.isfile(v):
+            vf = seg_filter(w, h, clip_len, 1.0, lk, 0, random.Random(7), False, src.get("crop"), subj={})
+            try:
+                run_ff(["-ss", "%.2f" % p["start"], "-i", src["path"], "-t", "%.2f" % clip_len, "-vf", vf, "-an", "-r", "24",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", v])
+            except Exception as e:
+                logline("Look-Vorschau (bewegt) %s: %s" % (lk, str(e)[-200:]))
+                return
+        vids[lk] = os.path.basename(v)
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(one, PICK_LOOKS))
+    m = load_json(base_paths(os.path.join(OUT, name))[1], {})
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
+            "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
+            "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
+            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
+
+
+def _finish_build(job, picks):
+    used =list(load_json(USED, [])) + [p["c"]["id"] for p in picks]
+    save_json(USED, used[-3000:])

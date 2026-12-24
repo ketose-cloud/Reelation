@@ -1,0 +1,75 @@
+/* ---------- Song: laden, analysieren, Ausschnitt wählen ---------- */
+let song=null,AC=null,srcNode=null,playT0=0,raf=0;
+const fmt=t=>Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');
+function ac(){if(!AC){const C=window.AudioContext||window.webkitAudioContext;AC=new C()}return AC}
+function analyze(buf){const sr=buf.sampleRate,hop=512,n=Math.floor(buf.length/hop),A=buf.getChannelData(0),B=buf.numberOfChannels>1?buf.getChannelData(1):A;
+ const low=new Float32Array(n),full=new Float32Array(n),k=Math.exp(-2*Math.PI*160/sr);let lp=0;
+ for(let i=0;i<n;i++){let sl=0,sf=0;const o=i*hop;for(let j=0;j<hop;j++){const x=(A[o+j]+B[o+j])*.5;lp=k*lp+(1-k)*x;sl+=lp*lp;sf+=x*x}low[i]=Math.sqrt(sl/hop);full[i]=Math.sqrt(sf/hop)}
+ const fps=sr/hop,on=new Float32Array(n);for(let i=1;i<n;i++)on[i]=Math.max(0,Math.log1p(low[i]*60)-Math.log1p(low[i-1]*60))*1.5+Math.max(0,Math.log1p(full[i]*60)-Math.log1p(full[i-1]*60));
+ const P=new Float64Array(n+1);for(let i=0;i<n;i++)P[i+1]=P[i]+on[i];const o2=new Float32Array(n),W=8;for(let i=0;i<n;i++){const a=Math.max(0,i-W),b=Math.min(n,i+W+1);o2[i]=Math.max(0,on[i]-(P[b]-P[a])/(b-a))}
+ const minL=Math.floor(60*fps/200),maxL=Math.ceil(60*fps/60),N=Math.min(n,Math.floor(fps*90)),st=Math.max(0,Math.floor(n/2-N/2)),sc=new Float32Array(maxL+2);let best=0,bl=Math.round(fps/2);
+ for(let l=minL;l<=maxL;l++){let s=0;for(let i=st;i<st+N-l;i++)s+=o2[i]*o2[i+l];const bpm=60*fps/l;sc[l]=s*Math.exp(-.5*Math.pow(Math.log2(bpm/120),2));if(sc[l]>best){best=sc[l];bl=l}}
+ let lag=bl;if(bl>minL&&bl<maxL){const y0=sc[bl-1],y1=sc[bl],y2=sc[bl+1],d=y0-2*y1+y2;if(d<0)lag=bl+.5*(y0-y2)/d}
+ let bpm=60*fps/lag;while(bpm<70){bpm*=2;lag/=2}while(bpm>180){bpm/=2;lag*=2}
+ let bp=0,bs=-1;for(let p=0;p<lag;p+=.5){let s=0;for(let x=p;x<n;x+=lag)s+=o2[Math.round(x)]||0;if(s>bs){bs=s;bp=p}}
+ const beats=[];for(let x=bp;x<n;x+=lag)beats.push(x/fps);
+ const kick=i=>{let m=0;for(let j=-2;j<=2;j++){const q=i+j;if(q>0&&q<n)m=Math.max(m,Math.log1p(low[q]*60)-Math.log1p(low[q-1]*60))}return m};
+ const ph=[0,0,0,0];beats.forEach((b,i)=>{ph[i%4]+=kick(Math.round(b*fps))});const k0=ph.indexOf(Math.max(...ph));
+ return{bpm,period:lag/fps,beats,bar0:beats[k0]||0,full,fps,dur:buf.duration}}
+function snapBeat(t){const b=song.an.beats;let m=b[0]||0;for(const x of b)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+function curBpm(){const v=parseFloat($('bpm').value);return v>0?v:song.an.bpm}
+function phraseLen(len){const p=32*60/curBpm();return Math.max(p,Math.round(len/p)*p)}
+function loudest(len){const an=song.an,w=Math.max(1,Math.floor(len*an.fps)),f=an.full;if(w>=f.length)return 0;let s=0;for(let i=0;i<w;i++)s+=f[i];let best=s,bi=0;for(let i=w;i<f.length;i++){s+=f[i]-f[i-w];if(s>best){best=s;bi=i-w+1}}return snapBeat(bi/an.fps)}
+function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(t*an.fps),b=Math.floor((t+bar*2)*an.fps);let s=0,c=0;for(let i=a;i<b&&i<an.full.length;i++){s+=an.full[i];c++}return c?s/c:0};
+ let best=1.3,drop=0;const ts=[];if(useDowns())song.an.downs.forEach(t=>{if(t>=song.start+bar*2-0.01&&t<song.end-bar*2)ts.push(t)});else for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar)ts.push(t);
+ for(const t of ts){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
+function barLen(){return 4*60/curBpm()}
+function useDowns(){return !!(song&&song.an.downs&&song.an.downs.length>1&&$('bpm').dataset.auto)}
+function nearDown(t){const D=downsAll();let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
+function downsAll(){const D=song.an.downs;return D[0]>0.05?[0].concat(D):D}   // v2.15: Songanfang geht immer
+async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if(!song||song.id!==id)return;let r;
+  try{r=await api('/api/beats?id='+encodeURIComponent(id)+(retry&&!k?'&retry=1':''))}catch(e){return}
+  if(!song||song.id!==id)return;
+  if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
+   if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
+   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+  if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
+  if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
+function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
+function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)*bar)}
+function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min(song.an.dur,b);info();draw();return}
+ if(useDowns()){const D=downsAll(),d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
+  const s0=D[i],want=Math.max(0.5,b-a);let j=i+1;while(j+1<D.length&&Math.abs(D[j+1]-s0-want)<Math.abs(D[j]-s0-want))j++;
+  song.start=s0;song.end=Math.min(d,D[j]);const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();return}
+ const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
+ while(song.start+len>d+0.05&&len>bar)len-=bar;song.end=Math.min(d,song.start+len);
+ const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw()}
+function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
+ $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
+function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
+ const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
+ const per=an.full.length/W;let mx=0;for(const v of an.full)if(v>mx)mx=v;
+ for(let i=0;i<W;i++){let m=0;for(let j=Math.floor(i*per);j<Math.floor((i+1)*per);j++)m=Math.max(m,an.full[j]||0);const h=Math.max(1,m/mx*H*.9);const inR=i>=x(song.start)&&i<=x(song.end);c.fillStyle=inR?'#ffd60a':'#4a5070';c.fillRect(i,(H-h)/2,1,h)}
+ const bar=barLen(),z=song.an.bar0||0;const line=(t,big)=>{c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)};
+ if(useDowns())song.an.downs.forEach((t,i)=>line(t,i%4===0));else{let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++)line(t,bi%4===0)}
+ c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
+ const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
+ (song.lyr||[]).forEach(([a,b])=>{c.fillStyle='#4ade80';c.fillRect(x(a),2,Math.max(2,x(b)-x(a)-1),5)});
+ if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.textAlign='right';c.strokeStyle='rgba(11,12,18,.85)';c.lineWidth=3;c.strokeText('schon Text',W-6,22);c.fillText('schon Text',W-6,22);c.textAlign='left'}
+ if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
+async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade Song hoch …';let j;
+ try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
+ catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm im Terminal noch?';return}
+ if(j.error){w.textContent=j.error;return}
+ await useSong(j,f.name);songLib()}
+// v2.15 – „man sieht nicht, welcher Teil vom Song schon Text hat“: gespeicherte Zeilen als Balken über der Welle
+async function songLyr(){if(!song)return;const id=song.id;try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);
+ if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);draw()}}catch(e){}}
+async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
+ try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
+  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';beatsAI(j.id);songLyr();
+  ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
+ catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
+let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
