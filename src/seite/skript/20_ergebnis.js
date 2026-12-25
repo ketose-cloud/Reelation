@@ -16,11 +16,7 @@ function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{con
  b.classList.toggle('on',!!p&&!!st&&p.look===st.look)});
  if(st&&$('capY')){$('capY').value=Math.round((+st.yoff||0)*1000)/10;capYUI()}}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
- document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=true);$('txtMsg').textContent='Setzt Text „'+n+'“ …';
- const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video ist
- document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
- if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n;if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
- ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
+ txtUI(capStyle());const e=await erText({capstyle:capStyle()},$('txtMsg'));if(e)return;if(curInfo)curInfo.capstyle=capStyle();ev('recaption',{file:last,style:capStyle(),preset:n})}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
  if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
@@ -36,6 +32,7 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
  $('histBox').hidden=!(r.hist||[]).length;
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
+ if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
  $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
@@ -45,7 +42,7 @@ function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRat
  ev('rating',{value:v,file:last,comment:c,mode:lastMode,selected:[...sel.keys()]});
  $('rMsg').textContent=v==='comment'?'✓ Kommentar gespeichert':'✓ Bewertung gespeichert';$('rComment').value=''}
 $('up').onclick=()=>rate('up');$('down').onclick=()=>rate('down');$('rSend').onclick=()=>rate('comment');
-$('go').onclick=()=>{lastMode='auto';go()};let lastNv=1;$('reveal').onclick=()=>api('/api/reveal',{file:last});
+$('go').onclick=()=>{lastMode='auto';go()};let lastNv=1;$('reveal').onclick=async()=>{await erFertig();api('/api/reveal',{file:last})};
 
 
 /* ---------- Finish (Lo-Fi) ---------- */
@@ -53,8 +50,8 @@ function setLofi(l){$('lofi').value=l;document.querySelectorAll('#lofiBtns butto
 function finUI(l){document.querySelectorAll('#finBtns button').forEach(b=>b.classList.toggle('on',b.dataset.l===l))}
 document.querySelectorAll('#lofiBtns button').forEach(b=>b.onclick=()=>setLofi(b.dataset.l));
 document.querySelectorAll('#finBtns button').forEach(b=>b.onclick=async()=>{if(!last||b.classList.contains('on'))return;const l=b.dataset.l;
- document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um … (ein paar Sekunden)';
+ document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um …';if(ER)await erFertig();
  const r=await api('/api/refinish',{file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
- if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Umgestellt – gilt ab jetzt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
- const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}});
+ if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Gilt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
+ if(ER)show(last,ER.v.currentTime);finUI(r.lofi)});
 

@@ -62,7 +62,41 @@ def base_paths(video):
     return b, b[:-4] + ".json"
 
 
+def ohne_path(video):
+    """v2.56: das Video ohne Text, aber mit Lo-Fi – darüber zeigt das Fenster den Text live, und Text-Änderungen sparen den Lo-Fi-Durchgang."""
+    return os.path.join(TMP, "ohne_" + os.path.basename(video))
+
+
+def bild_ohne_text(video):
+    """Welche Datei zeigt dasselbe Bild wie `video`, nur ohne Text? None, wenn es keine gibt."""
+    base, meta = base_paths(video)
+    p = ohne_path(video) if LOFI.get(load_json(meta, {}).get("lofi") or "aus") else base
+    return p if os.path.isfile(p) else None
+
+
+_SCHLIFF = threading.RLock()
+
+
+def text_live(video, captions=None, capstyle=None):
+    """v2.56: dieselben Text-Ebenen wie beim Einbrennen – das Fenster legt sie sofort über das Bild ohne Text, eingebrannt wird danach."""
+    base, meta = base_paths(video)
+    src = bild_ohne_text(video)
+    if not src:
+        return {"live": False}
+    m = load_json(meta, {})
+    style = capstyle if capstyle is not None else m.get("capstyle") or {}
+    W, H = video_size(base)
+    r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
+                   src=src)
+    return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
+
+
 def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
+    with _SCHLIFF:                                       # Text-Änderungen brennen im Hintergrund ein – nie zwei gleichzeitig
+        return _finish_video(video, captions, capstyle, lofi, seed)
+
+
+def _finish_video(video, captions, capstyle, lofi, seed):
     """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
     damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
     base, meta = base_paths(video)
@@ -82,25 +116,28 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     if seed is not None or "seed" not in m:
         m["seed"] = seed if seed is not None else random.randint(0, 99999)
     W, H = video_size(base)
-    cur, tmps = base, []
+    cur = base
     caps = clean_caps(m.get("captions"), words=True)
-    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
-        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
-        lofi_pass(cur, t2, m["lofi"], W, H)
-        cur = t2
-    if caps:
-        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
-        info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
-        cur = t1
+    ohne = ohne_path(video)
+    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit runtergerechnet (matschig)
+        st = os.stat(base)
+        sig = [m["lofi"], st.st_size, int(st.st_mtime)]
+        if m.get("ohne") != sig or not os.path.isfile(ohne):
+            t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6])
+            lofi_pass(cur, t2, m["lofi"], W, H)
+            os.replace(t2, ohne)
+            m["ohne"] = sig
+        cur = ohne
+    t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6])
     try:
-        if cur == base:
-            shutil.copyfile(base, video)
+        if caps:
+            info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
         else:
-            os.replace(cur, video)
+            shutil.copyfile(cur, t1)
+        shutil.move(t1, video)
     finally:
-        for t in tmps:
-            if os.path.isfile(t):
-                os.remove(t)
+        if os.path.isfile(t1):
+            os.remove(t1)
     json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
     return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
 

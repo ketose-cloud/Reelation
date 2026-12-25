@@ -108,9 +108,13 @@
 
 <section class="pane" id="p-result" hidden><div class="lay">
 <div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
+<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erShots"><i id="erKopf"></i></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
+<div id="tsBox" hidden><div class="tsK"><h3 id="tsH">Einstellung</h3><button type="button" id="tsX" title="Fertig (Esc)" aria-label="Schließen">✕</button></div><div id="tsG"></div>
+<div id="tsSl"><h3>Inhalt verschieben</h3><div id="tsS" tabindex="0" role="slider" aria-label="Stelle im Clip"><div id="tsW"></div></div></div>
+<p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button></div>
 <div id="txtBox" hidden><h3 id="txtH">Text</h3><div class="presets" id="txtChips"></div>
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>

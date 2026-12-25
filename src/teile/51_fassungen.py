@@ -26,7 +26,8 @@ def hist_path(name):
 
 
 def hist_sig(rec):
-    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"]
+    t = (rec.get("o") or {}).get("_tausch")              # v2.56: getauschte Einstellungen sind eine eigene Fassung
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else [])
 
 
 def hist_id(rec):
@@ -157,10 +158,16 @@ def relook(job):
         if not all(os.path.isfile(s_["path"]) for s_ in er["sources"]):
             raise UserError("Die Clips dieser Fassung sind nicht mehr da.")
         o_keep = rec["o"]
-        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal", _avoid=(er.get("o") or {}).get("_avoid"),
-                              _pre=(er.get("o") or {}).get("_pre")))
+        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
+                              **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
         if not want:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    tausch = job.opts.get("tausch") or []
+    if tausch:
+        if not _tausch_rez(name):
+            raise UserError("Bei diesem Video geht das nicht – einmal „Neu mischen“, dann schon.")
+        tausch_anwenden(rec, tausch)
+        rec["o"]["_tausch"] = zlib.crc32(json.dumps([[p["c"], p["start"]] for p in rec["picks"]]).encode())
     sources = rec["sources"]
     if not all(os.path.isfile(s_["path"]) for s_ in sources):
         raise UserError("Die Clips dazu sind nicht mehr da – bitte neu bauen.")
@@ -186,6 +193,7 @@ def relook(job):
         style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
+        o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             s_["last"], s_["usedw"] = None, []
@@ -199,6 +207,8 @@ def relook(job):
                           grid, cap_starts(o), job)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+    elif tausch:
+        job.say("%d %s getauscht – der Rest bleibt" % (len(tausch), "Einstellung" if len(tausch) == 1 else "Einstellungen"), 5)
     elif first:
         job.say("Erste Fassung zurück (aus dem Protokoll nachgebaut): %s · %s" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
     elif want:
@@ -211,19 +221,19 @@ def relook(job):
     job.rec_sources = sources
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     final = os.path.join(OUT, name)
-    drop_base(final)
     o["cut"] = cut
     render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "",
-                   seed=None if fresh else rec.get("seed"))
+                   seed=None if fresh else rec.get("seed"), plan=None if fresh else rec.get("plan"))
     if job.file and job.file != name and os.path.isfile(hist_path(name)):
         os.replace(hist_path(name), hist_path(job.file))    # Name hat sich geändert → Verlauf zieht mit
     hist_push(job.file or name, old, drop_id=ent.get("id") if ent else None)
     if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
+        drop_base(final)
         try:
             os.remove(final)
         except OSError:
             pass
-    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
+    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (%d getauscht)" % len(tausch) if tausch else " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
 
 
 def look_previews(name):

@@ -49,7 +49,7 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.55"
+VERSION = "2.56"
 
 
 CHANGELOG = [
@@ -6196,7 +6196,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     return out, n
 
 
-def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False):
+def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False, plan=None):
     # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
     seed_given = seed is not None
     seed = seed if seed_given else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
@@ -6223,84 +6223,89 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                                      random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte
         if npun:
             job.say("  Ranschnitte: %d× läuft die Einstellung weiter, nur enger aufs Motiv (statt A-B-A-B)%s" % (npun, tag))
-    match = o.get("match", True) and len(picks) > 2
-    pans, cont = [0] * len(picks), 0
-    if match:
-        for p in picks:                                  # einmal messen, steht danach im Rezept
-            if "mot" not in p:
-                p["mot"] = motion_profile(p["path"], p["start"], p["need"], p["c"].get("crop"))
-        h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
-        # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
-        # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
-        nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
-                                                 {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
-                                                 {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
-        for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
-            idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
-            rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
-        vx = lambda i, side: ((picks[i].get("mot") or {}).get(side) or (0.0, 0.0))[0]
-        for i in range(1, len(picks)):
-            a, b = vx(i - 1, "e"), vx(i, "a")
-            if abs(a) >= 0.04 and abs(b) >= 0.04 and a * b > 0:
-                cont += 1
-            elif abs(a) >= 0.06 and abs(b) < 0.04:
-                pans[i] = -1 if a > 0 else 1             # ruhige Einstellung: virtuelle Kamera nimmt die Bewegung mit
-                cont += 1
-        if cont:
-            job.say("  Match-Cuts: an %d %s läuft die Bewegung weiter%s%s"
-                    % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
-    if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
-        o["_avoid"] = mem[-1].get("trans") if mem else None
-        if o.get("mode") != "eins" and level != "off":   # v2.35: Handschrift (eigener Zufall – rnd bleibt wie vorher)
-            o["_fx"], o["_fxr"] = pick_hand(random.Random(seed ^ 0xF0F0), chaos, mem)
-    hand, recent = o.get("_fx"), tuple(o.get("_fxr") or ())
-    if hand and vi == 0 and not dry:
-        job.say("  Handschrift: %s" % FX_HANDS.get(hand, (hand,))[0])
-    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"), hand=hand, recent=recent)
-    for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
-        if p.get("punch") and i < len(trans):
-            trans[i] = None
-    if match:
-        for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
-            if t and t[0] == "whip" and i > 0:
-                v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
-                if abs(v) >= 0.05:
-                    trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
-    if not seed_given and vi == 0:
-        h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
-        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
-        remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
-                        "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"],
-                        "fx": hand, "kinds": sorted({t[0] for t in trans if t} | {a[1] for a in acc})})
+    fest = plan_holen(plan, len(picks))                   # v2.56: gleicher Schnitt → gleiche Übergänge, Akzente, Rampen und Farben wie gemerkt
+    if fest:
+        trans, acc, ramps, pans, grades = fest
+        cont, match = 0, False
     else:
-        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
-    ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
-    for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
-        if rp:
-            p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)
-            dur = float(p["c"].get("dur") or 0)
-            if dur and need + 0.3 > dur:
-                ramps[i] = None
-            elif dur and p["start"] + need + 0.3 > dur:
-                st = max(0.0, dur - need - 0.3)
-                if any(j != i and q["path"] == p["path"] and st < q["start"] + q["L"] * q["speed"] + 0.5
-                       and q["start"] < st + need + 0.5 for j, q in enumerate(picks)):
-                    ramps[i] = None                      # zurückschieben würde eine schon gezeigte Stelle wiederholen
-                else:
-                    picks[i] = dict(p, start=st)
-    if any(ramps):
-        tt = [0.0] + cut_times(picks)
-        job.say("  Tempo-Rampe: %s%s" % (", ".join("%s @%.1fs (bis %.1f×)" % ("rein in den Schnitt" if r_[0] == "up" else "raus aus dem Schnitt",
-                                                                             tt[i] + (picks[i]["L"] - r_[1] if r_[0] == "up" else 0), r_[2])
-                                                    for i, r_ in enumerate(ramps) if r_), tag))
-    grades = [None] * len(picks)
-    if o.get("match", True) and len(picks) > 1:
-        for p in picks:                                  # einmal messen, steht danach im Rezept
-            if "cstat" not in p:
-                p["cstat"] = color_stats(p["path"], p["start"], p["need"], p["c"].get("crop"))
-        grades, ng = match_grades(picks)
-        if ng:
-            job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
+        match = o.get("match", True) and len(picks) > 2
+        pans, cont = [0] * len(picks), 0
+        if match:
+            for p in picks:                                  # einmal messen, steht danach im Rezept
+                if "mot" not in p:
+                    p["mot"] = motion_profile(p["path"], p["start"], p["need"], p["c"].get("crop"))
+            h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+            # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
+            # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
+            nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
+                                                     {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
+                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
+            for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
+                idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
+                rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
+            vx = lambda i, side: ((picks[i].get("mot") or {}).get(side) or (0.0, 0.0))[0]
+            for i in range(1, len(picks)):
+                a, b = vx(i - 1, "e"), vx(i, "a")
+                if abs(a) >= 0.04 and abs(b) >= 0.04 and a * b > 0:
+                    cont += 1
+                elif abs(a) >= 0.06 and abs(b) < 0.04:
+                    pans[i] = -1 if a > 0 else 1             # ruhige Einstellung: virtuelle Kamera nimmt die Bewegung mit
+                    cont += 1
+            if cont:
+                job.say("  Match-Cuts: an %d %s läuft die Bewegung weiter%s%s"
+                        % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
+        if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
+            o["_avoid"] = mem[-1].get("trans") if mem else None
+            if o.get("mode") != "eins" and level != "off":   # v2.35: Handschrift (eigener Zufall – rnd bleibt wie vorher)
+                o["_fx"], o["_fxr"] = pick_hand(random.Random(seed ^ 0xF0F0), chaos, mem)
+        hand, recent = o.get("_fx"), tuple(o.get("_fxr") or ())
+        if hand and vi == 0 and not dry:
+            job.say("  Handschrift: %s" % FX_HANDS.get(hand, (hand,))[0])
+        trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"), hand=hand, recent=recent)
+        for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
+            if p.get("punch") and i < len(trans):
+                trans[i] = None
+        if match:
+            for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
+                if t and t[0] == "whip" and i > 0:
+                    v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
+                    if abs(v) >= 0.05:
+                        trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
+        if not seed_given and vi == 0:
+            h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+            acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
+            remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
+                            "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"],
+                            "fx": hand, "kinds": sorted({t[0] for t in trans if t} | {a[1] for a in acc})})
+        else:
+            acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
+        ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
+        for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
+            if rp:
+                p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)
+                dur = float(p["c"].get("dur") or 0)
+                if dur and need + 0.3 > dur:
+                    ramps[i] = None
+                elif dur and p["start"] + need + 0.3 > dur:
+                    st = max(0.0, dur - need - 0.3)
+                    if any(j != i and q["path"] == p["path"] and st < q["start"] + q["L"] * q["speed"] + 0.5
+                           and q["start"] < st + need + 0.5 for j, q in enumerate(picks)):
+                        ramps[i] = None                      # zurückschieben würde eine schon gezeigte Stelle wiederholen
+                    else:
+                        picks[i] = dict(p, start=st)
+        if any(ramps):
+            tt = [0.0] + cut_times(picks)
+            job.say("  Tempo-Rampe: %s%s" % (", ".join("%s @%.1fs (bis %.1f×)" % ("rein in den Schnitt" if r_[0] == "up" else "raus aus dem Schnitt",
+                                                                                 tt[i] + (picks[i]["L"] - r_[1] if r_[0] == "up" else 0), r_[2])
+                                                        for i, r_ in enumerate(ramps) if r_), tag))
+        grades = [None] * len(picks)
+        if o.get("match", True) and len(picks) > 1:
+            for p in picks:                                  # einmal messen, steht danach im Rezept
+                if "cstat" not in p:
+                    p["cstat"] = color_stats(p["path"], p["start"], p["need"], p["c"].get("crop"))
+            grades, ng = match_grades(picks)
+            if ng:
+                job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
     ntr = sum(1 for t in trans if t)
     if ntr:
         tt = cut_times(picks)
@@ -6315,15 +6320,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     os.makedirs(work, exist_ok=True)
-    seglens = []
+    eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
     p0, pw = 50 + 45.0 * vi / nv, 45.0 / nv
     for i, p in enumerate(picks):
         job.say("Schnitt %d/%d (%s)%s" % (i + 1, len(picks), p["c"]["term"], tag), p0 + pw * i / len(picks))
+        if eigen:                                        # v2.56: je Einstellung eigener Zufall, fertige Stücke werden wiederverwendet
+            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (trans, acc, ramps, pans, grades)))
+            segs.append(out)
+            job.credits.append("%s · %s" % (p["c"]["src"], p["c"]["page"]))
+            continue
         start = p["start"]
         rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
         seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
         segL = p["L"]
-        seglens.append(segL)
         if p.get("hook") or p.get("tight") is not None or ramps[i] or (match and max(abs(v) for v in ((p.get("mot") or {}).get("a") or (0, 0)) + ((p.get("mot") or {}).get("e") or (0, 0))) >= 0.04):
             rev = False                                  # rückwärts würde die Bewegungsrichtung umdrehen
         edge = {}
@@ -6358,6 +6367,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     name = "%s_%s%s.mp4" % (slug(terms[0] if terms else picks[0]["c"].get("term", "reel")), stamp,
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
     final = os.path.join(OUT, name)
+    roh = os.path.join(TMP, "neu_%s" % name)            # v2.56: das alte Video bleibt bis zuletzt abspielbar
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
     fc = []
     args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"     # Übergänge stecken schon in den Einstellungen
@@ -6368,20 +6378,21 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         cur = "[xp]"
     if fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
-                       "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", final])
+                       "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])
     else:
-        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", final])
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", roh])
     shutil.rmtree(work, ignore_errors=True)
     song = o.get("song")
     if song and song.get("path"):
         job.say("Lege deinen Song drunter …%s" % tag)
         vdur = sum(p["L"] for p in picks)
-        tmpf = final[:-4] + ".audio.mp4"
-        run_ff(["-i", final, "-ss", "%.3f" % song["start"], "-t", "%.3f" % vdur, "-i", song["path"],
+        tmpf = roh[:-4] + ".audio.mp4"
+        run_ff(["-i", roh, "-ss", "%.3f" % song["start"], "-t", "%.3f" % vdur, "-i", song["path"],
                 "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
                 "-af", "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, vdur - 0.03),
                 "-shortest", "-movflags", "+faststart", tmpf])
-        os.replace(tmpf, final)
+        os.replace(tmpf, roh)
+    os.replace(roh, base_paths(final)[0])
     lofi = o.get("lofi") or "leicht"
     if o.get("captions") or LOFI.get(lofi):
         job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
@@ -6394,10 +6405,12 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             f.write("Clips in %s\n\n" % name + "\n".join(sorted(set(job.credits))) + "\n")
     except Exception:
         pass
+    stuecke_putzen()
     save_recipe(name, {"o": {k: v for k, v in o.items() if k not in ("selected", "captions", "lyrics")},
                        "sources": job.rec_sources, "picks": [dict(p, c=job.rec_sources_idx[id(p["c"])]) for p in picks],
                        "W": W, "H": H, "stamp": stamp, "vi": vi, "look": look, "style": style, "chaos": chaos,
                        "terms": terms, "cut": o.get("cut") or "normal", "seed": seed,
+                       "plan": plan_merken(trans, acc, ramps, pans, grades) if eigen else None,
                        "fx": {"trans": ntr, "ramps": sum(1 for r_ in ramps if r_), "match": cont, "graded": sum(1 for g in grades if g)}})
     job.files.append({"file": name, "label": label, "name": vname, "look": look, "style": style, "chaos": chaos})
     job.file = job.files[0]["file"]
@@ -6432,7 +6445,8 @@ def hist_path(name):
 
 
 def hist_sig(rec):
-    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"]
+    t = (rec.get("o") or {}).get("_tausch")              # v2.56: getauschte Einstellungen sind eine eigene Fassung
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else [])
 
 
 def hist_id(rec):
@@ -6563,10 +6577,16 @@ def relook(job):
         if not all(os.path.isfile(s_["path"]) for s_ in er["sources"]):
             raise UserError("Die Clips dieser Fassung sind nicht mehr da.")
         o_keep = rec["o"]
-        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal", _avoid=(er.get("o") or {}).get("_avoid"),
-                              _pre=(er.get("o") or {}).get("_pre")))
+        rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
+                              **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
         if not want:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    tausch = job.opts.get("tausch") or []
+    if tausch:
+        if not _tausch_rez(name):
+            raise UserError("Bei diesem Video geht das nicht – einmal „Neu mischen“, dann schon.")
+        tausch_anwenden(rec, tausch)
+        rec["o"]["_tausch"] = zlib.crc32(json.dumps([[p["c"], p["start"]] for p in rec["picks"]]).encode())
     sources = rec["sources"]
     if not all(os.path.isfile(s_["path"]) for s_ in sources):
         raise UserError("Die Clips dazu sind nicht mehr da – bitte neu bauen.")
@@ -6592,6 +6612,7 @@ def relook(job):
         style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
+        o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             s_["last"], s_["usedw"] = None, []
@@ -6605,6 +6626,8 @@ def relook(job):
                           grid, cap_starts(o), job)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
+    elif tausch:
+        job.say("%d %s getauscht – der Rest bleibt" % (len(tausch), "Einstellung" if len(tausch) == 1 else "Einstellungen"), 5)
     elif first:
         job.say("Erste Fassung zurück (aus dem Protokoll nachgebaut): %s · %s" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
     elif want:
@@ -6617,19 +6640,19 @@ def relook(job):
     job.rec_sources = sources
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     final = os.path.join(OUT, name)
-    drop_base(final)
     o["cut"] = cut
     render_variant(job, picks, rec["W"], rec["H"], o, rec["terms"], chaos, rec["stamp"], rec["vi"], 1, look, style, "",
-                   seed=None if fresh else rec.get("seed"))
+                   seed=None if fresh else rec.get("seed"), plan=None if fresh else rec.get("plan"))
     if job.file and job.file != name and os.path.isfile(hist_path(name)):
         os.replace(hist_path(name), hist_path(job.file))    # Name hat sich geändert → Verlauf zieht mit
     hist_push(job.file or name, old, drop_id=ent.get("id") if ent else None)
     if job.file != name and os.path.isfile(final):      # Name hat sich geändert (z. B. aus 3er-Variante) → altes weg
+        drop_base(final)
         try:
             os.remove(final)
         except OSError:
             pass
-    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
+    logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (%d getauscht)" % len(tausch) if tausch else " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
 
 
 def look_previews(name):
@@ -6905,6 +6928,322 @@ def auto_look(sources, W, H, say=lambda m: None, rnd=None, pts=None):
     except Exception:
         pass
     return look, "passt zu %s" % AUTO_LOOK_WHY[look] + (" · " + " · ".join(why) if why else "")
+
+
+# ---------------------------------------------------------------- Einstellung tauschen (v2.56)
+# Bis v2.55 gab es bei einem schwachen Schnitt nur „Neu mischen“ – alles andere war dann auch weg. Jetzt lässt sich eine einzelne Einstellung
+# gegen gleich lange Stellen tauschen oder ihr Inhalt verschieben (Slip); der Rest bleibt Bild für Bild gleich. Dafür liegen die fertig
+# gerechneten Stücke in tmp/stuecke (Name = Prüfsumme der ffmpeg-Angaben) und der Effekt-Plan (Übergänge, Akzente, Rampen, Farben) im Rezept.
+STUECKE = os.path.join(TMP, "stuecke")
+STUECKE_MAX = 3e9
+STUECK_LOCK = threading.Lock()
+STUECK_LAEUFT = {}
+
+
+def stueck_key(args):
+    st = os.stat(args[args.index("-i") + 1])
+    return hashlib.sha1(json.dumps([args, st.st_size, int(st.st_mtime)]).encode()).hexdigest()[:20]
+
+
+def stueck(args):
+    """Eine Einstellung rechnen (args = ffmpeg ohne Zieldatei) oder die schon fertige nehmen. Gibt den Pfad zurück."""
+    os.makedirs(STUECKE, exist_ok=True)
+    k = stueck_key(args)
+    p = os.path.join(STUECKE, k + ".mp4")
+    with STUECK_LOCK:
+        lk = STUECK_LAEUFT.setdefault(k, threading.Lock())
+    with lk:                                             # Vorschlag und Video dürfen dasselbe Stück nicht doppelt rechnen
+        if os.path.isfile(p):
+            os.utime(p)
+            return p
+        t = p[:-4] + ".neu.mp4"
+        try:
+            run_ff(args + [t])
+        except RuntimeError:
+            run_ff(["-ss", "0", "-i", args[args.index("-i") + 1]] + args[6:] + [t])       # Rückfall ohne Sprung
+        os.replace(t, p)
+    with STUECK_LOCK:
+        STUECK_LAEUFT.pop(k, None)
+    return p
+
+
+def stuecke_putzen(grenze=STUECKE_MAX, tage=1):
+    """Älter als ein Tag oder über der Grenze → weg (lässt sich jederzeit neu rechnen). Gibt die freien Bytes zurück."""
+    now, frei, summe = time.time(), 0, 0
+    fs = []
+    for f in (os.listdir(STUECKE) if os.path.isdir(STUECKE) else []):
+        p = os.path.join(STUECKE, f)
+        try:
+            fs.append((os.path.getmtime(p), os.path.getsize(p), p))
+        except OSError:
+            pass
+    for t, n, p in sorted(fs, reverse=True):
+        summe += n
+        if summe > grenze or now - t > tage * 86400:
+            try:
+                os.remove(p)
+                frei += n
+            except OSError:
+                pass
+    return frei
+
+
+def plan_merken(trans, acc, ramps, pans, grades):
+    return {"trans": trans, "acc": acc, "ramps": ramps, "pans": pans, "grades": grades}
+
+
+def plan_holen(plan, n):
+    """Der Effekt-Plan aus dem Rezept (JSON kennt keine Tupel) – None, wenn er nicht zu den Schnitten passt."""
+    if not plan or any(len(plan.get(k) or []) != n for k in ("trans", "ramps", "pans", "grades")):
+        return None
+    tup = lambda x: tuple(x) if x else None
+    return [tup(x) for x in plan["trans"]], [tuple(x) for x in plan["acc"]], [tup(x) for x in plan["ramps"]], plan["pans"], plan["grades"]
+
+
+def stueck_rnd(seed, i):
+    """Eigener Zufall je Einstellung (Kamera, Korn): eine getauschte Einstellung ändert so nichts an den anderen."""
+    return random.Random((int(seed) & 0xffffffff) * 1009 + i)
+
+
+def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
+    """ffmpeg-Angaben für Einstellung i – dieselben fürs Video und für die Vorschläge."""
+    trans, _, ramps, pans, grades = plan
+    rnd, L = stueck_rnd(seed, i), p["L"]
+    rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
+    mot = p.get("mot") or {}
+    if p.get("hook") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
+        rev = False                                      # rückwärts würde die Bewegungsrichtung umdrehen
+    edge = {}
+    if trans[i]:
+        edge["in"] = (trans[i][0], trans[i][2], trans[i][3])
+    if i + 1 < n and trans[i + 1]:
+        edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
+    at = [round(p["start"], 2), round(max(L * p["speed"], 0.5), 2)]
+    if (p.get("subj") or {}).get("at") != at:            # v2.15: Motiv suchen (steht danach im Rezept)
+        p["subj"] = dict(subject_track(p["path"], p["start"], at[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at)
+    vf = seg_filter(W, H, L, p["speed"], p["c"].get("mixlook", "dream") if look == "mix" else look, chaos if not p.get("hook") else 0, rnd, rev,
+                    p["c"].get("crop"), (p.get("hookcam") or True) if p.get("hook") else False, edge, grades[i], ramps[i], pans[i],
+                    subj=p.get("subj") or {}, tight=bool(p.get("tight")))
+    return ["-ss", "%.2f" % p["start"], "-t", "%.2f" % (max(p["need"], ramp_need(L, p["speed"], ramps[i])) + 0.3), "-i", p["path"],
+            "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p"]
+
+
+def tausch_gruppen(picks):
+    """Was für dich EINE Einstellung ist: ein Clip läuft durch, auch wenn dazwischen enger geschnitten wird (Ranschnitt)."""
+    g = []
+    for i, p in enumerate(picks):
+        if p.get("punch") and g:
+            g[-1][1] = i + 1
+        else:
+            g.append([i, i + 1])
+    return g
+
+
+def _tausch_rez(name):
+    rec = load_json(recipe_path(name if os.path.isfile(recipe_path(name)) else rec_name(name)), None)
+    if not rec or (rec.get("o") or {}).get("mode") == "eins" or not plan_holen(rec.get("plan"), len(rec.get("picks") or [])):
+        return None
+    if not all(os.path.isfile(s_["path"]) for s_ in rec["sources"]):
+        return None
+    return rec
+
+
+def tausch_weg(rec, g):
+    """Wie viel vom Clip Gruppe g am Stück braucht: Versatz je Einstellung + Gesamtlänge in Clip-Zeit."""
+    ramps, o, off = rec["plan"]["ramps"], 0.0, []
+    for i in range(*g):
+        p = rec["picks"][i]
+        off.append(o)
+        o += ramp_need(p["L"], p["speed"], ramps[i])
+    return off, o
+
+
+def tausch_setzen(rec, k, c, start):
+    """Gruppe k zeigt jetzt Clip c ab start – Länge, Tempo, Übergänge und Effekte bleiben. Ändert rec["picks"], gibt die Nummern zurück."""
+    g = tausch_gruppen(rec["picks"])[k]
+    off, weg = tausch_weg(rec, g)
+    s_ = rec["sources"][c]
+    dur = float(s_.get("dur") or 0)
+    if weg > dur + 0.05:
+        raise UserError("Der Clip ist dafür zu kurz.")
+    start = max(0.0, min(float(start), dur - weg))
+    for i, d in zip(range(*g), off):
+        p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "wished", "alt")}
+        p.update(c=c, path=s_["path"], start=round(start + d, 3))
+        p["need"] = round(min(p["L"] * p["speed"] + 0.3, max(0.1, dur - p["start"])), 3)
+        rec["picks"][i] = p
+    return list(range(*g))
+
+
+def tausch_farben(rec, idx):
+    """Farbabgleich nur für die neuen Einstellungen (gegen dieselben Nachbarn wie vorher) – die anderen behalten ihren."""
+    if not rec["o"].get("match", True) or len(rec["picks"]) < 2:
+        return
+    for i in idx:
+        p = rec["picks"][i]
+        p["cstat"] = color_stats(p["path"], p["start"], p["need"], rec["sources"][p["c"]].get("crop"))
+    neu, _ = match_grades(rec["picks"])
+    for i in idx:
+        rec["plan"]["grades"][i] = neu[i]
+
+
+def klein_bild(p, t, vor="", b=200):
+    """Ein kleines Standbild als data-URL ("" wenn es nicht geht)."""
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0, t), "-i", p, "-frames:v", "1", "-vf", vor + "scale=%d:-2" % b, "-q:v", "5",
+                        "-f", "image2pipe", "-c:v", "mjpeg", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return "data:image/jpeg;base64," + base64.b64encode(r.stdout).decode() if r.stdout else ""
+
+
+def tausch_liste(name):
+    """Die Einstellungen eines Videos für die Leiste darunter: Zeit, Begriff, kleines Bild."""
+    rec = _tausch_rez(name)
+    if not rec:
+        return {"shots": []}
+    out, t = [], 0.0
+    P = rec["picks"]
+    v = bild_ohne_text(os.path.join(OUT, name))
+    for k, g in enumerate(tausch_gruppen(P)):
+        L = sum(P[i]["L"] for i in range(*g))
+        s_ = rec["sources"][P[g[0]]["c"]]
+        out.append({"k": k, "a": round(t, 3), "b": round(t + L, 3), "term": s_.get("term") or "", "c": P[g[0]]["c"], "start": P[g[0]]["start"],
+                    "weg": round(tausch_weg(rec, g)[1], 3), "dur": round(float(s_.get("dur") or 0), 2)})
+        t += L
+    if v:
+        with ThreadPoolExecutor(4) as ex:
+            for x, im in zip(out, ex.map(lambda x: klein_bild(v, (x["a"] + x["b"]) / 2), out)):
+                x["img"] = im
+    return {"shots": out, "ratio": rec["W"] / float(rec["H"]), "clips": len({s_["path"] for s_ in rec["sources"]})}
+
+
+def tausch_ideen(name, k, n=4):
+    """Bis zu n gleich lange Stellen für Einstellung k: zuerst andere Clips, viel Bewegung, nichts doppelt, kein harter Schnitt im Material."""
+    rec = _tausch_rez(name)
+    if not rec:
+        return {"error": "Zu diesem Video fehlen die Bau-Infos."}
+    P, G = rec["picks"], tausch_gruppen(rec["picks"])
+    if not 0 <= k < len(G):
+        return {"error": "Einstellung nicht gefunden."}
+    g = G[k]
+    _, weg = tausch_weg(rec, g)
+    ramps = rec["plan"]["ramps"]
+    used = {}
+    for i, p in enumerate(P):
+        if not g[0] <= i < g[1]:
+            used.setdefault(p["path"], []).append((p["start"], p["start"] + ramp_need(p["L"], p["speed"], ramps[i])))
+    jetzt = (P[g[0]]["path"], P[g[0]]["start"])
+    neben = {P[i]["path"] for i in (g[0] - 1, g[1]) if 0 <= i < len(P)}
+    je = []
+    seen = set()
+    for c, s_ in enumerate(rec["sources"]):
+        dur = float(s_.get("dur") or 0)
+        if s_["path"] in seen or weg > dur + 0.02:
+            continue
+        seen.add(s_["path"])
+        act = s_.get("act")
+        top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
+        lead = min(12.0, dur * 0.03) if dur > 120 else 0.0
+        st = max(0.25, (dur - weg - lead) / 400.0)
+        got, x = [], lead
+        while x <= dur - weg + 1e-6:
+            if not any(x < b + 0.2 and a < x + weg + 0.2 for a, b in used.get(s_["path"], ())) \
+                    and not (s_["path"] == jetzt[0] and abs(x - jetzt[1]) < weg * 0.7 + 0.3) and not crosses_cut(s_, x, weg):
+                got.append((min(1.3, window_activity(act, x, weg) / top), round(x, 2)))
+            x += st
+        got.sort(reverse=True)
+        best = []
+        for w_, x in got:                                # mehrere je Clip nur, wenn sie wirklich etwas anderes zeigen
+            if all(abs(x - y) > weg + 0.5 for _, y in best):
+                best.append((w_, x))
+            if len(best) >= n:
+                break
+        # gleicher Clip wie direkt daneben = Sprung im selben Clip → nur, wenn sonst zu wenig da ist
+        je.append((s_["path"] in neben, s_["path"] == jetzt[0], -(best[0][0] if best else 0), c, best))
+    je.sort(key=lambda q: q[:3])
+    out = [{"c": c, "start": x, "alt": 1} for c, x in (P[g[0]].get("alt") or [])[-2:]]
+    for r in range(n):
+        for nb, _, _, c, best in je:
+            if r < len(best) and len(out) < n and (not nb or len(je) < 3 or r > 0):
+                out.append({"c": c, "start": best[r][1]})
+    for nb, _, _, c, best in je:                         # zu wenig: dann auch den Nachbar-Clip
+        if best and len(out) < n and not any(q["c"] == c and q["start"] == best[0][1] for q in out):
+            out.append({"c": c, "start": best[0][1]})
+    def dazu(q):
+        s_ = rec["sources"][q["c"]]
+        q.update(term=s_.get("term") or "", dur=round(float(s_.get("dur") or 0), 2),
+                 img=klein_bild(s_["path"], q["start"] + weg / 2, s_["crop"] + "," if s_.get("crop") else ""))
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(dazu, out))
+    return {"ideen": out, "weg": round(weg, 3)}
+
+
+def tausch_stueck(name, k, c, start):
+    """Vorschlag k fertig gerechnet – genau das Stück, das beim Nehmen ins Video kommt."""
+    rec = _tausch_rez(name)
+    if not rec:
+        raise UserError("Zu diesem Video fehlen die Bau-Infos.")
+    idx = tausch_setzen(rec, int(k), int(c), start)
+    tausch_farben(rec, idx)
+    P = [dict(p, c=rec["sources"][p["c"]]) for p in rec["picks"]]
+    plan = plan_holen(rec["plan"], len(P))
+    segs = [stueck(stueck_args(P[i], i, len(P), rec["W"], rec["H"], rec["look"], rec["chaos"], rec["seed"], plan)) for i in idx]
+    if len(segs) == 1:
+        out = segs[0]
+    else:
+        out = os.path.join(STUECKE, "g_%s.mp4" % hashlib.sha1("|".join(segs).encode()).hexdigest()[:18])
+        if not os.path.isfile(out):
+            lst = out[:-4] + ".txt"
+            with open(lst, "w", encoding="utf-8") as f:
+                f.writelines("file '%s'\n" % s.replace("'", "'\\''") for s in segs)
+            run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out[:-4] + ".neu.mp4"])
+            os.replace(out[:-4] + ".neu.mp4", out)
+            os.remove(lst)
+    return {"vid": "/stueck/" + os.path.basename(out), "start": rec["picks"][idx[0]]["start"]}
+
+
+def tausch_streifen(name, c):
+    """Zwölf Bilder über den ganzen Clip – zum Verschieben des Inhalts."""
+    rec = _tausch_rez(name)
+    if not rec or not 0 <= c < len(rec["sources"]):
+        return None
+    s_ = rec["sources"][c]
+    dur = float(s_.get("dur") or 0)
+    out = os.path.join(TMP, "ts_%s.jpg" % hashlib.sha1(("%s|%.2f|%s" % (s_["path"], dur, s_.get("crop"))).encode()).hexdigest()[:14])
+    if not os.path.isfile(out):
+        crop = s_["crop"] + "," if s_.get("crop") else ""
+        teile = [out[:-4] + "_%d.jpg" % i for i in range(12)]
+
+        def eins(i):
+            run_ff(["-ss", "%.2f" % (dur * (i + 0.5) / 12), "-i", s_["path"], "-frames:v", "1", "-vf",
+                    crop + "scale=160:90:force_original_aspect_ratio=increase,crop=160:90", "-q:v", "4", teile[i]])
+        with ThreadPoolExecutor(4) as ex:
+            list(ex.map(eins, range(12)))
+        run_ff(sum((["-i", t] for t in teile), []) + ["-filter_complex", "hstack=inputs=12", "-frames:v", "1", "-q:v", "4", out])
+        for t in teile:
+            os.remove(t)
+    return os.path.basename(out)
+
+
+def tausch_bild(name, c, t):
+    rec = _tausch_rez(name)
+    if not rec or not 0 <= c < len(rec["sources"]):
+        return {"img": ""}
+    s_ = rec["sources"][c]
+    return {"img": klein_bild(s_["path"], t, s_["crop"] + "," if s_.get("crop") else "", 480)}
+
+
+def tausch_anwenden(rec, liste):
+    """Alle gewünschten Tausche ins Rezept schreiben; die vorige Stelle bleibt als Vorschlag gemerkt."""
+    neu = []
+    for t in liste[:40]:
+        g = tausch_gruppen(rec["picks"])[int(t["k"])]
+        p = rec["picks"][g[0]]
+        war = [q for q in (p.get("alt") or []) + [[p["c"], round(p["start"], 2)]] if q != [int(t["c"]), round(float(t["start"]), 2)]][-3:]
+        neu += tausch_setzen(rec, int(t["k"]), int(t["c"]), t["start"])
+        rec["picks"][g[0]]["alt"] = war
+    tausch_farben(rec, neu)
+    rec["getauscht"] = int(rec.get("getauscht") or 0) + len(liste)
+    return neu
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
@@ -9969,7 +10308,41 @@ def base_paths(video):
     return b, b[:-4] + ".json"
 
 
+def ohne_path(video):
+    """v2.56: das Video ohne Text, aber mit Lo-Fi – darüber zeigt das Fenster den Text live, und Text-Änderungen sparen den Lo-Fi-Durchgang."""
+    return os.path.join(TMP, "ohne_" + os.path.basename(video))
+
+
+def bild_ohne_text(video):
+    """Welche Datei zeigt dasselbe Bild wie `video`, nur ohne Text? None, wenn es keine gibt."""
+    base, meta = base_paths(video)
+    p = ohne_path(video) if LOFI.get(load_json(meta, {}).get("lofi") or "aus") else base
+    return p if os.path.isfile(p) else None
+
+
+_SCHLIFF = threading.RLock()
+
+
+def text_live(video, captions=None, capstyle=None):
+    """v2.56: dieselben Text-Ebenen wie beim Einbrennen – das Fenster legt sie sofort über das Bild ohne Text, eingebrannt wird danach."""
+    base, meta = base_paths(video)
+    src = bild_ohne_text(video)
+    if not src:
+        return {"live": False}
+    m = load_json(meta, {})
+    style = capstyle if capstyle is not None else m.get("capstyle") or {}
+    W, H = video_size(base)
+    r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
+                   src=src)
+    return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
+
+
 def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
+    with _SCHLIFF:                                       # Text-Änderungen brennen im Hintergrund ein – nie zwei gleichzeitig
+        return _finish_video(video, captions, capstyle, lofi, seed)
+
+
+def _finish_video(video, captions, capstyle, lofi, seed):
     """Letzter Schliff: Text drauf + Lo-Fi. Die Version ohne beides bleibt als Basis liegen,
     damit Text und Lo-Fi später in Sekunden geändert werden können, ohne neu zu schneiden."""
     base, meta = base_paths(video)
@@ -9989,25 +10362,28 @@ def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     if seed is not None or "seed" not in m:
         m["seed"] = seed if seed is not None else random.randint(0, 99999)
     W, H = video_size(base)
-    cur, tmps = base, []
+    cur = base
     caps = clean_caps(m.get("captions"), words=True)
-    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit
-        t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6]); tmps.append(t2)   # runtergerechnet (matschig, blass)
-        lofi_pass(cur, t2, m["lofi"], W, H)
-        cur = t2
-    if caps:
-        t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6]); tmps.append(t1)
-        info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
-        cur = t1
+    ohne = ohne_path(video)
+    if LOFI.get(m.get("lofi") or "aus"):               # v2.4: erst Lo-Fi, dann Text – sonst wurde die Schrift mit runtergerechnet (matschig)
+        st = os.stat(base)
+        sig = [m["lofi"], st.st_size, int(st.st_mtime)]
+        if m.get("ohne") != sig or not os.path.isfile(ohne):
+            t2 = os.path.join(TMP, "fin_%s_l.mp4" % uuid.uuid4().hex[:6])
+            lofi_pass(cur, t2, m["lofi"], W, H)
+            os.replace(t2, ohne)
+            m["ohne"] = sig
+        cur = ohne
+    t1 = os.path.join(TMP, "fin_%s_t.mp4" % uuid.uuid4().hex[:6])
     try:
-        if cur == base:
-            shutil.copyfile(base, video)
+        if caps:
+            info = burn_captions(cur, t1, caps, m.get("capstyle") or {}, W, H, m["seed"])
         else:
-            os.replace(cur, video)
+            shutil.copyfile(cur, t1)
+        shutil.move(t1, video)
     finally:
-        for t in tmps:
-            if os.path.isfile(t):
-                os.remove(t)
+        if os.path.isfile(t1):
+            os.remove(t1)
     json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
     return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
 
@@ -12034,13 +12410,13 @@ def motor_putzen(art, bleiben=3):
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
 
 
-def motor_text(b):
+def motor_text(b, src=None):
     """Der ganze Text als Bild-Ebenen fürs Fenster. bg = kleine Bilder aus der Vorschau (54 px breit, 3/s) für den Lesbarkeits-Test."""
     from PIL import Image
     W, H, seed = int(b["w"]), int(b["h"]), int(b.get("seed") or 1)
-    caps, style = clean_caps(b.get("captions"), words=True), mini_stil(b.get("style"))
+    caps, style = clean_caps(b.get("captions"), words=True), b.get("style") if src else mini_stil(b.get("style"))
     roh, bw, bh = base64.b64decode(b.get("bg") or ""), int(b.get("bw") or 54), int(b.get("bh") or 1)
-    key = hashlib.sha1(repr((W, H, seed, caps, sorted(style.items(), key=str), hashlib.sha1(roh).hexdigest(), VERSION)).encode()).hexdigest()[:14]
+    key = hashlib.sha1(repr((W, H, seed, caps, sorted(style.items(), key=str), [src, os.path.getmtime(src)] if src else hashlib.sha1(roh).hexdigest(), VERSION)).encode()).hexdigest()[:14]
     d = os.path.join(motor_dir(), "t_" + key)
     fertig = os.path.join(d, "ebenen.json")
     if os.path.isfile(fertig):
@@ -12049,7 +12425,7 @@ def motor_text(b):
     os.makedirs(d, exist_ok=True)
     t0, eb, info = time.time(), [], {}
     if caps:
-        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_aus(roh, bw, bh, 3) if roh else None)
+        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None)
     masse, out = {}, []
 
     def bild(p):                                            # auf die Tinte zuschneiden: weniger Speicher auf dem Grafikchip
@@ -12257,7 +12633,7 @@ def cleanup_files(say=None):
         p = os.path.join(TMP, f)
         if not f.endswith((".mp4", ".jpg", ".png", ".wav")) or os.path.abspath(p) in need:
             continue
-        if (f.startswith("base_") and f[5:] in alive) or not _old(p, 1, now):
+        if (f.startswith(("base_", "ohne_")) and f[5:] in alive) or not _old(p, 1, now):
             continue
         try:
             b = os.path.getsize(p)
@@ -12266,6 +12642,7 @@ def cleanup_files(say=None):
             res["freed"] += b
         except OSError:
             pass
+    res["freed"] += stuecke_putzen()
     for f in os.listdir(motor_dir()):                   # v2.51: Masken und Text-Bilder des Motors (werden bei Bedarf neu gerechnet)
         p = os.path.join(motor_dir(), f)
         if f.startswith(("m_", "t_", "roh_")) and _old(p, KEEP_DAYS, now):
@@ -12325,7 +12702,7 @@ def storage_info():
         return n, c
     v, vc = size(OUT, ".mp4")
     cl, cc = size(CLIPS)
-    t, _ = size(TMP)
+    t = size(TMP)[0] + size(STUECKE)[0]
     ow = sum(os.path.getsize(os.path.join(OWN, e["file"])) for e in own_list() if os.path.isfile(os.path.join(OWN, e["file"])))
     return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "own": ow, "own_n": len(own_list()), "keep_days": KEEP_DAYS,
             "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
@@ -12334,7 +12711,8 @@ def storage_info():
 def drop_base(video, keep_meta=False):
     """Basis-Video (+ Text/Stil-Datei) löschen. keep_meta: die kleine Datei mit Text, Stil und Lo-Fi bleibt –
     v2.6: nach dem Senden kam beim Neu-Rendern sonst kein Text mehr (die Datei war mit weg)."""
-    for f in base_paths(video)[:1 if keep_meta else 2]:
+    base, meta = base_paths(video)
+    for f in [base, ohne_path(video)] + ([] if keep_meta else [meta]):
         try:
             os.remove(f)
         except OSError:
@@ -13445,6 +13823,32 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 @media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
 /* v2.50 Motor-Test in den Einstellungen */
 #motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}
+/* ===== v2.56 Spieler im Ergebnis: Leiste mit den Einstellungen, tauschen, Text live ===== */
+.stage #vb{position:relative;flex:none;overflow:hidden}
+.stage #vb video,.stage #vb canvas,.stage #vb img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;display:block}
+#erOv,#erOv video{position:absolute;inset:0}.stage #vb canvas{pointer-events:none}.stage #vb #erSl{object-fit:cover}
+#lkPrev{z-index:5}
+#spiel{display:flex;align-items:center;gap:10px;margin-top:12px}#spiel[hidden]{display:none}
+#spiel>button{width:44px;min-height:44px;padding:0;margin:0;flex:none;display:flex;align-items:center;justify-content:center;border-radius:10px}
+#spiel svg{width:18px;height:18px;fill:currentColor}#erPlay .pa,#erPlay.spielt .pl{display:none}#erPlay.spielt .pa{display:block}
+#erShots{position:relative;flex:1;min-width:0;height:44px;display:flex;gap:2px;background:#0d0f19;border-radius:10px;overflow:hidden;cursor:pointer;touch-action:none}
+#erShots .sh{flex:1 1 0;min-width:0;min-height:0;height:100%;padding:0;margin:0;border:0;border-radius:0;background:#1d2236 center/cover no-repeat;position:relative;opacity:.72;transition:opacity .15s}
+#erShots .sh:hover{opacity:1}#erShots .sh.on{opacity:1;box-shadow:inset 0 0 0 2px var(--acc)}#erShots .sh.neu::after{content:"";position:absolute;right:5px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px rgba(0,0,0,.55)}
+#erShots .sh:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+#erKopf{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5);pointer-events:none}
+#erZeit{flex:none;font:12px/1 ui-monospace,Menlo,monospace;color:var(--mut);min-width:78px;text-align:right}
+#erMsg{margin:6px 0 0}#erMsg:empty{display:none}
+/* Auswahl = rechts nur das, was zur Einstellung gehört */
+#post.tausch>*:not(#tsBox){display:none!important}#post[inert]{opacity:.75}
+.tsK{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}.tsK h3{margin:0!important}.tsK button{width:36px;min-height:36px;padding:0;margin:0;border-radius:9px}
+#tsG{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#tsG .ts{position:relative;aspect-ratio:var(--ar);min-height:0;padding:0;margin:0;border:2px solid transparent;border-radius:10px;background:#1d2236 center/cover no-repeat;overflow:hidden}
+#tsG .ts span{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 5px;font:600 11px/1.2 system-ui,sans-serif;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,.75));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tsG .ts:hover:enabled{border-color:#5a6390}#tsG .ts.on{border-color:var(--acc)}#tsG .ts.laedt::after{content:"";position:absolute;inset:0;margin:auto;width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;animation:tsD .8s linear infinite}
+@keyframes tsD{to{transform:rotate(1turn)}}
+#tsSl[hidden]{display:none}#tsS{position:relative;height:48px;border-radius:10px;background:#0d0f19 center/100% 100% no-repeat;cursor:grab;touch-action:none;overflow:hidden}#tsS:active{cursor:grabbing}#tsS:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
+#tsWeg{width:100%;margin-top:8px}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
@@ -13551,9 +13955,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 
 <section class="pane" id="p-result" hidden><div class="lay">
 <div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
+<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erShots"><i id="erKopf"></i></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
+<div id="tsBox" hidden><div class="tsK"><h3 id="tsH">Einstellung</h3><button type="button" id="tsX" title="Fertig (Esc)" aria-label="Schließen">✕</button></div><div id="tsG"></div>
+<div id="tsSl"><h3>Inhalt verschieben</h3><div id="tsS" tabindex="0" role="slider" aria-label="Stelle im Clip"><div id="tsW"></div></div></div>
+<p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button></div>
 <div id="txtBox" hidden><h3 id="txtH">Text</h3><div class="presets" id="txtChips"></div>
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
@@ -13633,8 +14041,7 @@ async function init(){const c=await api('/api/config');$('kPix').value=c.pixabay
  const l=c.last||{};fields.forEach(f=>{if(l[f]!==undefined)$(f).value=l[f]});checks.forEach(k=>{if(l[k]!==undefined)$(k).checked=l[k]});recent();setLofi($('lofi').value||'leicht');setTab(TAB)}
 $('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value.trim(),pexels:$('kPex').value.trim()});$('keyMsg').textContent='Gespeichert.';if($('kPix').value.trim())closeSheet()};
 const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sqW=1920;
-function sqApply(h,w){sqH=h;sqW=w||1920;const v=$('stage').querySelector('video');if(!v)return;
- if(h||sqW<1920){const hh=h||1080;v.style.width=(sqW/1920*100)+'%';v.style.aspectRatio=sqW+'/'+hh;v.style.objectFit='fill';v.style.height='auto';v.style.margin='0 auto'}else{v.style.width='';v.style.aspectRatio='';v.style.objectFit=''}
+function sqApply(h,w){sqH=h;sqW=w||1920;vbLayout();
  $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920));if(window.exportUI&&last)exportUI()}
 function sqSetup(f,v){$('sqBox').hidden=true;v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return exportUI();
  const g=$('sqGrid');freeIn(g);g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
@@ -13651,7 +14058,8 @@ var sentF=new Set();const EXPORT_TXT='An Clip Transfer senden';let askT=0;
 function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=false;delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':($('sqBox').hidden?EXPORT_TXT:(sqH||sqW<1920)?'Gestaucht senden · '+(sqW<1920?sqW+'×':'')+(sqH||1080)+' px':'☁️ Ungestaucht senden');$('newVid').classList.toggle('pri',done)}
 let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;
  if(sentF.has(last)&&!btn.dataset.ask){btn.dataset.ask='1';btn.textContent='Wirklich nochmal senden? Nochmal tippen';clearTimeout(askT);askT=setTimeout(exportUI,4000);return}
- clearTimeout(askT);btn.disabled=true;let f=last;const src=last;
+ clearTimeout(askT);btn.disabled=true;if(ER&&(ER.tausch.size||ER.schmutz||ER.brennt)){btn.textContent='Macht es fertig …';const e=await erFertig();btn.disabled=true;if(e){btn.textContent='⚠ '+e;btn.disabled=false;return}}
+ let f=last;const src=last;
  try{if(!$('sqBox').hidden&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
   if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
@@ -13659,8 +14067,8 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
   ev('sent',{file:j.file||f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
-function show(f){lastSq='';freeIn($('stage'));$('stage').innerHTML='';const v=document.createElement('video');v.src='/v/'+encodeURIComponent(f)+'?t='+Date.now();v.controls=true;v.loop=true;v.playsInline=true;$('stage').appendChild(v);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!(TAB==='text');exportUI();api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi)finUI(r.lofi)}).catch(()=>{});loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
+ $('recap').hidden=!(TAB==='text');exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
  // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
@@ -13668,7 +14076,7 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
 let jobRun=false,jobFrom='';
 function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
 function jobGo(id,alt){lastFor=alt?vidFor[last]||'':song?regKey():'';if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
-function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
+function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;ER=null;$('spiel').hidden=true;$('erMsg').textContent='';$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}jobGo(r.id)}
@@ -13871,7 +14279,7 @@ function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  sel.clear();upd();closeModal();
- freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
+ ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
  last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
  if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
  $('songLib').value='';goStep('format')}
@@ -13900,11 +14308,7 @@ function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{con
  b.classList.toggle('on',!!p&&!!st&&p.look===st.look)});
  if(st&&$('capY')){$('capY').value=Math.round((+st.yoff||0)*1000)/10;capYUI()}}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
- document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=true);$('txtMsg').textContent='Setzt Text „'+n+'“ …';
- const r=await api('/api/refinish',{file:last,capstyle:capStyle()});   // nur der Stil – der Text bleibt, wie er im Video ist
- document.querySelectorAll('#txtChips button').forEach(x=>x.disabled=false);
- if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='Text: '+n;if(curInfo)curInfo.capstyle=capStyle();txtUI(capStyle());
- ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
+ txtUI(capStyle());const e=await erText({capstyle:capStyle()},$('txtMsg'));if(e)return;if(curInfo)curInfo.capstyle=capStyle();ev('recaption',{file:last,style:capStyle(),preset:n})}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
  if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
@@ -13920,6 +14324,7 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
  $('histBox').hidden=!(r.hist||[]).length;
  $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
+ if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
  $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
@@ -13929,7 +14334,7 @@ function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRat
  ev('rating',{value:v,file:last,comment:c,mode:lastMode,selected:[...sel.keys()]});
  $('rMsg').textContent=v==='comment'?'✓ Kommentar gespeichert':'✓ Bewertung gespeichert';$('rComment').value=''}
 $('up').onclick=()=>rate('up');$('down').onclick=()=>rate('down');$('rSend').onclick=()=>rate('comment');
-$('go').onclick=()=>{lastMode='auto';go()};let lastNv=1;$('reveal').onclick=()=>api('/api/reveal',{file:last});
+$('go').onclick=()=>{lastMode='auto';go()};let lastNv=1;$('reveal').onclick=async()=>{await erFertig();api('/api/reveal',{file:last})};
 
 
 /* ---------- Finish (Lo-Fi) ---------- */
@@ -13937,11 +14342,102 @@ function setLofi(l){$('lofi').value=l;document.querySelectorAll('#lofiBtns butto
 function finUI(l){document.querySelectorAll('#finBtns button').forEach(b=>b.classList.toggle('on',b.dataset.l===l))}
 document.querySelectorAll('#lofiBtns button').forEach(b=>b.onclick=()=>setLofi(b.dataset.l));
 document.querySelectorAll('#finBtns button').forEach(b=>b.onclick=async()=>{if(!last||b.classList.contains('on'))return;const l=b.dataset.l;
- document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um … (ein paar Sekunden)';
+ document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um …';if(ER)await erFertig();
  const r=await api('/api/refinish',{file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
- if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Umgestellt – gilt ab jetzt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
- const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}});
+ if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Gilt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
+ if(ER)show(last,ER.v.currentTime);finUI(r.lofi)});
 
+
+/* ---------- v2.56: Spieler im Ergebnis ----------
+   Leiste unter dem Bild = die Einstellungen des Videos. Antippen → rechts gleich lange Stellen zum Tauschen, sofort im Zusammenhang zu sehen;
+   gerechnet wird danach nur die eine Einstellung. Text-Änderungen stehen live über dem Bild (dieselben Ebenen wie beim Einbrennen) und brennen im Hintergrund ein. */
+let ER=null;
+const erUrl=(f,o)=>'/v/'+encodeURIComponent(f)+'?t='+Date.now()+(o?'&ohne=1':'');
+function erVideo(src){const v=document.createElement('video');v.src=src;v.loop=true;v.playsInline=true;v.preload='auto';return v}
+const erUhr=t=>{t=Math.max(0,t||0);return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')};
+function erZeig(f,t0){const st=$('stage');freeIn(st);st.innerHTML='<div id="vb"><div id="erOv"></div><canvas id="erT"></canvas></div>';const v=erVideo(erUrl(f)),me=ER={f,v,tausch:new Map(),ov:new Map(),ideen:new Map(),k:-1,shots:[],eb:null,ohne:false,istOhne:false,t:0,schmutz:null};
+ $('vb').prepend(v);v.addEventListener('loadedmetadata',()=>{if(t0)v.currentTime=Math.min(t0,v.duration-.05);vbLayout()},{once:true});v.addEventListener('error',()=>{if(ER===me&&v.error)erMsg('Das Video lässt sich nicht öffnen.')});
+ erTon(me);tsZu();$('erShots').querySelectorAll('.sh').forEach(x=>x.remove());$('spiel').hidden=false;$('post').inert=false;
+ me.info=api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi&&ER===me)finUI(r.lofi);me.ohne=!!(r&&r.ohne);me.lines=r&&r.lines;return r}).catch(()=>{});
+ api('/api/shots?file='+encodeURIComponent(f)).then(r=>{if(ER!==me||!r)return;me.shots=r.shots||[];me.ratio=r.ratio;erLeiste()}).catch(()=>{});
+ requestAnimationFrame(function lauf(){if(ER!==me)return;requestAnimationFrame(lauf);if(STEP==='result')erBild(me)});return v}
+function erTon(me){const v=me.v;v.volume=1;if('requestVideoFrameCallback'in v){const cb=(n,m)=>{if(me.v!==v||ER!==me)return;me.t=m.mediaTime;v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb)}else me.grob=true}
+function erMsg(t){$('erMsg').textContent=t||''}
+// Größe: so groß wie Platz ist; gestaucht = genau die Form, die gesendet wird
+function vbLayout(){const b=$('vb'),st=$('stage');if(!b||!ER)return;const v=ER.v;if(!v.videoWidth)return;const sw=st.clientWidth,sh=st.clientHeight,sq=!$('sqBox').hidden&&(sqH||sqW<1920);
+ const ar=sq?sqW/(sqH||1080):v.videoWidth/v.videoHeight,w=Math.min(sq?sw*sqW/1920:sw,sh*ar);b.style.width=Math.floor(w)+'px';b.style.height=Math.floor(w/ar)+'px'}
+new ResizeObserver(()=>vbLayout()).observe($('stage'));
+function erShot(t){return ER?ER.shots.findIndex(s=>t>=s.a-1e-3&&t<s.b-1e-3):-1}
+function erLeiste(){const me=ER,d=$('erShots');d.querySelectorAll('.sh').forEach(x=>x.remove());me.shots.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='sh'+(s.k===me.k?' on':'')+(me.tausch.has(s.k)?' neu':'');b.dataset.k=s.k;b.style.flexGrow=s.b-s.a;
+ const q=me.tausch.get(s.k);b.title=(q||s).term+' · '+(s.b-s.a).toFixed(1).replace('.',',')+' s';b.setAttribute('aria-label','Einstellung '+(s.k+1)+': '+(q||s).term);const im=q&&q.img||s.img;if(im)b.style.backgroundImage='url("'+im+'")';d.insertBefore(b,$('erKopf'))})}
+// ---- jedes Bild: Abspielkopf, getauschte Einstellung, Text
+function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking)me.t=v.currentTime;const t=me.t;
+ if(D){$('erKopf').style.left=100*Math.min(1,v.currentTime/D)+'%';const z=erUhr(v.currentTime)+' / '+erUhr(D);if($('erZeit').textContent!==z)$('erZeit').textContent=z}
+ $('erPlay').classList.toggle('spielt',!v.paused);
+ if(me.k>=0&&!v.paused&&!me.zieh){const s=me.shots[me.k];if(s&&(v.currentTime>Math.min(D-.04,s.b+.7)||v.currentTime<s.a-1.2))v.currentTime=Math.max(0,s.a-.7)}   // Auswahl läuft mit etwas Umgebung im Kreis
+ const k=me.istOhne?erShot(t):-1;for(const[i,o]of me.ov){const s=me.shots[i],an=i===k&&me.tausch.has(i);if(!an){o.style.visibility='hidden';if(!o.paused)o.pause();if(s&&o.currentTime>.05&&!o.seeking)o.currentTime=0;continue}
+  const x=t-s.a;if(Math.abs(o.currentTime-x)>(v.paused?.02:.1)&&!o.seeking)o.currentTime=Math.max(0,x+(v.paused?0:.03));if(o.paused!==v.paused)v.paused?o.pause():o.play().catch(()=>{});o.style.visibility=o.readyState>=2?'visible':'hidden'}
+ erTextMal(me,t)}
+function erTextMal(me,t){const c=$('erT');if(!me.istOhne||!me.eb){if(c.dataset.s){c.dataset.s='';c.getContext('2d').clearRect(0,0,c.width,c.height)}return}
+ const E=me.eb.filter(x=>t>=x.a-5e-4&&t<x.b-5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);if(!im)mmBild(s[1]).catch(()=>{});return[x,s,im,x.sway?me.h*.0045*Math.sin(2*Math.PI*.45*(t-x.a)):0]});
+ for(const x of me.eb)if(x.a>t&&x.a<t+1.2)mmBild(x.st[0][1]).catch(()=>{});for(const[x]of E){const j=x.st.indexOf(mmStufe(x,t));for(let q=j+1;q<Math.min(x.st.length,j+8);q++)mmBild(x.st[q][1]).catch(()=>{})}
+ if(E.some(e=>!e[2]))return;const sig=E.map(e=>e[1][1]+'@'+Math.round(e[3]*4)).join('|')||'-';if(c.dataset.s===sig&&c.width===me.w)return;c.dataset.s=sig;if(c.width!==me.w||c.height!==me.h){c.width=me.w;c.height=me.h}const g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);
+ E.forEach(([x,s,im,y])=>g.drawImage(im,Math.trunc(x.x+s[2]),Math.trunc(x.y+s[3]+y),s[4],s[5]))}
+// ---- auf „Bild ohne Text + Text live“ umschalten (erst, wenn es gebraucht wird)
+async function erLive(neu){const me=ER;if(!me)return false;await me.info;if(!me.ohne)return false;if(me.istOhne&&!neu)return true;const nr=me.nr=(me.nr||0)+1;
+ const r=await api('/api/textlive',Object.assign({file:me.f},me.schmutz,neu));if(ER!==me||nr!==me.nr)return null;if(!r||!r.live)return false;
+ const t=me.v.currentTime;await Promise.race([Promise.all(r.eb.filter(x=>x.b>t&&x.a<t+1).map(x=>mmBild(mmStufe(x,Math.max(t,x.a))[1]).catch(()=>{}))),new Promise(q=>setTimeout(q,1500))]);if(ER!==me||nr!==me.nr)return null;
+ me.w=r.w;me.h=r.h;
+ if(!me.istOhne){const alt=me.v,v=erVideo(erUrl(me.f,1));v.muted=true;await new Promise((ok,x)=>{v.onloadeddata=ok;v.onerror=()=>x(Error('ohne Text fehlt'))}).catch(()=>{v.weg=1});if(ER!==me)return null;if(v.weg)return false;
+  v.currentTime=alt.currentTime;await new Promise(ok=>{v.onseeked=ok;setTimeout(ok,1500)});if(ER!==me)return null;const lief=!alt.paused;if(lief)v.currentTime=alt.currentTime+.05;v.muted=alt.muted;alt.pause();$('vb').replaceChild(v,alt);alt.removeAttribute('src');alt.load();me.v=v;me.istOhne=true;erTon(me);if(lief)v.play().catch(()=>{});v.addEventListener('error',()=>{if(ER===me)erMsg('Das Video lässt sich nicht öffnen.')})}
+ me.eb=r.eb;$('erT').dataset.s='';return true}
+// ---- Text ändern: sofort zu sehen, eingebrannt wird im Hintergrund; Senden wartet darauf
+let erBrenn=null;
+async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=>{if(box)box.textContent=t};m('Setzt den Text …');const a=await erLive(neu);if(a===null)return'';
+ if(ER!==me)return'';me.schmutz=Object.assign({},me.schmutz,neu);
+ if(a){m('');clearTimeout(me.bt);me.bt=setTimeout(()=>erBrennen(me),1200);return''}
+ const e=await erBrennen(me);if(e){m(e);return e}m('');if(ER===me){const t=me.v.currentTime,p=me.v.paused;me.v.src=erUrl(me.f);me.v.addEventListener('loadedmetadata',()=>{me.v.currentTime=t;if(!p)me.v.play().catch(()=>{})},{once:true})}return''}
+function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.schmutz)return Promise.resolve('');
+ return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
+  me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
+async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}return erBrennen(ER)}
+// ---- Einstellung tauschen
+function tsZu(){$('tsBox').hidden=true;$('post').classList.remove('tausch');if(ER)ER.k=-1;document.querySelectorAll('#erShots .sh.on').forEach(b=>b.classList.remove('on'))}
+async function tsAuf(k){const me=ER,s=me&&me.shots[k];if(!s)return;me.k=k;document.querySelectorAll('#erShots .sh').forEach(b=>b.classList.toggle('on',+b.dataset.k===k));$('post').classList.add('tausch');$('post').scrollTop=0;$('tsBox').hidden=false;$('tsH').textContent='Einstellung '+(k+1);ev('tausch_auf',{k});
+ tsMal();erLive();if(!me.ideen.has(k)){me.ideen.set(k,null);const r=await api('/api/ideen',{file:me.f,k,n:5});if(ER!==me)return;if(r.error){me.ideen.delete(k);if(me.k===k)$('tsMsg').textContent=r.error;return}me.ideen.set(k,r.ideen);if(me.k===k)tsMal()}}
+const tsGl=(a,b)=>a&&b&&a.c===b.c&&Math.abs(a.start-b.start)<.02;
+function tsMal(){const me=ER;if(!me||me.k<0)return;const s=me.shots[me.k],q=me.tausch.get(me.k),I=me.ideen.get(me.k),g=$('tsG');g.innerHTML='';g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.ratio||.56)));
+ const kachel=(x,t,an,f)=>{const b=document.createElement('button');b.type='button';b.className='ts'+(an?' on':'')+(x&&x.laedt?' laedt':'');if(x&&x.img)b.style.backgroundImage='url("'+x.img+'")';const e=document.createElement('span');e.textContent=t;b.append(e);b.title=x?x.term:'';if(f)b.onclick=f;else b.disabled=true;g.append(b)};
+ kachel(s,'Jetzt',!q,()=>tsNimm(null));if(I===null||I===undefined)for(let i=0;i<5;i++)kachel(null,'…',false);else{I.forEach(x=>kachel(x,x.term,tsGl(q,x),()=>tsNimm(x)));if(!I.length)$('tsMsg').textContent='Keine freie Stelle, die lang genug ist.'}
+ const n=me.tausch.size;$('tsOk').hidden=$('tsWeg').hidden=!n;$('tsOk').textContent=n>1?n+' Einstellungen übernehmen':'Übernehmen';tsStreifen();erLeiste()}
+async function tsNimm(x){const me=ER,k=me.k,s=me.shots[k];$('tsMsg').textContent='';if(!x||(x.c===s.c&&Math.abs(x.start-s.start)<.02)){me.tausch.delete(k);const o=me.ov.get(k);if(o){o.remove();me.ov.delete(k)}tsMal();return}
+ me.will=x;x.laedt=true;tsMal();const live=erLive(),r=x.vid?x:await api('/api/stueck',{file:me.f,k,c:x.c,start:x.start});x.laedt=false;const L=await live;if(ER!==me)return;if(r.error){$('tsMsg').textContent=r.error;tsMal();return}x.vid=r.vid;if(me.will!==x){tsMal();return}
+ if(!L){$('tsMsg').textContent='Vorschau geht bei diesem Video nicht – Übernehmen schon.'}
+ let o=me.ov.get(k);if(o)o.remove();o=erVideo(x.vid);o.loop=false;o.muted=true;o.style.visibility='hidden';$('erOv').append(o);me.ov.set(k,o);me.tausch.set(k,x);o.load();ev('tausch',{k,c:x.c,start:x.start,slip:x.slip?1:0});if(me.k===k){me.v.currentTime=Math.max(0,s.a-.4);if(me.v.paused&&!me.still)me.v.play().catch(()=>{})}tsMal()}
+// Inhalt verschieben: gleicher Clip, andere Stelle
+async function tsStreifen(){const me=ER,k=me.k,s=me.shots[k],q=me.tausch.get(k)||s,b=$('tsS');const w=$('tsW');me.slip={c:q.c,dur:q.dur,start:q.start,term:q.term};w.style.width=100*Math.min(1,s.weg/q.dur)+'%';w.style.left=100*Math.min(q.start/q.dur,1-s.weg/q.dur)+'%';$('tsSl').hidden=s.weg>q.dur-.15;
+ me.str=me.str||{};if(me.str[q.c]===undefined){me.str[q.c]='';b.style.backgroundImage='';const r=await api('/api/streifen',{file:me.f,c:q.c});me.str[q.c]=r.img||'';if(ER!==me||!me.slip||me.slip.c!==q.c)return}b.style.backgroundImage=me.str[q.c]?'url("'+me.str[q.c]+'")':''}
+(()=>{const b=$('tsS');let z=null,bild=false,naechst=null;const zeig=async()=>{if(bild||!naechst)return;const x=naechst,me=ER;naechst=null;bild=true;const r=await api('/api/standbild',{file:me.f,c:x.c,t:x.t}).catch(()=>null);bild=false;if(ER===me&&z&&r&&r.img){let i=$('erSl');if(!i){i=document.createElement('img');i.id='erSl';i.alt='';$('vb').append(i)}i.src=r.img;z.img=r.img}zeig()};
+ b.addEventListener('pointerdown',e=>{const me=ER;if(!me||!me.slip)return;e.preventDefault();b.setPointerCapture(e.pointerId);const R=b.getBoundingClientRect(),s=me.shots[me.k],S=me.slip,x=(e.clientX-R.left)/R.width*S.dur;let von=S.start;if(x<S.start||x>S.start+s.weg)von=x-s.weg/2;z={R,s,S,x0:x,von,war:S.start};me.zieh=true;me.lief=!me.v.paused;me.v.pause();bew(e)});
+ const bew=e=>{if(!z)return;const{R,s,S}=z,x=(e.clientX-R.left)/R.width*S.dur;S.start=Math.max(0,Math.min(S.dur-s.weg,z.von+x-z.x0));$('tsW').style.left=100*S.start/S.dur+'%';naechst={c:S.c,t:S.start+s.weg*.5};zeig()};b.addEventListener('pointermove',bew);
+ const aus=()=>{if(!z)return;const{S,war,img,s}=z,me=ER;z=null;me.zieh=false;const i=$('erSl');if(i)i.remove();if(me.lief)me.v.play().catch(()=>{});if(Math.abs(S.start-war)<.03)return;tsNimm({c:S.c,start:+S.start.toFixed(2),dur:S.dur,term:S.term,img:img||s.img,slip:1})};b.addEventListener('pointerup',aus);b.addEventListener('pointercancel',aus);
+ b.addEventListener('keydown',e=>{if(!/^Arrow(Left|Right)$/.test(e.key)||!ER||!ER.slip)return;e.preventDefault();const S=ER.slip,s=ER.shots[ER.k],n=Math.max(0,Math.min(S.dur-s.weg,S.start+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:.2)));if(Math.abs(n-S.start)>.01)tsNimm({c:S.c,start:+n.toFixed(2),dur:S.dur,term:S.term,img:s.img,slip:1})})})();
+async function tsNehmen(){const me=ER;if(!me||!me.tausch.size)return'';if(me.baut)return me.baut;
+ return me.baut=(async()=>{const m=$('tsMsg'),ok=$('tsOk');$('post').inert=true;let e=await erBrennen(me);if(e){$('post').inert=false;me.baut=null;m.textContent=e;return e}
+  const T=[...me.tausch].map(([k,x])=>({k,c:x.c,start:x.start})),r=await api('/api/relook',{file:me.f,tausch:T});let s={error:r.error};
+  if(!r.error)for(;;){s=await api('/api/status?id='+r.id);ok.textContent='Baut es ein … '+Math.round(s.progress||0)+' %';if(s.state!=='running')break;await new Promise(q=>setTimeout(q,400))}
+  $('post').inert=false;me.baut=null;if(s.error||s.state==='cancelled'){if(ER===me){tsMal();m.textContent=s.error||'Abgebrochen.'}return s.error||'Abgebrochen.'}
+  ev('tausch_fertig',{n:T.length});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused;show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}recent();return''})()}
+$('tsOk').onclick=()=>tsNehmen();$('tsX').onclick=()=>tsZu();$('tsWeg').onclick=()=>{const me=ER;me.tausch.clear();me.ov.forEach(o=>o.remove());me.ov.clear();tsMal()};
+$('erPlay').onclick=()=>{if(ER){if(ER.v.paused){ER.still=false;ER.v.play().catch(()=>{})}else{ER.still=true;ER.v.pause()}}};
+(()=>{const d=$('erShots');let z=null;const hin=e=>{const R=d.getBoundingClientRect(),v=ER.v;if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-.04,(e.clientX-R.left)/R.width*v.duration))};
+ d.addEventListener('pointerdown',e=>{if(!ER||e.button)return;d.setPointerCapture(e.pointerId);z={x:e.clientX,k:e.target.dataset&&e.target.dataset.k};ER.zieh=true;hin(e)});
+ d.addEventListener('pointermove',e=>{if(!z)return;if(Math.abs(e.clientX-z.x)>5)z.zug=true;if(z.zug)hin(e)});
+ const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(!q.zug&&q.k!=null&&+q.k!==ER.k)tsAuf(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
+ d.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.sh');if(b&&e.key==='Enter'){e.preventDefault();ER.v.currentTime=ER.shots[+b.dataset.k].a;tsAuf(+b.dataset.k)}})})();
+{const b=$('erVoll'),kann=document.fullscreenEnabled||document.webkitFullscreenEnabled;b.hidden=!kann;b.onclick=()=>{const v=$('stage');if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);else(v.requestFullscreen||v.webkitRequestFullscreen).call(v)}}
+document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidden||e.metaKey||e.ctrlKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;
+ if(e.key==='Escape'&&ER.k>=0){tsZu();e.preventDefault()}else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&document.activeElement!==$('tsS')){e.preventDefault();ER.v.currentTime=Math.max(0,Math.min((ER.v.duration||1)-.04,ER.v.currentTime+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:1/30)))}});
 /* ---------- Song: laden, analysieren, Ausschnitt wählen ---------- */
 let song=null,AC=null,srcNode=null,playT0=0,raf=0;
 const fmt=t=>Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0');
@@ -15132,10 +15628,7 @@ document.querySelectorAll('.capYr').forEach(r=>{
  r.addEventListener('input',()=>{$('capY').value=r.value;capYUI();clearTimeout(capYT);capYT=setTimeout(()=>{capSave();if(r.id==='recCapY'){if(!recProbe)recCapStill()}else if(r.id==='capY')prevShow(CAPS[tlSel]||CAPS[0])},60)});
  r.addEventListener('change',()=>{uPush({k:'set',el:'Text-Höhe',v:r.value,where:r.id});if(r.id==='resCapY')resCapY()});
  r.addEventListener('dblclick',()=>{r.value=0;r.dispatchEvent(new Event('input'));r.dispatchEvent(new Event('change'))})});
-async function resCapY(){if(!last)return;$('txtMsg').textContent='Setzt den Text neu …';$('resCapY').disabled=true;
- const r=await api('/api/refinish',{file:last,capstyle:capStyle()});$('resCapY').disabled=false;
- if(r.error){$('txtMsg').textContent=r.error;return}$('txtMsg').textContent='✓ Höhe übernommen.';if(curInfo)curInfo.capstyle=capStyle();
- const v=$('stage').querySelector('video');if(v){const t=v.currentTime;v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.addEventListener('loadedmetadata',()=>{try{v.currentTime=t}catch(e){}},{once:true});v.play().catch(()=>{})}}
+async function resCapY(){if(!last)return;const e=await erText({capstyle:capStyle()},$('txtMsg'));if(!e&&curInfo)curInfo.capstyle=capStyle()}
 // Bild-Schritt: beim Ziehen der Höhe die erste Zeile im Rahmen zeigen (auch ohne Probe)
 function recCapStill(){if(recOffen){$('recCap').hidden=true;return}if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st,cs)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
@@ -15273,9 +15766,8 @@ let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
-$('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';await timingReady();memSave(true);const c=capsOut();
- const r=await api('/api/refinish',{file:last,captions:c,capstyle:capStyle()});$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';
- if(r.error){$('log').textContent=r.error;return}ev('recaption',{file:last,lines:c.length,style:capStyle()});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}};
+$('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text …';await timingReady();memSave(true);const c=capsOut();
+ const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();
@@ -15945,6 +16437,12 @@ class H(BaseHTTPRequestHandler):
                 r = {"looks": [], "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {},
                      "mini": m.get("mini")}
             self.send_json(r)
+        elif u.path == "/api/shots":                      # v2.56: Einstellungen des Videos (Leiste unter dem Bild)
+            f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
+            self.send_json(tausch_liste(f) if video_path(f) else {"shots": []})
+        elif u.path.startswith("/stueck/"):
+            f = os.path.join(STUECKE, os.path.basename(u.path))
+            self.serve_file(f) if f.endswith(".mp4") and os.path.isfile(f) else self.send_error(404)
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
             if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
@@ -15961,7 +16459,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/finish_info":
             f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
             m = load_json(base_paths(os.path.join(OUT, f))[1], {})
-            self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or [])})
+            v = os.path.join(OUT, f)
+            self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or []), "stand": f + str(os.path.getmtime(v) if os.path.isfile(v) else 0),
+                            "ohne": bool(os.path.isfile(v) and bild_ohne_text(v))})
         elif u.path.startswith("/font/"):
             key = os.path.basename(u.path[6:])
             try:
@@ -15970,6 +16470,8 @@ class H(BaseHTTPRequestHandler):
                 self.send_error(404)
         elif u.path.startswith("/v/"):
             path = video_path(urllib.parse.unquote(u.path[3:]))
+            if path and "ohne=1" in u.query:             # v2.56: ohne Text – den legt das Fenster live drüber
+                path = bild_ohne_text(path)
             if not path:
                 self.send_error(404)
                 return
@@ -16500,17 +17002,35 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
-            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
+            tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
-                          "restore": b.get("restore") or None,
+                          "restore": b.get("restore") or None, "tausch": tausch or None,
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path in ("/api/ideen", "/api/stueck", "/api/streifen", "/api/standbild"):   # v2.56: eine Einstellung tauschen
+            f = os.path.basename(str(b.get("file") or ""))
+            try:
+                if u.path == "/api/ideen":
+                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))))
+                elif u.path == "/api/stueck":
+                    r = tausch_stueck(f, b.get("k") or 0, b.get("c") or 0, float(b.get("start") or 0))
+                else:
+                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, int(b.get("c") or 0))
+                    r = tausch_bild(f, int(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
+                        {"img": "/lp/" + n_} if n_ else {"error": "Kein Filmstreifen."}
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                logline("TAUSCHEN FEHLER: %r" % e)
+                r = {"error": "Das ging nicht."}
+            self.send_json(r)
         elif u.path == "/api/lyrics":
             song = b.get("song") or {}
             sid = os.path.basename(str(song.get("id") or ""))
@@ -16621,6 +17141,14 @@ class H(BaseHTTPRequestHandler):
                     + (" | mit Songtext (%d Zeichen)" % len(b.get("lyrics") or "") if b.get("lyrics") else ""))
             threading.Thread(target=run_transcribe, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path == "/api/textlive":
+            f = os.path.join(OUT, os.path.basename(str(b.get("file") or "")))
+            try:
+                r = text_live(f, b.get("captions"), b.get("capstyle"))
+            except Exception as e:
+                logline("TEXT LIVE FEHLER: %r" % e)
+                r = {"live": False}
+            self.send_json(r)
         elif u.path in ("/api/refinish", "/api/recaption"):
             name = os.path.basename(str(b.get("file") or ""))
             path = os.path.join(OUT, name)

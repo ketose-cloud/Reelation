@@ -71,7 +71,7 @@ def cleanup_files(say=None):
         p = os.path.join(TMP, f)
         if not f.endswith((".mp4", ".jpg", ".png", ".wav")) or os.path.abspath(p) in need:
             continue
-        if (f.startswith("base_") and f[5:] in alive) or not _old(p, 1, now):
+        if (f.startswith(("base_", "ohne_")) and f[5:] in alive) or not _old(p, 1, now):
             continue
         try:
             b = os.path.getsize(p)
@@ -80,6 +80,7 @@ def cleanup_files(say=None):
             res["freed"] += b
         except OSError:
             pass
+    res["freed"] += stuecke_putzen()
     for f in os.listdir(motor_dir()):                   # v2.51: Masken und Text-Bilder des Motors (werden bei Bedarf neu gerechnet)
         p = os.path.join(motor_dir(), f)
         if f.startswith(("m_", "t_", "roh_")) and _old(p, KEEP_DAYS, now):
@@ -139,7 +140,7 @@ def storage_info():
         return n, c
     v, vc = size(OUT, ".mp4")
     cl, cc = size(CLIPS)
-    t, _ = size(TMP)
+    t = size(TMP)[0] + size(STUECKE)[0]
     ow = sum(os.path.getsize(os.path.join(OWN, e["file"])) for e in own_list() if os.path.isfile(os.path.join(OWN, e["file"])))
     return {"videos": v, "videos_n": vc, "clips": cl, "clips_n": cc, "tmp": t, "own": ow, "own_n": len(own_list()), "keep_days": KEEP_DAYS,
             "clip_days": CLIP_KEEP_DAYS, "folder": HOME}
@@ -148,7 +149,8 @@ def storage_info():
 def drop_base(video, keep_meta=False):
     """Basis-Video (+ Text/Stil-Datei) löschen. keep_meta: die kleine Datei mit Text, Stil und Lo-Fi bleibt –
     v2.6: nach dem Senden kam beim Neu-Rendern sonst kein Text mehr (die Datei war mit weg)."""
-    for f in base_paths(video)[:1 if keep_meta else 2]:
+    base, meta = base_paths(video)
+    for f in [base, ohne_path(video)] + ([] if keep_meta else [meta]):
         try:
             os.remove(f)
         except OSError:

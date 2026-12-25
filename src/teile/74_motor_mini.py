@@ -189,13 +189,13 @@ def motor_putzen(art, bleiben=3):
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
 
 
-def motor_text(b):
+def motor_text(b, src=None):
     """Der ganze Text als Bild-Ebenen fürs Fenster. bg = kleine Bilder aus der Vorschau (54 px breit, 3/s) für den Lesbarkeits-Test."""
     from PIL import Image
     W, H, seed = int(b["w"]), int(b["h"]), int(b.get("seed") or 1)
-    caps, style = clean_caps(b.get("captions"), words=True), mini_stil(b.get("style"))
+    caps, style = clean_caps(b.get("captions"), words=True), b.get("style") if src else mini_stil(b.get("style"))
     roh, bw, bh = base64.b64decode(b.get("bg") or ""), int(b.get("bw") or 54), int(b.get("bh") or 1)
-    key = hashlib.sha1(repr((W, H, seed, caps, sorted(style.items(), key=str), hashlib.sha1(roh).hexdigest(), VERSION)).encode()).hexdigest()[:14]
+    key = hashlib.sha1(repr((W, H, seed, caps, sorted(style.items(), key=str), [src, os.path.getmtime(src)] if src else hashlib.sha1(roh).hexdigest(), VERSION)).encode()).hexdigest()[:14]
     d = os.path.join(motor_dir(), "t_" + key)
     fertig = os.path.join(d, "ebenen.json")
     if os.path.isfile(fertig):
@@ -204,7 +204,7 @@ def motor_text(b):
     os.makedirs(d, exist_ok=True)
     t0, eb, info = time.time(), [], {}
     if caps:
-        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_aus(roh, bw, bh, 3) if roh else None)
+        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None)
     masse, out = {}, []
 
     def bild(p):                                            # auf die Tinte zuschneiden: weniger Speicher auf dem Grafikchip

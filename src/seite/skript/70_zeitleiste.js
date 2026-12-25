@@ -101,9 +101,8 @@ let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
-$('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text … (ein paar Sekunden)';await timingReady();memSave(true);const c=capsOut();
- const r=await api('/api/refinish',{file:last,captions:c,capstyle:capStyle()});$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';
- if(r.error){$('log').textContent=r.error;return}ev('recaption',{file:last,lines:c.length,style:capStyle()});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}};
+$('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text …';await timingReady();memSave(true);const c=capsOut();
+ const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();

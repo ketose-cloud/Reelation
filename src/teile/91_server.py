@@ -222,6 +222,12 @@ class H(BaseHTTPRequestHandler):
                 r = {"looks": [], "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {},
                      "mini": m.get("mini")}
             self.send_json(r)
+        elif u.path == "/api/shots":                      # v2.56: Einstellungen des Videos (Leiste unter dem Bild)
+            f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
+            self.send_json(tausch_liste(f) if video_path(f) else {"shots": []})
+        elif u.path.startswith("/stueck/"):
+            f = os.path.join(STUECKE, os.path.basename(u.path))
+            self.serve_file(f) if f.endswith(".mp4") and os.path.isfile(f) else self.send_error(404)
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
             if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
@@ -238,7 +244,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/finish_info":
             f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
             m = load_json(base_paths(os.path.join(OUT, f))[1], {})
-            self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or [])})
+            v = os.path.join(OUT, f)
+            self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or []), "stand": f + str(os.path.getmtime(v) if os.path.isfile(v) else 0),
+                            "ohne": bool(os.path.isfile(v) and bild_ohne_text(v))})
         elif u.path.startswith("/font/"):
             key = os.path.basename(u.path[6:])
             try:
@@ -247,6 +255,8 @@ class H(BaseHTTPRequestHandler):
                 self.send_error(404)
         elif u.path.startswith("/v/"):
             path = video_path(urllib.parse.unquote(u.path[3:]))
+            if path and "ohne=1" in u.query:             # v2.56: ohne Text – den legt das Fenster live drüber
+                path = bild_ohne_text(path)
             if not path:
                 self.send_error(404)
                 return
@@ -777,17 +787,35 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
-            j = Job({"_relook": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
+            tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
-                          "restore": b.get("restore") or None,
+                          "restore": b.get("restore") or None, "tausch": tausch or None,
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path in ("/api/ideen", "/api/stueck", "/api/streifen", "/api/standbild"):   # v2.56: eine Einstellung tauschen
+            f = os.path.basename(str(b.get("file") or ""))
+            try:
+                if u.path == "/api/ideen":
+                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))))
+                elif u.path == "/api/stueck":
+                    r = tausch_stueck(f, b.get("k") or 0, b.get("c") or 0, float(b.get("start") or 0))
+                else:
+                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, int(b.get("c") or 0))
+                    r = tausch_bild(f, int(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
+                        {"img": "/lp/" + n_} if n_ else {"error": "Kein Filmstreifen."}
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                logline("TAUSCHEN FEHLER: %r" % e)
+                r = {"error": "Das ging nicht."}
+            self.send_json(r)
         elif u.path == "/api/lyrics":
             song = b.get("song") or {}
             sid = os.path.basename(str(song.get("id") or ""))
@@ -898,6 +926,14 @@ class H(BaseHTTPRequestHandler):
                     + (" | mit Songtext (%d Zeichen)" % len(b.get("lyrics") or "") if b.get("lyrics") else ""))
             threading.Thread(target=run_transcribe, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path == "/api/textlive":
+            f = os.path.join(OUT, os.path.basename(str(b.get("file") or "")))
+            try:
+                r = text_live(f, b.get("captions"), b.get("capstyle"))
+            except Exception as e:
+                logline("TEXT LIVE FEHLER: %r" % e)
+                r = {"live": False}
+            self.send_json(r)
         elif u.path in ("/api/refinish", "/api/recaption"):
             name = os.path.basename(str(b.get("file") or ""))
             path = os.path.join(OUT, name)

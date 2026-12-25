@@ -288,7 +288,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     return out, n
 
 
-def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False):
+def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False, plan=None):
     # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
     seed_given = seed is not None
     seed = seed if seed_given else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
@@ -315,84 +315,89 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                                      random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte
         if npun:
             job.say("  Ranschnitte: %d× läuft die Einstellung weiter, nur enger aufs Motiv (statt A-B-A-B)%s" % (npun, tag))
-    match = o.get("match", True) and len(picks) > 2
-    pans, cont = [0] * len(picks), 0
-    if match:
-        for p in picks:                                  # einmal messen, steht danach im Rezept
-            if "mot" not in p:
-                p["mot"] = motion_profile(p["path"], p["start"], p["need"], p["c"].get("crop"))
-        h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
-        # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
-        # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
-        nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
-                                                 {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
-                                                 {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
-        for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
-            idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
-            rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
-        vx = lambda i, side: ((picks[i].get("mot") or {}).get(side) or (0.0, 0.0))[0]
-        for i in range(1, len(picks)):
-            a, b = vx(i - 1, "e"), vx(i, "a")
-            if abs(a) >= 0.04 and abs(b) >= 0.04 and a * b > 0:
-                cont += 1
-            elif abs(a) >= 0.06 and abs(b) < 0.04:
-                pans[i] = -1 if a > 0 else 1             # ruhige Einstellung: virtuelle Kamera nimmt die Bewegung mit
-                cont += 1
-        if cont:
-            job.say("  Match-Cuts: an %d %s läuft die Bewegung weiter%s%s"
-                    % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
-    if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
-        o["_avoid"] = mem[-1].get("trans") if mem else None
-        if o.get("mode") != "eins" and level != "off":   # v2.35: Handschrift (eigener Zufall – rnd bleibt wie vorher)
-            o["_fx"], o["_fxr"] = pick_hand(random.Random(seed ^ 0xF0F0), chaos, mem)
-    hand, recent = o.get("_fx"), tuple(o.get("_fxr") or ())
-    if hand and vi == 0 and not dry:
-        job.say("  Handschrift: %s" % FX_HANDS.get(hand, (hand,))[0])
-    trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"), hand=hand, recent=recent)
-    for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
-        if p.get("punch") and i < len(trans):
-            trans[i] = None
-    if match:
-        for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
-            if t and t[0] == "whip" and i > 0:
-                v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
-                if abs(v) >= 0.05:
-                    trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
-    if not seed_given and vi == 0:
-        h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
-        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
-        remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
-                        "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"],
-                        "fx": hand, "kinds": sorted({t[0] for t in trans if t} | {a[1] for a in acc})})
+    fest = plan_holen(plan, len(picks))                   # v2.56: gleicher Schnitt → gleiche Übergänge, Akzente, Rampen und Farben wie gemerkt
+    if fest:
+        trans, acc, ramps, pans, grades = fest
+        cont, match = 0, False
     else:
-        acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
-    ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
-    for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
-        if rp:
-            p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)
-            dur = float(p["c"].get("dur") or 0)
-            if dur and need + 0.3 > dur:
-                ramps[i] = None
-            elif dur and p["start"] + need + 0.3 > dur:
-                st = max(0.0, dur - need - 0.3)
-                if any(j != i and q["path"] == p["path"] and st < q["start"] + q["L"] * q["speed"] + 0.5
-                       and q["start"] < st + need + 0.5 for j, q in enumerate(picks)):
-                    ramps[i] = None                      # zurückschieben würde eine schon gezeigte Stelle wiederholen
-                else:
-                    picks[i] = dict(p, start=st)
-    if any(ramps):
-        tt = [0.0] + cut_times(picks)
-        job.say("  Tempo-Rampe: %s%s" % (", ".join("%s @%.1fs (bis %.1f×)" % ("rein in den Schnitt" if r_[0] == "up" else "raus aus dem Schnitt",
-                                                                             tt[i] + (picks[i]["L"] - r_[1] if r_[0] == "up" else 0), r_[2])
-                                                    for i, r_ in enumerate(ramps) if r_), tag))
-    grades = [None] * len(picks)
-    if o.get("match", True) and len(picks) > 1:
-        for p in picks:                                  # einmal messen, steht danach im Rezept
-            if "cstat" not in p:
-                p["cstat"] = color_stats(p["path"], p["start"], p["need"], p["c"].get("crop"))
-        grades, ng = match_grades(picks)
-        if ng:
-            job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
+        match = o.get("match", True) and len(picks) > 2
+        pans, cont = [0] * len(picks), 0
+        if match:
+            for p in picks:                                  # einmal messen, steht danach im Rezept
+                if "mot" not in p:
+                    p["mot"] = motion_profile(p["path"], p["start"], p["need"], p["c"].get("crop"))
+            h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+            # v2.10: eigener Zufall für das Tauschen – sonst lief rnd beim ersten Rendern anders als bei „neuer Look“
+            # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
+            nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
+                                                     {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
+                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
+            for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
+                idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
+                rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
+            vx = lambda i, side: ((picks[i].get("mot") or {}).get(side) or (0.0, 0.0))[0]
+            for i in range(1, len(picks)):
+                a, b = vx(i - 1, "e"), vx(i, "a")
+                if abs(a) >= 0.04 and abs(b) >= 0.04 and a * b > 0:
+                    cont += 1
+                elif abs(a) >= 0.06 and abs(b) < 0.04:
+                    pans[i] = -1 if a > 0 else 1             # ruhige Einstellung: virtuelle Kamera nimmt die Bewegung mit
+                    cont += 1
+            if cont:
+                job.say("  Match-Cuts: an %d %s läuft die Bewegung weiter%s%s"
+                        % (cont, "Schnitt" if cont == 1 else "Schnitten", " (%d %s dafür getauscht)" % (nsw, "Einstellung" if nsw == 1 else "Einstellungen") if nsw else "", tag))
+        if not seed_given:                                   # im Rezept merken → gleicher Seed = exakt gleiche Übergänge
+            o["_avoid"] = mem[-1].get("trans") if mem else None
+            if o.get("mode") != "eins" and level != "off":   # v2.35: Handschrift (eigener Zufall – rnd bleibt wie vorher)
+                o["_fx"], o["_fxr"] = pick_hand(random.Random(seed ^ 0xF0F0), chaos, mem)
+        hand, recent = o.get("_fx"), tuple(o.get("_fxr") or ())
+        if hand and vi == 0 and not dry:
+            job.say("  Handschrift: %s" % FX_HANDS.get(hand, (hand,))[0])
+        trans = plan_transitions(picks, style, chaos, level, rnd, grid, look, drop, avoid=o.get("_avoid"), hand=hand, recent=recent)
+        for i, p in enumerate(picks):                        # Ranschnitt = harter Schnitt, keine Kamerafahrt drüber
+            if p.get("punch") and i < len(trans):
+                trans[i] = None
+        if match:
+            for i, t in enumerate(trans):                    # Reißschwenk in die Richtung, in die das Bild schon läuft
+                if t and t[0] == "whip" and i > 0:
+                    v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
+                    if abs(v) >= 0.05:
+                        trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
+        if not seed_given and vi == 0:
+            h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
+            acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
+            remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
+                            "trans": (trans[h + 1] or [None])[0] if h + 1 < len(trans) else None, "hookL": picks[h]["L"],
+                            "fx": hand, "kinds": sorted({t[0] for t in trans if t} | {a[1] for a in acc})})
+        else:
+            acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
+        ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
+        for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
+            if rp:
+                p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)
+                dur = float(p["c"].get("dur") or 0)
+                if dur and need + 0.3 > dur:
+                    ramps[i] = None
+                elif dur and p["start"] + need + 0.3 > dur:
+                    st = max(0.0, dur - need - 0.3)
+                    if any(j != i and q["path"] == p["path"] and st < q["start"] + q["L"] * q["speed"] + 0.5
+                           and q["start"] < st + need + 0.5 for j, q in enumerate(picks)):
+                        ramps[i] = None                      # zurückschieben würde eine schon gezeigte Stelle wiederholen
+                    else:
+                        picks[i] = dict(p, start=st)
+        if any(ramps):
+            tt = [0.0] + cut_times(picks)
+            job.say("  Tempo-Rampe: %s%s" % (", ".join("%s @%.1fs (bis %.1f×)" % ("rein in den Schnitt" if r_[0] == "up" else "raus aus dem Schnitt",
+                                                                                 tt[i] + (picks[i]["L"] - r_[1] if r_[0] == "up" else 0), r_[2])
+                                                        for i, r_ in enumerate(ramps) if r_), tag))
+        grades = [None] * len(picks)
+        if o.get("match", True) and len(picks) > 1:
+            for p in picks:                                  # einmal messen, steht danach im Rezept
+                if "cstat" not in p:
+                    p["cstat"] = color_stats(p["path"], p["start"], p["need"], p["c"].get("crop"))
+            grades, ng = match_grades(picks)
+            if ng:
+                job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
     ntr = sum(1 for t in trans if t)
     if ntr:
         tt = cut_times(picks)
@@ -407,15 +412,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     os.makedirs(work, exist_ok=True)
-    seglens = []
+    eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
     p0, pw = 50 + 45.0 * vi / nv, 45.0 / nv
     for i, p in enumerate(picks):
         job.say("Schnitt %d/%d (%s)%s" % (i + 1, len(picks), p["c"]["term"], tag), p0 + pw * i / len(picks))
+        if eigen:                                        # v2.56: je Einstellung eigener Zufall, fertige Stücke werden wiederverwendet
+            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (trans, acc, ramps, pans, grades)))
+            segs.append(out)
+            job.credits.append("%s · %s" % (p["c"]["src"], p["c"]["page"]))
+            continue
         start = p["start"]
         rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
         seglook = p["c"].get("mixlook", "dream") if look == "mix" else look
         segL = p["L"]
-        seglens.append(segL)
         if p.get("hook") or p.get("tight") is not None or ramps[i] or (match and max(abs(v) for v in ((p.get("mot") or {}).get("a") or (0, 0)) + ((p.get("mot") or {}).get("e") or (0, 0))) >= 0.04):
             rev = False                                  # rückwärts würde die Bewegungsrichtung umdrehen
         edge = {}
@@ -450,6 +459,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     name = "%s_%s%s.mp4" % (slug(terms[0] if terms else picks[0]["c"].get("term", "reel")), stamp,
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
     final = os.path.join(OUT, name)
+    roh = os.path.join(TMP, "neu_%s" % name)            # v2.56: das alte Video bleibt bis zuletzt abspielbar
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
     fc = []
     args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"     # Übergänge stecken schon in den Einstellungen
@@ -460,20 +470,21 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         cur = "[xp]"
     if fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
-                       "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", final])
+                       "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])
     else:
-        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", final])
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", roh])
     shutil.rmtree(work, ignore_errors=True)
     song = o.get("song")
     if song and song.get("path"):
         job.say("Lege deinen Song drunter …%s" % tag)
         vdur = sum(p["L"] for p in picks)
-        tmpf = final[:-4] + ".audio.mp4"
-        run_ff(["-i", final, "-ss", "%.3f" % song["start"], "-t", "%.3f" % vdur, "-i", song["path"],
+        tmpf = roh[:-4] + ".audio.mp4"
+        run_ff(["-i", roh, "-ss", "%.3f" % song["start"], "-t", "%.3f" % vdur, "-i", song["path"],
                 "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
                 "-af", "afade=t=in:d=0.02,afade=t=out:st=%.3f:d=0.03" % max(0, vdur - 0.03),
                 "-shortest", "-movflags", "+faststart", tmpf])
-        os.replace(tmpf, final)
+        os.replace(tmpf, roh)
+    os.replace(roh, base_paths(final)[0])
     lofi = o.get("lofi") or "leicht"
     if o.get("captions") or LOFI.get(lofi):
         job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
@@ -486,10 +497,12 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             f.write("Clips in %s\n\n" % name + "\n".join(sorted(set(job.credits))) + "\n")
     except Exception:
         pass
+    stuecke_putzen()
     save_recipe(name, {"o": {k: v for k, v in o.items() if k not in ("selected", "captions", "lyrics")},
                        "sources": job.rec_sources, "picks": [dict(p, c=job.rec_sources_idx[id(p["c"])]) for p in picks],
                        "W": W, "H": H, "stamp": stamp, "vi": vi, "look": look, "style": style, "chaos": chaos,
                        "terms": terms, "cut": o.get("cut") or "normal", "seed": seed,
+                       "plan": plan_merken(trans, acc, ramps, pans, grades) if eigen else None,
                        "fx": {"trans": ntr, "ramps": sum(1 for r_ in ramps if r_), "match": cont, "graded": sum(1 for g in grades if g)}})
     job.files.append({"file": name, "label": label, "name": vname, "look": look, "style": style, "chaos": chaos})
     job.file = job.files[0]["file"]
