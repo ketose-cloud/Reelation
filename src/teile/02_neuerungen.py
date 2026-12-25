@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.58", ["iPhone-Videos (HDR) sind nicht mehr überbelichtet: Himmel, Wasser und helle Wände behalten ihre Zeichnung. Schon geladene eigene Clips werden von selbst neu gerechnet",
+              "Dein Zoom kommt ins Video: Zoomst du beim Filmen rein oder raus, erkennt er das und zeigt den Zoom ganz (vorher hielt er ihn für einen Schnitt)"]),
     ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",
               "Tippen kommt bei schnellen Stellen mit – die Wörter stehen, während du sie sagst",
               "iPhone-Videos (HDR) haben wieder die richtigen Farben. Schon geladene werden von selbst neu gerechnet"]),

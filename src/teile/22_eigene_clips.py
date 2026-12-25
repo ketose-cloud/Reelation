@@ -118,13 +118,15 @@ def media_color(path):
     return {"codec": v.group(1), "pix": pix, "bits": bits, "hdr": hdr, "bt2020": "bt2020" in tags}
 
 
-HDR_VER = 2          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+HDR_VER = 3          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+HDR_KURVE = ((0, 0.2, 0.4, 0.6, 0.75, 0.9, 1), (0, 0.17, 0.39, 0.61, 0.76, 0.905, 1))     # HLG-Signal → normales Signal
 
 
 def hdr_lut(art):
-    """v2.57 – Bericht 25.12. „kommt auf meine iPhone-Aufnahme nicht klar“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg
-    gleich. Vorher zscale+tonemap: Weiß lag bei 100 statt 203 Nits und jeder Farbkanal wurde einzeln gestaucht → Fassaden platt, Laub neon.
-    Jetzt nach BT.2408: normales Weiß = 203 Nits, darüber laufen die Lichter weich aus, der Farbton bleibt."""
+    """v2.58 – Bericht 25.12. „immer noch so komisch überbelichtet“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg gleich.
+    v2.57 legte normales Weiß (203 Nits) fast auf Weiß. Das iPhone belichtet Himmel, Wasser und helle Wände aber darüber → alles brannte aus.
+    HLG ist so gebaut, dass das Signal auch auf einem normalen Schirm stimmt: Helligkeit bleibt deshalb fast 1:1 (HDR_KURVE, etwas mehr
+    Kontrast), nur die Farben werden umgerechnet. Mittel aus zwei Wegen: farbtreu (Himmel wird lila) und je Kanal (Sonnenlicht wird grau)."""
     path = os.path.join(LUT_DIR, "hdr_%s_v%d.cube" % (art, HDR_VER))
     if os.path.isfile(path):
         return path
@@ -133,27 +135,47 @@ def hdr_lut(art):
     g = np.linspace(0, 1, n)
     b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")     # .cube: Rot läuft am schnellsten
     e = np.stack([r_, g_, b_], axis=-1).reshape(-1, 3)
+    LUM20, LUM = np.array([0.2627, 0.6780, 0.0593]), np.array([0.2126, 0.7152, 0.0722])
+    M = np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T                 # BT.2020 → Rec.709
+
+    def signal(s):                                       # Szenenlicht 0…1 → HLG-Signal
+        return np.where(s <= 1 / 12.0, np.sqrt(3 * np.maximum(s, 0)), 0.17883277 * np.log(np.maximum(12 * s - 0.28466892, 1e-9)) + 0.55991073)
+
     if art == "hlg":
         s = np.where(e <= 0.5, e * e / 3.0, (np.exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0)
-        y = np.maximum(s @ np.array([0.2627, 0.6780, 0.0593]), 1e-9)
-        nits = 1000.0 * s * (y ** 0.2)[:, None]          # Anzeige-Kennlinie für einen 1000-Nits-Schirm
-    else:
+        nits = 1000.0 * s * (np.maximum(s @ LUM20, 1e-9) ** 0.2)[:, None]        # Anzeige-Kennlinie für einen 1000-Nits-Schirm
+    else:                                                # PQ: über 1000 Nits ist Schluss, dann derselbe Weg wie HLG
         p_ = np.power(e, 1 / 78.84375)
-        nits = 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125)
-    c = np.minimum(nits, 4000.0) / 203.0
-    c = c @ np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T    # BT.2020 → Rec.709
-    y = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722]), 0)[:, None]
-    lo = np.minimum(c.min(axis=1, keepdims=True), 0)     # Farben außerhalb von Rec.709: Richtung Grau holen statt abschneiden
-    c = y + (c - y) * np.where(lo < 0, y / np.maximum(y - lo, 1e-9), 1.0)
+        nits = np.minimum(1000.0, 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125))
+        y = np.maximum(nits @ LUM20, 1e-6) / 1000.0
+        e = np.clip(signal(nits / 1000.0 / (y ** (1 / 6.0))[:, None]), 0, 1)
 
-    def knie(x, k=0.7, top=1000.0 / 203.0):              # bis 70 % unverändert, darüber weich bis Weiß
-        t = np.clip((x - k) / (top - k), 0, 1)
-        m = (top - k) / (1 - k)
-        return np.where(x <= k, x, k + (1 - k) * t * m / (1 + t * (m - 1)))
-    mx = np.maximum(c.max(axis=1, keepdims=True), 1e-9)
-    ton = c * knie(mx) / mx                              # Farbton bleibt …
-    c = ton + (knie(c) - ton) * 0.35                     # … sehr helle Farben werden etwas blasser, wie auf Film
-    c = np.power(np.clip(c, 0, 1), 1 / 2.2)
+    # feine Stützstellen: weiche Kurve durch HDR_KURVE (Steigung an den Punkten = Mittel der Nachbarn)
+    kx, ky = (np.array(v, dtype=float) for v in HDR_KURVE)
+    d = np.gradient(ky, kx)
+    fx = np.linspace(0, 1, 512)
+    i = np.clip(np.searchsorted(kx, fx, side="right") - 1, 0, len(kx) - 2)
+    h = kx[i + 1] - kx[i]
+    u = (fx - kx[i]) / h
+    fy = (2 * u ** 3 - 3 * u ** 2 + 1) * ky[i] + (u ** 3 - 2 * u ** 2 + u) * h * d[i] + (3 * u ** 2 - 2 * u ** 3) * ky[i + 1] + (u ** 3 - u ** 2) * h * d[i + 1]
+
+    def kurve(x):
+        return np.power(np.clip(np.interp(x, fx, fy), 0, 1), 2.2)
+
+    def fertig(c, y):                                    # Farben außerhalb von Rec.709 weich Richtung Grau holen statt abschneiden
+        y = y[:, None]
+        q = c - y
+        k = np.maximum(q.max(axis=1, keepdims=True) / np.maximum(1 - y, 1e-4), -q.min(axis=1, keepdims=True) / np.maximum(y, 1e-6))
+        r = np.where(k <= 0.75, 1.0, (0.75 + 0.25 * (1 - np.exp(-(np.maximum(k, 0.75) - 0.75) / 0.25))) / np.maximum(k, 1e-6))
+        return np.power(np.clip(y + q * r, 0, 1), 1 / 2.2)
+
+    c = nits @ M                                         # Weg 1: Farbton bleibt, nur die Helligkeit folgt der Kurve
+    y = np.maximum(c @ LUM, 1e-3)
+    y1 = kurve(signal(np.power(y / 1000.0, 1 / 1.2)))
+    treu = fertig(c * (y1 / y)[:, None], y1)
+    c = kurve(e) @ M                                     # Weg 2: jeder Kanal einzeln, wie ein normaler Schirm HLG zeigt
+    y = np.maximum(c @ LUM, 1e-6)
+    c = (treu + fertig(y[:, None] + (c - y[:, None]) * 1.1, y)) / 2
     os.makedirs(LUT_DIR, exist_ok=True)
     tmp = path + ".part%d" % threading.get_ident()
     with open(tmp, "w") as f:

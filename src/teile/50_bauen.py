@@ -158,6 +158,10 @@ def build(job):
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+        if s["zooms"]:                                   # v2.58: ein schneller Zoom ist kein harter Schnitt
+            s["cuts"] = ohne_zoom(s["cuts"], s["zooms"])
+            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s["term"], ", ".join("%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
@@ -214,7 +218,7 @@ def build(job):
             logline("Bumerang fehlgeschlagen: %r" % e)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "zooms", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
@@ -263,7 +267,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -373,6 +377,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         else:
             acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
         ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
+        ramps = [None if p.get("zoom") else r_ for p, r_ in zip(picks, ramps)]      # v2.58: gefilmter Zoom läuft im eigenen Tempo
         for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
             if rp:
                 p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)

@@ -315,3 +315,82 @@ def window_activity(act, start, length, fps=4):
     # schwächstes Viertel zählt stark: ein toter Moment ruiniert den ganzen Schnitt
     low = seg[:max(1, len(seg) // 4)]
     return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
+
+
+ZOOM_MIN = 0.45          # ab ×1,57 insgesamt zählt es als Zoom (Logarithmus)
+ZOOM_SEK = 60            # nur Clips bis 60 s – lange Archivfilme kosten zu viel Rechenzeit
+
+
+def zoom_moves(path, crop=None, dur=0.0, fps=15):  # noqa: C901
+    """v2.58 – Bericht 25.12.: „da habe ich so rausgezoomt, das hat er gar nicht erkannt und auch nicht reingeschnitten“. Ein schneller
+    Zoom am Handy sah für find_shot_cuts() wie ein harter Schnitt aus, die Stelle wurde deshalb gemieden. Hier wird jedes Bild in 31 Größen
+    auf das nächste gelegt (Kreuzkorrelation, etwas Versatz erlaubt): passt es vergrößert oder verkleinert klar besser, zoomt die Kamera.
+    Zwei Durchgänge: Bild zu Bild (schnell) und jedes 5. Bild (langsam). → [{"a": Sekunde, "b": Sekunde, "k": + rein / − raus}]"""
+    if dur and dur > ZOOM_SEK:
+        return []
+    try:
+        np = lazy_import("numpy", ["numpy"])
+    except Exception:
+        return []
+    N = 64
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=gray" % (fps, N, N)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-t", str(ZOOM_SEK), "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except Exception:
+        return []
+    n = len(r.stdout) // (N * N)
+    if n < 8:
+        return []
+    fr = np.frombuffer(r.stdout[:n * N * N], dtype=np.uint8).reshape(n, N, N).astype(np.float32)
+    win = np.outer(np.hanning(N), np.hanning(N)).astype(np.float32)
+    S = np.linspace(-0.45, 0.45, 31)
+    mid = (N - 1) / 2.0
+    yy, xx = np.mgrid[0:N, 0:N]
+    maps = []
+    for s in np.exp(S):
+        y, x = np.clip((yy - mid) / s + mid, 0, N - 1.001), np.clip((xx - mid) / s + mid, 0, N - 1.001)
+        y0, x0 = y.astype(int), x.astype(int)
+        maps.append((y0 * N + x0, (y - y0).astype(np.float32), (x - x0).astype(np.float32)))
+    ix, fy, fx = (np.stack(v) for v in zip(*maps))
+
+    def norm(a):
+        a = (a - (a * win).sum((-1, -2), keepdims=True) / win.sum()) * win
+        return a / (np.sqrt((a * a).sum((-1, -2), keepdims=True)) + 1e-3)
+    F = np.conj(np.fft.rfft2(norm(fr)))
+    m = 5                                                # so viele Punkte darf das Bild dabei verrutschen
+
+    def lauf(schritt):
+        idx = list(range(0, n - schritt, schritt))
+        z, v = [], []
+        for i in idx:
+            a = fr[i].ravel()
+            st = (a[ix] * (1 - fy) + a[ix + N] * fy) * (1 - fx) + (a[ix + 1] * (1 - fy) + a[ix + N + 1] * fy) * fx
+            c = np.fft.irfft2(np.fft.rfft2(norm(st)) * F[i + schritt], s=(N, N))
+            c = np.concatenate([c[:, :m + 1], c[:, -m:]], axis=1)
+            w = np.concatenate([c[:, :, :m + 1], c[:, :, -m:]], axis=2).reshape(len(S), -1).max(axis=1)
+            k = int(w.argmax())
+            z.append(float(S[k]) if w[k] - w[len(S) // 2] > 0.004 else 0.0)
+            v.append(float(w[k]))
+        out, i = [], 0
+        while i < len(z):
+            if abs(z[i]) < 0.05 or v[i] < 0.75:
+                i += 1
+                continue
+            j, sg = i, 1 if z[i] > 0 else -1
+            while j + 1 < len(z) and z[j + 1] * sg >= 0.05 and v[j + 1] >= 0.75:
+                j += 1
+            k = sum(z[i:j + 1])
+            a, b = idx[i] / float(fps), (idx[j] + schritt) / float(fps)
+            if j - i >= 2 and abs(k) >= ZOOM_MIN and b - a <= 5.0:   # länger = Fahrt (Auto, Drohne), da gibt es nichts zu verpassen
+                out.append({"a": round(a, 2), "b": round(b, 2), "k": round(k, 2)})
+            i = j + 1
+        return out
+    res = lauf(1)
+    res += [q for q in lauf(5) if not any(q["a"] < p["b"] + 0.2 and q["b"] > p["a"] - 0.2 for p in res)]
+    return sorted(res, key=lambda q: q["a"])
+
+
+def ohne_zoom(cuts, zooms):
+    """Harte Schnitte, die in Wahrheit ein Zoom sind, streichen."""
+    return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]

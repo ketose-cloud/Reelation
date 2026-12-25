@@ -79,7 +79,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     rnd, L = stueck_rnd(seed, i), p["L"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
     mot = p.get("mot") or {}
-    if p.get("hook") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
+    if p.get("hook") or p.get("zoom") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
         rev = False                                      # rückwärts würde die Bewegungsrichtung umdrehen
     edge = {}
     if trans[i]:
@@ -140,7 +140,7 @@ def tausch_setzen(rec, k, c, start):
         raise UserError("Der Clip ist dafür zu kurz.")
     start = max(0.0, min(float(start), dur - weg))
     for i, d in zip(range(*g), off):
-        p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "wished", "alt")}
+        p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "zoom", "wished", "alt")}
         p.update(c=c, path=s_["path"], start=round(start + d, 3))
         p["need"] = round(min(p["L"] * p["speed"] + 0.3, max(0.1, dur - p["start"])), 3)
         rec["picks"][i] = p

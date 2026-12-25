@@ -640,3 +640,9 @@
 - [x] „Quelle“-Link bei eigenen Clips weg; abgebrochene Stimm-Trennung steht nicht mehr als Fehler im Log
 - [ ] Auf dem Mac prüfen: Farben an einer echten iPhone-Aufnahme (Dolby Vision 8.4), Dauer bei 4K
 - [ ] Tippen auch in Vollschreiben?
+
+## v2.58 – erledigt (2026-12-25), aus dem Bericht vom 25.12. 05:35
+- [x] iPhone-HDR überbelichtet: Kurve an echten Clips neu bestimmt
+- [x] Gefilmte Zooms erkennen und ganz zeigen
+- [ ] Zoom auf den Drop oder einen starken Schlag legen
+- [ ] Zoom auch im Mini-Musikvideo berücksichtigen (dort gilt er noch als Bildschnitt)

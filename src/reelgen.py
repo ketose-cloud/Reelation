@@ -12,7 +12,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
+import itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.57"
+VERSION = "2.58"
 
 
 CHANGELOG = [
+    ("2.58", ["iPhone-Videos (HDR) sind nicht mehr überbelichtet: Himmel, Wasser und helle Wände behalten ihre Zeichnung. Schon geladene eigene Clips werden von selbst neu gerechnet",
+              "Dein Zoom kommt ins Video: Zoomst du beim Filmen rein oder raus, erkennt er das und zeigt den Zoom ganz (vorher hielt er ihn für einen Schnitt)"]),
     ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",
               "Tippen kommt bei schnellen Stellen mit – die Wörter stehen, während du sie sagst",
               "iPhone-Videos (HDR) haben wieder die richtigen Farben. Schon geladene werden von selbst neu gerechnet"]),
@@ -2830,13 +2832,15 @@ def media_color(path):
     return {"codec": v.group(1), "pix": pix, "bits": bits, "hdr": hdr, "bt2020": "bt2020" in tags}
 
 
-HDR_VER = 2          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+HDR_VER = 3          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+HDR_KURVE = ((0, 0.2, 0.4, 0.6, 0.75, 0.9, 1), (0, 0.17, 0.39, 0.61, 0.76, 0.905, 1))     # HLG-Signal → normales Signal
 
 
 def hdr_lut(art):
-    """v2.57 – Bericht 25.12. „kommt auf meine iPhone-Aufnahme nicht klar“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg
-    gleich. Vorher zscale+tonemap: Weiß lag bei 100 statt 203 Nits und jeder Farbkanal wurde einzeln gestaucht → Fassaden platt, Laub neon.
-    Jetzt nach BT.2408: normales Weiß = 203 Nits, darüber laufen die Lichter weich aus, der Farbton bleibt."""
+    """v2.58 – Bericht 25.12. „immer noch so komisch überbelichtet“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg gleich.
+    v2.57 legte normales Weiß (203 Nits) fast auf Weiß. Das iPhone belichtet Himmel, Wasser und helle Wände aber darüber → alles brannte aus.
+    HLG ist so gebaut, dass das Signal auch auf einem normalen Schirm stimmt: Helligkeit bleibt deshalb fast 1:1 (HDR_KURVE, etwas mehr
+    Kontrast), nur die Farben werden umgerechnet. Mittel aus zwei Wegen: farbtreu (Himmel wird lila) und je Kanal (Sonnenlicht wird grau)."""
     path = os.path.join(LUT_DIR, "hdr_%s_v%d.cube" % (art, HDR_VER))
     if os.path.isfile(path):
         return path
@@ -2845,27 +2849,47 @@ def hdr_lut(art):
     g = np.linspace(0, 1, n)
     b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")     # .cube: Rot läuft am schnellsten
     e = np.stack([r_, g_, b_], axis=-1).reshape(-1, 3)
+    LUM20, LUM = np.array([0.2627, 0.6780, 0.0593]), np.array([0.2126, 0.7152, 0.0722])
+    M = np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T                 # BT.2020 → Rec.709
+
+    def signal(s):                                       # Szenenlicht 0…1 → HLG-Signal
+        return np.where(s <= 1 / 12.0, np.sqrt(3 * np.maximum(s, 0)), 0.17883277 * np.log(np.maximum(12 * s - 0.28466892, 1e-9)) + 0.55991073)
+
     if art == "hlg":
         s = np.where(e <= 0.5, e * e / 3.0, (np.exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0)
-        y = np.maximum(s @ np.array([0.2627, 0.6780, 0.0593]), 1e-9)
-        nits = 1000.0 * s * (y ** 0.2)[:, None]          # Anzeige-Kennlinie für einen 1000-Nits-Schirm
-    else:
+        nits = 1000.0 * s * (np.maximum(s @ LUM20, 1e-9) ** 0.2)[:, None]        # Anzeige-Kennlinie für einen 1000-Nits-Schirm
+    else:                                                # PQ: über 1000 Nits ist Schluss, dann derselbe Weg wie HLG
         p_ = np.power(e, 1 / 78.84375)
-        nits = 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125)
-    c = np.minimum(nits, 4000.0) / 203.0
-    c = c @ np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T    # BT.2020 → Rec.709
-    y = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722]), 0)[:, None]
-    lo = np.minimum(c.min(axis=1, keepdims=True), 0)     # Farben außerhalb von Rec.709: Richtung Grau holen statt abschneiden
-    c = y + (c - y) * np.where(lo < 0, y / np.maximum(y - lo, 1e-9), 1.0)
+        nits = np.minimum(1000.0, 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125))
+        y = np.maximum(nits @ LUM20, 1e-6) / 1000.0
+        e = np.clip(signal(nits / 1000.0 / (y ** (1 / 6.0))[:, None]), 0, 1)
 
-    def knie(x, k=0.7, top=1000.0 / 203.0):              # bis 70 % unverändert, darüber weich bis Weiß
-        t = np.clip((x - k) / (top - k), 0, 1)
-        m = (top - k) / (1 - k)
-        return np.where(x <= k, x, k + (1 - k) * t * m / (1 + t * (m - 1)))
-    mx = np.maximum(c.max(axis=1, keepdims=True), 1e-9)
-    ton = c * knie(mx) / mx                              # Farbton bleibt …
-    c = ton + (knie(c) - ton) * 0.35                     # … sehr helle Farben werden etwas blasser, wie auf Film
-    c = np.power(np.clip(c, 0, 1), 1 / 2.2)
+    # feine Stützstellen: weiche Kurve durch HDR_KURVE (Steigung an den Punkten = Mittel der Nachbarn)
+    kx, ky = (np.array(v, dtype=float) for v in HDR_KURVE)
+    d = np.gradient(ky, kx)
+    fx = np.linspace(0, 1, 512)
+    i = np.clip(np.searchsorted(kx, fx, side="right") - 1, 0, len(kx) - 2)
+    h = kx[i + 1] - kx[i]
+    u = (fx - kx[i]) / h
+    fy = (2 * u ** 3 - 3 * u ** 2 + 1) * ky[i] + (u ** 3 - 2 * u ** 2 + u) * h * d[i] + (3 * u ** 2 - 2 * u ** 3) * ky[i + 1] + (u ** 3 - u ** 2) * h * d[i + 1]
+
+    def kurve(x):
+        return np.power(np.clip(np.interp(x, fx, fy), 0, 1), 2.2)
+
+    def fertig(c, y):                                    # Farben außerhalb von Rec.709 weich Richtung Grau holen statt abschneiden
+        y = y[:, None]
+        q = c - y
+        k = np.maximum(q.max(axis=1, keepdims=True) / np.maximum(1 - y, 1e-4), -q.min(axis=1, keepdims=True) / np.maximum(y, 1e-6))
+        r = np.where(k <= 0.75, 1.0, (0.75 + 0.25 * (1 - np.exp(-(np.maximum(k, 0.75) - 0.75) / 0.25))) / np.maximum(k, 1e-6))
+        return np.power(np.clip(y + q * r, 0, 1), 1 / 2.2)
+
+    c = nits @ M                                         # Weg 1: Farbton bleibt, nur die Helligkeit folgt der Kurve
+    y = np.maximum(c @ LUM, 1e-3)
+    y1 = kurve(signal(np.power(y / 1000.0, 1 / 1.2)))
+    treu = fertig(c * (y1 / y)[:, None], y1)
+    c = kurve(e) @ M                                     # Weg 2: jeder Kanal einzeln, wie ein normaler Schirm HLG zeigt
+    y = np.maximum(c @ LUM, 1e-6)
+    c = (treu + fertig(y[:, None] + (c - y[:, None]) * 1.1, y)) / 2
     os.makedirs(LUT_DIR, exist_ok=True)
     tmp = path + ".part%d" % threading.get_ident()
     with open(tmp, "w") as f:
@@ -3680,6 +3704,85 @@ def window_activity(act, start, length, fps=4):
     # schwächstes Viertel zählt stark: ein toter Moment ruiniert den ganzen Schnitt
     low = seg[:max(1, len(seg) // 4)]
     return 0.6 * sum(low) / len(low) + 0.4 * sum(seg) / len(seg)
+
+
+ZOOM_MIN = 0.45          # ab ×1,57 insgesamt zählt es als Zoom (Logarithmus)
+ZOOM_SEK = 60            # nur Clips bis 60 s – lange Archivfilme kosten zu viel Rechenzeit
+
+
+def zoom_moves(path, crop=None, dur=0.0, fps=15):  # noqa: C901
+    """v2.58 – Bericht 25.12.: „da habe ich so rausgezoomt, das hat er gar nicht erkannt und auch nicht reingeschnitten“. Ein schneller
+    Zoom am Handy sah für find_shot_cuts() wie ein harter Schnitt aus, die Stelle wurde deshalb gemieden. Hier wird jedes Bild in 31 Größen
+    auf das nächste gelegt (Kreuzkorrelation, etwas Versatz erlaubt): passt es vergrößert oder verkleinert klar besser, zoomt die Kamera.
+    Zwei Durchgänge: Bild zu Bild (schnell) und jedes 5. Bild (langsam). → [{"a": Sekunde, "b": Sekunde, "k": + rein / − raus}]"""
+    if dur and dur > ZOOM_SEK:
+        return []
+    try:
+        np = lazy_import("numpy", ["numpy"])
+    except Exception:
+        return []
+    N = 64
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=gray" % (fps, N, N)
+    try:
+        r = subprocess.run([FFMPEG, "-v", "error", "-t", str(ZOOM_SEK), "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    except Exception:
+        return []
+    n = len(r.stdout) // (N * N)
+    if n < 8:
+        return []
+    fr = np.frombuffer(r.stdout[:n * N * N], dtype=np.uint8).reshape(n, N, N).astype(np.float32)
+    win = np.outer(np.hanning(N), np.hanning(N)).astype(np.float32)
+    S = np.linspace(-0.45, 0.45, 31)
+    mid = (N - 1) / 2.0
+    yy, xx = np.mgrid[0:N, 0:N]
+    maps = []
+    for s in np.exp(S):
+        y, x = np.clip((yy - mid) / s + mid, 0, N - 1.001), np.clip((xx - mid) / s + mid, 0, N - 1.001)
+        y0, x0 = y.astype(int), x.astype(int)
+        maps.append((y0 * N + x0, (y - y0).astype(np.float32), (x - x0).astype(np.float32)))
+    ix, fy, fx = (np.stack(v) for v in zip(*maps))
+
+    def norm(a):
+        a = (a - (a * win).sum((-1, -2), keepdims=True) / win.sum()) * win
+        return a / (np.sqrt((a * a).sum((-1, -2), keepdims=True)) + 1e-3)
+    F = np.conj(np.fft.rfft2(norm(fr)))
+    m = 5                                                # so viele Punkte darf das Bild dabei verrutschen
+
+    def lauf(schritt):
+        idx = list(range(0, n - schritt, schritt))
+        z, v = [], []
+        for i in idx:
+            a = fr[i].ravel()
+            st = (a[ix] * (1 - fy) + a[ix + N] * fy) * (1 - fx) + (a[ix + 1] * (1 - fy) + a[ix + N + 1] * fy) * fx
+            c = np.fft.irfft2(np.fft.rfft2(norm(st)) * F[i + schritt], s=(N, N))
+            c = np.concatenate([c[:, :m + 1], c[:, -m:]], axis=1)
+            w = np.concatenate([c[:, :, :m + 1], c[:, :, -m:]], axis=2).reshape(len(S), -1).max(axis=1)
+            k = int(w.argmax())
+            z.append(float(S[k]) if w[k] - w[len(S) // 2] > 0.004 else 0.0)
+            v.append(float(w[k]))
+        out, i = [], 0
+        while i < len(z):
+            if abs(z[i]) < 0.05 or v[i] < 0.75:
+                i += 1
+                continue
+            j, sg = i, 1 if z[i] > 0 else -1
+            while j + 1 < len(z) and z[j + 1] * sg >= 0.05 and v[j + 1] >= 0.75:
+                j += 1
+            k = sum(z[i:j + 1])
+            a, b = idx[i] / float(fps), (idx[j] + schritt) / float(fps)
+            if j - i >= 2 and abs(k) >= ZOOM_MIN and b - a <= 5.0:   # länger = Fahrt (Auto, Drohne), da gibt es nichts zu verpassen
+                out.append({"a": round(a, 2), "b": round(b, 2), "k": round(k, 2)})
+            i = j + 1
+        return out
+    res = lauf(1)
+    res += [q for q in lauf(5) if not any(q["a"] < p["b"] + 0.2 and q["b"] > p["a"] - 0.2 for p in res)]
+    return sorted(res, key=lambda q: q["a"])
+
+
+def ohne_zoom(cuts, zooms):
+    """Harte Schnitte, die in Wahrheit ein Zoom sind, streichen."""
+    return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]
 
 
 def bar_scan(path, dur):
@@ -4730,6 +4833,78 @@ def pin_start(picks, sources, rnd, job=None):
     return picks
 
 
+# v2.58 – ein Zoom, den du selbst gefilmt hast (zoom_moves), gehört ganz ins Video: kurz davor rein, durchlaufen lassen, danach raus.
+ZOOM_VOR, ZOOM_NACH = 0.35, 0.4
+
+
+def _zoom_legen(c, picks, idx, paare, rnd):
+    """Einstellungen eines Clips so legen, dass jede (Einstellung, Zoom) in paare den Zoom ganz zeigt. → neue Einstellungen oder None."""
+    dur, neu, wo = float(c.get("dur") or 0), {k: dict(picks[k]) for k in idx}, dict(paare)
+    for vor in (ZOOM_VOR, 0.6, 0.15, 0.9):
+        items = []
+        for n, k in enumerate(idx):
+            p, z = neu[k], wo.get(k)
+            sp, fest = picks[k]["speed"], picks[k]["start"] if picks[k].get("pin0") else None
+            if z:
+                dz = z["b"] - z["a"]
+                sp = max(sp, (dz + 0.3) / p["L"])        # knapp: die Stelle läuft etwas schneller, statt den Zoom abzuschneiden
+                w = p["L"] * sp
+                if sp > 1.6:
+                    return None
+                v = min(vor, max(0.1, w - dz - 0.1))
+                fest = max(0.0, min(z["a"] - v, dur - w - 0.1))
+                if fest > z["a"] or fest + w < z["b"]:
+                    return None
+            p["speed"] = round(sp, 3)
+            items.append({"w": p["L"] * sp, "glue": n > 0 and k == idx[n - 1] + 1, "fixed": fest})
+        f = [(it["fixed"], it["fixed"] + it["w"]) for it in items if it["fixed"] is not None]
+        if any(b0 < a1 + 0.05 for (_, a1), (b0, _) in zip(f, f[1:])):
+            continue                                     # überlappt oder läuft rückwärts
+        st = relay_clip(c, items, rnd)
+        if not st:
+            continue
+        for k, x in zip(idx, st):
+            neu[k].update(start=round(x, 3), need=round(min(neu[k]["L"] * neu[k]["speed"] + 0.4, max(0.3, dur - x)), 3))
+        if any(b == a + 1 and same_clip_jump(neu[a], neu[b]) for a, b in zip(idx, idx[1:])):
+            continue
+        for k in wo:
+            neu[k].update(pin0=True, zoom=True)
+            neu[k].pop("grid", None)                     # kein Ranschnitt mitten im Zoom
+            if neu[k].get("hook"):
+                neu[k]["hookcam"] = "still"              # deine Kamera bewegt sich schon
+        return neu
+    return None
+
+
+def pin_zoom(picks, sources, rnd, job=None):
+    """Möglichst alle gefilmten Zooms ins Video: jeder bekommt eine Einstellung, die ohnehin diesen Clip zeigt (Schnitte im Takt bleiben)."""
+    for c in sources:
+        zs = c.get("zooms") or []
+        idx = [i for i, p in enumerate(picks) if p["path"] == c["path"]]
+        if not zs or not idx:
+            continue
+        frei = [k for k in idx if not picks[k].get("pin0")]
+        best = None
+        for m in range(min(len(zs), len(frei), 3), 0, -1):
+            wahl = [list(zip(ks, z)) for z in itertools.combinations(zs, m) for ks in itertools.combinations(frei, m)]
+            rnd.shuffle(wahl)
+            wahl.sort(key=lambda w: -sum(abs(z["k"]) for _, z in w))
+            for w in wahl[:60]:
+                best = _zoom_legen(c, picks, idx, w, rnd)
+                if best:
+                    break
+            if best:
+                break
+        if best:
+            for k, p in best.items():
+                picks[k] = p
+            if job:
+                job.say("  %s: %s ganz im Video" % (c.get("term") or "Clip", "dein Zoom ist" if m == 1 else "%d deiner Zooms sind" % m))
+        elif job:
+            job.say("  %s: für deinen Zoom war keine Einstellung lang genug" % (c.get("term") or "Clip"))
+    return picks
+
+
 def organic_length(sources, style, bpm, rnd, lo=15.0, hi=40.0):
     """Länge nach Material und Stil, eingerastet auf volle 8-Takt-Abschnitte (32 Schläge)."""
     b = 60.0 / (bpm if bpm and bpm > 0 else 120)
@@ -4969,7 +5144,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return mark_wished(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job))
+    return mark_wished(pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job))
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
@@ -6184,6 +6359,10 @@ def build(job):
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+        if s["zooms"]:                                   # v2.58: ein schneller Zoom ist kein harter Schnitt
+            s["cuts"] = ohne_zoom(s["cuts"], s["zooms"])
+            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s["term"], ", ".join("%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
@@ -6240,7 +6419,7 @@ def build(job):
             logline("Bumerang fehlgeschlagen: %r" % e)
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
+    job.rec_sources = [{k: v for k, v in s_.items() if k in ("path", "dur", "crop", "act", "cuts", "zooms", "term", "src", "page", "id", "mixlook", "clean", "from0")} for s_ in sources]
     job.rec_sources_idx = {id(s_): i for i, s_ in enumerate(sources)}
     job.rec_ctx = {"total": total, "bpm": bpm, "drop": drop, "slowmo": slowmo}
     plans = {}
@@ -6289,7 +6468,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -6399,6 +6578,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         else:
             acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
         ramps = plan_ramps(picks, drop, style, chaos, rnd, grid, float(o.get("bpm") or 120)) if level != "off" else [None] * len(picks)
+        ramps = [None if p.get("zoom") else r_ for p, r_ in zip(picks, ramps)]      # v2.58: gefilmter Zoom läuft im eigenen Tempo
         for i, rp in enumerate(ramps):                       # genug Material für die schnellere Stelle?
             if rp:
                 p, need = picks[i], ramp_need(picks[i]["L"], picks[i]["speed"], rp)
@@ -7131,7 +7311,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     rnd, L = stueck_rnd(seed, i), p["L"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
     mot = p.get("mot") or {}
-    if p.get("hook") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
+    if p.get("hook") or p.get("zoom") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
         rev = False                                      # rückwärts würde die Bewegungsrichtung umdrehen
     edge = {}
     if trans[i]:
@@ -7192,7 +7372,7 @@ def tausch_setzen(rec, k, c, start):
         raise UserError("Der Clip ist dafür zu kurz.")
     start = max(0.0, min(float(start), dur - weg))
     for i, d in zip(range(*g), off):
-        p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "wished", "alt")}
+        p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "zoom", "wished", "alt")}
         p.update(c=c, path=s_["path"], start=round(start + d, 3))
         p["need"] = round(min(p["L"] * p["speed"] + 0.3, max(0.1, dur - p["start"])), 3)
         rec["picks"][i] = p

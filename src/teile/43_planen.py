@@ -49,6 +49,78 @@ def pin_start(picks, sources, rnd, job=None):
     return picks
 
 
+# v2.58 – ein Zoom, den du selbst gefilmt hast (zoom_moves), gehört ganz ins Video: kurz davor rein, durchlaufen lassen, danach raus.
+ZOOM_VOR, ZOOM_NACH = 0.35, 0.4
+
+
+def _zoom_legen(c, picks, idx, paare, rnd):
+    """Einstellungen eines Clips so legen, dass jede (Einstellung, Zoom) in paare den Zoom ganz zeigt. → neue Einstellungen oder None."""
+    dur, neu, wo = float(c.get("dur") or 0), {k: dict(picks[k]) for k in idx}, dict(paare)
+    for vor in (ZOOM_VOR, 0.6, 0.15, 0.9):
+        items = []
+        for n, k in enumerate(idx):
+            p, z = neu[k], wo.get(k)
+            sp, fest = picks[k]["speed"], picks[k]["start"] if picks[k].get("pin0") else None
+            if z:
+                dz = z["b"] - z["a"]
+                sp = max(sp, (dz + 0.3) / p["L"])        # knapp: die Stelle läuft etwas schneller, statt den Zoom abzuschneiden
+                w = p["L"] * sp
+                if sp > 1.6:
+                    return None
+                v = min(vor, max(0.1, w - dz - 0.1))
+                fest = max(0.0, min(z["a"] - v, dur - w - 0.1))
+                if fest > z["a"] or fest + w < z["b"]:
+                    return None
+            p["speed"] = round(sp, 3)
+            items.append({"w": p["L"] * sp, "glue": n > 0 and k == idx[n - 1] + 1, "fixed": fest})
+        f = [(it["fixed"], it["fixed"] + it["w"]) for it in items if it["fixed"] is not None]
+        if any(b0 < a1 + 0.05 for (_, a1), (b0, _) in zip(f, f[1:])):
+            continue                                     # überlappt oder läuft rückwärts
+        st = relay_clip(c, items, rnd)
+        if not st:
+            continue
+        for k, x in zip(idx, st):
+            neu[k].update(start=round(x, 3), need=round(min(neu[k]["L"] * neu[k]["speed"] + 0.4, max(0.3, dur - x)), 3))
+        if any(b == a + 1 and same_clip_jump(neu[a], neu[b]) for a, b in zip(idx, idx[1:])):
+            continue
+        for k in wo:
+            neu[k].update(pin0=True, zoom=True)
+            neu[k].pop("grid", None)                     # kein Ranschnitt mitten im Zoom
+            if neu[k].get("hook"):
+                neu[k]["hookcam"] = "still"              # deine Kamera bewegt sich schon
+        return neu
+    return None
+
+
+def pin_zoom(picks, sources, rnd, job=None):
+    """Möglichst alle gefilmten Zooms ins Video: jeder bekommt eine Einstellung, die ohnehin diesen Clip zeigt (Schnitte im Takt bleiben)."""
+    for c in sources:
+        zs = c.get("zooms") or []
+        idx = [i for i, p in enumerate(picks) if p["path"] == c["path"]]
+        if not zs or not idx:
+            continue
+        frei = [k for k in idx if not picks[k].get("pin0")]
+        best = None
+        for m in range(min(len(zs), len(frei), 3), 0, -1):
+            wahl = [list(zip(ks, z)) for z in itertools.combinations(zs, m) for ks in itertools.combinations(frei, m)]
+            rnd.shuffle(wahl)
+            wahl.sort(key=lambda w: -sum(abs(z["k"]) for _, z in w))
+            for w in wahl[:60]:
+                best = _zoom_legen(c, picks, idx, w, rnd)
+                if best:
+                    break
+            if best:
+                break
+        if best:
+            for k, p in best.items():
+                picks[k] = p
+            if job:
+                job.say("  %s: %s ganz im Video" % (c.get("term") or "Clip", "dein Zoom ist" if m == 1 else "%d deiner Zooms sind" % m))
+        elif job:
+            job.say("  %s: für deinen Zoom war keine Einstellung lang genug" % (c.get("term") or "Clip"))
+    return picks
+
+
 def organic_length(sources, style, bpm, rnd, lo=15.0, hi=40.0):
     """Länge nach Material und Stil, eingerastet auf volle 8-Takt-Abschnitte (32 Schläge)."""
     b = 60.0 / (bpm if bpm and bpm > 0 else 120)
@@ -288,7 +360,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return mark_wished(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job))
+    return mark_wished(pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job))
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
