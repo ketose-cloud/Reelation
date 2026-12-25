@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Riss, Lichtpunkte, Zeichen, Gravur (v2.72)
+# ---------------------------------------------------------------- Riss, Lichtpunkte, Zeichen, Gravur (v2.73)
 # Nachricht 25.12. + Bilder: „als Ideen nehmen, um es weiter zu spinnen“. Vier Bild-Effekte, die mit dem laufen, was im Clip zu sehen ist:
 #   riss    – die ruhigste große Fläche (Himmel, Wand, Straße) bricht auf: Video-Rückkopplung, das Bild wird immer wieder geschärft und begrenzt
 #   punkte  – das Bild besteht nur noch aus Lichtpunkten, die auf dich zufliegen; Personen bleiben stehen

@@ -493,7 +493,7 @@ def build_mini(job):
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
         zer = [(f0, f1, (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
-        zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.72
+        zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.73
         pieces = [(f0, f1, None if fx and fx["m"] in WIRK_NAMEN else fx, cont) for f0, f1, fx, cont in pieces]
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())
             mosh_video(out, out, zer, fps, say=lambda m, p=None: job.say("Video %d/%d: %s" % (k + 1, len(plans), m), p0 + 28 / len(plans)),

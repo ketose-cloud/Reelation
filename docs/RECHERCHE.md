@@ -152,7 +152,7 @@ Auftrag: aus den Beispielen und aus der Arbeit bekannter Gestalter eigene Stile 
 - **Norman McLaren:** ein Ton hat eine sichtbare Form, Lautstärke ist Dicke (bfi.org.uk). → Keile und Linsen in „Partitur“, Kacheln in „Module“.
 - **Webdesign 2026 (Webflow):** ganze Farbsysteme statt einer Akzentfarbe, Text als Hauptdarsteller, eine unverwechselbare Bewegung. → Paletten, „Glas“.
 
-## Bild-Effekte aus seinen Beispielen (v2.72, 25.12.2026)
+## Bild-Effekte aus seinen Beispielen (v2.73, 25.12.2026)
 - Vorbilder: gewebte Person auf der Straße, Nachthimmel als Bildstörung, Nachtpark aus Lichtpunkten, roter Raum aus Zeichen. Nur die Idee übernommen, kein Bild, kein Name.
 - Linienlabyrinthe entstehen durch Rückkopplung (schärfen und begrenzen, wie eine Kamera, die ihren eigenen Bildschirm filmt). Je Bild neu gerechnet, damit Spulen geht.
 - Zeichen: Strichrichtung aus dem Struktur-Tensor (Verlauf nah + weit), dadurch folgt jeder Strich der Form statt nur der Helligkeit wie bei gewöhnlichem ASCII.

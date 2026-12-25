@@ -415,7 +415,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         job.say("  Akzente auf dem Beat: %s%s" % (", ".join("%d× %s" % (v, k) for k, v in cnt.items()), tag))
     if dry:
         return
-    wahl = wirk_wahl(o.get("wirk"))                       # v2.72: Riss, Lichtpunkte oder Zeichen statt Datamosh
+    wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
     stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
     if stellen:
         job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s" % (a / 30.0, b / 30.0) for a, b, _, _ in stellen), tag))

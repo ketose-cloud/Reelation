@@ -1,5 +1,5 @@
 CHANGELOG = [
-    ("2.72", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
+    ("2.73", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
               "„Lichtpunkte“: das Bild besteht nur noch aus Punkten, die auf dich zufliegen und auf dem Schlag aufleuchten",
               "„Zeichen“: das Bild wird aus Strichen gebaut, die hellen Stellen aus den Wörtern deines Songs. Jeden Takt läuft ein Lichtring durch",
               "„Gravur“ (nur Mini): du wirst zum Kupferstich, der Rest bleibt normal",

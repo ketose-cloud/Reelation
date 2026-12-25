@@ -122,7 +122,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / fps[1]), "-i", src]
     ev, farbe = {}, farb_angaben(src)
     for k, (a, b, art, gz) in enumerate(ereignisse):
-        if not isinstance(art, str):                      # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+        if not isinstance(art, str):                      # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
             ev[a] = (b, lambda a=a, b=b, art=art: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
@@ -176,7 +176,7 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
     Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
-    if wahl_:                                             # v2.72: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
+    if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
         return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
@@ -308,7 +308,7 @@ def _mosh_ein(q, n, fps_txt):
 
 def mosh_stueck(t):
     W, H, t0 = t["W"], t["H"], time.time()
-    if not isinstance(t["art"], str):                     # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+    if not isinstance(t["art"], str):                     # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
         ein, vf = _mosh_ein(t["q"], t["n"], t["fpsT"])
         w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m))
         return mosh_datei(t, WirkBilder(ein, vf, t["n"], W, H, t["fpsT"], w, farb_angaben(t["q"][0])), t["art"][0], t0)

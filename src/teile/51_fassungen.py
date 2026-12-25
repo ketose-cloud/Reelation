@@ -169,7 +169,7 @@ def relook(job):
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
-        w = wirk_wahl(job.opts.get("wirk"))              # v2.72: welcher Effekt; nichts = Datamosh
+        w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
     tausch = job.opts.get("tausch") or []
     if tausch:

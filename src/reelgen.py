@@ -49,11 +49,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.72"
+VERSION = "2.73"
 
 
 CHANGELOG = [
-    ("2.72", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
+    ("2.73", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
               "„Lichtpunkte“: das Bild besteht nur noch aus Punkten, die auf dich zufliegen und auf dem Schlag aufleuchten",
               "„Zeichen“: das Bild wird aus Strichen gebaut, die hellen Stellen aus den Wörtern deines Songs. Jeden Takt läuft ein Lichtring durch",
               "„Gravur“ (nur Mini): du wirst zum Kupferstich, der Rest bleibt normal",
@@ -6803,7 +6803,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         job.say("  Akzente auf dem Beat: %s%s" % (", ".join("%d× %s" % (v, k) for k, v in cnt.items()), tag))
     if dry:
         return
-    wahl = wirk_wahl(o.get("wirk"))                       # v2.72: Riss, Lichtpunkte oder Zeichen statt Datamosh
+    wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
     stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
     if stellen:
         job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s" % (a / 30.0, b / 30.0) for a, b, _, _ in stellen), tag))
@@ -7081,7 +7081,7 @@ def relook(job):
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
-        w = wirk_wahl(job.opts.get("wirk"))              # v2.72: welcher Effekt; nichts = Datamosh
+        w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
     tausch = job.opts.get("tausch") or []
     if tausch:
@@ -7882,7 +7882,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / fps[1]), "-i", src]
     ev, farbe = {}, farb_angaben(src)
     for k, (a, b, art, gz) in enumerate(ereignisse):
-        if not isinstance(art, str):                      # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+        if not isinstance(art, str):                      # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
             ev[a] = (b, lambda a=a, b=b, art=art: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
@@ -7936,7 +7936,7 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
     Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
-    if wahl_:                                             # v2.72: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
+    if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
         return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
@@ -8068,7 +8068,7 @@ def _mosh_ein(q, n, fps_txt):
 
 def mosh_stueck(t):
     W, H, t0 = t["W"], t["H"], time.time()
-    if not isinstance(t["art"], str):                     # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+    if not isinstance(t["art"], str):                     # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
         ein, vf = _mosh_ein(t["q"], t["n"], t["fpsT"])
         w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m))
         return mosh_datei(t, WirkBilder(ein, vf, t["n"], W, H, t["fpsT"], w, farb_angaben(t["q"][0])), t["art"][0], t0)
@@ -8101,7 +8101,7 @@ def mosh_datei(t, dek, art, t0):
     logline("BILD-EFFEKT Mini: %d Bilder %s in %.1f s" % (t["n"], art, time.time() - t0))
 
 
-# ---------------------------------------------------------------- Riss, Lichtpunkte, Zeichen, Gravur (v2.72)
+# ---------------------------------------------------------------- Riss, Lichtpunkte, Zeichen, Gravur (v2.73)
 # Nachricht 25.12. + Bilder: „als Ideen nehmen, um es weiter zu spinnen“. Vier Bild-Effekte, die mit dem laufen, was im Clip zu sehen ist:
 #   riss    – die ruhigste große Fläche (Himmel, Wand, Straße) bricht auf: Video-Rückkopplung, das Bild wird immer wieder geschärft und begrenzt
 #   punkte  – das Bild besteht nur noch aus Lichtpunkten, die auf dich zufliegen; Personen bleiben stehen
@@ -9948,7 +9948,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
     # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
     "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
-    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 600, 1.0),   # v2.72: feine Kursive
+    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 600, 1.0),   # v2.73: feine Kursive
     "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
     "arimob":  ("Arimo Bold", "ofl/arimo/Arimo[wght].ttf", 1.0, 660, 1.0),              # v2.54 Kassette
     "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
@@ -12997,7 +12997,7 @@ def build_mini(job):
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
         zer = [(f0, f1, (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
-        zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.72
+        zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.73
         pieces = [(f0, f1, None if fx and fx["m"] in WIRK_NAMEN else fx, cont) for f0, f1, fx, cont in pieces]
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())
             mosh_video(out, out, zer, fps, say=lambda m, p=None: job.say("Video %d/%d: %s" % (k + 1, len(plans), m), p0 + 28 / len(plans)),
@@ -13062,7 +13062,7 @@ _SEG = []
 SEG_LOCK = threading.Lock()
 FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen",
             "mosh": "Datamosh",          # v2.71: keine Maske, siehe 54_mosh.py
-            "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur"}      # v2.72: 55_wirkung.py
+            "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur"}      # v2.73: 55_wirkung.py
 # v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
 FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
            "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],
@@ -16927,7 +16927,7 @@ async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='e
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
  $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt den Effekt raus …':x.wirk?'Setzt den Effekt …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
-// v2.72 – erst welcher Effekt, dann wann und in welcher Farbe
+// v2.73 – erst welcher Effekt, dann wann und in welcher Farbe
 const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.wirk?r.wirk.a:'mosh';
 function wirkUI(r){const a=wirkArt(r),c=$('wirkCol');document.querySelectorAll('#wirkBtns button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===r.mosh));
  $('moshBtns').hidden=a==='aus';c.hidden=!r.wirk||a==='aus';c.innerHTML='';if(!c.hidden)FXC[a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===r.wirk.c?' on':'');b.title=FXCN[k];b.style.background=f;b.onclick=()=>{if(curInfo&&k!==curInfo.wirk.c)relook({mosh:curInfo.mosh,wirk:{a,c:k}})};c.appendChild(b)})}
@@ -17592,7 +17592,7 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
 const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur'};
-// v2.72: diese Effekte rechnet der Server (54_mosh.py, 55_wirkung.py) und legt jedes Stück als kleine Videodatei ab; Übergänge haben sie keine
+// v2.73: diese Effekte rechnet der Server (54_mosh.py, 55_wirkung.py) und legt jedes Stück als kleine Videodatei ab; Übergänge haben sie keine
 const FXS=new Set(['mosh','riss','punkte','zeichen','gravur']);
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],

@@ -667,7 +667,7 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
-## v2.72 – Riss, Lichtpunkte, Zeichen, Gravur (2026-12-25)
+## v2.73 – Riss, Lichtpunkte, Zeichen, Gravur (2026-12-25)
 - [x] Effekte in Video + Text, Squash und Mini, Untertitel „Kursiv fein“
 - [ ] Auf dem Mac ansehen: Tempo, Stärke, welche der vier bleiben
 - [ ] Riss: Sieht eine Wand oder ein Berg fast so aus wie der Himmel, franst die Grenze aus
