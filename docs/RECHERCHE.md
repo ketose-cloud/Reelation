@@ -140,3 +140,14 @@ Kuratiert aus zwei Recherchen; umgesetzt ist jeweils der letzte Satz.
 8. **Linear, Liquid Glass**: Glanz als Licht, das über die Form wandert, nicht als weißer Strich. → farbiges, weiches Band mit Hof.
 9. **WebKit**: Bug 279245 (Deckkraft-Animation in `background-clip:text` → Text verschwindet), Bug 196295 (`drop-shadow` animiert → Reste). → Kopien als Geschwister, fester Blur.
 10. **WCAG 2.2.2 / 2.3.1**: von selbst startende Bewegung unter 5 s, höchstens 3 Blitze je Sekunde. → ein Durchlauf dauert 4–5,5 s, abschaltbar.
+
+## Tech-Video: eigene Stile (v2.69, 25.12.2026)
+Auftrag: aus den Beispielen und aus der Arbeit bekannter Gestalter eigene Stile formen, nichts nachbauen. Übernommen sind Arbeitsweisen, keine Motive.
+- **Karl Gerstner, „Designing Programmes“:** Gestaltung als Regelwerk mit wenigen festen Größen und möglichst viel Spielraum
+  (medium.com/@bryanarchy). → Jeder Stil ist eine Regel (was TUT ein Ton?), das Bild entsteht aus dem Song. „Farben tauschen“ ist dasselbe für Farbe.
+- **Mitch Paone / DIA, „Time Is the Material“:** Verhalten gestalten statt Aussehen, Schrift als tragendes Element, kleinste bewegte Einheit ist der Buchstabe
+  (mitchpaone.substack.com). → „Schrift“: jeder Buchstabe gehört zu Tonhöhen und verdrängt seine Nachbarn.
+- **Bridget Riley:** feste Form, unruhige Farbe; wenige Farben, Nachbarschaft lässt sie flimmern (ideelart.com, theartstory.org). → „Streifen“.
+- **Josef Müller-Brockmann:** Musik in Maßverhältnissen statt in Bildern von Musik; viel Fläche, ein Satzspiegel. → „Partitur“, Aufteilung aller Stile.
+- **Norman McLaren:** ein Ton hat eine sichtbare Form, Lautstärke ist Dicke (bfi.org.uk). → Keile und Linsen in „Partitur“, Kacheln in „Module“.
+- **Webdesign 2026 (Webflow):** ganze Farbsysteme statt einer Akzentfarbe, Text als Hauptdarsteller, eine unverwechselbare Bewegung. → Paletten, „Glas“.

@@ -667,6 +667,10 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
+## v2.69 – Tech-Video: fünf eigene Stile (2026-12-25)
+- [x] Partitur, Module, Streifen, Schrift, Glas; alte 16 Ansichten entfernt; acht Paletten mit „Farben tauschen“; alle Stile auch ohne Projekt
+- [ ] Auf dem Mac ansehen: Tempo beim Export (Glas rechnet am meisten), Wirkung der Bewegung, welche Stile bleiben
+
 ## v2.68 – Tech-Video (2026-12-25)
 - [x] Ableton- und FL-Projekte lesen, von selbst auf den Song legen, Spuren einordnen
 - [x] 16 Ansichten, Text an/aus, sechs Farbwelten, Export über den Bildmotor

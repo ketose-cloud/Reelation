@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.68
+# Stand 25.12.2026 – v2.69
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.68 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.69 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.69
+- Tech-Video hat jetzt fünf eigene Stile (Partitur, Module, Streifen, Schrift, Glas) statt der 16 Ansichten. Acht Paletten × „Farben tauschen“, je Stil gemerkt.
+- Ohne Projekt hört `stHoeren()` Schläge und Töne aus dem Song. Auf dem Mac noch nicht gesehen: Tempo und Wirkung.
 
 ## Neu in v2.68
 - Vierter Modus „Tech-Video“: Projektdatei (`.als`/`.flp`) + fertiger Song → 16 animierte Ansichten, Text an/aus, sechs Farbwelten, 1080p mit 60 Bildern.
@@ -61,7 +65,8 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 
 ## Entschieden – nicht wieder vorschlagen
 Kein Sicherheitsnetz, kein Coverr, keine Clips mit Namensnennung (YouTube, Wikimedia CC-BY), kein Pexels-Sammeln, kein Scraping, kein Umzug auf Swift,
-kein AirDrop-Knopf (Videos zieht er selbst nach Reel-Clips). „Leuchten“ und „Wärmebild“ sind abgenommen und bleiben, wie sie sind.
+kein AirDrop-Knopf (Videos zieht er selbst nach Reel-Clips). Beispielbilder sind Anregung, nie Vorlage: Die 16 Ansichten aus v2.68 waren „1:1 nachgebaut“ und zu viele.
+„Leuchten“ und „Wärmebild“ sind abgenommen und bleiben, wie sie sind.
 
 ## Arbeitsweise
 Er schickt nach dem Ausprobieren den Bericht aus der App („Bericht für Claude“) – den zuerst lesen. Antworten auf Deutsch, kurz. Oberfläche: wenig Text, form follows function.

@@ -1,4 +1,9 @@
 CHANGELOG = [
+    ("2.69", ["Tech-Video neu gestaltet: fünf eigene Stile statt 16 Ansichten. Partitur, Module, Streifen, Schrift und Glas",
+              "Partitur: dein Song als Notenblatt aus Formen, das sich am Strich mit Farbe füllt. Module: Baukasten, in dem sich jede Kachel mit ihrem Ton dreht. Streifen: Töne drücken das Feld auseinander",
+              "Schrift: die Buchstaben sind das Instrument und werden breit, wenn ihr Ton klingt. Glas: Töne leuchten hinter Riffelglas, deine Wörter treten beim Singen scharf hervor",
+              "Acht Farbpaletten. „Farben tauschen“ verteilt dieselben Farben neu, das ergibt 40 Fassungen je Stil. Jeder Stil merkt sich seine eigenen Farben",
+              "Alle fünf Stile gehen jetzt auch ohne Projekt, dann hört Reelation die Töne aus dem Song heraus (ungenauer als mit Projekt)"]),
     ("2.68", ["Neu: Tech-Video, die vierte Kachel. Zieh dein Ableton- oder FL-Studio-Projekt zum fertigen Song rein und es wird ein animiertes Video daraus",
               "16 Ansichten: Alles, Tafel, Fließband, Piano Roll, Tasten, Bahnen, Saiten, Akkorde, Welle, Kreis, Platte, Fontäne, Code, Spuren, Spektrum und Wechsel (alle 4 Takte eine andere)",
               "Jeder angeschlagene Ton schwingt sichtbar nach. Stärke, sechs Farbwelten und eine Farbe je Instrument stellst du rechts ein",
