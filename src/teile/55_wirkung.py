@@ -4,12 +4,19 @@
 #   punkte  – das Bild besteht nur noch aus Lichtpunkten, die auf dich zufliegen; Personen bleiben stehen
 #   zeichen – jede Stelle aus Strichen in ihrer eigenen Richtung, das Helle aus den Wörtern deines Songs; je Takt läuft ein Lichtring durchs Bild
 #   gravur  – die Person als Kupferstich, der Rest bleibt gefilmt (nur Mini, braucht die Personen-Maske)
+# v2.75, nach Nino Filiu (ninofiliu.com, „open algorithms“ und facefocuser3000 – er gibt alles frei):
+#   brechung – ein zweiter Clip ist das Glas: seine Farben schieben jeden Bildpunkt fünfmal weiter („diffractia“)
+#   bewegung – nur was sich bewegt, leuchtet und zieht eine Spur, alles andere wird dunkel („motioncam“)
+#   dreiton  – Schwarz, eine Farbe, Weiß („facefocuser“)
 # Gerechnet wird nur hier: „Video + Text“ setzt die Bilder ins fertige Video, der Mini-Schnittplatz bekommt sie wie Datamosh als kleine Videodatei.
 WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
-WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur"}
+WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
+              "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton"}
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
-               "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss")}
+               "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
+               "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold")}
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
+_DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
 _RISS_RAMPE = {"blau": ((0, 0, .02), (0, .02, .30), (.02, .10, 1.), (.35, .72, 1.), (1, 1, 1)), "rot": ((.02, 0, .01), (.34, 0, .06), (1., .06, .22), (1., .42, .62), (1, 1, 1)),
                "sw": ((0, 0, 0), (.12, .12, .13), (.45, .45, .47), (.85, .85, .87), (1, 1, 1)), "gruen": ((0, .02, 0), (0, .22, .05), (.1, .95, .2), (.8, 1., .3), (1, 1, 1))}
 _RISS_FARBEN = {"blaurot": ("blau", "rot"), "glut": ("rot", "sw"), "geist": ("sw", "blau"), "gift": ("gruen", "blau")}
@@ -141,7 +148,7 @@ class WirkFlaeche:
 class Wirkung:
     """Ein Effekt über ein Stück: vor() der Reihe nach (merkt sich die Bilder davor), mal() darf nebeneinander laufen."""
 
-    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None):
+    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None):
         self.art, self.W, self.H, self.fps = art, W, H, fps
         self.farbe = farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
         self.takt = sorted(float(t) for t in (takt or []))  # Schläge in Bildern ab Anfang
@@ -149,6 +156,7 @@ class Wirkung:
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = Matte(say) if art == "gravur" else None
         self.z = None
+        self.glas = self.glas_laden(glas) if art == "brechung" and glas else None      # [(ffmpeg-Eingabe, Filter)] des zweiten Clips
 
     def schlag(self, k):
         """(Nummer des Schlags, Bilder seit ihm, Bilder bis zum nächsten)."""
@@ -172,12 +180,92 @@ class Wirkung:
         if self.art == "zeichen":
             self.z = self.zellen(rgb, self.z)
             return self.z
+        if self.art == "bewegung":
+            return self.spur(rgb)
+        if self.art == "dreiton":                            # Schwarz und Weiß wandern langsam mit dem Bild mit, sonst pumpt es
+            y = rgb[::12, ::12].mean(-1) / 255.0
+            lo, hi = float(np.quantile(y, .06)), float(np.quantile(y, .97))
+            hart = self.z is None or abs(lo - self.z[0]) + abs(hi - self.z[1]) > .25
+            self.z = (lo, hi) if hart else (self.z[0] * .93 + lo * .07, self.z[1] * .93 + hi * .07)
+            return self.z
         return None
 
     def mal(self, rgb, x, k):
         np = lazy_import("numpy", ["numpy"])
         img = rgb.astype(np.float32) / 255.0
         return np.clip(getattr(self, "_" + self.art)(img, x, k), 0, 1)
+
+    # ---- Brechung
+    def glas_laden(self, glas):
+        """Bis zu 3 s des zweiten Clips, klein – mehr Schärfe braucht das Glas nicht."""
+        np = lazy_import("numpy", ["numpy"])
+        w, h = max(16, int(self.W * 270 / min(self.W, self.H)) // 2 * 2), max(16, int(self.H * 270 / min(self.W, self.H)) // 2 * 2)
+        r = subprocess.run([FFMPEG, "-v", "error"] + glas[0] + ["-an", "-vf", (glas[1] + "," if glas[1] else "") + "scale=%d:%d:flags=area" % (w, h), "-frames:v", str(int(3 * self.fps)),
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        n = len(r) // (w * h * 3)
+        return np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3) if n else None
+
+    def _brechung(self, img, _m, k):
+        np = lazy_import("numpy", ["numpy"])
+        H, W = img.shape[:2]
+        S = min(H, W)
+        if self.glas is None:
+            g = _fx_resize(img, W // 4, H // 4)[::-1]        # kein zweiter Clip: das Bild selbst, auf dem Kopf
+        else:
+            n = len(self.glas)
+            i = k % max(1, 2 * n - 2)                        # vor und zurück, ohne Sprung
+            g = self.glas[i if i < n else 2 * n - 2 - i].astype(np.float32) / 255.0
+        g = _w_weich(g, 3)
+        g = g - _w_weich(g, min(g.shape[:2]) * .22)          # nur die Formen zählen, nicht wie hell der Clip insgesamt ist
+        g = _fx_resize(np.clip(g / (4.2 * g.std((0, 1)) + .02), -.6, .6), W, H)
+        _, seit, _d = self.schlag(k)
+        hub = .024 * (.8 + .85 * float(np.exp(-seit / (self.fps * .16)))) * S
+        dx, dy = (np.round(g[..., c] * 14) / 14 * hub for c in (0, 2))      # die Stufen ergeben die Splitter
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        for _ in range(5):
+            i, j = np.clip(yy, 0, H - 1).astype(np.int32), np.clip(xx, 0, W - 1).astype(np.int32)
+            xx, yy = xx + dx[i, j], yy + dy[i, j]
+        rand = lambda v, n: (n - 1) - np.abs(np.mod(v, 2 * (n - 1)) - (n - 1))      # am Rand gespiegelt
+        aus = [img[rand(yy, H).astype(np.int32), rand(xx + o * S * .003, W).astype(np.int32), c] for c, o in ((0, 1), (1, 0), (2, -1))]
+        return np.stack(aus, -1)
+
+    # ---- Bewegung
+    def spur(self, rgb):
+        np = lazy_import("numpy", ["numpy"])
+        W, H = self.W // 2, self.H // 2
+        a = _w_weich(_fx_resize(rgb.astype(np.float32) / 255.0, W, H), min(W, H) / 220.0)
+        alt, sp = self.z if self.z is not None else (a, np.zeros_like(a))
+        d = np.abs(a - alt)
+        korn = min(.05, 3.2 * float(np.median(d[::8, ::8])))        # Korn vom Look oder von einer dunklen Aufnahme ist keine Bewegung
+        schnitt = float(d[::8, ::8].mean()) > .16            # harter Schnitt: kein Blitz, Spur neu anfangen
+        sp = np.zeros_like(sp) if schnitt else np.maximum(np.clip((d - max(.012, korn)) * 6, 0, 1.3), sp * .86 - .004)
+        self.z = (a, sp)
+        return sp
+
+    def _bewegung(self, img, sp, k):
+        np = lazy_import("numpy", ["numpy"])
+        H, W = img.shape[:2]
+        _, seit, _d = self.schlag(k)
+        puls = 1 + .35 * float(np.exp(-seit / (self.fps * .14)))
+        gl = _w_weich(sp, min(sp.shape[:2]) * .02)
+        s, y = _fx_resize(np.clip(sp + .5 * gl, 0, 2), W, H), _fx_luma(img)[..., None]
+        if self.farbe == "szene":
+            h = s
+        else:
+            e = _fx_luma(s)
+            h = _fx_glut(np.clip(e * 1.1, 0, 1)) if self.farbe == "glut" else e[..., None] * np.array((1, .95, .86) if self.farbe == "weiss" else (.25, 1., .4), np.float32)
+        return 1 - (1 - np.clip(y * y * .18, 0, 1)) * np.exp(-1.5 * puls * np.clip(h, 0, 3))
+
+    # ---- Dreiton
+    def _dreiton(self, img, z, k):
+        np = lazy_import("numpy", ["numpy"])
+        _, seit, _d = self.schlag(k)
+        y = (img.mean(-1) - z[0]) / max(.15, z[1] - z[0])
+        y = np.clip(y + .10 * float(np.exp(-seit / (self.fps * .12))), 0, 1)[..., None]      # auf dem Schlag kurz mehr Licht
+        f = np.array(_DREI[self.farbe], np.float32)
+        a, b = np.clip((y - .16) / .26, 0, 1), np.clip((y - .56) / .24, 0, 1)                # breite Farbfläche in der Mitte
+        a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b)
+        return f * a * (1 - b) + np.array((1, .98, .94), np.float32) * b
 
     # ---- Riss
     def _riss(self, img, m, k):

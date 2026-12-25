@@ -622,7 +622,7 @@ class H(BaseHTTPRequestHandler):
                     logline("Übergangs-Vorschau: %r" % e)
                     return self.send_json({"error": str(e) if isinstance(e, UserError) else "Vorschau ging nicht: %s" % e})
                 return self.send_json({"img": "data:image/webp;base64," + base64.b64encode(wb).decode()})
-            back = min(t, 6 * FX_EGAP / 30.0) if mode == "echo" else 0.0      # Nachzieher braucht die Bilder davor
+            back = min(t, 6 * FX_EGAP / 30.0) if mode in ("echo", "bewegung") else 0.0      # Nachzieher braucht die Bilder davor
             r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % (t - back), "-i", rec, "-frames:v", str(1 + int(back * 30 / FX_EGAP + 0.01)), "-vf",
                                  ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
                                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)

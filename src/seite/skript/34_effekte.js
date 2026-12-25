@@ -1,9 +1,9 @@
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
-const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur'};
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur',brechung:'Brechung',bewegung:'Bewegung',dreiton:'Dreiton'};
 // v2.73: diese Effekte rechnet der Server (54_mosh.py, 55_wirkung.py) und legt jedes Stück als kleine Videodatei ab; Übergänge haben sie keine
-const FXS=new Set(['mosh','riss','punkte','zeichen','gravur']);
+const FXS=new Set(['mosh','riss','punkte','zeichen','gravur','brechung','bewegung','dreiton']);
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
@@ -13,6 +13,9 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  punkte:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['weiss','#fff2e0'],['blau','#66a8ff'],['gold','#ffb84d']],
  zeichen:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['rot','linear-gradient(90deg,#e02410,#ffb070)'],['gruen','#59ff80'],['weiss','#fff2e0']],
  gravur:[['szene','linear-gradient(90deg,#fff 0 30%,#111 0 50%,#ff5a33 0)'],['weiss','linear-gradient(90deg,#fff 50%,#111 0)']],
+ brechung:[['splitter','#9db8dc']],
+ bewegung:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['weiss','#fff2e0'],['gruen','#40ff66']],
+ dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
  mosh:[['beides'],['schmelzen'],['ziehen']]};   // v2.71: statt Farben die Art
 const FXCN={blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
@@ -20,7 +23,7 @@ function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT)
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
 function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
  $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
- const cb=$('recFxCol'),mo=!!f&&f.m==='mosh';cb.hidden=!f;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
+ const cb=$('recFxCol'),mo=!!f&&f.m==='mosh';cb.hidden=!f||(FXC[f.m]||[]).length<2;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
   if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen'}[k]}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
  $('recFxTr').hidden=!f||FXS.has(f.m);if(f)$('recFxHard').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===fxTr(f)));
  $('recFxAll').hidden=!f||!recSel||N<2;if(f&&!$('recFxImg').hidden)return;if(!f)$('recFxImg').hidden=true}

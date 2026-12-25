@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.74
+# Stand 26.12.2026 – v2.75
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.74 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.75 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -21,6 +21,9 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Tech-Video von Grund auf neu („noch ziemlich trashig … super KI-generiert“): Messblatt, Wellen, Schrift, Rauch, Sand ersetzen alle sechs Stile aus v2.69/2.70.
   Wellen und Schrift waren die Ideen, die ihm gefielen („die Umsetzung war noch sehr trashig“). Regeln dafür in `CLAUDE.md` unter v2.72.
 - Auf dem Mac ansehen: Wirkung, Tempo (Wellen, Rauch und Sand rechnen Zehntausende Punkte je Bild), eigener Clip in „Wellen“.
+
+## Neu in v2.75
+- Drei Bild-Effekte mehr (`55_wirkung.py`): Brechung, Bewegung, Dreiton, in Video + Text, Squash und Mini. Auf dem Mac noch nicht gesehen.
 
 ## Neu in v2.74
 - Datamosh neu gerechnet (H.264 statt MPEG-4): Der neue Clip malt sich aus dem alten, nur an Schnitten zwischen verschiedenen Clips, bis zum nächsten Schnitt.

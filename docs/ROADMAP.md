@@ -670,7 +670,8 @@
 ## v2.74 – Datamosh neu (2026-12-26)
 - [x] Gleiche Technik wie supermosh (H.264), nur zwischen verschiedenen Clips, Ende auf einem Schnitt
 - [ ] Auf dem Mac ansehen; Tempo im Mini prüfen
-- [ ] Von Nino Filiu noch einbauen: Brechung, Dreiton, MotionCam
+- [x] Von Nino Filiu noch einbauen: Brechung, Dreiton, MotionCam (v2.75)
+- [ ] Brechung, Bewegung, Dreiton auf dem Mac ansehen
 
 ## v2.73 – Riss, Lichtpunkte, Zeichen, Gravur (2026-12-25)
 - [x] Effekte in Video + Text, Squash und Mini, Untertitel „Kursiv fein“

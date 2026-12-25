@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.75", ["Drei neue Effekte: „Brechung“ macht den Clip davor zu Glas, das dein Bild in Splitter verbiegt. Auf jedem Schlag schlägt es stärker aus",
+              "„Bewegung“: alles, was stillsteht, wird dunkel, und nur was sich bewegt, leuchtet und zieht eine Spur. Vier Farben",
+              "„Dreiton“: nur noch Schwarz, eine kräftige Farbe und Weiß. Fünf Farben",
+              "Alle drei gehen bei „Video + Text“, „Squash“ und im Mini-Musikvideo. Im Mini sind die Effekte jetzt sortiert: „Nur du“ und „Ganzes Bild“"]),
     ("2.74", ["Datamosh neu gerechnet: Das nächste Video malt sich jetzt aus den Farben und Formen des vorigen, viel feiner als vorher und ohne die groben Klötze",
               "Es passiert nur noch an Schnitten zu einem anderen Clip und läuft bis zum nächsten Schnitt durch. Am besten wirkt es mit zwei oder mehr verschiedenen Clips, in denen sich etwas bewegt"]),
     ("2.73", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
