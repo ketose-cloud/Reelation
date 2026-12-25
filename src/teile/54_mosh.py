@@ -111,24 +111,28 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text=""):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
+    Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen."""
     pr = media_probe(src)
     W, H = pr[0], pr[1]
     w, h = mosh_mass(W, H)
     gr = W * H * 3 // 2
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / fps[1]), "-i", src]
-    ev = {}
+    ev, farbe = {}, farb_angaben(src)
     for k, (a, b, art, gz) in enumerate(ereignisse):
+        if not isinstance(art, str):                      # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+            ev[a] = (b, lambda a=a, b=b, art=art: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text), farbe))
+            continue
         g = [a] + [x for x in gz if a < x < b] + [b]
         basis = a - 1 if a > 0 else 0
-        ev[a] = (b, mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1]))
+        strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1])
+        ev[a] = (b, lambda strom=strom: mosh_dekoder(strom, W, H, fps[0]))
         say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
     fc, cur = filt or ([], "[0:v]")
     tmp = dst + ".mosh.mp4"
     rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
-    farbe = farb_angaben(src)
     wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", fps[0]] + farbe +
                           ["-i", "-", "-i", src] + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
                           ["-map", "1:a?", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
@@ -143,7 +147,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
                 if dek:
                     dek.kill()
                 bis = ev[n][0]
-                dek = mosh_dekoder(ev.pop(n)[1], W, H, fps[0])
+                dek = ev.pop(n)[1]()
             if n < bis:
                 y = dek.stdout.read(gr)
                 if len(y) == gr:
@@ -154,7 +158,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             n += 1
         wr.stdin.close()
         if wr.wait() != 0:
-            raise RuntimeError("Datamosh ließ sich nicht schreiben")
+            raise RuntimeError("Der Effekt ließ sich nicht schreiben")
     finally:
         for p in (rd, dek, wr):
             if p and p.poll() is None:
@@ -162,16 +166,20 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             if p:
                 p.wait()
     os.replace(tmp, dst)
-    logline("DATAMOSH %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2], e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
+    logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
                                    " · %d Bilder fehlten" % fehlt if fehlt else ""))
     return n
 
 
-def mosh_stellen(picks, grid, drop, stufe):
+def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
     Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
+    if wahl_:                                             # v2.72: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
+        if stufe == "voll":
+            return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
+        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
     F, S = [0], []                                        # S = Schnitte, an denen wirklich etwas Neues kommt (kein Ranschnitt)
     for i, p in enumerate(picks):
         if i and not p.get("punch"):
@@ -251,12 +259,13 @@ def mosh_mini(b):
         crop, rot = mini_rahmen(x.get("crop"), sw, sh)
         return rec, os.path.getsize(rec), crop or (sw // 2 * 2, sh // 2 * 2, 0, 0), round(rot, 2), round(float(x.get("a") or 0), 4)
     for x in (b.get("teile") or [])[:60]:
-        t = {"q": quelle(x), "n": max(1, min(20000, int(x["n"]))), "art": x.get("art") if x.get("art") in MOSH_ARTEN else MOSH_ARTEN[0],
-             "W": W, "H": H, "fps": fps, "fpsT": fps_txt}
-        v = x.get("vor")
+        wahl = wirk_wahl(x.get("wirk"), True)
+        t = {"q": quelle(x), "n": max(1, min(20000, int(x["n"]))), "art": wahl or (x.get("art") if x.get("art") in MOSH_ARTEN else MOSH_ARTEN[0]),
+             "takt": [int(v) for v in (x.get("takt") or [])[:600]] if wahl else [], "text": str(x.get("text") or "")[:1500] if wahl else "", "W": W, "H": H, "fps": fps, "fpsT": fps_txt}
+        v = None if wahl else x.get("vor")
         t["vor"] = teile[v]["datei"] if isinstance(v, int) and 0 <= v < len(teile) else quelle(v) if isinstance(v, dict) else None
         t["vorN"] = teile[v]["n"] if isinstance(v, int) and 0 <= v < len(teile) else 0
-        t["datei"] = "mosh_%s.mp4" % hashlib.sha1(repr((MOSH_VER, t["q"], t["n"], t["art"], W, H, fps_txt, t["vor"])).encode()).hexdigest()[:16]
+        t["datei"] = "mosh_%s.mp4" % hashlib.sha1(repr((MOSH_VER, t["q"], t["n"], t["art"], W, H, fps_txt, t["vor"]) + ((WIRK_VER, t["takt"], t["text"]) if wahl else ())).encode()).hexdigest()[:16]
         teile.append(t)
     with MOSH_LOCK:
         MOSH["will"] = teile
@@ -299,6 +308,10 @@ def _mosh_ein(q, n, fps_txt):
 
 def mosh_stueck(t):
     W, H, t0 = t["W"], t["H"], time.time()
+    if not isinstance(t["art"], str):                     # v2.72: Riss, Lichtpunkte, Zeichen, Gravur
+        ein, vf = _mosh_ein(t["q"], t["n"], t["fpsT"])
+        w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m))
+        return mosh_datei(t, WirkBilder(ein, vf, t["n"], W, H, t["fpsT"], w, farb_angaben(t["q"][0])), t["art"][0], t0)
     w, h = mosh_mass(W, H)
     szene = _mosh_ein(t["q"], t["n"], t["fpsT"]) + (t["n"],)
     if isinstance(t["vor"], str):                         # das Stück davor zerfließt auch: an seinem letzten Bild weitermachen
@@ -306,7 +319,11 @@ def mosh_stueck(t):
     else:
         basis = _mosh_ein(t["vor"] or t["q"], 1, t["fpsT"])
     art = t["art"] if t["vor"] else "ziehen"              # nichts davor (erstes Stück, gleicher Clip läuft weiter) → nur ziehen
-    dek = mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"]), W, H, t["fpsT"])
+    mosh_datei(t, mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"]), W, H, t["fpsT"]), art, t0)
+
+
+def mosh_datei(t, dek, art, t0):
+    W, H = t["W"], t["H"]
     ziel = os.path.join(motor_dir(), t["datei"])
     try:
         r = subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", t["fpsT"]] + farb_angaben(t["q"][0]) +
@@ -315,8 +332,10 @@ def mosh_stueck(t):
     finally:
         dek.kill()
         dek.wait()
+    if getattr(dek, "fehler", None):
+        raise RuntimeError(str(dek.fehler))
     if r.returncode:
         raise RuntimeError(r.stderr.decode("utf-8", "ignore")[-300:])
     os.replace(ziel + ".neu.mp4", ziel)
     motor_putzen("mosh_", max(80, 20 + len(MOSH["will"])))
-    logline("DATAMOSH Mini: %d Bilder %s in %.1f s" % (t["n"], art, time.time() - t0))
+    logline("BILD-EFFEKT Mini: %d Bilder %s in %.1f s" % (t["n"], art, time.time() - t0))
