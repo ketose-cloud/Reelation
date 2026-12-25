@@ -15053,7 +15053,7 @@ $('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap')
  const r=await api('/api/refinish',{file:last,captions:c,capstyle:capStyle()});$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';
  if(r.error){$('log').textContent=r.error;return}ev('recaption',{file:last,lines:c.length,style:capStyle()});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}};
 capsUI();
-try{setTab(localStorage.getItem('tab')==='text'?'text':'squash')}catch(e){setTab('squash')}goStep('format');
+{let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();
 /* ---------- Neuer Bildmotor (v2.50, Vorbereitung): Vorschau und Export aus derselben Rechnung ---------- */
 // Quelle = Video bildgenau lesen, Buehne = Bild + Effekt + Text auf dem Grafikchip, motorExport = dieselbe Bühne als Datei.
