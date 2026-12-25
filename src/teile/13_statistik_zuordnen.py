@@ -460,11 +460,16 @@ def hold_table(st=None):
     return {k: {val: (sum(xs) / len(xs), len(xs)) for val, xs in d.items()} for k, d in agg.items()}
 
 
+BEDIENT = {"t": time.time()}                              # wann du zuletzt etwas gemacht hast (v2.61: der Selbst-Test wartet auf Pausen)
+
+
 def record_event(e):
     e = dict(e)
     e["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
     typ = e.get("type")
     if typ == "ui":
+        if e.get("akt") or any(isinstance(x, dict) and x.get("k") != "jserr" for x in e.get("items") or []):
+            BEDIENT["t"] = time.time()
         # Bedienung aus dem Browser (gesammelt alle paar Sekunden): jede Aktion eine eigene Zeile in events.jsonl
         sid, lines = str(e.get("sid") or "")[:12], []
         for x in [x for x in (e.get("items") or []) if isinstance(x, dict)][:300]:

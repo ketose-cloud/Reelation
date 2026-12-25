@@ -397,7 +397,11 @@ def ohne_zoom(cuts, zooms):
 
 
 def zoom_messen(s, job):
-    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen)."""
+    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen).
+    Seit v2.61 nur bei eigenen Clips: In Stock-Clips ist es keine Absicht von dir (Hai schwimmt auf die Kamera zu = „Zoom“)."""
+    if not str(s.get("id") or "").startswith("own_"):
+        s["zooms"] = []
+        return
     s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])

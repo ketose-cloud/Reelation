@@ -651,8 +651,13 @@
 - [x] Zoom auch bei „Neu mischen“ und neuem Schnitt, auch bei wenig Material
 - [x] Laufende Erkennung übernehmen statt neu starten
 - [x] Rendern wartet auf neu gerechnete iPhone-Clips
-- [ ] Auf dem Mac prüfen: „Kamera-Zoom erkannt“ im Bericht
+- [x] Auf dem Mac geprüft: „Kamera-Zoom erkannt“ im Bericht, Zoom ganz im Video
 
 ## v2.60 – erledigt (2026-12-25)
 - [x] Knopf „Pexels ↗“ in der Clip-Suche: Suchbegriff im Standardbrowser bei Pexels öffnen (ab 15 s)
 - [ ] Auf dem Mac prüfen: öffnet sich der Standardbrowser?
+
+## v2.61 – erledigt (2026-12-25)
+- [x] Selbst-Test nur in Pausen, macht nach Unterbrechung weiter
+- [x] Zoom-Suche nur bei eigenen Clips
+- [ ] Auf dem Mac prüfen: „SELBST-TEST macht weiter“ und „MODELL-TEST ERGEBNIS“ im Bericht

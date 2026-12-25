@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.60"
+VERSION = "2.61"
 
 
 CHANGELOG = [
+    ("2.61", ["Der Selbst-Test der Texterkennung läuft nur noch, wenn du zwei Minuten nichts machst, und macht nach einer Pause dort weiter, wo er war",
+              "Gefilmte Zooms sucht er nur noch in deinen eigenen Clips, nicht mehr in Stock-Clips"]),
     ("2.60", ["Knopf „Pexels ↗“ neben „Suchen“: öffnet deinen Suchbegriff direkt bei Pexels im Standardbrowser (Videos ab 15 Sekunden)"]),
     ("2.59", ["Dein gefilmter Zoom kommt auch bei „Neu mischen“ und neuem Schnitt ins Video, auch bei Videos aus älteren Versionen und wenig Material",
               "„Text erkennen“ macht weiter, wenn er schon zuhört, statt von vorn anzufangen",
@@ -1954,11 +1956,16 @@ def hold_table(st=None):
     return {k: {val: (sum(xs) / len(xs), len(xs)) for val, xs in d.items()} for k, d in agg.items()}
 
 
+BEDIENT = {"t": time.time()}                              # wann du zuletzt etwas gemacht hast (v2.61: der Selbst-Test wartet auf Pausen)
+
+
 def record_event(e):
     e = dict(e)
     e["t"] = time.strftime("%Y-%m-%d %H:%M:%S")
     typ = e.get("type")
     if typ == "ui":
+        if e.get("akt") or any(isinstance(x, dict) and x.get("k") != "jserr" for x in e.get("items") or []):
+            BEDIENT["t"] = time.time()
         # Bedienung aus dem Browser (gesammelt alle paar Sekunden): jede Aktion eine eigene Zeile in events.jsonl
         sid, lines = str(e.get("sid") or "")[:12], []
         for x in [x for x in (e.get("items") or []) if isinstance(x, dict)][:300]:
@@ -3812,7 +3819,11 @@ def ohne_zoom(cuts, zooms):
 
 
 def zoom_messen(s, job):
-    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen)."""
+    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen).
+    Seit v2.61 nur bei eigenen Clips: In Stock-Clips ist es keine Absicht von dir (Hai schwimmt auf die Kamera zu = „Zoom“)."""
+    if not str(s.get("id") or "").startswith("own_"):
+        s["zooms"] = []
+        return
     s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
@@ -6980,7 +6991,8 @@ def relook(job):
         o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
-            if "zooms" not in s_:                        # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht
+            # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
+            if "zooms" not in s_ or (s_["zooms"] and not str(s_.get("id") or "").startswith("own_")):
                 zoom_messen(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
@@ -7883,7 +7895,43 @@ def asr_messen(model, win, use, kw, sh, r, was):
     logline("ERKENNUNGS-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, was, err, len(ref), time.time() - t0))
 
 
-def modell_test(wins, kw, sh, use, basis, say, stop):
+# v2.61: Der Selbst-Test darf jederzeit unterbrochen werden. Jede fertige Messung (Ausschnitt × Variante) liegt in tune_teil.json, beim nächsten Mal
+# fehlt nur noch der Rest. Wortschatz und Timing-Korrektur bleiben für den ganzen Test gleich, sonst wäre der Vergleich nicht fair.
+TUNE_TEIL = os.path.join(HOME, "tune_teil.json")
+
+
+def tune_teil():
+    """Angefangener Selbst-Test oder {} (zu alt oder aus einer anderen Version → von vorn)."""
+    t = load_json(TUNE_TEIL, {})
+    return t if t.get("r") and t.get("v") == VERSION and time.time() - t.get("t", 0) < 7 * 86400 else {}
+
+
+def tune_key(win, was):
+    """Ausschnitt + Variante; änderst du dort eine Zeile, wird nur dieser Ausschnitt neu gemessen."""
+    _, key, a, b, lines = win
+    return "%s:%.1f-%.1f:%08x|%s" % (key, a, b, zlib.crc32(json.dumps([(l["s"], l["t"]) for l in lines]).encode("utf-8")), was)
+
+
+def tune_messen(teil, modell, win, use, r, was, stop):
+    """Eine Messung zu r dazuzählen: gemerkt oder jetzt gemessen (modell() lädt erst, wenn wirklich gemessen wird)."""
+    k = tune_key(win, was)
+    e = teil["r"].get(k)
+    if e is None:
+        if stop():
+            raise TuneStop()
+        m = modell()
+        if stop():                                       # das Laden kann dauern
+            raise TuneStop()
+        e = {"err": 0, "ref": 0, "t": 0.0, "dt": []}
+        asr_messen(m, win, use, teil["kw"], teil["sh"], e, was)
+        teil["r"][k] = e
+        if teil.get("merken"):
+            save_json(TUNE_TEIL, teil)
+    for x in ("err", "ref", "t", "dt"):
+        r[x] += e[x]
+
+
+def modell_test(wins, teil, use, basis, say, stop):
     """v2.56: das große Modell (3,1 GB) gegen das jetzige, gleiche Ausschnitte, gleiche Regeln. Nicht besser → es wird wieder gelöscht und erst
     wieder probiert, wenn du viel Neues korrigiert hast. basis = {err, ref, t} des jetzigen."""
     c = load_json(CFG, {})
@@ -7900,13 +7948,10 @@ def modell_test(wins, kw, sh, use, basis, say, stop):
         c["modell_geladen"] = GROSS
         save_json(CFG, c)
     vorher = GROSS in WHISPER_MODELS
-    model = get_whisper(fw, GROSS, lambda *a: None)
     r = {"err": 0, "ref": 0, "t": 0.0, "dt": []}
     try:
         for w_ in wins:
-            if stop():
-                raise TuneStop()
-            asr_messen(model, w_, use, kw, sh, r, GROSS)
+            tune_messen(teil, lambda: get_whisper(fw, GROSS, lambda *a: None), w_, use, r, GROSS + (" mit Trennung" if use else ""), stop)
     finally:
         if not vorher:
             WHISPER_MODELS.pop(GROSS, None)              # gibt den Arbeitsspeicher frei
@@ -7938,29 +7983,35 @@ def modell_loeschen(name):
         logline("Modell löschen: %r" % e)
 
 
-def asr_tune(say=lambda m, *a: None, stop=lambda: False):
+def asr_tune(say=lambda m, *a: None, stop=lambda: False, weiter=False):
     """Misst an deinen korrigierten Zeilen (= Musterlösung): wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben,
     wie lange dauert es – einmal ohne, einmal mit Stimm-Trennung. Nur was messbar besser ist (≥ 10 % oder ≥ 3 Wörter weniger falsch),
-    wird übernommen. stop() → abbrechen (du hast selbst etwas gestartet)."""
+    wird übernommen. stop() → Pause (du machst selbst etwas); weiter=True setzt einen angefangenen Test fort und merkt sich jede Messung."""
     wins = sep_windows()
     if not wins:
         raise UserError("Noch zu wenig korrigierter Text: Ich brauche Ausschnitte mit mindestens 4 Zeilen, die du bearbeitet hast.")
     fw = lazy_import("faster_whisper", ["faster-whisper"], None, None)
-    model = get_whisper(fw, "large-v3-turbo", say)
-    lex = lyric_lexicon()
-    import inspect
-    kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
-    sh = timing_shift()
+    teil = tune_teil() if weiter else {}
+    if not teil:
+        import inspect
+        lex = lyric_lexicon()
+        kann = "hotwords" in inspect.signature(fw.WhisperModel.transcribe).parameters
+        teil = {"v": VERSION, "t": time.time(), "r": {}, "kw": {"hotwords": " ".join(lex)} if lex and kann else {}, "sh": timing_shift(),
+                "merken": weiter}
+    elif weiter:
+        logline("SELBST-TEST macht weiter (%d Messungen schon fertig)" % len(teil["r"]))
     leer = lambda: {"err": 0, "ref": 0, "t": 0.0, "dt": []}
     res = {False: leer(), True: leer()}
-    sep_model(say)                                       # einmal laden, damit das nicht in die Zeit zählt
+
+    def modell(use):
+        if use:
+            sep_model(say)                               # vorher laden, damit das nicht in die Zeit zählt
+        return get_whisper(fw, "large-v3-turbo", say)
     for k, w_ in enumerate(wins):
         for use in (False, True):
-            if stop():
-                raise TuneStop()
             say("Test %d/%d (%s): %s …" % (k + 1, len(wins), w_[1][:30], "mit Trennung" if use else "ohne Trennung"),
                 10 + 80 * (2 * k + use) / (2 * len(wins)))
-            asr_messen(model, w_, use, kw, sh, res[use], "mit Trennung" if use else "ohne Trennung")
+            tune_messen(teil, lambda: modell(use), w_, use, res[use], "mit Trennung" if use else "ohne Trennung", stop)
     off, on = res[False], res[True]
     w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
     dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
@@ -7976,7 +8027,7 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
         % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 91)
     try:
-        g = modell_test(wins, kw, sh, bool(better), res[bool(better)], say, stop)
+        g = modell_test(wins, teil, bool(better), res[bool(better)], say, stop)
         if g.get("words"):
             say("Großes Modell: %d statt %d falsch → %s" % (g["err_on"], g["err_off"], "wird jetzt benutzt" if g["on"] else "bleibt aus"), 100)
     except TuneStop:
@@ -7986,6 +8037,10 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     c = load_json(CFG, {})
     c["modell_versucht"] = time.strftime("%Y-%m-%d %H:%M")     # auch ohne Ergebnis (kein Platz, kein Netz): erst mit neuen Korrekturen wieder
     save_json(CFG, c)
+    try:
+        os.remove(TUNE_TEIL)                             # fertig: der nächste Test fängt mit neuen Korrekturen frisch an
+    except OSError:
+        pass
     return out
 
 
@@ -7994,9 +8049,14 @@ def sep_test(job):
 
 
 # v2.34 – „Punkt vier soweit es Sinn macht – bisher hat das Lernen nicht viel gebracht“: Der Test läuft jetzt von selbst im Hintergrund,
-# sobald es neue korrigierte Stellen gibt, nie während du etwas renderst oder erkennst (dann bricht er sofort ab). Er übernimmt nur, was
+# sobald es neue korrigierte Stellen gibt, seit v2.61 nur in Pausen: nichts läuft und du hast TUNE_RUHE Sekunden nichts angefasst (tune_frei). Er übernimmt nur, was
 # gemessen besser ist, und die Oberfläche zeigt die Zahl („bei deinen Songs 22 % → 16 % Wörter falsch“). REELGEN_NO_TUNE=1 schaltet ab.
 TUNE = {"state": "", "msg": ""}
+TUNE_RUHE = 120
+
+
+def tune_frei():
+    return not any(j.state == "running" for j in list(JOBS.values())) and time.time() - BEDIENT["t"] > TUNE_RUHE
 
 
 def tune_due():
@@ -8010,6 +8070,8 @@ def tune_due():
     wins = sep_windows()
     if len(wins) < 2:
         return None
+    if tune_teil():                                      # v2.61: angefangen → in der nächsten Pause weiter, ohne 6 h Sperre
+        return wins
     if t.get("sig") == sep_windows_sig(wins) and c.get("modell_versucht"):      # v2.56: das große Modell einmal auch ohne neue Korrekturen
         return None                                      # nichts Neues korrigiert seit dem letzten Test
     try:
@@ -8021,26 +8083,29 @@ def tune_due():
 
 def tune_loop():
     time.sleep(600)                                      # nicht direkt beim Start (da lädt eh schon viel)
-    busy = lambda: any(j.state == "running" for j in JOBS.values())
     while True:
+        warte = 30
         try:
-            if not busy() and tune_due():
+            if tune_frei():
+                warte = 300
+            if tune_frei() and tune_due():
                 TUNE.update(state="running", msg="Teste die Erkennung an deinen korrigierten Zeilen …")
                 logline("=== ERKENNUNG SELBST-TEST (Hintergrund) ===")
-                out = asr_tune(lambda m, *a: TUNE.update(msg=m), busy)
+                out = asr_tune(lambda m, *a: TUNE.update(msg=m), lambda: not tune_frei(), weiter=True)
                 TUNE.update(state="done", msg="")
                 logline("SELBST-TEST: Stimm-Trennung %s (%d → %d Wörter falsch von %d)" % ("AN" if out["on"] else "aus", out["err_off"],
                                                                                     out["err_on"], out["words"]))
         except TuneStop:
+            warte = 30
             TUNE.update(state="", msg="")
-            logline("SELBST-TEST abgebrochen – du hast selbst etwas gestartet; später nochmal")
+            logline("SELBST-TEST macht Pause, weil du etwas machst (%d Messungen fertig) – geht später dort weiter" % len(tune_teil().get("r") or {}))
         except Exception as e:
             TUNE.update(state="", msg="")
             logline("SELBST-TEST geht nicht: %s" % str(e)[-200:])
             c = load_json(CFG, {})
             c["tune_fail"] = {"until": time.time() + 7 * 86400, "why": str(e)[-200:]}
             save_json(CFG, c)
-        time.sleep(900)
+        time.sleep(warte)
 
 
 def run_sep_test(job):
@@ -15931,7 +15996,9 @@ function uLabel(el){const tag=el.tagName,inp=tag==='INPUT'||tag==='TEXTAREA',box
  return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||tag.toLowerCase())}
 function uWhere(el){const c=el.closest('.card,.sbox,.mbox,section');const h=c&&c.querySelector('h2,h3,b');return h?h.textContent.trim().slice(0,30):''}
 function uPush(e){try{const d=e.k==='set'&&({'Text erkennen':'text','Bild':'rec'})[e.where];if(d&&window.UNDO&&UNDO[d])UNDO[d].lab=String(e.el).replace(/^Mini /,'').replace(/^(fmt|grade|move)$/,m=>({fmt:'Format',grade:'Farbe',move:'Bewegung'})[m]).replace(/^Textzeile (\d+)$/,'Text in Zeile $1')}catch(x){}e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
-function uFlush(){if(!UQ.length)return;const items=UQ;UQ=[];fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items})}).catch(()=>{})}
+// uAkt: Tippen, Ziehen, Scrollen seit dem letzten Senden – daran merkt der Selbst-Test, dass du gerade arbeitest
+let uAkt=0;['keydown','pointerdown','wheel'].forEach(t=>document.addEventListener(t,()=>{uAkt=1},{capture:true,passive:true}));
+function uFlush(){if(!UQ.length&&!uAkt)return;const items=UQ,akt=uAkt;UQ=[];uAkt=0;fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items,akt})}).catch(()=>{})}
 setInterval(uFlush,8000);window.addEventListener('pagehide',uFlush);
 document.addEventListener('visibilitychange',()=>{uPush({k:document.hidden?'hide':'show'});if(document.hidden)uFlush()});
 document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('button,a,label,summary,select,input,textarea,video,canvas,img,[id]');if(!el||el.id==='sheet')return;uPush({k:'click',el:uLabel(el),where:uWhere(el)})},true);

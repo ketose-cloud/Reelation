@@ -197,7 +197,8 @@ def relook(job):
         o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
-            if "zooms" not in s_:                        # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht
+            # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
+            if "zooms" not in s_ or (s_["zooms"] and not str(s_.get("id") or "").startswith("own_")):
                 zoom_messen(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()

@@ -6,7 +6,9 @@ function uLabel(el){const tag=el.tagName,inp=tag==='INPUT'||tag==='TEXTAREA',box
  return el.id?(t&&t!==el.id?el.id+': '+t:el.id):(t||tag.toLowerCase())}
 function uWhere(el){const c=el.closest('.card,.sbox,.mbox,section');const h=c&&c.querySelector('h2,h3,b');return h?h.textContent.trim().slice(0,30):''}
 function uPush(e){try{const d=e.k==='set'&&({'Text erkennen':'text','Bild':'rec'})[e.where];if(d&&window.UNDO&&UNDO[d])UNDO[d].lab=String(e.el).replace(/^Mini /,'').replace(/^(fmt|grade|move)$/,m=>({fmt:'Format',grade:'Farbe',move:'Bewegung'})[m]).replace(/^Textzeile (\d+)$/,'Text in Zeile $1')}catch(x){}e.ts=Date.now();e.tab=(typeof TAB!=='undefined')?TAB:'';UQ.push(e);if(UQ.length>=40)uFlush()}
-function uFlush(){if(!UQ.length)return;const items=UQ;UQ=[];fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items})}).catch(()=>{})}
+// uAkt: Tippen, Ziehen, Scrollen seit dem letzten Senden – daran merkt der Selbst-Test, dass du gerade arbeitest
+let uAkt=0;['keydown','pointerdown','wheel'].forEach(t=>document.addEventListener(t,()=>{uAkt=1},{capture:true,passive:true}));
+function uFlush(){if(!UQ.length&&!uAkt)return;const items=UQ,akt=uAkt;UQ=[];uAkt=0;fetch('/api/event',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'ui',sid:SID,items,akt})}).catch(()=>{})}
 setInterval(uFlush,8000);window.addEventListener('pagehide',uFlush);
 document.addEventListener('visibilitychange',()=>{uPush({k:document.hidden?'hide':'show'});if(document.hidden)uFlush()});
 document.addEventListener('click',e=>{const el=e.target.closest&&e.target.closest('button,a,label,summary,select,input,textarea,video,canvas,img,[id]');if(!el||el.id==='sheet')return;uPush({k:'click',el:uLabel(el),where:uWhere(el)})},true);
