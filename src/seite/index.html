@@ -3,7 +3,7 @@
 <style>
 @@STIL@@
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
+<header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
@@ -163,6 +163,7 @@
 <div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
 <label class="chk"><input type="checkbox" id="match" checked> Farben angleichen</label>
+<label class="chk"><input type="checkbox" id="lebAn" checked> Animationen</label>
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
 <h3>Updates</h3><p class="hint" id="updInfo">Kommen automatisch.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>

@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.61
+# Stand 25.12.2026 – v2.62
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.61 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.62 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,11 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Drei Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.62
+- Logo lädt sich in zufälligem Abstand (14–90 s) auf, Licht zieht durch; beim Bauen = Fortschritt, bei „fertig“ und „gesendet“ entlädt es sich.
+- Sanfte Bewegung bei Schritten, Knöpfen, Startseite, Fenstern (`70_leben.css`, `90_leben.js`), Schalter „Animationen“ in den Einstellungen.
+- Auf dem Mac ansehen: Gefällt der Abstand? Stellschraube `lgPause()`.
 
 ## Neu in v2.61
 - Selbst-Test der Texterkennung läuft nur, wenn er zwei Minuten nichts macht, und setzt nach Pausen fort (`tune_teil.json`).

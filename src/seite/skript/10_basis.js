@@ -34,7 +34,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
   if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
   if(!$('sqBox').hidden)localStorage.sqPref=JSON.stringify({h:sqH,w:sqW});
-  ev('sent',{file:j.file||f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
+  ev('sent',{file:j.file||f});lastSq='';sentF.add(src);logoFertig();recent();if(last===src)exportUI()}
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
@@ -44,16 +44,16 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
 // v2.42 – „mittendrin abgebrochen … trotzdem kam das alte Video“: Zurück (oder ✕) während es baut = wirklich abbrechen
 let jobRun=false,jobFrom='';
-function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
+function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;lbJobEnde();ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;lbJobEnde();cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
 function jobGo(id,alt){lastFor=alt?vidFor[last]||'':song?regKey():'';if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
 function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;ER=null;$('spiel').hidden=true;$('erMsg').textContent='';$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}jobGo(r.id)}
 async function poll(){if(!cur)return;const id=cur,s=await api('/api/status?id='+id);if(id!==cur)return;$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
- if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled')return;
- if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
- $('vbox').innerHTML='';if(TAB==='text')(s.files&&s.files.length?s.files.map(x=>x.file):[s.file]).forEach(f=>vidFor[f]=lastFor);show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
+ if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled'){lbJobEnde();return}
+ if(s.state==='error'){lbJobEnde();$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
+ $('vbox').innerHTML='';if(TAB==='text')(s.files&&s.files.length?s.files.map(x=>x.file):[s.file]).forEach(f=>vidFor[f]=lastFor);show(s.file);lbJobEnde(true);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
 function variantBar(files,hint){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
  h.textContent=hint||'A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
  files.forEach(f=>{const r=document.createElement('div');r.className='btns';const pl=document.createElement('button');pl.textContent='▶ '+f.name+': '+f.label;

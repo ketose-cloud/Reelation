@@ -126,3 +126,17 @@ Zusammengefasst aus drei Suchläufen. Angaben zum eigenen Code sind nachgeprüft
 - *Szenenlänge nach Song-Energie:* [2605.27067](https://arxiv.org/abs/2605.27067).
 - *Nicht:* Textkorrektur durch Sprach-KI ([2610.30385](https://arxiv.org/abs/2610.30385), [2509.25048](https://arxiv.org/abs/2509.25048)), eigenes Nachtrainieren ([2606.21990](https://arxiv.org/abs/2606.21990), [2506.02339](https://arxiv.org/abs/2506.02339)).
 - *Lernen aus deinen Zahlen:* Für einen mittleren Zusammenhang braucht es rund 85 Videos – bis dahin vorsichtig gewichten.
+
+## Bewegung in der Oberfläche (v2.62, 2026-12-25)
+Kuratiert aus zwei Recherchen; umgesetzt ist jeweils der letzte Satz.
+1. **Emil Kowalski, Animation Standards** (github.com/emilkowalski/skills, `review-animations/STANDARDS.md`): Knopf 100–160 ms `scale(.97)`, Fenster 200–500 ms, nie `ease-in`,
+   nie ab `scale(0)`, nichts bei Tastenkürzeln. → alle Dauern und Kurven.
+2. **Rauno Freiberg, Novelty** (rauno.me/craft/novelty): 90 % vertraut, 10 % neu; Wiederholung nutzt ab. → nur das Logo ist auffällig.
+3. **Family Values, Benji Taylor** (benji.org/family-values): Freude dorthin, wo es selten ist. → Video fertig, gesendet.
+4. **Josh Comeau, Animated Sparkles** (joshwcomeau.com): jede Runde neu gewürfelter Abstand. → `lgPause()`.
+5. **shadcn/ui Shimmer** (ui.shadcn.com/docs/utils/shimmer): Glanz im Text, 2 s, schräges Band. Dort Dauerschleife = wirkt wie „lädt“. → nur die Form übernommen.
+6. **Apple HIG Motion**: kurz halten, bei häufigen Handgriffen weglassen, „Bewegung reduzieren“ beachten. → `.lb`, Schalter.
+7. **Stripe, Connect front-end experience**: 800 ms `cubic-bezier(.2,1,.2,1)` für den einen großen Moment. → fertiges Video blendet auf.
+8. **Linear, Liquid Glass**: Glanz als Licht, das über die Form wandert, nicht als weißer Strich. → farbiges, weiches Band mit Hof.
+9. **WebKit**: Bug 279245 (Deckkraft-Animation in `background-clip:text` → Text verschwindet), Bug 196295 (`drop-shadow` animiert → Reste). → Kopien als Geschwister, fester Blur.
+10. **WCAG 2.2.2 / 2.3.1**: von selbst startende Bewegung unter 5 s, höchstens 3 Blitze je Sekunde. → ein Durchlauf dauert 4–5,5 s, abschaltbar.

@@ -661,3 +661,8 @@
 - [x] Selbst-Test nur in Pausen, macht nach Unterbrechung weiter
 - [x] Zoom-Suche nur bei eigenen Clips
 - [ ] Auf dem Mac prüfen: „SELBST-TEST macht weiter“ und „MODELL-TEST ERGEBNIS“ im Bericht
+
+## v2.62 – erledigt (2026-12-25)
+- [x] Logo lädt sich unregelmäßig auf, Licht zieht durch; sanfte Bewegung in der ganzen App, abschaltbar
+- [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
+- [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?

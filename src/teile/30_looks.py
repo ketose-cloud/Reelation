@@ -76,7 +76,7 @@ def film_lut(name):
     b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")         # .cube: Rot läuft am schnellsten
     c = _lut_apply(name, np.stack([r_, g_, b_], axis=-1).reshape(-1, 3), np)
     os.makedirs(LUT_DIR, exist_ok=True)
-    tmp = path + ".part"
+    tmp = "%s.%s.part" % (path, uuid.uuid4().hex[:8])          # je Schnitt eine: mehrere rechnen beim allerersten Mal gleichzeitig
     with open(tmp, "w") as f:
         f.write('TITLE "Reelation %s"\nLUT_3D_SIZE %d\n' % (name, n))
         f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in c) + "\n")

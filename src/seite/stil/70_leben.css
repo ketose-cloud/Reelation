@@ -1,0 +1,43 @@
+/* ===== v2.62 Leben: sanfte Bewegung =====
+   Regeln (Quellen in docs/RECHERCHE.md): Selten = besonders (nur das Logo glänzt), alles andere unter 0,3 s, nur opacity/transform,
+   nichts beim Tippen, Spulen und Ziehen. „.lb“ am <html> setzt 90_leben.js – fehlt es (Schalter aus, macOS „Bewegung reduzieren“), steht alles still. */
+:root{--raus:cubic-bezier(.23,1,.32,1);--schub:cubic-bezier(.32,.72,0,1)}
+/* Logo: Verlauf steht fest, darüber drei Kopien – Schein (lädt sich auf), Hof und Glanz (ziehen durch). Geschwister, keine Kinder des Verlaufs:
+   WebKit malt background-clip:text nicht mehr, wenn sich darin eine Deckkraft bewegt (Bug 279245) */
+.brand .logo{position:relative;display:inline-block;background:none;color:inherit;white-space:nowrap;cursor:default}
+.logo span{display:inline-block;padding-right:2px;-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo .lgT,.logo .lgS{background-image:linear-gradient(92deg,#fff 0%,#fff 38%,var(--acc) 62%,#ff5fb8 100%)}
+.logo .lgT{position:relative}
+.logo .lgS,.logo .lgH,.logo .lgG{position:absolute;left:0;top:0;opacity:0;pointer-events:none}
+.logo .lgS{filter:blur(7px)}.logo .lgH{filter:blur(4px)}
+.logo .lgH,.logo .lgG{background-image:linear-gradient(105deg,#ffd60a00 39%,#ffd60acc 45.5%,#fff 49%,#fff 51%,#ff8fcda8 55%,#ff5fb800 61%);background-size:300% 100%;background-position:100% 0;background-repeat:no-repeat}
+.lb .logo .lgS{transition:opacity 1.2s ease}
+/* Drücken: der Knopf gibt kurz nach (scale statt transform, damit vorhandene Verschiebungen bleiben) */
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
+.lb .tabs.big button:active:enabled{scale:.985}
+@media(hover:hover){.lb button.pri:hover:enabled{box-shadow:0 4px 22px -6px color-mix(in srgb,var(--acc) 60%,transparent)}}
+/* Schritt wechseln: der neue Bereich kommt weich. Bild und Text nur über die Deckkraft – dort wird beim Öffnen gemessen */
+@keyframes lbDa{from{opacity:0}}
+@keyframes lbHoch{from{opacity:0;transform:translateY(8px)}}
+.lb .pane{animation:lbDa .22s ease-out}
+.lb #p-song .card,.lb #p-clips .card{animation:lbHoch .28s var(--raus)}
+.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}
+/* Startseite: das Symbol macht beim Drüberfahren einmal vor, was der Modus tut */
+@keyframes lbStauch{0%{scale:.62 2.5}100%{scale:1 1}}
+@keyframes lbZeile{from{scale:0 1;opacity:0}}
+@media(hover:hover){.lb .tabs.big button[data-t=squash]:hover em.fr i{animation:lbStauch .6s var(--schub)}
+.lb .tabs.big button:hover em.fr u{transform-origin:left;animation:lbZeile .4s var(--raus) backwards}.lb .tabs.big button[data-t=text]:hover em.fr u:not(.l2){animation-delay:.16s}}
+/* Auswählen, Blätter, Fenster */
+@keyframes lbPop{from{scale:.6;opacity:0}}
+.lb .clip.on .num{animation:lbPop .22s var(--raus)}
+@keyframes lbBlatt{from{transform:translateX(48px);opacity:0}}
+.lb .sheet{animation:lbDa .2s ease-out}.lb .sheet .sbox{animation:lbBlatt .32s var(--schub)}
+@keyframes lbFenster{from{scale:.97;opacity:0}}
+.lb #modal{animation:lbDa .16s ease-out}.lb .mbox{animation:lbFenster .22s var(--raus)}
+/* Bauen: der Balken gleitet, ein Licht läuft durch; das fertige Video blendet einmal auf */
+.lb .bar i{transition:width .7s var(--raus);position:relative;overflow:hidden}
+@keyframes lbLicht{from{transform:translateX(-100%)}60%,to{transform:translateX(100%)}}
+.lb.baut .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#fffb,#fff0);animation:lbLicht 2.6s ease-in-out infinite}
+@keyframes lbNeu{from{opacity:0;scale:.985}}
+.lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}

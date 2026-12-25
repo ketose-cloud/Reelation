@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.61"
+VERSION = "2.62"
 
 
 CHANGELOG = [
+    ("2.62", ["Das Logo lebt: Es lädt sich ab und zu auf und ein Licht zieht durch – nie im gleichen Abstand",
+              "Beim Bauen füllt sich das Logo mit dem Fortschritt und entlädt sich, wenn dein Video fertig ist",
+              "Alles bewegt sich weicher: Schritte, Knöpfe, Startseite, Fenster. Ausschalten: Einstellungen → Animationen",
+              "Behoben: Das allererste Video mit einem Film-Look konnte abbrechen"]),
     ("2.61", ["Der Selbst-Test der Texterkennung läuft nur noch, wenn du zwei Minuten nichts machst, und macht nach einer Pause dort weiter, wo er war",
               "Gefilmte Zooms sucht er nur noch in deinen eigenen Clips, nicht mehr in Stock-Clips"]),
     ("2.60", ["Knopf „Pexels ↗“ neben „Suchen“: öffnet deinen Suchbegriff direkt bei Pexels im Standardbrowser (Videos ab 15 Sekunden)"]),
@@ -3301,7 +3305,7 @@ def film_lut(name):
     b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")         # .cube: Rot läuft am schnellsten
     c = _lut_apply(name, np.stack([r_, g_, b_], axis=-1).reshape(-1, 3), np)
     os.makedirs(LUT_DIR, exist_ok=True)
-    tmp = path + ".part"
+    tmp = "%s.%s.part" % (path, uuid.uuid4().hex[:8])          # je Schnitt eine: mehrere rechnen beim allerersten Mal gleichzeitig
     with open(tmp, "w") as f:
         f.write('TITLE "Reelation %s"\nLUT_3D_SIZE %d\n' % (name, n))
         f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in c) + "\n")
@@ -14573,8 +14577,51 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
 #p-result:has(#spiel:not([hidden])) .bar{display:none}
 #capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+/* ===== v2.62 Leben: sanfte Bewegung =====
+   Regeln (Quellen in docs/RECHERCHE.md): Selten = besonders (nur das Logo glänzt), alles andere unter 0,3 s, nur opacity/transform,
+   nichts beim Tippen, Spulen und Ziehen. „.lb“ am <html> setzt 90_leben.js – fehlt es (Schalter aus, macOS „Bewegung reduzieren“), steht alles still. */
+:root{--raus:cubic-bezier(.23,1,.32,1);--schub:cubic-bezier(.32,.72,0,1)}
+/* Logo: Verlauf steht fest, darüber drei Kopien – Schein (lädt sich auf), Hof und Glanz (ziehen durch). Geschwister, keine Kinder des Verlaufs:
+   WebKit malt background-clip:text nicht mehr, wenn sich darin eine Deckkraft bewegt (Bug 279245) */
+.brand .logo{position:relative;display:inline-block;background:none;color:inherit;white-space:nowrap;cursor:default}
+.logo span{display:inline-block;padding-right:2px;-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo .lgT,.logo .lgS{background-image:linear-gradient(92deg,#fff 0%,#fff 38%,var(--acc) 62%,#ff5fb8 100%)}
+.logo .lgT{position:relative}
+.logo .lgS,.logo .lgH,.logo .lgG{position:absolute;left:0;top:0;opacity:0;pointer-events:none}
+.logo .lgS{filter:blur(7px)}.logo .lgH{filter:blur(4px)}
+.logo .lgH,.logo .lgG{background-image:linear-gradient(105deg,#ffd60a00 39%,#ffd60acc 45.5%,#fff 49%,#fff 51%,#ff8fcda8 55%,#ff5fb800 61%);background-size:300% 100%;background-position:100% 0;background-repeat:no-repeat}
+.lb .logo .lgS{transition:opacity 1.2s ease}
+/* Drücken: der Knopf gibt kurz nach (scale statt transform, damit vorhandene Verschiebungen bleiben) */
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
+.lb .tabs.big button:active:enabled{scale:.985}
+@media(hover:hover){.lb button.pri:hover:enabled{box-shadow:0 4px 22px -6px color-mix(in srgb,var(--acc) 60%,transparent)}}
+/* Schritt wechseln: der neue Bereich kommt weich. Bild und Text nur über die Deckkraft – dort wird beim Öffnen gemessen */
+@keyframes lbDa{from{opacity:0}}
+@keyframes lbHoch{from{opacity:0;transform:translateY(8px)}}
+.lb .pane{animation:lbDa .22s ease-out}
+.lb #p-song .card,.lb #p-clips .card{animation:lbHoch .28s var(--raus)}
+.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}
+/* Startseite: das Symbol macht beim Drüberfahren einmal vor, was der Modus tut */
+@keyframes lbStauch{0%{scale:.62 2.5}100%{scale:1 1}}
+@keyframes lbZeile{from{scale:0 1;opacity:0}}
+@media(hover:hover){.lb .tabs.big button[data-t=squash]:hover em.fr i{animation:lbStauch .6s var(--schub)}
+.lb .tabs.big button:hover em.fr u{transform-origin:left;animation:lbZeile .4s var(--raus) backwards}.lb .tabs.big button[data-t=text]:hover em.fr u:not(.l2){animation-delay:.16s}}
+/* Auswählen, Blätter, Fenster */
+@keyframes lbPop{from{scale:.6;opacity:0}}
+.lb .clip.on .num{animation:lbPop .22s var(--raus)}
+@keyframes lbBlatt{from{transform:translateX(48px);opacity:0}}
+.lb .sheet{animation:lbDa .2s ease-out}.lb .sheet .sbox{animation:lbBlatt .32s var(--schub)}
+@keyframes lbFenster{from{scale:.97;opacity:0}}
+.lb #modal{animation:lbDa .16s ease-out}.lb .mbox{animation:lbFenster .22s var(--raus)}
+/* Bauen: der Balken gleitet, ein Licht läuft durch; das fertige Video blendet einmal auf */
+.lb .bar i{transition:width .7s var(--raus);position:relative;overflow:hidden}
+@keyframes lbLicht{from{transform:translateX(-100%)}60%,to{transform:translateX(100%)}}
+.lb.baut .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#fffb,#fff0);animation:lbLicht 2.6s ease-in-out infinite}
+@keyframes lbNeu{from{opacity:0;scale:.985}}
+.lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
 </style></head><body><div class="wrap">
-<header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
+<header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
@@ -14734,6 +14781,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
 <label class="chk"><input type="checkbox" id="match" checked> Farben angleichen</label>
+<label class="chk"><input type="checkbox" id="lebAn" checked> Animationen</label>
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
 <h3>Updates</h3><p class="hint" id="updInfo">Kommen automatisch.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
@@ -14787,7 +14835,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
   if(j.error){btn.textContent='⚠ '+j.error+' – nochmal tippen';btn.disabled=false;return}
   if(!$('sqBox').hidden)localStorage.sqPref=JSON.stringify({h:sqH,w:sqW});
-  ev('sent',{file:j.file||f});lastSq='';sentF.add(src);recent();if(last===src)exportUI()}
+  ev('sent',{file:j.file||f});lastSq='';sentF.add(src);logoFertig();recent();if(last===src)exportUI()}
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
@@ -14797,16 +14845,16 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
 // v2.42 – „mittendrin abgebrochen … trotzdem kam das alte Video“: Zurück (oder ✕) während es baut = wirklich abbrechen
 let jobRun=false,jobFrom='';
-function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
+function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;lbJobEnde();ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;lbJobEnde();cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
 function jobGo(id,alt){lastFor=alt?vidFor[last]||'':song?regKey():'';if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
 function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;ER=null;$('spiel').hidden=true;$('erMsg').textContent='';$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
  const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}jobGo(r.id)}
 async function poll(){if(!cur)return;const id=cur,s=await api('/api/status?id='+id);if(id!==cur)return;$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
- if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled')return;
- if(s.state==='error'){$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
- $('vbox').innerHTML='';if(TAB==='text')(s.files&&s.files.length?s.files.map(x=>x.file):[s.file]).forEach(f=>vidFor[f]=lastFor);show(s.file);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
+ if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled'){lbJobEnde();return}
+ if(s.state==='error'){lbJobEnde();$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
+ $('vbox').innerHTML='';if(TAB==='text')(s.files&&s.files.length?s.files.map(x=>x.file):[s.file]).forEach(f=>vidFor[f]=lastFor);show(s.file);lbJobEnde(true);if(s.files&&s.files.length>1)variantBar(s.files,s.files[0].a!=null?s.files.length+' Clips aus deiner Aufnahme. ▶ ansehen, jeden einzeln senden. ⭐ = Favorit (daraus lernt er).':null);recent()}
 function variantBar(files,hint){const box=document.createElement('div');box.className='vbar';const h=document.createElement('p');h.className='hint';
  h.textContent=hint||'A = dein Modus · B = anderer Look · C = anderer Schnitt/Effekte. ▶ ansehen, ⭐ = Favorit (daraus lernt er).';box.appendChild(h);
  files.forEach(f=>{const r=document.createElement('div');r.className='btns';const pl=document.createElement('button');pl.textContent='▶ '+f.name+': '+f.label;
@@ -17025,6 +17073,45 @@ async function mmExportLauf(me,say){let e1=null,e2=null;const stopp=()=>MM.ex!==
  finally{if(e1)e1.weg();if(e2)e2.weg();if(MM.ex===me)MM.ex=null}}
 // Schalter in den Einstellungen: aus = alles läuft wie bis v2.50
 $('motAn').checked=mmGewollt();$('motAn').onchange=()=>{const an=$('motAn').checked;try{an?localStorage.removeItem('motorAus'):localStorage.setItem('motorAus','1')}catch(e){}ev('set',{el:'Neuer Bildmotor',v:an?'an':'aus'});recStop();if(!RECF)return;MM.aus=false;if(an)RECS.forEach(mmLade);else{MM.an=false;$('recBox').classList.remove('mot');if(RECE.length&&STEP==='rec')recShowTl(recT)}};
+
+/* ---------- v2.62: Leben ----------
+   Das Logo lädt sich auf und ein Licht zieht durch. Der Abstand ist jedes Mal neu gewürfelt und lässt sich nicht erahnen; zwischendurch läuft nichts,
+   nur ein einzelner Timer. Beim Bauen füllt sich der Schein mit dem Fortschritt und entlädt sich, wenn das Video fertig ist. */
+const LG={t:0,an:[],stand:0,letzt:0};
+{const g=$('logo'),t=g.querySelector('.lgT');for(const k of['lgS','lgH','lgG']){const e=t.cloneNode(true);e.className=k;e.setAttribute('aria-hidden','true');LG[k]=e;if(k==='lgG')g.append(e);else g.insertBefore(e,t)}}
+const lbRed=matchMedia('(prefers-reduced-motion: reduce)');
+const lbAn=()=>document.documentElement.classList.contains('lb');
+// 14 s Ruhe, danach zufällig: Wer schon lange wartet, weiß trotzdem nicht mehr (Ø gut eine halbe Minute, höchstens 90 s)
+const lgPause=()=>Math.min(90,14-Math.log(1-Math.random())*22)*1000;
+// Nicht stören: beim Tippen, Ziehen, Anhören und Bauen
+let lbEben=0;['keydown','pointerdown','wheel'].forEach(k=>window.addEventListener(k,()=>{lbEben=Date.now()},{capture:true,passive:true}));
+const lgStoert=()=>jobRun||!!srcNode||!!capSrc||!!recProbe||!!MM.ex||Date.now()-lbEben<1500;
+function lgPlan(ms){clearTimeout(LG.t);if(lbAn()&&!document.hidden)LG.t=setTimeout(()=>lgStoert()?lgPlan(3000+Math.random()*6000):logoLos(),ms==null?lgPause():ms)}
+function lgAus(){clearTimeout(LG.t);LG.an.forEach(a=>a.cancel());LG.an=[]}
+// art: 'voll' = aufladen + durchziehen, 'atem' = glimmt nur kurz auf (ab und zu, damit es nie Routine wird), 'fertig' = ist schon geladen, zieht gleich durch
+function logoLos(art){lgAus();if(!lbAn())return;art=art||(Math.random()<.2?'atem':'voll');LG.letzt=Date.now();
+ const r=Math.random,lad=art==='fertig'?450:1500+r()*900,zug=art==='atem'?0:1500+r()*450,aus=art==='atem'?1500:1300,D=lad+zug+aus,a=lad/D,b=(lad+zug)/D,von=art==='fertig'?LG.stand:0,hell=art==='atem'?.55:.95;
+ LG.an=[LG.lgS.animate([{opacity:von,easing:'ease-in-out'},{opacity:Math.max(von,hell),offset:a,easing:'ease-in-out'},{opacity:hell*.7,offset:b,easing:'ease-out'},{opacity:0}],{duration:D})];
+ // Das Licht sammelt sich erst am R (75 % = linker Rand) und läuft dann los
+ if(zug)for(const[e,o]of[[LG.lgH,.9],[LG.lgG,1]])LG.an.push(e.animate([{opacity:o,backgroundPosition:'100% 0',easing:'ease-in-out'},{opacity:o,backgroundPosition:'78% 0',offset:lad/(lad+zug),easing:'cubic-bezier(.45,0,.45,1)'},{opacity:o,backgroundPosition:'7% 0'}],{duration:lad+zug}));
+ const erst=LG.an[0];erst.onfinish=()=>{if(LG.an[0]===erst)LG.an=[];lgPlan()}}
+function logoStand(p){LG.stand=lbAn()?p:0;LG.lgS.style.opacity=LG.stand||''}
+function logoFertig(neu){const v=$('vb');if(neu&&v)v.classList.add('frisch');logoLos('fertig');logoStand(0)}
+// Fortschritt → Schein. Der Balken bekommt seine Breite an mehreren Stellen, deshalb hier beobachtet statt überall eingebaut
+new MutationObserver(()=>{if(!jobRun)return;if(LG.an.length||LG.t)lgAus(),LG.t=0;document.documentElement.classList.add('baut');logoStand(.12+.7*Math.min(1,(parseFloat($('barI').style.width)||0)/100))}).observe($('barI'),{attributes:true,attributeFilter:['style']});
+function lbJobEnde(fertig){document.documentElement.classList.remove('baut');if(fertig)logoFertig(true);else{logoStand(0);lgPlan()}}
+// Drüberfahren zeigt es auch sofort
+$('logo').addEventListener('pointerenter',()=>{if(!LG.an.length&&!jobRun&&Date.now()-LG.letzt>4000)logoLos('voll')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lgAus();else if(!jobRun)lgPlan(4000+Math.random()*9000)});
+// Schrittleiste: der gelbe Punkt gleitet zum neuen Schritt. Die Leiste wird oft neu gebaut – bewegt wird nur beim echten Wechsel
+{let vor=STEP,x0=null;const mess=()=>{const i=$('stepper').querySelector('.st.on i');return i?i.getBoundingClientRect().left:null};
+ new MutationObserver(()=>{const x=mess(),wechsel=vor!==STEP;vor=STEP;const d=x0!=null&&x!=null?x0-x:0;x0=x;if(!wechsel||!lbAn()||Math.abs(d)<2)return;
+  const i=$('stepper').querySelector('.st.on i');i.style.position='relative';i.style.zIndex=1;i.animate([{transform:'translateX('+d+'px)'},{transform:'none'}],{duration:340,easing:'cubic-bezier(.32,.72,0,1)'})}).observe($('stepper'),{childList:true});
+ x0=mess();window.addEventListener('resize',()=>{x0=mess()})}
+// Schalter in den Einstellungen; „Bewegung reduzieren“ von macOS gilt immer
+function lbSetz(){let aus=false;try{aus=!!localStorage.getItem('ruhig')}catch(e){}$('lebAn').checked=!aus;document.documentElement.classList.toggle('lb',!aus&&!lbRed.matches);if(lbAn())lgPlan(6000+Math.random()*6000);else{lgAus();logoStand(0)}}
+$('lebAn').onchange=()=>{try{$('lebAn').checked?localStorage.removeItem('ruhig'):localStorage.setItem('ruhig','1')}catch(e){}lbSetz()};
+lbRed.addEventListener('change',lbSetz);document.documentElement.classList.add('start');setTimeout(()=>document.documentElement.classList.remove('start'),1500);lbSetz();
 </script></body></html>"""
 
 

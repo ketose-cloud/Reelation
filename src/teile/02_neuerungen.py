@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.62", ["Das Logo lebt: Es lädt sich ab und zu auf und ein Licht zieht durch – nie im gleichen Abstand",
+              "Beim Bauen füllt sich das Logo mit dem Fortschritt und entlädt sich, wenn dein Video fertig ist",
+              "Alles bewegt sich weicher: Schritte, Knöpfe, Startseite, Fenster. Ausschalten: Einstellungen → Animationen",
+              "Behoben: Das allererste Video mit einem Film-Look konnte abbrechen"]),
     ("2.61", ["Der Selbst-Test der Texterkennung läuft nur noch, wenn du zwei Minuten nichts machst, und macht nach einer Pause dort weiter, wo er war",
               "Gefilmte Zooms sucht er nur noch in deinen eigenen Clips, nicht mehr in Stock-Clips"]),
     ("2.60", ["Knopf „Pexels ↗“ neben „Suchen“: öffnet deinen Suchbegriff direkt bei Pexels im Standardbrowser (Videos ab 15 Sekunden)"]),
