@@ -1,6 +1,12 @@
 CHANGELOG = [
-    ("2.73", ["Datamosh neu gerechnet: Das nächste Video malt sich jetzt aus den Farben und Formen des vorigen, viel feiner als vorher und ohne die groben Klötze",
+    ("2.74", ["Datamosh neu gerechnet: Das nächste Video malt sich jetzt aus den Farben und Formen des vorigen, viel feiner als vorher und ohne die groben Klötze",
               "Es passiert nur noch an Schnitten zu einem anderen Clip und läuft bis zum nächsten Schnitt durch. Am besten wirkt es mit zwei oder mehr verschiedenen Clips, in denen sich etwas bewegt"]),
+    ("2.73", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
+              "„Lichtpunkte“: das Bild besteht nur noch aus Punkten, die auf dich zufliegen und auf dem Schlag aufleuchten",
+              "„Zeichen“: das Bild wird aus Strichen gebaut, die hellen Stellen aus den Wörtern deines Songs. Jeden Takt läuft ein Lichtring durch",
+              "„Gravur“ (nur Mini): du wirst zum Kupferstich, der Rest bleibt normal",
+              "Bei „Video + Text“ und „Squash“ rechts neben dem fertigen Video unter „Effekt“: erst den Effekt wählen, dann Drop, Öfter oder Immer und eine Farbe. Datamosh steht jetzt auch dort",
+              "Neuer Untertitel „Kursiv fein“"]),
     ("2.72", ["Tech-Video von Grund auf neu gestaltet: feine Linien, echte Messwerte, eine Akzentfarbe und viel freier Raum. Fünf neue Stile ersetzen alle bisherigen",
               "Messblatt: dein Projekt als technische Zeichnung mit schwingenden Saiten, Spektrum, Tonnetz und Schlagzeug. Wellen: der Song schlägt vorn ein und läuft als Linienfeld zum Horizont, mit eigenem Clip wird dein Video aus diesen Linien gezeichnet",
               "Schrift: jedes Wort klappt auf, wenn es gesungen wird, und die Töne ziehen die Buchstaben breit. Rauch: die Intervalle deiner Akkorde zeichnen Figuren, die aufsteigen und verwehen. Sand: Körner sammeln sich zu Klangfiguren, Schläge werfen sie hoch",

@@ -667,10 +667,16 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
-## v2.73 – Datamosh neu (2026-12-26)
+## v2.74 – Datamosh neu (2026-12-26)
 - [x] Gleiche Technik wie supermosh (H.264), nur zwischen verschiedenen Clips, Ende auf einem Schnitt
 - [ ] Auf dem Mac ansehen; Tempo im Mini prüfen
 - [ ] Von Nino Filiu noch einbauen: Brechung, Dreiton, MotionCam
+
+## v2.73 – Riss, Lichtpunkte, Zeichen, Gravur (2026-12-25)
+- [x] Effekte in Video + Text, Squash und Mini, Untertitel „Kursiv fein“
+- [ ] Auf dem Mac ansehen: Tempo, Stärke, welche der vier bleiben
+- [ ] Riss: Sieht eine Wand oder ein Berg fast so aus wie der Himmel, franst die Grenze aus
+- [ ] Lichtpunkte: Personen könnten stehen bleiben, während die Welt vorbeifliegt (braucht die Personen-Maske, rechnet länger)
 
 ## v2.71 – Datamosh (2026-12-25)
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)

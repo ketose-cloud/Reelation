@@ -605,7 +605,7 @@ class H(BaseHTTPRequestHandler):
                 rot_ = 0.0
 
             tr = b.get("tr") if FX_TRANS.get(b.get("tr")) else None
-            if tr:                                        # v2.49: Übergang ansehen – knapp 1 s ab Anfang des Stücks, klein und mit 15 Bildern/s
+            if tr and mode not in WIRK_FARBEN:                                        # v2.49: Übergang ansehen – knapp 1 s ab Anfang des Stücks, klein und mit 15 Bildern/s
                 k_ = min(1.0, 480.0 / max(cw, ch))
                 ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
                 nf = 3 + int(round(FX_TRANS[tr] * 15)) + 4
@@ -631,7 +631,7 @@ class H(BaseHTTPRequestHandler):
             if not frs:
                 return self.send_json({"error": "Kein Bild an der Stelle."})
             try:
-                jpg = fx_preview(frs, mode, b.get("col"))
+                jpg = wirk_bild(frs, mode, b.get("col"), str(b.get("text") or "")[:1500]) if mode in WIRK_FARBEN else fx_preview(frs, mode, b.get("col"))
             except UserError as e:
                 return self.send_json({"error": str(e)})
             except Exception as e:  # noqa
@@ -852,14 +852,14 @@ class H(BaseHTTPRequestHandler):
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
             tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
-            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"),
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
-                          "restore": b.get("restore") or None, "tausch": tausch or None, "mosh": b.get("mosh"),
+                          "restore": b.get("restore") or None, "tausch": tausch or None, "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
