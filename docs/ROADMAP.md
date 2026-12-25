@@ -666,3 +666,9 @@
 - [x] Logo lädt sich unregelmäßig auf, Licht zieht durch; sanfte Bewegung in der ganzen App, abschaltbar
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
+
+## v2.68 – Tech-Video (2026-12-25)
+- [x] Ableton- und FL-Projekte lesen, von selbst auf den Song legen, Spuren einordnen
+- [x] 16 Ansichten, Text an/aus, sechs Farbwelten, Export über den Bildmotor
+- [ ] Auf dem Mac prüfen: Tempo der Vorschau, Dauer des Exports, Vibration
+- [ ] Vielleicht: Tinte/Rauch, neblige 3D-Räume, eigene Fotos in den Feldern

@@ -93,6 +93,8 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
     words = [w for l, _ in lines for w in l]
     if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
+        if CAP_PROF[style.get("look")].get("solo"):     # Säule: die erste Zeile sind mehrere Wörter untereinander
+            return [(0.0, ("w", len(str(text).split("/")[0].split()))), (r2 - a, None)]
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
     if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
         out, n = [], len(words)
@@ -321,6 +323,12 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
             put(lines, hot)
     elif fx == "solid":                                  # Plakat: satt und sauber, nur ein Hauch Schatten
         shadow(m, 0.06, 0.35)
+        put(m, rgb)
+    elif fx == "flach":                                  # Untereinander: ganz flach wie im Beispiel, Schatten nur, wenn man es sonst nicht lesen kann
+        if boost > 0.05:
+            edge = (0, 0, 0) if not dark else (255, 255, 255)
+            put(np.clip(blur(m, size * 0.28) * 1.5, 0, 1) * 0.5 * boost, edge)
+            put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
     elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
         fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))

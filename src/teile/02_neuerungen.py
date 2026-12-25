@@ -1,4 +1,11 @@
 CHANGELOG = [
+    ("2.68", ["Neu: Tech-Video, die vierte Kachel. Zieh dein Ableton- oder FL-Studio-Projekt zum fertigen Song rein und es wird ein animiertes Video daraus",
+              "16 Ansichten: Alles, Tafel, Fließband, Piano Roll, Tasten, Bahnen, Saiten, Akkorde, Welle, Kreis, Platte, Fontäne, Code, Spuren, Spektrum und Wechsel (alle 4 Takte eine andere)",
+              "Jeder angeschlagene Ton schwingt sichtbar nach. Stärke, sechs Farbwelten und eine Farbe je Instrument stellst du rechts ein",
+              "Dein Songtext läuft in jeder Ansicht mit und lässt sich an- und ausschalten",
+              "Das Projekt legt sich von selbst auf den Song. Wenn es einmal nicht passt, verschiebst du es um Takte, Schläge oder 10 Millisekunden"]),
+    ("2.67", ["Neuer Text-Stil „Untereinander“: jedes Wort in einer eigenen Zeile, klein geschrieben und blassgelb. Die Wörter kommen nacheinander dazu, während du sie sagst",
+              "Zwei deiner Zeilen ergeben dabei eine Säule. Lieber kürzer: „Zwei Zeilen zusammen“ ausschalten"]),
     ("2.66", ["Text ändern hängt nicht mehr: Kopierer mit Tippen steht viel schneller im Video, und änderst du nur eine Zeile, wird auch nur die neu gerechnet",
               "Solange der Text gesetzt wird, steht es mit Prozent groß im Bild. Du kannst jederzeit weiterklicken, der neueste Klick zählt",
               "Behoben: Senden, während der neue Text noch gesetzt wurde, schickte den alten",

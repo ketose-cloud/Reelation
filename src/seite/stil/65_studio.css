@@ -18,4 +18,5 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 #tvFarbe{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}#tvFarbe button{width:auto;min-width:0;min-height:0;margin:0;padding:6px 4px;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px}#tvFarbe i{display:block;width:100%;height:26px;border-radius:5px}#tvFarbe button.on{border-color:var(--acc);color:var(--acc)}
 #tvLage .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 0}#tvLage button{width:auto;min-height:34px;margin:0;padding:0 6px;font-size:13px}
 .tvSp{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;align-items:center;margin-top:6px;font-size:13px}.tvSp span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tvSp select{min-height:32px;height:32px;margin:0;font-size:12.5px;padding:0 24px 0 9px}
-#post.tech #finBox{display:none}
+#post.tech #finBox,#post.tech #txtBox{display:none}
+#tvAns button:disabled{display:none}
