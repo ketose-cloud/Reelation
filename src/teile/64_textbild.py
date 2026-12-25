@@ -21,7 +21,7 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
                 acc += w_
         # v2.30 – „wenn ich schneller rappe, kommt es nicht hinterher und sieht abgehackt aus“: Wörter, die schneller als
         # STEP_MIN aufeinander folgen, kommen zusammen; jede Stufe blendet 2 Bilder lang weich ein (halb → ganz)
-        STEP_MIN = 0.2
+        STEP_MIN = 0.2 - 0.004                          # knapp darunter: 0,2 s aus gerundeten Zeiten zählt in Vorschau und Video gleich
         steps = []                                      # [(Zeit, bis Wort k)]
         for k, t in enumerate(ts):
             if steps and (t - steps[-1][0] < STEP_MIN or k == 1 and t < STEP_MIN):
@@ -110,7 +110,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         m = np.zeros_like(next(iter(masks.values())))
     acc = masks.get(1)
     h, w = m.shape
-    layer = np.zeros((h, w, 4), np.float32)
+    ebene = np.zeros((4, h, w), np.float32)
     rgb = _hex(color)
     dark = sum(rgb) < 200
 
@@ -127,9 +127,13 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         return np.roll(np.roll(a, int(dy), axis=0), int(dx), axis=1)
 
     def put(alpha, col):                                # „über“ zusammensetzen (vormultipliziert)
-        a = np.clip(alpha, 0, 1)[..., None]
-        layer[..., :3] = layer[..., :3] * (1 - a) + np.array(col, np.float32)[None, None, :] / 255.0 * a
-        layer[..., 3:] = layer[..., 3:] * (1 - a) + a
+        a = np.clip(alpha, 0, 1).astype(np.float32, copy=False)
+        inv = 1 - a
+        for k_, c_ in enumerate((col[0] / 255.0, col[1] / 255.0, col[2] / 255.0, 1.0)):   # je Kanal am Stück: dreimal so schnell
+            e_ = ebene[k_]
+            e_ *= inv
+            if c_:
+                e_ += a * np.float32(c_)
 
     def shadow(a, k=0.08, base=0.38):                   # weicher Schatten – hebt helle Schrift vom Bild ab
         if not dark:
@@ -227,6 +231,46 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
         put(dil(m, size * 0.035) * (0.22 + 0.45 * boost), edge)
         put(m, rgb)
+    elif fx == "tape":                                   # Kassette: Farbe läuft waagrecht aus, Wörter mal scharf, mal doppelt, mal zugelaufen
+        # Vorlage: Magenta, dunkler Hof, grünlicher Rand, kleine Striche über der Zeile, wechselnde Unschärfe entlang der Zeile.
+        # boil = Bildnummer: die Störung wandert langsam die Zeile entlang (keine neuen Zufallsbilder – sonst zappelt es).
+        r_ = np.random.default_rng(rnd.randrange(1 << 30))
+        rr = np.random.default_rng(int(r_.integers(1 << 30)) + 977 * boil)
+
+        def feld(n, tempo):                             # weiche Welle 0–1 entlang der Zeile
+            x = np.arange(w) / max(1.0, size)
+            f_ = sum(np.sin(x * k_ + p_ + boil * tempo) for k_, p_ in zip((0.55, 0.97, 1.7), r_.uniform(0, 6.28, 3)))
+            return np.clip(0.5 + f_ * n, 0, 1).astype(np.float32)[None, :]
+
+        def quer(a, k):                                 # nur waagrecht verwischen
+            k = max(1, int(k))
+            cs = np.cumsum(np.pad(a, ((0, 0), (k + 1, k)), mode="constant"), axis=1)
+            return (cs[:, 2 * k + 1:] - cs[:, :-2 * k - 1])[:, :w] / (2 * k + 1)
+        ys = np.nonzero(m.max(axis=1) > 0.3)[0]
+        y_lo, y_hi = (int(ys.min()), int(ys.max())) if len(ys) else (0, h - 1)
+        z = np.zeros(h, np.float32)                      # Zeilen zittern leicht, ein Streifen etwas mehr
+        z += np.interp(np.arange(h), np.arange(0, h + size, max(2.0, size * 0.09)), rr.normal(0, size * 0.012, len(np.arange(0, h + size, max(2.0, size * 0.09)))))
+        yb = int(rr.integers(y_lo, max(y_lo + 1, y_hi)))
+        z[yb:yb + max(1, int(size * 0.12))] += size * 0.04 * rr.choice((-1, 1))
+        t_ = np.stack([np.roll(zl, int(round(v))) for zl, v in zip(m, z)]) if h < 4000 else m
+        weich, zu, dopp = feld(0.42, 0.5), feld(0.5, -0.35), feld(0.45, 0.3)
+        core = blur(t_, max(0.6, size * 0.022))
+        verl = blur(quer(t_, size * 0.13), max(0.6, size * 0.02))
+        put(np.clip(blur(t_, size * 0.075) * (0.85 + 0.45 * boost), 0, 0.9), (0, 0, 0) if not dark else (255, 255, 255))
+        put(np.clip(shift(core, -size * 0.055) - core, 0, 1) * 0.6, (58, 140, 130))                  # Farbversatz: grünlicher Rand links
+        put(np.clip(blur(quer(t_, size * 0.2), size * 0.03) * 2.6, 0, 1) * np.clip(zu * 2.0 - 0.9, 0, 0.9), tuple(c * 0.58 for c in rgb))  # zugelaufen
+        put(shift(core, size * 0.1) * np.clip(dopp * 1.6 - 0.7, 0, 0.7), tuple(c * 0.75 for c in rgb))      # Doppelbild
+        a = core * (1 - 0.55 * weich) + verl * 1.25 * weich
+        hell = tuple(min(255, c * 1.12 + 14) for c in rgb)
+        put(np.clip(a, 0, 1) * 0.88, rgb)
+        put(np.clip(blur(t_, size * 0.045) - 0.62, 0, 1) * 1.3 * (0.35 + 0.65 * (1 - zu)), hell)              # Kern leuchtet, wo es nicht zuläuft
+        xs = np.nonzero(m.max(axis=0) > 0.3)[0]
+        if len(xs):                                      # Aussetzer im Band: kleine Striche knapp über der Zeile
+            d_, ys_ = np.zeros((h, w), np.float32), int(y_lo - size * 0.3)
+            for _ in range(int(rr.integers(1, 4))):
+                x_, l_ = int(rr.integers(xs.min(), max(xs.min() + 1, xs.max()))), int(size * rr.uniform(0.12, 0.28))
+                d_[max(0, ys_):max(1, ys_ + max(2, int(size * 0.045))), x_:x_ + l_] = 1
+            put(blur(d_, max(0.5, size * 0.015)) * 0.85, tuple(c * 0.8 for c in rgb))
     elif fx == "box":                                    # Kasten: halbdurchsichtiges Schwarz hinter der Schrift, runde Ecken
         from PIL import ImageDraw
         box = Image.new("L", (w, h), 0)
@@ -248,11 +292,16 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         else:
             shadow(m, 0.1, 0.3)
         put(np.clip(m * 1.1, 0, 1), rgb)
-    rgba = np.zeros_like(layer)
-    al = layer[..., 3:]
-    rgba[..., :3] = np.where(al > 1e-4, layer[..., :3] / np.maximum(al, 1e-4), 0)    # vormultipliziert → normal
-    rgba[..., 3:] = al
-    return rgba
+    ebene[:3] *= np.where(ebene[3] > 1e-4, 1.0 / np.maximum(ebene[3], 1e-4), 0).astype(np.float32)    # vormultipliziert → normal
+    return np.moveaxis(ebene, 0, 2)
+
+
+_CAPVOLL = {}
+
+
+def cap_seed(text):
+    """Zufall einer Zeile (Korn, Aussetzer) hängt nur am Text – so sehen Vorschau und Video gleich aus (v2.54)."""
+    return zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
 
 
 def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
@@ -261,7 +310,12 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     from PIL import Image
     look = style.get("look")
     zoom = reveal[1] if reveal and reveal[0] == "s" else None
-    full, meta = cap_masks(text, style, W, H)
+    key = repr((text, W, H, sorted((k, repr(v)) for k, v in style.items() if k in ("look", "size", "upper"))))
+    if key not in _CAPVOLL:                              # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
+        while len(_CAPVOLL) > 2:
+            _CAPVOLL.pop(next(iter(_CAPVOLL), None), None)
+        _CAPVOLL[key] = cap_masks(text, style, W, H)
+    full, meta = _CAPVOLL.get(key) or cap_masks(text, style, W, H)
     size = meta["main"]
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     acc = str(style.get("acc") or "rot")
@@ -334,7 +388,10 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
 _CAPPREV = {}
 
 
-def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
+_SEITENBILD = {}
+
+
+def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=None, at=0.0):
     """Vorschau für die Oberfläche – derselbe Code wie beim Einbrennen (v2.26: die alte CSS-Nachbildung konnte abweichen).
     Gibt Stufen [{at, img (data-URL), x, y, w, h (Anteile der Bildgröße)}] zurück."""
     import base64
@@ -346,17 +403,23 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
     W = max(180, min(720, int(pw) // 2 * 2))
     ar = max(0.4, min(2.5, float(ar or 0.5625)))         # v2.28: Mini-Video 5:4 / 4:5, Reel 9:16
     H = int(W / ar) // 2 * 2
+    if look in ("fill", "streu"):                        # v2.54: ganze Seiten aus dem ganzen Text (seiten = alle Zeilen), wie im Video
+        Wf = min(W, 400) // 2 * 2
+        caps = clean_caps(seiten, words=True) or [(text, 0.0, float(dur), [x for x in ws] if ws else None, None)]
+        steps, bis = seiten_vorschau(caps, float(at) if seiten else 0.0, st, Wf, int(Wf / ar) // 2 * 2)
+        out = []
+        for t0, k, bild in steps:
+            u = _SEITENBILD.get(k)
+            if u is None:
+                bio = io.BytesIO()
+                bild().save(bio, "PNG", compress_level=1)
+                if len(_SEITENBILD) > 1500:
+                    _SEITENBILD.clear()
+                u = _SEITENBILD[k] = "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode()
+            out.append({"at": round(t0, 3), "img": u, "x": 0, "y": 0, "w": 1, "h": 1})
+        return {"steps": out, "bis": round(bis, 3)}
     key = json.dumps([text, st, W, H, round(float(dur), 2), ws, r2], sort_keys=True)
     if key in _CAPPREV:
-        return _CAPPREV[key]
-    if look in ("fill", "streu"):
-        out = []
-        Wf = min(W, 400) // 2 * 2
-        for t0, img in (fill_preview if look == "fill" else streu_preview)(text, st, Wf, int(Wf / ar) // 2 * 2, dur, ws):
-            bio = io.BytesIO()
-            img.save(bio, "PNG", compress_level=1)
-            out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(), "x": 0, "y": 0, "w": 1, "h": 1})
-        _CAPPREV[key] = {"steps": out}
         return _CAPPREV[key]
     col = caption_colors(1, st, random.Random(0))[0][0]
     if col == "auto":
@@ -364,20 +427,35 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
     elif col == "flash":
         col = CAP_FLASH_BASE
     bst = 0.9 if st.get("contrast") == "stark" else 0.0
-    rs = zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
+    rs = cap_seed(text)
+    # v2.54 – „ich verlass mich auf die Vorschau“: in Videogröße rechnen und verkleinern. Klein gerechnet hatten Kopierer, Gotik und Röhre
+    # gröberes Korn als im Video (kurze Bildseite 1080 wie in FORMATS).
+    W1, H1 = (1080, int(1080 / ar) // 2 * 2) if ar <= 1 else (int(1080 * ar) // 2 * 2, 1080)   # nie kleiner: sonst bricht mancher Text anders um
+    from PIL import Image
     plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
-        plan = [(j * boil[1], None) for j in range(min(16, int(float(dur) / boil[1]) + 1))]
+        plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
     out = []
     for jb, (t0, rv) in enumerate(plan):
-        img, x0, y0 = cap_image(text, dict(st, _boil=jb % boil[0]) if boil else st, W, H, col, random.Random(rs), bst, rv)
+        img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
+        w1, h1 = img.size
+        if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
+            x0 = out[0]["x"] * W1
+        if W < W1:
+            img = img.resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
         bio = io.BytesIO()
         img.save(bio, "PNG", compress_level=1)
         out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
-                    "x": x0 / W, "y": y0 / H, "w": img.width / W, "h": img.height / H})
+                    "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
     r = {"steps": out}
+    if boil:
+        r["loop"] = boil[0] * boil[1]
+    if st.get("anim") == "flacker":                      # dieselben Aussetzer wie im Video
+        r["offs"] = [[round(p, 3), round(q, 3)] for p, q in flicker_offs(0.0, float(dur), random.Random(rs))]
+    if look == "gotik":
+        r["sway"] = 1
     if len(_CAPPREV) > 300:
         _CAPPREV.clear()
     _CAPPREV[key] = r

@@ -596,3 +596,8 @@
 - [x] App-Hülle: läuft als „Reelation“ statt „Python“, neues Symbol, deutsches Menü, Rückfall auf den alten Start
 - [ ] **Auf dem Mac prüfen:** Bericht → „START v… (App als Reelation)“ oder „App-Hülle: …“; Dock, Rechte-Fragen (Downloads, iCloud), Einstellungen übernommen?
 - [ ] Trefferquote des Timings an echtem Rap (bisher nur künstliche Stimme + 11 Anfänge aus dem Bericht)
+
+## v2.54 – erledigt (2026-12-25)
+- [x] Text-Vorschau = Video bei jedem Stil (ein Seitenplan für Vollschreiben/Collage, übrige Stile in Videogröße gerechnet)
+- [x] Neuer Untertitel „Kassette“ (Magenta, Videoband)
+- [ ] Farbe „Auto“: Vorschau kennt den Hintergrund nicht (löst sich, wenn „Video + Text“ auf dem neuen Bildmotor läuft)

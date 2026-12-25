@@ -5,9 +5,14 @@
 # jede Stufe NEU: fertige Zeilen im Blocksatz über die volle Breite, die gerade wachsende Zeile linksbündig – wird sie voll, springt sie in den
 # Blocksatz (das „Verschieben“ aus dem Beispiel). Größe je Seite aus FILL_SIZES (Anteil der Bildbreite bei 9:16), gewählt nach Füllgrad
 # (~90 %), nie dieselbe wie die Seite davor. Schrift + Effekt wie „Blocksatz“ (Arimo, leicht weich), die Lieblings-Schrift.
-FILL_SIZES = (0.28, 0.22, 0.18, 0.15, 0.125)
-FILL_BIG = (0.62, 0.55, 0.48, 0.42, 0.36, 0.31)   # v2.40: ab und zu eine kurze Zeile riesig (3–4 Wörter füllen das Bild)
-FILL_BIG_P = 0.4
+# v2.54 – Bericht 25.12. 01:24: „in der Vorschau riesiger Text … und jetzt schreibt er einfach den ganzen Bildschirm nur so voll“. Nachgebaut: die
+# Vorschau plante jede Zeile EINZELN (riesig), das Video packte bis zu 45 Wörter klein auf eine Seite. Jetzt gibt es EINEN Seitenplan
+# (fill_plan) in fester Bezugsgröße, Vorschau und Video skalieren ihn nur noch – gleicher Text = gleiche Seiten, überall.
+# Eine Seite = eine Zeile (kurze/schnelle auch mal zwei zusammen, nie mehr als FILL_WORDS Wörter). Umbruch: alle Möglichkeiten durchgerechnet,
+# die breiteste Zeile füllt immer die Breite; gewinnt, was groß ist, das Bild füllt, keine Löcher hat und anders groß ist als die Seite davor.
+FILL_WORDS = 7
+FILL_SMAX = 0.62         # größte Schrift (Anteil von fill_geo.ref)
+FILL_LOCH = 0.8          # Blocksatz nur, wenn die Lücken kleiner bleiben (Anteil der Schriftgröße) – sonst normale Abstände
 FILL_FONT = "arimosub"
 FILL_GAP = 2.5
 
@@ -27,33 +32,13 @@ def fill_geo(W, H, style):
     return {"x0": x0, "x1": x1, "top": max(0, top), "bot": min(H, bot), "ref": min(W, H * 0.75) * k * col}
 
 
-def fill_lines(words, f, width):
-    sp = f.getlength(" ")
-    lines, cur, cw = [], [], 0.0
-    for w in words:
-        wd = f.getlength(w)
-        need = wd if not cur else cw + sp + wd
-        if cur and need > width:
-            lines.append(cur)
-            cur, cw = [w], wd
-        else:
-            cur.append(w)
-            cw = need
-    if cur:
-        lines.append(cur)
-    return lines
+def plan_mass(W, H):
+    """Bezugsgröße für den Seitenplan: nur das Seitenverhältnis zählt, damit Vorschau (400 px) und Video (1080 px) gleich umbrechen."""
+    return 1000, max(200, int(round(100.0 * H / W)) * 10)
 
 
-def fill_metrics(S):
-    f = font_load(FILL_FONT, S)
-    bb = f.getbbox("H")
-    return f, bb[3] - bb[1], S * 1.1                   # Versalhöhe, Zeilenabstand (eng wie im Beispiel)
-
-
-def fill_pages(caps, W, H, style, seed=0):
-    """caps → Seiten [{S, words: [(wort, zeit)], a, b}]."""
-    g = fill_geo(W, H, style)
-    width = g["x1"] - g["x0"]
+def cap_items(caps):
+    """[(Text, Start, Ende[, Wort-Anfänge])] → [[Wörter, Zeiten, Start, Ende]]."""
     items = []
     for c in caps:
         t, s, e = c[0], c[1], c[2]
@@ -66,111 +51,125 @@ def fill_pages(caps, W, H, style, seed=0):
         else:
             times = [s + (e - s) * 0.8 * j / len(words) for j in range(len(words))]
         items.append([words, times, s, e])
-    rnd = random.Random(seed or 7)
-    pages, i, prev = [], 0, None
-    while i < len(items):
-        big = fill_big(items[i], g, width) if prev != "big" and rnd.random() < FILL_BIG_P else None
-        if big:
-            pw = list(zip(items[i][0], items[i][1]))
-            pages.append({"S": big, "words": pw, "a": pw[0][1], "end": items[i][3], "big": True})
-            prev, i = "big", i + 1
-            continue
-        cands = []
-        for sf in FILL_SIZES:
-            S = sf * g["ref"]
-            f, capH, lh = fill_metrics(S)
-            maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-            k, words = i, []
-            while k < len(items):
-                if k > i and items[k][2] - items[k - 1][3] > FILL_GAP:
-                    break
-                if any(f.getlength(w) > width for w in items[k][0]):
-                    break
-                trial = words + items[k][0]
-                if len(fill_lines(trial, f, width)) > maxl:
-                    break
-                words, k = trial, k + 1
-            if k == i:
-                continue
-            lns = fill_lines(words, f, width)
-            nl = len(lns)
-            wpl = len(words) / float(nl)                  # wie im Beispiel: 2–3 Wörter je Zeile, groß
-            # v2.46: Blocksatz-Lücken wie ein Grafiker klein halten (schmalerer Satzspiegel → sonst „frag      ich“)
-            gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
-            gpen = sum(max(0.0, g / S - 1.1) for g in gaps) / max(1, len(gaps)) + (0.4 if any(len(ln) == 1 for ln in lns[:-1]) else 0)
-            score = -2.5 * abs(nl / float(maxl) - 0.92) - 0.3 * max(0.0, wpl - 3.0) + 0.05 * min(k - i, 2) \
-                + rnd.uniform(0, 0.2) - (0.3 if sf == prev else 0) - 0.5 * gpen
-            cands.append((score, sf, k))
-        if not cands:                                    # eine Zeile allein ist zu lang → bei kleinster Größe teilen
-            sf = FILL_SIZES[-1]
-            S = sf * g["ref"]
-            f, capH, lh = fill_metrics(S)
-            maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-            ws_, ts_ = items[i][0], items[i][1]
-            n = 1
-            while n < len(ws_) and len(fill_lines(ws_[:n + 1], f, width)) <= maxl:
-                n += 1
-            if n < len(ws_):
-                items.insert(i + 1, [ws_[n:], ts_[n:], ts_[n], items[i][3]])
-                items[i] = [ws_[:n], ts_[:n], items[i][2], ts_[n] - 0.02]
-            cands = [(0, sf, i + 1)]
-        _, sf, k = max(cands)
-        pw = [(w, t) for it in items[i:k] for w, t in zip(it[0], it[1])]
-        pages.append({"S": sf * g["ref"], "words": pw, "a": pw[0][1], "end": items[k - 1][3]})
-        prev, i = sf, k
-    for j, p in enumerate(pages):                       # stehen lassen bis zur nächsten Seite (höchstens 0,8 s nach dem Gesang)
+    return items
+
+
+def seiten_ende(pages):
+    """Eine Seite steht bis zur nächsten, höchstens 0,8 s nach dem Gesang (ohne Lücke dazwischen – sonst blitzt es)."""
+    for j, p in enumerate(pages):
         nxt = pages[j + 1]["a"] if j + 1 < len(pages) else 1e9
-        p["b"] = max(p["a"] + 0.2, min(nxt - 0.02, p["end"] + 0.8))
-        p["y"] = fill_top(p, g, width)
+        p["b"] = max(p["a"] + 0.04, min(nxt, p["end"] + 0.8))
     return pages
 
 
-def fill_big(item, g, width):
-    """Kurze Zeile (≤ 4 Wörter, ≥ 0,6 s) riesig: größte Größe, bei der jedes Wort passt und die Zeilen ins Bild gehen."""
-    words = item[0]
-    if len(words) > 5 or item[3] - item[2] < 0.6:
-        return None
-    for sf in FILL_BIG:
-        S = sf * g["ref"]
+def fill_satz(words, g, k, prev, rnd, bonus=0.0):
+    """Bester Umbruch für eine Seite: (Punkte, Größe, Zeilen als Wortzahlen, Blockbreite)."""
+    f = font_load(FILL_FONT, 200)
+    wl = [f.getlength(w) / 200.0 for w in words]
+    sp, bb = f.getlength(" ") / 200.0, f.getbbox("H")
+    capr = (bb[3] - bb[1]) / 200.0
+    width, hoch, n = g["x1"] - g["x0"], g["bot"] - g["top"], len(words)
+    best = None
+    for m in range(1 << (n - 1)):
+        lens, c = [], 1
+        for j in range(n - 1):
+            if m >> j & 1:
+                lens.append(c)
+                c = 1
+            else:
+                c += 1
+        lens.append(c)
+        i, br = 0, []
+        for c in lens:
+            br.append(sum(wl[i:i + c]) + (c - 1) * sp)
+            i += c
+        mx, nl = max(br), len(lens)
+        S = min(width / mx, hoch / (capr + (nl - 1) * 1.1 + 0.1), FILL_SMAX * g["ref"] / k)
+        big, voll = S * k / g["ref"], S * (capr + (nl - 1) * 1.1) / hoch
+        flat = [1 - x / mx for x in br[:-1]] + [0.4 * (1 - br[-1] / mx)]
+        pt = 3.0 * min(big, 0.5) + 1.0 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        if prev and abs(math.log(S / prev)) < 0.16:      # nicht zweimal dieselbe Größe
+            pt -= 0.35
+        if best is None or pt > best[0]:
+            best = (pt, S, lens, S * mx)
+    return best
+
+
+def fill_plan(caps, W, H, style):
+    """Der Seitenplan in Bezugsgröße (plan_mass): [{S, lines, words: [(Wort, Zeit)], a, b, end, x, y, bw}]."""
+    g = fill_geo(W, H, style)
+    try:
+        k = max(0.6, min(1.0, float(style.get("size") or 1)))
+    except (TypeError, ValueError):
+        k = 1.0
+    items = []
+    for it in cap_items(caps):                           # sehr lange Zeile → an der größten Pause nahe der Mitte teilen
+        while len(it[0]) > FILL_WORDS + 1:
+            w, t = it[0], it[1]
+            n = len(w)
+            j = max(range(max(2, n // 2 - 1), min(n - 1, n // 2 + 2)), key=lambda q: t[q] - t[q - 1] - 0.05 * abs(q - n / 2.0))
+            j = min(j, FILL_WORDS)
+            items.append([w[:j], t[:j], it[2], t[j]])
+            it = [w[j:], t[j:], t[j], it[3]]
+        items.append(it)
+    pages, i, prev = [], 0, None
+    while i < len(items):
+        rnd = random.Random(zlib.crc32(" ".join(items[i][0]).lower().encode("utf-8", "ignore")))
+        words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
+        if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
+            kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
+            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if kurz else 0.1), 2))
+        (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
+        pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
+        lines, q = [], 0
+        for ln in lens:
+            lines.append([w for w, _ in pw[q:q + ln]])
+            q += ln
+        f = font_load(FILL_FONT, 200)                    # Blocksatz je Zeile hier entscheiden, nicht beim Zeichnen (sonst je Bildgröße anders)
+        loch = [(bw / S - sum(f.getlength(w) for w in ln) / 200.0) / (len(ln) - 1) if len(ln) > 1 else 9 for ln in lines]
+        block = [x <= (FILL_LOCH if j < len(lines) - 1 else 0.45) for j, x in enumerate(loch)]
+        prev = S
+        S *= k
         f, capH, lh = fill_metrics(S)
-        maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-        if any(f.getlength(w) > width for w in words):
-            continue
-        lns = fill_lines(words, f, width)
-        gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
-        if gaps and max(gaps) > 1.3 * S:                 # v2.46: kein „girl,      I“ – lieber eine Stufe kleiner
-            continue
-        if len(lns) <= min(maxl, 4):
-            return S
-    return None
+        h = capH + (len(lines) - 1) * lh
+        pages.append({"S": S, "lines": lines, "block": block, "words": pw, "a": pw[0][1], "end": items[i + n - 1][3], "bw": bw * k,
+                      "x": (g["x0"] + g["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
+        i += n
+    return seiten_ende(pages)
 
 
-def fill_top(p, g, width):
-    """v2.40 (Bericht 17.12.: „leicht nach oben versetzt“): die FERTIGE Seite steht senkrecht mittig in der Fläche –
-    vorher klebte sie oben. Aus der fertigen Seite gerechnet, damit beim Wachsen nichts springt."""
-    f, capH, lh = fill_metrics(p["S"])
-    nl = len(fill_lines([w for w, _ in p["words"]], f, width))
-    h = capH + (nl - 1) * lh
-    return g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)
+def fill_pages(caps, W, H, style):
+    """Seitenplan in Bildgröße – derselbe für Vorschau und Video."""
+    W0, H0 = plan_mass(W, H)
+    q = W / float(W0)
+    return [dict(p, S=p["S"] * q, x=p["x"] * q, y=p["y"] * q, bw=p["bw"] * q) for p in fill_plan(caps, W0, H0, style)]
 
 
-def fill_image(words, S, W, H, style, color, boost=0.0, rnd=None, top=None):
-    """Eine Stufe: die ersten Wörter der Seite, neu gesetzt. Vollbild-RGBA."""
+def fill_metrics(S):
+    f = font_load(FILL_FONT, S)
+    bb = f.getbbox("H")
+    return f, bb[3] - bb[1], S * 1.1                   # Versalhöhe, Zeilenabstand (eng wie im Beispiel)
+
+
+def fill_image(p, n, W, H, color, boost=0.0, rnd=None):
+    """Eine Stufe der Seite: die ersten n Wörter. Fertige Zeilen im Blocksatz, die wachsende linksbündig. Vollbild-RGBA."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageDraw
-    g = fill_geo(W, H, style)
+    S = p["S"]
     f, capH, lh = fill_metrics(S)
-    width = g["x1"] - g["x0"]
-    lines = fill_lines(words, f, width)
     im = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(im)
     sp = f.getlength(" ")
-    for li, ln in enumerate(lines):
-        y = (g["top"] if top is None else top) + capH + li * lh
+    for li, voll in enumerate(p["lines"]):
+        ln = voll[:max(0, n)]
+        n -= len(voll)
+        if not ln:
+            break
         wl = [f.getlength(w) for w in ln]
-        last = li == len(lines) - 1
-        gap = sp if last or len(ln) < 2 else (width - sum(wl)) / (len(ln) - 1)
-        x = g["x0"]
+        gap = sp
+        if len(ln) == len(voll) and p["block"][li]:
+            gap = (p["bw"] - sum(wl)) / (len(ln) - 1)
+        x, y = p["x"], p["y"] + capH + li * lh
         for w, wd in zip(ln, wl):
             d.text((x, y), w, font=f, fill=255, anchor="ls")
             x += wd + gap
@@ -192,47 +191,63 @@ def fill_steps(page):
 
 def fill_ebenen(caps, style, W, H, seed, work, bg_von):
     """Vollschreiben als Bild-Ebenen (siehe text_ebenen)."""
-    pages = fill_pages(caps, W, H, style, seed)
+    pages = fill_pages(caps, W, H, style)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     col0 = caption_colors(1, style, random.Random(seed))[0][0]
     bg = bg_von() if mode == "auto" or col0 == "auto" else None
     eb, boosted = [], []
     for k, p in enumerate(pages, start=1):
-        allw = [w for w, _ in p["words"]]
+        alle = len(p["words"])
         rs = random.Random(seed * 100 + k)
         full = os.path.join(work, "p%03d.png" % k)
         if col0 == "auto":                               # Weiß oder Schwarz – was auf dieser Seite besser lesbar ist
             score = {}
             for c2 in CAP_AUTO:
-                fill_image(allw, p["S"], W, H, style, c2, 0.0, rs, p["y"]).save(full)
+                fill_image(p, alle, W, H, c2, 0.0, rs).save(full)
                 score[c2] = legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], c2, "soft", W, H)
             col = min(CAP_AUTO, key=lambda c2: score[c2])
         else:
             col = CAP_FLASH_BASE if col0 == "flash" else col0
-        fill_image(allw, p["S"], W, H, style, col, 0.0, rs, p["y"]).save(full)
+        fill_image(p, alle, W, H, col, 0.0, rs).save(full)
         bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], col, "soft", W, H)
         if bst > 0.05:
             boosted.append(bst)
         steps, seq = fill_steps(p), []
         for j, (t0, n) in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-            fill_image(allw[:n], p["S"], W, H, style, col, bst, rs, p["y"]).save(f_, compress_level=1)
+            fill_image(p, n, W, H, col, bst, rs).save(f_, compress_level=1)
             seq.append((f_, (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": p["a"], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
-def fill_preview(text, style, W, H, dur, ws=None):
-    """Vorschau: eine Zeile als Seite, die sich Wort für Wort füllt."""
-    words = text.replace("/", " ").split()
-    if not words:
-        return []
-    pages = fill_pages([(text, 0.0, float(dur), ws)], W, H, style)
-    col = caption_colors(1, style, random.Random(0))[0][0]
-    col = CAP_AUTO[0] if col in ("auto", "flash") else col
-    out, t_base = [], pages[0]["a"] if pages else 0.0
-    for p in pages[:1]:
-        allw = [w for w, _ in p["words"]]
-        for t0, n in fill_steps(p):
-            out.append((t0 - t_base, fill_image(allw[:n], p["S"], W, H, style, col, 0.9 if style.get("contrast") == "stark" else 0.0, None, p["y"])))
-    return out
+def seiten_vorschau(caps, at, style, W, H):
+    """v2.54: Vorschau für Vollschreiben und Collage – die ECHTEN Seiten aus dem ganzen Text, so wie das Video sie bekommt.
+    caps wie clean_caps(words=True), at = Start der Zeile. Gibt [(Zeit ab Zeilenstart, Schlüssel, Bild-Funktion)], sichtbar bis (ab Zeilenstart)."""
+    fill = style.get("look") == "fill"
+    pages = (fill_pages if fill else streu_pages)(caps, W, H, style)
+    ende = min([c[1] for c in caps if c[1] > at + 0.004] or [1e9])
+    bst = 0.9 if style.get("contrast") == "stark" else 0.0
+    if fill:
+        col = caption_colors(1, style, random.Random(0))[0][0]
+        col = CAP_AUTO[0] if col in ("auto", "flash") else col
+    else:
+        col = streu_color(style)
+    out, vor, bis = [], None, 0.0
+    for p in pages:
+        if p["a"] >= ende - 0.004 or p["b"] <= at:
+            continue
+        sig = repr((sorted((k, repr(v)) for k, v in p.items() if k not in ("a", "b", "end", "words", "chunks")),
+                    [(w, round(t - p["a"], 2)) for w, t in p["words"]] if fill else
+                    [(c["w"], c["x"], c["y"], c["S"], c["an"], [round(t - p["a"], 2) for t in c["t"]]) for c in p["chunks"]], W, H, col, bst))
+        for x in (fill_steps(p) if fill else [(t, None) for t in streu_steps(p)]):
+            e = (x[0] - at, (sig, x[1] if fill else round(x[0] - p["a"], 3)),
+                 (lambda p=p, n=x[1]: fill_image(p, n, W, H, col, bst)) if fill else (lambda p=p, t=x[0]: streu_frame(p["chunks"], t, W, H, col, bst)))
+            if x[0] < at - 0.004:
+                vor = e                                  # steht schon, wenn die Zeile anfängt (zweite Zeile einer Seite)
+            elif x[0] < ende - 0.004:
+                out.append(e)
+        bis = p["b"] - at
+    if vor and (not out or out[0][0] > 0.004):
+        out.insert(0, (0.0,) + vor[1:])
+    return out, bis

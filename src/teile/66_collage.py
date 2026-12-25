@@ -278,21 +278,24 @@ def streu_bg_lum(bg, p, W, H):
     return sum(vals) / len(vals) if vals else None
 
 
-def streu_pages(caps, W, H, style, seed=0):
-    items = []
-    for c in caps:
-        t, s, e = c[0], c[1], c[2]
-        ws = c[3] if len(c) > 3 else None
-        words = t.replace("/", " ").split()
-        if not words:
-            continue
-        if ws and len(ws) == len(words):
-            times = [max(s, float(x)) for x in ws]
-        else:
-            times = [s + (e - s) * 0.8 * j / len(words) for j in range(len(words))]
-        items.append((words, times, s, e))
+def streu_scale(chunks, q):
+    """Seitenplan aus der Bezugsgröße auf die Bildgröße bringen (v2.54)."""
+    out = []
+    for c in chunks:
+        c = dict(c, S=c["S"] * q, cap=c["cap"] * q, x=c["x"] * q, y=c["y"] * q)
+        streu_measure(c)
+        out.append(c)
+    return out
+
+
+_STREU_PLAN = {}
+
+
+def streu_pages(caps, W, H, style):
+    """Seiten der Collage – geplant in Bezugsgröße (plan_mass), damit Vorschau und Video dieselbe Anordnung zeigen."""
+    W0, H0 = plan_mass(W, H)
     pages, cur = [], []
-    for it in items:
+    for it in cap_items(caps):
         nw = sum(len(x[0]) for x in cur)
         if cur and (it[2] - cur[-1][3] > STREU_GAP or nw + len(it[0]) > STREU_WORDS[W > H] or len(cur) >= 2):
             pages.append(cur)
@@ -301,14 +304,21 @@ def streu_pages(caps, W, H, style, seed=0):
     if cur:
         pages.append(cur)
     out = []
-    for k, pg in enumerate(pages):
-        rnd = random.Random((seed or 7) * 7919 + k * 31 + zlib.crc32(" ".join(w for it in pg for w in it[0]).encode()) % 997)
-        out.append({"chunks": streu_layout([(it[0], it[1]) for it in pg], W, H, style, rnd),
-                    "a": pg[0][1][0], "end": pg[-1][3]})
-    for j, p in enumerate(out):
-        nxt = out[j + 1]["a"] if j + 1 < len(out) else 1e9
-        p["b"] = max(p["a"] + 0.2, min(nxt - 0.02, p["end"] + 0.8))
-    return out
+    for pg in pages:
+        text = " ".join(w for it in pg for w in it[0])
+        key = repr(([it[0] for it in pg], W0, H0, style.get("size"), style.get("yoff"), bool(style.get("upper"))))
+        lay = _STREU_PLAN.get(key)
+        if lay is None:                                  # Zeiten kommen erst danach dazu: Verschieben ändert nie die Anordnung
+            lay = streu_layout([(it[0], list(range(len(it[0])))) for it in pg], W0, H0, style,
+                               random.Random(zlib.crc32(text.encode("utf-8", "ignore"))))
+            if len(_STREU_PLAN) > 400:
+                _STREU_PLAN.clear()
+            _STREU_PLAN[key] = lay
+        chunks, ts = streu_scale(lay, W / float(W0)), [t for it in pg for t in it[1]]
+        for c in chunks:
+            c["t"], ts = ts[:len(c["w"])], ts[len(c["w"]):]
+        out.append({"chunks": chunks, "a": pg[0][1][0], "end": pg[-1][3]})
+    return seiten_ende(out)
 
 
 def streu_steps(page):
@@ -335,7 +345,7 @@ def streu_steps(page):
 
 def streu_ebenen(caps, style, W, H, seed, work, bg_von):
     """Collage als Bild-Ebenen (siehe text_ebenen)."""
-    pages = streu_pages(caps, W, H, style, seed)
+    pages = streu_pages(caps, W, H, style)
     col0 = streu_color(style)
     bst = 0.9 if style.get("contrast") == "stark" else 0.0
     auto = (style.get("color") or "auto") == "auto" and style.get("contrast") != "aus"
@@ -363,14 +373,3 @@ def streu_ebenen(caps, style, W, H, seed, work, bg_von):
     logline("Collage: %d Seiten (%d heller wegen dunklem Bild), %d Bilder, Animationen: %s" % (len(pages), lit, nimg,
             ", ".join("%s %d" % (a, anims.count(a)) for a in STREU_ANIMS if anims.count(a))))
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": 0, "max": 0.0}
-
-
-def streu_preview(text, style, W, H, dur, ws=None):
-    """Vorschau: eine Zeile als Seite, mit allen Animationsbildern."""
-    pages = streu_pages([(text, 0.0, float(dur), ws)], W, H, style, zlib.crc32(text.encode()) % 1000 + 1)
-    if not pages:
-        return []
-    p = pages[0]
-    col = streu_color(style)
-    bst = 0.9 if style.get("contrast") == "stark" else 0.0
-    return [(t0 - p["a"], streu_frame(p["chunks"], t0, W, H, col, bst)) for t0 in streu_steps(p)]

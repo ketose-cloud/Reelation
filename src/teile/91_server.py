@@ -837,8 +837,9 @@ class H(BaseHTTPRequestHandler):
             try:
                 ws = [float(x) for x in (b.get("ws") or [])][:40] or None
                 self.send_json(cap_preview(str(b.get("t") or "")[:240], b.get("style") or {}, float(b.get("pw") or 352),
-                                           max(0.2, min(30.0, float(b.get("dur") or 2.0))), ws, float(b.get("ar") or 0.5625),
-                                           float(b["r2"]) if b.get("r2") is not None else None))
+                                           max(0.1, min(30.0, float(b.get("dur") or 2.0))), ws, float(b.get("ar") or 0.5625),
+                                           float(b["r2"]) if b.get("r2") is not None else None,
+                                           (b.get("seiten") or [])[:200], float(b.get("at") or 0)))
             except Exception as e:
                 logline("Text-Vorschau: %r" % e)
                 self.send_json({"error": "Vorschau ging nicht: %s" % e})

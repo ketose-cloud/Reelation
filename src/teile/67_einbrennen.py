@@ -252,12 +252,11 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
-        r2 = random.Random(seed * 1000 + i)
         for (a, b), col in zip(parts, seq):
             k += 1
             flash = col == "flash"
             c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
-            rs = r2.random()
+            rs = cap_seed(t)
             out_ = os.path.join(work, "c%03d.png" % k)
             if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
                 if len(autos) == 1:

@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.54", ["Vorschau = Video: Vollschreiben und Collage zeigen in der Vorschau genau die Seiten, die ins Video kommen",
+              "Vollschreiben ist im Video jetzt so riesig wie in der Vorschau – keine Textwände mehr",
+              "Alle anderen Stile: gleiches Korn, gleiches Flackern, gleiche Wort-Einsätze in Vorschau und Video",
+              "Neuer Untertitel „Kassette“ (Magenta, ausgeleiertes Band) – im Mini und bei Video + Text"]),
     ("2.53", [
         "Text sitzt von selbst: Jede Zeile wird automatisch auf den Ton gelegt – in allen drei Modi, auch nach dem Verschieben und Tippen",
         "Striche in der Zeitleiste zeigen jetzt genau, wo die Wörter kommen",

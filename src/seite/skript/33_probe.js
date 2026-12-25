@@ -1,17 +1,18 @@
 // v2.49: alle Textbilder werden vorab geholt (vorher erst, wenn die Zeile dran war – so lange stand das Bild der VORIGEN Zeile da)
-function recCapBody(c,st,cs){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,(cs?capEnde(c,cs):c.e)-c.s).toFixed(2),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return body}
+function recCapBody(c,st,cs){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:capDur(c,cs?capEnde(c,cs):c.e),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);if(capSeiten(st)&&cs&&cs.length)capSeitenBody(body,c,cs.filter(q=>q.t.trim()&&q.e>q.s));return body}
 function recCaps(st){return capsEdl(st.pair?pairGroups(st).list:CAPS)}
 let recCapGen=0;
 function recCapPrefetch(from){const st=capStyle(),gen=++recCapGen,cs=recCaps(st).filter(c=>c.t.trim()&&c.e>c.s),i0=Math.max(0,cs.findIndex(c=>c.e>from)),q=cs.slice(i0).concat(cs.slice(0,i0));
  const next=()=>{if(gen!==recCapGen)return;const c=q.shift();if(!c)return;recCapGet(recCapBody(c,st,cs)).finally(next)};next();next()}
 async function recCapGet(body){const key=JSON.stringify(body);if(CPV.has(key))return;CPV.set(key,'…');try{const x=await api('/api/capprev',body);if(!x||x.error)CPV.delete(key);else cpvPut(key,x,()=>{if(!recProbe)recCapStill()})}catch(e){CPV.delete(key)}}
 function recCapPaint(c,dt,st,cs){const im=$('recCap');if(!c){im.hidden=true;return}
- const body=recCapBody(c,st,cs),key=JSON.stringify(body),r=CPV.get(key),s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
+ const body=recCapBody(c,st,cs),key=JSON.stringify(body),r=CPV.get(key);if(r&&r!=='…'&&capAus(r,dt-c.s)){im.hidden=true;return}const s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
  if(!s){if(im.dataset.key!==key)im.hidden=true;if(!r)recCapGet(body);return}
- if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=key;im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'}
+ if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=key;im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100+(r.sway?.45*Math.sin(2*Math.PI*.45*(dt-c.s)):0))+'%';im.style.width=(s.w*100)+'%';im.style.opacity=(r.offs||[]).some(o=>dt-c.s>=o[0]&&dt-c.s<=o[1])?0:1}
 // Text an der Timeline-Stelle t (mit eigenem Ton: der Text gehört zur Video-Zeit, Stücke ohne Text zeigen nichts)
-function capAtT(cs,t,sh){let r=null;for(let i=0;i<cs.length;i++){const c=cs[i],n=cs[i+1];if(t>=c.s+sh&&t<(n&&n.s-c.e<=CAP_SEAM?Math.max(c.e,n.s):c.e)+sh)r=c}return r}   // überlappen zwei Zeilen, gilt die neuere
-function recCapAt(t,cs){return capAtT(cs||recCaps(capStyle()),t,+$('capShift').value||0)}
+function capAtT(cs,t,sh,seiten){let r=null;for(let i=0;i<cs.length;i++){const c=cs[i],n=cs[i+1];if(t>=c.s+sh&&(seiten&&c.t.trim()||t<(n&&n.s-c.e<=CAP_SEAM?Math.max(c.e,n.s):c.e)+sh))r=c}return r}   // seiten: Vollschreiben/Collage stehen auch in der Pause (capAus blendet aus)
+//   // überlappen zwei Zeilen, gilt die neuere
+function recCapAt(t,cs){const st=capStyle();return capAtT(cs||recCaps(st),t,+$('capShift').value||0,capSeiten(st))}
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
 function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);if(p.mm){p.zu();$('recPlay').innerHTML=IC_PLAY;recPhDraw();if(mmAn())mmZeig(recT);recCapStill();return}const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);

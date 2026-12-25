@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.53"
+VERSION = "2.54"
 
 
 CHANGELOG = [
+    ("2.54", ["Vorschau = Video: Vollschreiben und Collage zeigen in der Vorschau genau die Seiten, die ins Video kommen",
+              "Vollschreiben ist im Video jetzt so riesig wie in der Vorschau – keine Textwände mehr",
+              "Alle anderen Stile: gleiches Korn, gleiches Flackern, gleiche Wort-Einsätze in Vorschau und Video",
+              "Neuer Untertitel „Kassette“ (Magenta, ausgeleiertes Band) – im Mini und bei Video + Text"]),
     ("2.53", [
         "Text sitzt von selbst: Jede Zeile wird automatisch auf den Ton gelegt – in allen drei Modi, auch nach dem Verschieben und Tippen",
         "Striche in der Zeitleiste zeigen jetzt genau, wo die Wörter kommen",
@@ -8104,6 +8108,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
     "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
     "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
+    "arimob":  ("Arimo Bold", "ofl/arimo/Arimo[wght].ttf", 1.0, 660, 1.0),              # v2.54 Kassette
     "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
     "courier": ("Courier Prime", "ofl/courierprime/CourierPrime-Bold.ttf", 1.0, 0, 1.0),
     "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
@@ -8126,7 +8131,7 @@ CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
 CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "film", "filmgelb", "filmclean", "filmbox", "filmmono")
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "film", "filmgelb", "filmclean", "filmbox", "filmmono", "filmvhs")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
 # v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
@@ -8149,6 +8154,8 @@ CAP_PROF = {
     # v2.28 – „alle sehen gleich aus“: zwei klar andere dazu – Kasten (wie YouTube/Doku) und Schreibmaschine
     "filmbox": {"font": "arimosub", "case": "keep", "per": (8, 42), "maxw": 0.84, "cap": 0.04, "gap": 0.42, "minref": True, "align": "center", "fx": "box", "maxl": 2, "pad": 1.05},
     "filmmono": {"font": "courier", "case": "keep", "per": (7, 38), "maxw": 0.84, "cap": 0.042, "gap": 0.24, "minref": True, "align": "center", "fx": "sub", "maxl": 2},
+    # v2.54 – Beispielbild 25.12. („Maybe I should take a week …“, Magenta von einer ausgeleierten Kassette): „hätte ich sehr, sehr gerne als Untertitel“
+    "filmvhs": {"font": "arimob", "case": "keep", "per": (10, 43), "maxw": 0.9, "cap": 0.052, "gap": 0.3, "minref": True, "align": "center", "fx": "tape", "maxl": 2, "pad": 1.1},
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
@@ -8156,10 +8163,10 @@ CAP_PROF = {
                 "align": "center", "fx": "soft"},   # v2.44 Collage: eigener Weg (burn_streu), Eintrag nur für Vorschau/Schriften
 }
 CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
-CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
+CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2), "filmvhs": (6, 0.1)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
-                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 # v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
 CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
@@ -8610,7 +8617,7 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
                 acc += w_
         # v2.30 – „wenn ich schneller rappe, kommt es nicht hinterher und sieht abgehackt aus“: Wörter, die schneller als
         # STEP_MIN aufeinander folgen, kommen zusammen; jede Stufe blendet 2 Bilder lang weich ein (halb → ganz)
-        STEP_MIN = 0.2
+        STEP_MIN = 0.2 - 0.004                          # knapp darunter: 0,2 s aus gerundeten Zeiten zählt in Vorschau und Video gleich
         steps = []                                      # [(Zeit, bis Wort k)]
         for k, t in enumerate(ts):
             if steps and (t - steps[-1][0] < STEP_MIN or k == 1 and t < STEP_MIN):
@@ -8699,7 +8706,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         m = np.zeros_like(next(iter(masks.values())))
     acc = masks.get(1)
     h, w = m.shape
-    layer = np.zeros((h, w, 4), np.float32)
+    ebene = np.zeros((4, h, w), np.float32)
     rgb = _hex(color)
     dark = sum(rgb) < 200
 
@@ -8716,9 +8723,13 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         return np.roll(np.roll(a, int(dy), axis=0), int(dx), axis=1)
 
     def put(alpha, col):                                # „über“ zusammensetzen (vormultipliziert)
-        a = np.clip(alpha, 0, 1)[..., None]
-        layer[..., :3] = layer[..., :3] * (1 - a) + np.array(col, np.float32)[None, None, :] / 255.0 * a
-        layer[..., 3:] = layer[..., 3:] * (1 - a) + a
+        a = np.clip(alpha, 0, 1).astype(np.float32, copy=False)
+        inv = 1 - a
+        for k_, c_ in enumerate((col[0] / 255.0, col[1] / 255.0, col[2] / 255.0, 1.0)):   # je Kanal am Stück: dreimal so schnell
+            e_ = ebene[k_]
+            e_ *= inv
+            if c_:
+                e_ += a * np.float32(c_)
 
     def shadow(a, k=0.08, base=0.38):                   # weicher Schatten – hebt helle Schrift vom Bild ab
         if not dark:
@@ -8816,6 +8827,46 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         put(shift(blur(m, size * 0.08), size * 0.02, size * 0.045) * (0.6 + 0.3 * boost), edge)
         put(dil(m, size * 0.035) * (0.22 + 0.45 * boost), edge)
         put(m, rgb)
+    elif fx == "tape":                                   # Kassette: Farbe läuft waagrecht aus, Wörter mal scharf, mal doppelt, mal zugelaufen
+        # Vorlage: Magenta, dunkler Hof, grünlicher Rand, kleine Striche über der Zeile, wechselnde Unschärfe entlang der Zeile.
+        # boil = Bildnummer: die Störung wandert langsam die Zeile entlang (keine neuen Zufallsbilder – sonst zappelt es).
+        r_ = np.random.default_rng(rnd.randrange(1 << 30))
+        rr = np.random.default_rng(int(r_.integers(1 << 30)) + 977 * boil)
+
+        def feld(n, tempo):                             # weiche Welle 0–1 entlang der Zeile
+            x = np.arange(w) / max(1.0, size)
+            f_ = sum(np.sin(x * k_ + p_ + boil * tempo) for k_, p_ in zip((0.55, 0.97, 1.7), r_.uniform(0, 6.28, 3)))
+            return np.clip(0.5 + f_ * n, 0, 1).astype(np.float32)[None, :]
+
+        def quer(a, k):                                 # nur waagrecht verwischen
+            k = max(1, int(k))
+            cs = np.cumsum(np.pad(a, ((0, 0), (k + 1, k)), mode="constant"), axis=1)
+            return (cs[:, 2 * k + 1:] - cs[:, :-2 * k - 1])[:, :w] / (2 * k + 1)
+        ys = np.nonzero(m.max(axis=1) > 0.3)[0]
+        y_lo, y_hi = (int(ys.min()), int(ys.max())) if len(ys) else (0, h - 1)
+        z = np.zeros(h, np.float32)                      # Zeilen zittern leicht, ein Streifen etwas mehr
+        z += np.interp(np.arange(h), np.arange(0, h + size, max(2.0, size * 0.09)), rr.normal(0, size * 0.012, len(np.arange(0, h + size, max(2.0, size * 0.09)))))
+        yb = int(rr.integers(y_lo, max(y_lo + 1, y_hi)))
+        z[yb:yb + max(1, int(size * 0.12))] += size * 0.04 * rr.choice((-1, 1))
+        t_ = np.stack([np.roll(zl, int(round(v))) for zl, v in zip(m, z)]) if h < 4000 else m
+        weich, zu, dopp = feld(0.42, 0.5), feld(0.5, -0.35), feld(0.45, 0.3)
+        core = blur(t_, max(0.6, size * 0.022))
+        verl = blur(quer(t_, size * 0.13), max(0.6, size * 0.02))
+        put(np.clip(blur(t_, size * 0.075) * (0.85 + 0.45 * boost), 0, 0.9), (0, 0, 0) if not dark else (255, 255, 255))
+        put(np.clip(shift(core, -size * 0.055) - core, 0, 1) * 0.6, (58, 140, 130))                  # Farbversatz: grünlicher Rand links
+        put(np.clip(blur(quer(t_, size * 0.2), size * 0.03) * 2.6, 0, 1) * np.clip(zu * 2.0 - 0.9, 0, 0.9), tuple(c * 0.58 for c in rgb))  # zugelaufen
+        put(shift(core, size * 0.1) * np.clip(dopp * 1.6 - 0.7, 0, 0.7), tuple(c * 0.75 for c in rgb))      # Doppelbild
+        a = core * (1 - 0.55 * weich) + verl * 1.25 * weich
+        hell = tuple(min(255, c * 1.12 + 14) for c in rgb)
+        put(np.clip(a, 0, 1) * 0.88, rgb)
+        put(np.clip(blur(t_, size * 0.045) - 0.62, 0, 1) * 1.3 * (0.35 + 0.65 * (1 - zu)), hell)              # Kern leuchtet, wo es nicht zuläuft
+        xs = np.nonzero(m.max(axis=0) > 0.3)[0]
+        if len(xs):                                      # Aussetzer im Band: kleine Striche knapp über der Zeile
+            d_, ys_ = np.zeros((h, w), np.float32), int(y_lo - size * 0.3)
+            for _ in range(int(rr.integers(1, 4))):
+                x_, l_ = int(rr.integers(xs.min(), max(xs.min() + 1, xs.max()))), int(size * rr.uniform(0.12, 0.28))
+                d_[max(0, ys_):max(1, ys_ + max(2, int(size * 0.045))), x_:x_ + l_] = 1
+            put(blur(d_, max(0.5, size * 0.015)) * 0.85, tuple(c * 0.8 for c in rgb))
     elif fx == "box":                                    # Kasten: halbdurchsichtiges Schwarz hinter der Schrift, runde Ecken
         from PIL import ImageDraw
         box = Image.new("L", (w, h), 0)
@@ -8837,11 +8888,16 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         else:
             shadow(m, 0.1, 0.3)
         put(np.clip(m * 1.1, 0, 1), rgb)
-    rgba = np.zeros_like(layer)
-    al = layer[..., 3:]
-    rgba[..., :3] = np.where(al > 1e-4, layer[..., :3] / np.maximum(al, 1e-4), 0)    # vormultipliziert → normal
-    rgba[..., 3:] = al
-    return rgba
+    ebene[:3] *= np.where(ebene[3] > 1e-4, 1.0 / np.maximum(ebene[3], 1e-4), 0).astype(np.float32)    # vormultipliziert → normal
+    return np.moveaxis(ebene, 0, 2)
+
+
+_CAPVOLL = {}
+
+
+def cap_seed(text):
+    """Zufall einer Zeile (Korn, Aussetzer) hängt nur am Text – so sehen Vorschau und Video gleich aus (v2.54)."""
+    return zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
 
 
 def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
@@ -8850,7 +8906,12 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     from PIL import Image
     look = style.get("look")
     zoom = reveal[1] if reveal and reveal[0] == "s" else None
-    full, meta = cap_masks(text, style, W, H)
+    key = repr((text, W, H, sorted((k, repr(v)) for k, v in style.items() if k in ("look", "size", "upper"))))
+    if key not in _CAPVOLL:                              # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
+        while len(_CAPVOLL) > 2:
+            _CAPVOLL.pop(next(iter(_CAPVOLL), None), None)
+        _CAPVOLL[key] = cap_masks(text, style, W, H)
+    full, meta = _CAPVOLL.get(key) or cap_masks(text, style, W, H)
     size = meta["main"]
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     acc = str(style.get("acc") or "rot")
@@ -8923,7 +8984,10 @@ def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
 _CAPPREV = {}
 
 
-def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
+_SEITENBILD = {}
+
+
+def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=None, at=0.0):
     """Vorschau für die Oberfläche – derselbe Code wie beim Einbrennen (v2.26: die alte CSS-Nachbildung konnte abweichen).
     Gibt Stufen [{at, img (data-URL), x, y, w, h (Anteile der Bildgröße)}] zurück."""
     import base64
@@ -8935,17 +8999,23 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
     W = max(180, min(720, int(pw) // 2 * 2))
     ar = max(0.4, min(2.5, float(ar or 0.5625)))         # v2.28: Mini-Video 5:4 / 4:5, Reel 9:16
     H = int(W / ar) // 2 * 2
+    if look in ("fill", "streu"):                        # v2.54: ganze Seiten aus dem ganzen Text (seiten = alle Zeilen), wie im Video
+        Wf = min(W, 400) // 2 * 2
+        caps = clean_caps(seiten, words=True) or [(text, 0.0, float(dur), [x for x in ws] if ws else None, None)]
+        steps, bis = seiten_vorschau(caps, float(at) if seiten else 0.0, st, Wf, int(Wf / ar) // 2 * 2)
+        out = []
+        for t0, k, bild in steps:
+            u = _SEITENBILD.get(k)
+            if u is None:
+                bio = io.BytesIO()
+                bild().save(bio, "PNG", compress_level=1)
+                if len(_SEITENBILD) > 1500:
+                    _SEITENBILD.clear()
+                u = _SEITENBILD[k] = "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode()
+            out.append({"at": round(t0, 3), "img": u, "x": 0, "y": 0, "w": 1, "h": 1})
+        return {"steps": out, "bis": round(bis, 3)}
     key = json.dumps([text, st, W, H, round(float(dur), 2), ws, r2], sort_keys=True)
     if key in _CAPPREV:
-        return _CAPPREV[key]
-    if look in ("fill", "streu"):
-        out = []
-        Wf = min(W, 400) // 2 * 2
-        for t0, img in (fill_preview if look == "fill" else streu_preview)(text, st, Wf, int(Wf / ar) // 2 * 2, dur, ws):
-            bio = io.BytesIO()
-            img.save(bio, "PNG", compress_level=1)
-            out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(), "x": 0, "y": 0, "w": 1, "h": 1})
-        _CAPPREV[key] = {"steps": out}
         return _CAPPREV[key]
     col = caption_colors(1, st, random.Random(0))[0][0]
     if col == "auto":
@@ -8953,20 +9023,35 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None):
     elif col == "flash":
         col = CAP_FLASH_BASE
     bst = 0.9 if st.get("contrast") == "stark" else 0.0
-    rs = zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
+    rs = cap_seed(text)
+    # v2.54 – „ich verlass mich auf die Vorschau“: in Videogröße rechnen und verkleinern. Klein gerechnet hatten Kopierer, Gotik und Röhre
+    # gröberes Korn als im Video (kurze Bildseite 1080 wie in FORMATS).
+    W1, H1 = (1080, int(1080 / ar) // 2 * 2) if ar <= 1 else (int(1080 * ar) // 2 * 2, 1080)   # nie kleiner: sonst bricht mancher Text anders um
+    from PIL import Image
     plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
-        plan = [(j * boil[1], None) for j in range(min(16, int(float(dur) / boil[1]) + 1))]
+        plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
     out = []
     for jb, (t0, rv) in enumerate(plan):
-        img, x0, y0 = cap_image(text, dict(st, _boil=jb % boil[0]) if boil else st, W, H, col, random.Random(rs), bst, rv)
+        img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
+        w1, h1 = img.size
+        if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
+            x0 = out[0]["x"] * W1
+        if W < W1:
+            img = img.resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
         bio = io.BytesIO()
         img.save(bio, "PNG", compress_level=1)
         out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
-                    "x": x0 / W, "y": y0 / H, "w": img.width / W, "h": img.height / H})
+                    "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
     r = {"steps": out}
+    if boil:
+        r["loop"] = boil[0] * boil[1]
+    if st.get("anim") == "flacker":                      # dieselben Aussetzer wie im Video
+        r["offs"] = [[round(p, 3), round(q, 3)] for p, q in flicker_offs(0.0, float(dur), random.Random(rs))]
+    if look == "gotik":
+        r["sway"] = 1
     if len(_CAPPREV) > 300:
         _CAPPREV.clear()
     _CAPPREV[key] = r
@@ -9190,9 +9275,14 @@ def caption_colors(n, style, rnd):
 # jede Stufe NEU: fertige Zeilen im Blocksatz über die volle Breite, die gerade wachsende Zeile linksbündig – wird sie voll, springt sie in den
 # Blocksatz (das „Verschieben“ aus dem Beispiel). Größe je Seite aus FILL_SIZES (Anteil der Bildbreite bei 9:16), gewählt nach Füllgrad
 # (~90 %), nie dieselbe wie die Seite davor. Schrift + Effekt wie „Blocksatz“ (Arimo, leicht weich), die Lieblings-Schrift.
-FILL_SIZES = (0.28, 0.22, 0.18, 0.15, 0.125)
-FILL_BIG = (0.62, 0.55, 0.48, 0.42, 0.36, 0.31)   # v2.40: ab und zu eine kurze Zeile riesig (3–4 Wörter füllen das Bild)
-FILL_BIG_P = 0.4
+# v2.54 – Bericht 25.12. 01:24: „in der Vorschau riesiger Text … und jetzt schreibt er einfach den ganzen Bildschirm nur so voll“. Nachgebaut: die
+# Vorschau plante jede Zeile EINZELN (riesig), das Video packte bis zu 45 Wörter klein auf eine Seite. Jetzt gibt es EINEN Seitenplan
+# (fill_plan) in fester Bezugsgröße, Vorschau und Video skalieren ihn nur noch – gleicher Text = gleiche Seiten, überall.
+# Eine Seite = eine Zeile (kurze/schnelle auch mal zwei zusammen, nie mehr als FILL_WORDS Wörter). Umbruch: alle Möglichkeiten durchgerechnet,
+# die breiteste Zeile füllt immer die Breite; gewinnt, was groß ist, das Bild füllt, keine Löcher hat und anders groß ist als die Seite davor.
+FILL_WORDS = 7
+FILL_SMAX = 0.62         # größte Schrift (Anteil von fill_geo.ref)
+FILL_LOCH = 0.8          # Blocksatz nur, wenn die Lücken kleiner bleiben (Anteil der Schriftgröße) – sonst normale Abstände
 FILL_FONT = "arimosub"
 FILL_GAP = 2.5
 
@@ -9212,33 +9302,13 @@ def fill_geo(W, H, style):
     return {"x0": x0, "x1": x1, "top": max(0, top), "bot": min(H, bot), "ref": min(W, H * 0.75) * k * col}
 
 
-def fill_lines(words, f, width):
-    sp = f.getlength(" ")
-    lines, cur, cw = [], [], 0.0
-    for w in words:
-        wd = f.getlength(w)
-        need = wd if not cur else cw + sp + wd
-        if cur and need > width:
-            lines.append(cur)
-            cur, cw = [w], wd
-        else:
-            cur.append(w)
-            cw = need
-    if cur:
-        lines.append(cur)
-    return lines
+def plan_mass(W, H):
+    """Bezugsgröße für den Seitenplan: nur das Seitenverhältnis zählt, damit Vorschau (400 px) und Video (1080 px) gleich umbrechen."""
+    return 1000, max(200, int(round(100.0 * H / W)) * 10)
 
 
-def fill_metrics(S):
-    f = font_load(FILL_FONT, S)
-    bb = f.getbbox("H")
-    return f, bb[3] - bb[1], S * 1.1                   # Versalhöhe, Zeilenabstand (eng wie im Beispiel)
-
-
-def fill_pages(caps, W, H, style, seed=0):
-    """caps → Seiten [{S, words: [(wort, zeit)], a, b}]."""
-    g = fill_geo(W, H, style)
-    width = g["x1"] - g["x0"]
+def cap_items(caps):
+    """[(Text, Start, Ende[, Wort-Anfänge])] → [[Wörter, Zeiten, Start, Ende]]."""
     items = []
     for c in caps:
         t, s, e = c[0], c[1], c[2]
@@ -9251,111 +9321,125 @@ def fill_pages(caps, W, H, style, seed=0):
         else:
             times = [s + (e - s) * 0.8 * j / len(words) for j in range(len(words))]
         items.append([words, times, s, e])
-    rnd = random.Random(seed or 7)
-    pages, i, prev = [], 0, None
-    while i < len(items):
-        big = fill_big(items[i], g, width) if prev != "big" and rnd.random() < FILL_BIG_P else None
-        if big:
-            pw = list(zip(items[i][0], items[i][1]))
-            pages.append({"S": big, "words": pw, "a": pw[0][1], "end": items[i][3], "big": True})
-            prev, i = "big", i + 1
-            continue
-        cands = []
-        for sf in FILL_SIZES:
-            S = sf * g["ref"]
-            f, capH, lh = fill_metrics(S)
-            maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-            k, words = i, []
-            while k < len(items):
-                if k > i and items[k][2] - items[k - 1][3] > FILL_GAP:
-                    break
-                if any(f.getlength(w) > width for w in items[k][0]):
-                    break
-                trial = words + items[k][0]
-                if len(fill_lines(trial, f, width)) > maxl:
-                    break
-                words, k = trial, k + 1
-            if k == i:
-                continue
-            lns = fill_lines(words, f, width)
-            nl = len(lns)
-            wpl = len(words) / float(nl)                  # wie im Beispiel: 2–3 Wörter je Zeile, groß
-            # v2.46: Blocksatz-Lücken wie ein Grafiker klein halten (schmalerer Satzspiegel → sonst „frag      ich“)
-            gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
-            gpen = sum(max(0.0, g / S - 1.1) for g in gaps) / max(1, len(gaps)) + (0.4 if any(len(ln) == 1 for ln in lns[:-1]) else 0)
-            score = -2.5 * abs(nl / float(maxl) - 0.92) - 0.3 * max(0.0, wpl - 3.0) + 0.05 * min(k - i, 2) \
-                + rnd.uniform(0, 0.2) - (0.3 if sf == prev else 0) - 0.5 * gpen
-            cands.append((score, sf, k))
-        if not cands:                                    # eine Zeile allein ist zu lang → bei kleinster Größe teilen
-            sf = FILL_SIZES[-1]
-            S = sf * g["ref"]
-            f, capH, lh = fill_metrics(S)
-            maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-            ws_, ts_ = items[i][0], items[i][1]
-            n = 1
-            while n < len(ws_) and len(fill_lines(ws_[:n + 1], f, width)) <= maxl:
-                n += 1
-            if n < len(ws_):
-                items.insert(i + 1, [ws_[n:], ts_[n:], ts_[n], items[i][3]])
-                items[i] = [ws_[:n], ts_[:n], items[i][2], ts_[n] - 0.02]
-            cands = [(0, sf, i + 1)]
-        _, sf, k = max(cands)
-        pw = [(w, t) for it in items[i:k] for w, t in zip(it[0], it[1])]
-        pages.append({"S": sf * g["ref"], "words": pw, "a": pw[0][1], "end": items[k - 1][3]})
-        prev, i = sf, k
-    for j, p in enumerate(pages):                       # stehen lassen bis zur nächsten Seite (höchstens 0,8 s nach dem Gesang)
+    return items
+
+
+def seiten_ende(pages):
+    """Eine Seite steht bis zur nächsten, höchstens 0,8 s nach dem Gesang (ohne Lücke dazwischen – sonst blitzt es)."""
+    for j, p in enumerate(pages):
         nxt = pages[j + 1]["a"] if j + 1 < len(pages) else 1e9
-        p["b"] = max(p["a"] + 0.2, min(nxt - 0.02, p["end"] + 0.8))
-        p["y"] = fill_top(p, g, width)
+        p["b"] = max(p["a"] + 0.04, min(nxt, p["end"] + 0.8))
     return pages
 
 
-def fill_big(item, g, width):
-    """Kurze Zeile (≤ 4 Wörter, ≥ 0,6 s) riesig: größte Größe, bei der jedes Wort passt und die Zeilen ins Bild gehen."""
-    words = item[0]
-    if len(words) > 5 or item[3] - item[2] < 0.6:
-        return None
-    for sf in FILL_BIG:
-        S = sf * g["ref"]
+def fill_satz(words, g, k, prev, rnd, bonus=0.0):
+    """Bester Umbruch für eine Seite: (Punkte, Größe, Zeilen als Wortzahlen, Blockbreite)."""
+    f = font_load(FILL_FONT, 200)
+    wl = [f.getlength(w) / 200.0 for w in words]
+    sp, bb = f.getlength(" ") / 200.0, f.getbbox("H")
+    capr = (bb[3] - bb[1]) / 200.0
+    width, hoch, n = g["x1"] - g["x0"], g["bot"] - g["top"], len(words)
+    best = None
+    for m in range(1 << (n - 1)):
+        lens, c = [], 1
+        for j in range(n - 1):
+            if m >> j & 1:
+                lens.append(c)
+                c = 1
+            else:
+                c += 1
+        lens.append(c)
+        i, br = 0, []
+        for c in lens:
+            br.append(sum(wl[i:i + c]) + (c - 1) * sp)
+            i += c
+        mx, nl = max(br), len(lens)
+        S = min(width / mx, hoch / (capr + (nl - 1) * 1.1 + 0.1), FILL_SMAX * g["ref"] / k)
+        big, voll = S * k / g["ref"], S * (capr + (nl - 1) * 1.1) / hoch
+        flat = [1 - x / mx for x in br[:-1]] + [0.4 * (1 - br[-1] / mx)]
+        pt = 3.0 * min(big, 0.5) + 1.0 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        if prev and abs(math.log(S / prev)) < 0.16:      # nicht zweimal dieselbe Größe
+            pt -= 0.35
+        if best is None or pt > best[0]:
+            best = (pt, S, lens, S * mx)
+    return best
+
+
+def fill_plan(caps, W, H, style):
+    """Der Seitenplan in Bezugsgröße (plan_mass): [{S, lines, words: [(Wort, Zeit)], a, b, end, x, y, bw}]."""
+    g = fill_geo(W, H, style)
+    try:
+        k = max(0.6, min(1.0, float(style.get("size") or 1)))
+    except (TypeError, ValueError):
+        k = 1.0
+    items = []
+    for it in cap_items(caps):                           # sehr lange Zeile → an der größten Pause nahe der Mitte teilen
+        while len(it[0]) > FILL_WORDS + 1:
+            w, t = it[0], it[1]
+            n = len(w)
+            j = max(range(max(2, n // 2 - 1), min(n - 1, n // 2 + 2)), key=lambda q: t[q] - t[q - 1] - 0.05 * abs(q - n / 2.0))
+            j = min(j, FILL_WORDS)
+            items.append([w[:j], t[:j], it[2], t[j]])
+            it = [w[j:], t[j:], t[j], it[3]]
+        items.append(it)
+    pages, i, prev = [], 0, None
+    while i < len(items):
+        rnd = random.Random(zlib.crc32(" ".join(items[i][0]).lower().encode("utf-8", "ignore")))
+        words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
+        if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
+            kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
+            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if kurz else 0.1), 2))
+        (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
+        pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
+        lines, q = [], 0
+        for ln in lens:
+            lines.append([w for w, _ in pw[q:q + ln]])
+            q += ln
+        f = font_load(FILL_FONT, 200)                    # Blocksatz je Zeile hier entscheiden, nicht beim Zeichnen (sonst je Bildgröße anders)
+        loch = [(bw / S - sum(f.getlength(w) for w in ln) / 200.0) / (len(ln) - 1) if len(ln) > 1 else 9 for ln in lines]
+        block = [x <= (FILL_LOCH if j < len(lines) - 1 else 0.45) for j, x in enumerate(loch)]
+        prev = S
+        S *= k
         f, capH, lh = fill_metrics(S)
-        maxl = max(1, int((g["bot"] - g["top"] - capH) // lh) + 1)
-        if any(f.getlength(w) > width for w in words):
-            continue
-        lns = fill_lines(words, f, width)
-        gaps = [(width - sum(f.getlength(w) for w in ln)) / (len(ln) - 1) for ln in lns[:-1] if len(ln) >= 2]
-        if gaps and max(gaps) > 1.3 * S:                 # v2.46: kein „girl,      I“ – lieber eine Stufe kleiner
-            continue
-        if len(lns) <= min(maxl, 4):
-            return S
-    return None
+        h = capH + (len(lines) - 1) * lh
+        pages.append({"S": S, "lines": lines, "block": block, "words": pw, "a": pw[0][1], "end": items[i + n - 1][3], "bw": bw * k,
+                      "x": (g["x0"] + g["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
+        i += n
+    return seiten_ende(pages)
 
 
-def fill_top(p, g, width):
-    """v2.40 (Bericht 17.12.: „leicht nach oben versetzt“): die FERTIGE Seite steht senkrecht mittig in der Fläche –
-    vorher klebte sie oben. Aus der fertigen Seite gerechnet, damit beim Wachsen nichts springt."""
-    f, capH, lh = fill_metrics(p["S"])
-    nl = len(fill_lines([w for w, _ in p["words"]], f, width))
-    h = capH + (nl - 1) * lh
-    return g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)
+def fill_pages(caps, W, H, style):
+    """Seitenplan in Bildgröße – derselbe für Vorschau und Video."""
+    W0, H0 = plan_mass(W, H)
+    q = W / float(W0)
+    return [dict(p, S=p["S"] * q, x=p["x"] * q, y=p["y"] * q, bw=p["bw"] * q) for p in fill_plan(caps, W0, H0, style)]
 
 
-def fill_image(words, S, W, H, style, color, boost=0.0, rnd=None, top=None):
-    """Eine Stufe: die ersten Wörter der Seite, neu gesetzt. Vollbild-RGBA."""
+def fill_metrics(S):
+    f = font_load(FILL_FONT, S)
+    bb = f.getbbox("H")
+    return f, bb[3] - bb[1], S * 1.1                   # Versalhöhe, Zeilenabstand (eng wie im Beispiel)
+
+
+def fill_image(p, n, W, H, color, boost=0.0, rnd=None):
+    """Eine Stufe der Seite: die ersten n Wörter. Fertige Zeilen im Blocksatz, die wachsende linksbündig. Vollbild-RGBA."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageDraw
-    g = fill_geo(W, H, style)
+    S = p["S"]
     f, capH, lh = fill_metrics(S)
-    width = g["x1"] - g["x0"]
-    lines = fill_lines(words, f, width)
     im = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(im)
     sp = f.getlength(" ")
-    for li, ln in enumerate(lines):
-        y = (g["top"] if top is None else top) + capH + li * lh
+    for li, voll in enumerate(p["lines"]):
+        ln = voll[:max(0, n)]
+        n -= len(voll)
+        if not ln:
+            break
         wl = [f.getlength(w) for w in ln]
-        last = li == len(lines) - 1
-        gap = sp if last or len(ln) < 2 else (width - sum(wl)) / (len(ln) - 1)
-        x = g["x0"]
+        gap = sp
+        if len(ln) == len(voll) and p["block"][li]:
+            gap = (p["bw"] - sum(wl)) / (len(ln) - 1)
+        x, y = p["x"], p["y"] + capH + li * lh
         for w, wd in zip(ln, wl):
             d.text((x, y), w, font=f, fill=255, anchor="ls")
             x += wd + gap
@@ -9377,50 +9461,66 @@ def fill_steps(page):
 
 def fill_ebenen(caps, style, W, H, seed, work, bg_von):
     """Vollschreiben als Bild-Ebenen (siehe text_ebenen)."""
-    pages = fill_pages(caps, W, H, style, seed)
+    pages = fill_pages(caps, W, H, style)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     col0 = caption_colors(1, style, random.Random(seed))[0][0]
     bg = bg_von() if mode == "auto" or col0 == "auto" else None
     eb, boosted = [], []
     for k, p in enumerate(pages, start=1):
-        allw = [w for w, _ in p["words"]]
+        alle = len(p["words"])
         rs = random.Random(seed * 100 + k)
         full = os.path.join(work, "p%03d.png" % k)
         if col0 == "auto":                               # Weiß oder Schwarz – was auf dieser Seite besser lesbar ist
             score = {}
             for c2 in CAP_AUTO:
-                fill_image(allw, p["S"], W, H, style, c2, 0.0, rs, p["y"]).save(full)
+                fill_image(p, alle, W, H, c2, 0.0, rs).save(full)
                 score[c2] = legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], c2, "soft", W, H)
             col = min(CAP_AUTO, key=lambda c2: score[c2])
         else:
             col = CAP_FLASH_BASE if col0 == "flash" else col0
-        fill_image(allw, p["S"], W, H, style, col, 0.0, rs, p["y"]).save(full)
+        fill_image(p, alle, W, H, col, 0.0, rs).save(full)
         bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, full, (0, 0, W, H), p["a"], p["b"], col, "soft", W, H)
         if bst > 0.05:
             boosted.append(bst)
         steps, seq = fill_steps(p), []
         for j, (t0, n) in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-            fill_image(allw[:n], p["S"], W, H, style, col, bst, rs, p["y"]).save(f_, compress_level=1)
+            fill_image(p, n, W, H, col, bst, rs).save(f_, compress_level=1)
             seq.append((f_, (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": p["a"], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
-def fill_preview(text, style, W, H, dur, ws=None):
-    """Vorschau: eine Zeile als Seite, die sich Wort für Wort füllt."""
-    words = text.replace("/", " ").split()
-    if not words:
-        return []
-    pages = fill_pages([(text, 0.0, float(dur), ws)], W, H, style)
-    col = caption_colors(1, style, random.Random(0))[0][0]
-    col = CAP_AUTO[0] if col in ("auto", "flash") else col
-    out, t_base = [], pages[0]["a"] if pages else 0.0
-    for p in pages[:1]:
-        allw = [w for w, _ in p["words"]]
-        for t0, n in fill_steps(p):
-            out.append((t0 - t_base, fill_image(allw[:n], p["S"], W, H, style, col, 0.9 if style.get("contrast") == "stark" else 0.0, None, p["y"])))
-    return out
+def seiten_vorschau(caps, at, style, W, H):
+    """v2.54: Vorschau für Vollschreiben und Collage – die ECHTEN Seiten aus dem ganzen Text, so wie das Video sie bekommt.
+    caps wie clean_caps(words=True), at = Start der Zeile. Gibt [(Zeit ab Zeilenstart, Schlüssel, Bild-Funktion)], sichtbar bis (ab Zeilenstart)."""
+    fill = style.get("look") == "fill"
+    pages = (fill_pages if fill else streu_pages)(caps, W, H, style)
+    ende = min([c[1] for c in caps if c[1] > at + 0.004] or [1e9])
+    bst = 0.9 if style.get("contrast") == "stark" else 0.0
+    if fill:
+        col = caption_colors(1, style, random.Random(0))[0][0]
+        col = CAP_AUTO[0] if col in ("auto", "flash") else col
+    else:
+        col = streu_color(style)
+    out, vor, bis = [], None, 0.0
+    for p in pages:
+        if p["a"] >= ende - 0.004 or p["b"] <= at:
+            continue
+        sig = repr((sorted((k, repr(v)) for k, v in p.items() if k not in ("a", "b", "end", "words", "chunks")),
+                    [(w, round(t - p["a"], 2)) for w, t in p["words"]] if fill else
+                    [(c["w"], c["x"], c["y"], c["S"], c["an"], [round(t - p["a"], 2) for t in c["t"]]) for c in p["chunks"]], W, H, col, bst))
+        for x in (fill_steps(p) if fill else [(t, None) for t in streu_steps(p)]):
+            e = (x[0] - at, (sig, x[1] if fill else round(x[0] - p["a"], 3)),
+                 (lambda p=p, n=x[1]: fill_image(p, n, W, H, col, bst)) if fill else (lambda p=p, t=x[0]: streu_frame(p["chunks"], t, W, H, col, bst)))
+            if x[0] < at - 0.004:
+                vor = e                                  # steht schon, wenn die Zeile anfängt (zweite Zeile einer Seite)
+            elif x[0] < ende - 0.004:
+                out.append(e)
+        bis = p["b"] - at
+    if vor and (not out or out[0][0] > 0.004):
+        out.insert(0, (0.0,) + vor[1:])
+    return out, bis
 
 
 # ---------------------------------------------------------------- Collage (v2.44)
@@ -9703,21 +9803,24 @@ def streu_bg_lum(bg, p, W, H):
     return sum(vals) / len(vals) if vals else None
 
 
-def streu_pages(caps, W, H, style, seed=0):
-    items = []
-    for c in caps:
-        t, s, e = c[0], c[1], c[2]
-        ws = c[3] if len(c) > 3 else None
-        words = t.replace("/", " ").split()
-        if not words:
-            continue
-        if ws and len(ws) == len(words):
-            times = [max(s, float(x)) for x in ws]
-        else:
-            times = [s + (e - s) * 0.8 * j / len(words) for j in range(len(words))]
-        items.append((words, times, s, e))
+def streu_scale(chunks, q):
+    """Seitenplan aus der Bezugsgröße auf die Bildgröße bringen (v2.54)."""
+    out = []
+    for c in chunks:
+        c = dict(c, S=c["S"] * q, cap=c["cap"] * q, x=c["x"] * q, y=c["y"] * q)
+        streu_measure(c)
+        out.append(c)
+    return out
+
+
+_STREU_PLAN = {}
+
+
+def streu_pages(caps, W, H, style):
+    """Seiten der Collage – geplant in Bezugsgröße (plan_mass), damit Vorschau und Video dieselbe Anordnung zeigen."""
+    W0, H0 = plan_mass(W, H)
     pages, cur = [], []
-    for it in items:
+    for it in cap_items(caps):
         nw = sum(len(x[0]) for x in cur)
         if cur and (it[2] - cur[-1][3] > STREU_GAP or nw + len(it[0]) > STREU_WORDS[W > H] or len(cur) >= 2):
             pages.append(cur)
@@ -9726,14 +9829,21 @@ def streu_pages(caps, W, H, style, seed=0):
     if cur:
         pages.append(cur)
     out = []
-    for k, pg in enumerate(pages):
-        rnd = random.Random((seed or 7) * 7919 + k * 31 + zlib.crc32(" ".join(w for it in pg for w in it[0]).encode()) % 997)
-        out.append({"chunks": streu_layout([(it[0], it[1]) for it in pg], W, H, style, rnd),
-                    "a": pg[0][1][0], "end": pg[-1][3]})
-    for j, p in enumerate(out):
-        nxt = out[j + 1]["a"] if j + 1 < len(out) else 1e9
-        p["b"] = max(p["a"] + 0.2, min(nxt - 0.02, p["end"] + 0.8))
-    return out
+    for pg in pages:
+        text = " ".join(w for it in pg for w in it[0])
+        key = repr(([it[0] for it in pg], W0, H0, style.get("size"), style.get("yoff"), bool(style.get("upper"))))
+        lay = _STREU_PLAN.get(key)
+        if lay is None:                                  # Zeiten kommen erst danach dazu: Verschieben ändert nie die Anordnung
+            lay = streu_layout([(it[0], list(range(len(it[0])))) for it in pg], W0, H0, style,
+                               random.Random(zlib.crc32(text.encode("utf-8", "ignore"))))
+            if len(_STREU_PLAN) > 400:
+                _STREU_PLAN.clear()
+            _STREU_PLAN[key] = lay
+        chunks, ts = streu_scale(lay, W / float(W0)), [t for it in pg for t in it[1]]
+        for c in chunks:
+            c["t"], ts = ts[:len(c["w"])], ts[len(c["w"]):]
+        out.append({"chunks": chunks, "a": pg[0][1][0], "end": pg[-1][3]})
+    return seiten_ende(out)
 
 
 def streu_steps(page):
@@ -9760,7 +9870,7 @@ def streu_steps(page):
 
 def streu_ebenen(caps, style, W, H, seed, work, bg_von):
     """Collage als Bild-Ebenen (siehe text_ebenen)."""
-    pages = streu_pages(caps, W, H, style, seed)
+    pages = streu_pages(caps, W, H, style)
     col0 = streu_color(style)
     bst = 0.9 if style.get("contrast") == "stark" else 0.0
     auto = (style.get("color") or "auto") == "auto" and style.get("contrast") != "aus"
@@ -9788,17 +9898,6 @@ def streu_ebenen(caps, style, W, H, seed, work, bg_von):
     logline("Collage: %d Seiten (%d heller wegen dunklem Bild), %d Bilder, Animationen: %s" % (len(pages), lit, nimg,
             ", ".join("%s %d" % (a, anims.count(a)) for a in STREU_ANIMS if anims.count(a))))
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": 0, "max": 0.0}
-
-
-def streu_preview(text, style, W, H, dur, ws=None):
-    """Vorschau: eine Zeile als Seite, mit allen Animationsbildern."""
-    pages = streu_pages([(text, 0.0, float(dur), ws)], W, H, style, zlib.crc32(text.encode()) % 1000 + 1)
-    if not pages:
-        return []
-    p = pages[0]
-    col = streu_color(style)
-    bst = 0.9 if style.get("contrast") == "stark" else 0.0
-    return [(t0 - p["a"], streu_frame(p["chunks"], t0, W, H, col, bst)) for t0 in streu_steps(p)]
 
 
 def video_size(path):
@@ -10055,12 +10154,11 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
-        r2 = random.Random(seed * 1000 + i)
         for (a, b), col in zip(parts, seq):
             k += 1
             flash = col == "flash"
             c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
-            rs = r2.random()
+            rs = cap_seed(t)
             out_ = os.path.join(work, "c%03d.png" % k)
             if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
                 if len(autos) == 1:
@@ -13346,7 +13444,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 </div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
-<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="digital">Digital</option></select>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmvhs">Kassette</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="digital">Digital</option></select>
 <label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
@@ -13736,9 +13834,9 @@ async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!
  ev('recaption',{file:last,lines:r.lines,style:capStyle(),preset:n});const v=$('stage').querySelector('video');if(v){v.src='/v/'+encodeURIComponent(last)+'?t='+Date.now();v.play().catch(()=>{})}}
 async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
- if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!/^film/.test(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
+ if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
  curInfo=r;const g=$('looks');g.innerHTML='';
- PRESETS3.filter(p=>!/^film/.test(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ PRESETS3.filter(p=>!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);$('txtH').textContent=r.caps&&r.looks&&r.looks.length?'1 · Text':'Text';$('lookH').textContent=r.caps?'2 · Look':'Look';
  r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
@@ -14152,19 +14250,20 @@ async function recFindSync(){const k=recKey;let r={};try{r=await api('/api/minis
  if(r&&r.at!=null){recSyncAt=r.at;if(!recEdited&&!jobRun){recDefault();uBase('rec')}recDraw();if(!recProbe&&STEP==='rec')recShowTl(recT);recMsg('🎯 Lippensynchron');ev('mini_sync',{at:r.at})}}
 // Probe: Bild + Text drüber, Ton = Song-Stelle (oder der Ton der Stücke)
 // v2.49: alle Textbilder werden vorab geholt (vorher erst, wenn die Zeile dran war – so lange stand das Bild der VORIGEN Zeile da)
-function recCapBody(c,st,cs){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:+Math.max(0.2,(cs?capEnde(c,cs):c.e)-c.s).toFixed(2),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return body}
+function recCapBody(c,st,cs){const body={t:c.t,style:st,pw:Math.round($('recCrop').clientWidth*2),dur:capDur(c,cs?capEnde(c,cs):c.e),ws:capWsRel(c),ar:+recArOut().toFixed(4)};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);if(capSeiten(st)&&cs&&cs.length)capSeitenBody(body,c,cs.filter(q=>q.t.trim()&&q.e>q.s));return body}
 function recCaps(st){return capsEdl(st.pair?pairGroups(st).list:CAPS)}
 let recCapGen=0;
 function recCapPrefetch(from){const st=capStyle(),gen=++recCapGen,cs=recCaps(st).filter(c=>c.t.trim()&&c.e>c.s),i0=Math.max(0,cs.findIndex(c=>c.e>from)),q=cs.slice(i0).concat(cs.slice(0,i0));
  const next=()=>{if(gen!==recCapGen)return;const c=q.shift();if(!c)return;recCapGet(recCapBody(c,st,cs)).finally(next)};next();next()}
 async function recCapGet(body){const key=JSON.stringify(body);if(CPV.has(key))return;CPV.set(key,'…');try{const x=await api('/api/capprev',body);if(!x||x.error)CPV.delete(key);else cpvPut(key,x,()=>{if(!recProbe)recCapStill()})}catch(e){CPV.delete(key)}}
 function recCapPaint(c,dt,st,cs){const im=$('recCap');if(!c){im.hidden=true;return}
- const body=recCapBody(c,st,cs),key=JSON.stringify(body),r=CPV.get(key),s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
+ const body=recCapBody(c,st,cs),key=JSON.stringify(body),r=CPV.get(key);if(r&&r!=='…'&&capAus(r,dt-c.s)){im.hidden=true;return}const s=r&&r!=='…'&&r.steps&&r.steps.length?capStep(r,dt-c.s):null;
  if(!s){if(im.dataset.key!==key)im.hidden=true;if(!r)recCapGet(body);return}
- if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=key;im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%'}
+ if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=key;im.hidden=false;im.style.left=(s.x*100)+'%';im.style.top=(s.y*100+(r.sway?.45*Math.sin(2*Math.PI*.45*(dt-c.s)):0))+'%';im.style.width=(s.w*100)+'%';im.style.opacity=(r.offs||[]).some(o=>dt-c.s>=o[0]&&dt-c.s<=o[1])?0:1}
 // Text an der Timeline-Stelle t (mit eigenem Ton: der Text gehört zur Video-Zeit, Stücke ohne Text zeigen nichts)
-function capAtT(cs,t,sh){let r=null;for(let i=0;i<cs.length;i++){const c=cs[i],n=cs[i+1];if(t>=c.s+sh&&t<(n&&n.s-c.e<=CAP_SEAM?Math.max(c.e,n.s):c.e)+sh)r=c}return r}   // überlappen zwei Zeilen, gilt die neuere
-function recCapAt(t,cs){return capAtT(cs||recCaps(capStyle()),t,+$('capShift').value||0)}
+function capAtT(cs,t,sh,seiten){let r=null;for(let i=0;i<cs.length;i++){const c=cs[i],n=cs[i+1];if(t>=c.s+sh&&(seiten&&c.t.trim()||t<(n&&n.s-c.e<=CAP_SEAM?Math.max(c.e,n.s):c.e)+sh))r=c}return r}   // seiten: Vollschreiben/Collage stehen auch in der Pause (capAus blendet aus)
+//   // überlappen zwei Zeilen, gilt die neuere
+function recCapAt(t,cs){const st=capStyle();return capAtT(cs||recCaps(st),t,+$('capShift').value||0,capSeiten(st))}
 // Probe. v2.47: zwei Video-Ebenen – die nächste Stelle steht schon bereit und wird am Schnitt umgeschaltet (vorher Ruckler: gleiche Ebene musste springen);
 // ein Schnitt, hinter dem es nahtlos weitergeht, springt gar nicht
 function recStop(){if(!recProbe)return;const p=recProbe;recProbe=null;(p.srcs||[]).forEach(s=>{try{s.stop()}catch(e){}});cancelAnimationFrame(p.raf);if(p.mm){p.zu();$('recPlay').innerHTML=IC_PLAY;recPhDraw();if(mmAn())mmZeig(recT);recCapStill();return}const A=$('recVid'),B=$('recVid2');A.pause();B.pause();recVidTf(1);
@@ -14724,12 +14823,17 @@ function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.1
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.26: Text-Profile (wie CAP_PROF). Die Vorschau kommt als Bild vom Server – derselbe Code wie beim Einbrennen,
 // damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
-const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'},fill:{font:'arimosub'},streu:{font:'archivon'}};
+const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},filmvhs:{font:'arimob'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'},fill:{font:'arimosub'},streu:{font:'archivon'}};
 const CPV=new Map();let cpvKey='';
 // v2.32 – kein Flackern in der Vorschau: alle Stufen-Bilder vorab dekodieren, gezeigt wird nur, was fertig ist (sonst bleibt das letzte stehen)
 function capPre(x,cb){if(!x||!x.steps)return x;Promise.all(x.steps.map(s=>{const im=new Image();im.src=s.img;s.ok=false;s.el=im;
  const d=im.decode?im.decode():new Promise(r=>{im.onload=im.onerror=r});return d.then(()=>{s.ok=true},()=>{s.ok=true})})).then(()=>{if(cb)cb()});return x}
-function capStep(r,d){let s=null;for(const x of r.steps){if(x.at<=d||!s){if(x.ok||!s)s=x}else break}return s&&s.ok?s:null}
+// v2.54 – „ich verlass mich auf die Vorschau“: Vollschreiben und Collage setzen ganze SEITEN aus mehreren Zeilen. Der Server bekommt deshalb immer den
+// ganzen Text (seiten) und schickt genau die Seiten, die auch ins Video kommen; bis = so lange steht die Seite (auch in der Pause nach der Zeile).
+function capSeiten(st){return st.look==='fill'||st.look==='streu'}
+function capSeitenBody(body,c,cs){body.seiten=cs.map(q=>{const o={t:q.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+q.s).toFixed(2),e:+(+q.e).toFixed(2)},w=capWs(q);if(w)o.w=w;return o});body.at=+(+c.s).toFixed(2);delete body.ws;delete body.dur;delete body.r2;return body}
+function capAus(r,d){return r&&r.bis!=null&&d<1e8&&(d>=r.bis||!r.steps.length||d<r.steps[0].at-0.02)}
+function capStep(r,d){let s=null;if(r.loop&&d>0)d=d<1e8?d%r.loop:0;for(const x of r.steps){if(x.at<=d||!s){if(x.ok||!s)s=x}else break}return s&&s.ok?s:null}
 function capPrevImg(){let im=$('capPrevI');if(!im){im=document.createElement('img');im.id='capPrevI';im.alt='';im.hidden=true;$('capPrev').appendChild(im)}return im}
 // v2.52: kleine Lücken (die Zeitleiste lässt 0,02–0,03 s) gehören noch zur Zeile davor – sonst blitzt der Text bei jedem Wechsel. Wie clean_caps im Server.
 const CAP_SEAM=0.12;
@@ -14742,7 +14846,8 @@ function capFollow(i,force){if(capSrc&&capFollowOff&&!force)return;if(!force&&i=
  if(out||capSrc&&Math.abs(box.scrollTop-want)>r.offsetHeight)box.scrollTo({top:want,behavior:capSrc?'smooth':'auto'})}
 // v2.49 – „an manchen Stellen bleibt der Text hängen und kommt nicht mehr hinterher“: die Vorschau bekam die Wortzeiten ab Ausschnitt-Anfang
 // (12,4 s), rechnete aber ab Zeilenanfang → erstes Wort stand, der Rest kam erst ganz am Ende. Jetzt relativ zur Zeile.
-function capWsRel(c){const w=capWs(c);return w&&w.map(x=>+Math.max(0,x-c.s).toFixed(2))}
+function capDur(c,e){return +Math.max(0.1,+(+e).toFixed(2)-+(+c.s).toFixed(2)).toFixed(2)}   // gerundet wie capsOut: Vorschau und Video rechnen mit denselben Zeiten
+function capWsRel(c){const w=capWs(c);return w&&w.map(x=>+Math.max(0,x-+(+c.s).toFixed(2)).toFixed(2))}
 // Wörter behalten ihre Zeit, wenn du den Text änderst: gleiche Wörter bleiben, neue teilen sich den Platz der ersetzten
 function capToks(t){return String(t).replace(/\//g,' ').split(/\s+/).filter(Boolean)}
 function capReW(w0,t,s,e){const N=capToks(t);if(!w0||!w0.length||!N.length)return undefined;const A=w0.map(x=>nw(x.w||'')),B=N.map(nw),n=A.length,m=B.length;
@@ -14757,15 +14862,16 @@ function capReW(w0,t,s,e){const N=capToks(t);if(!w0||!w0.length||!N.length)retur
   const tot=N.slice(j,k).reduce((q,x)=>q+x.length+2,0);let t=a;for(;j<k;j++){const d=(b-a)*(N[j].length+2)/tot;out.push({w:N[j],s:+t.toFixed(3),e:+(t+d).toFixed(3)});t+=d}}
  return out}
 function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.length){im.hidden=true;return}
- const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9,s=capStep(r,dt);if(!s){if(im.dataset.key!==cpvKey)im.hidden=true;return}
+ const dt=capSrc?capNow-(c.s+(+$('capShift').value||0)):1e9;if(capAus(r,dt)){im.hidden=true;return}const s=capStep(r,dt);if(!s){if(im.dataset.key!==cpvKey)im.hidden=true;return}
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=cpvKey;im.hidden=false;
- im.style.left=(s.x*100)+'%';im.style.top=(s.y*100)+'%';im.style.width=(s.w*100)+'%';
- im.style.opacity=(st.anim==='flacker'&&capSrc)?(flickOn(capNow-c.s,i)?1:0.06):1}
+ im.style.left=(s.x*100)+'%';im.style.top=(s.y*100+(r.sway&&capSrc?.45*Math.sin(2*Math.PI*.45*dt):0))+'%';im.style.width=(s.w*100)+'%';
+ im.style.opacity=capSrc&&(r.offs||[]).some(o=>dt>=o[0]&&dt<=o[1])?0:1}
 function prevAr(){return TAB==='mini'?recArOut():TAB==='text'?vfAr():0.5625}
 function prevBox(){const cp=$('capPrev'),m=TAB==='mini'||(TAB==='text'&&typeof VFMT!=='undefined'&&VFMT!=='reel'),ar=TAB==='mini'?recArOut():m?vfAr():0;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
  cp.style.background=TAB==='mini'&&RECF?'#000 url("/song/'+encodeURIComponent(RECF.id)+'.thumb.jpg") center/cover no-repeat':''}
 function capBody(c,st,pairs){const pw=Math.round(($('capPrev').clientWidth||176)*2);if(st.pair)c=(pairs||pairGroups(st)).map.get(c)||c;
- const body={t:c.t,style:st,pw,dur:+Math.max(0.2,capEnde(c,st.pair?(pairs||pairGroups(st)).list:CAPS)-c.s).toFixed(2),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);return [c,body]}
+ const body={t:c.t,style:st,pw,dur:capDur(c,capEnde(c,st.pair?(pairs||pairGroups(st)).list:CAPS)),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);
+ if(capSeiten(st)&&c.t.trim()&&c.e>c.s&&CAPS.length)capSeitenBody(body,c,pairs?pairs.list:(st.pair?pairGroups(st).list:CAPS.filter(q=>q.t.trim()&&q.e>q.s)));return [c,body]}
 function cpvPut(key,x,cb){while(CPV.size>400)CPV.delete(CPV.keys().next().value);CPV.set(key,capPre(x,cb))}
 // v2.40 – Bericht 17.12.: „Text hängt beim Abspielen, läuft nur hin und wieder mit“: jede Zeile holte ihr Bild erst, wenn sie dran war
 // (0,2–1 s Rechnen + Laden) → die Vorschau kam zu spät oder gar nicht. Jetzt werden die Bilder ab der aktuellen Zeile vorab geholt (2 parallel).
@@ -14779,11 +14885,13 @@ function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);capMark(i
  const cb_=capBody(c,st);c=cb_[0];const body=cb_[1],key=JSON.stringify(body);if(cpvKey!==key&&!capSrc)capPrefetchSoon(i);cpvKey=key;
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}const im0=capPrevImg();if(im0.dataset.key!==key)im0.hidden=true;if(r==='…')return;
  CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)})}).catch(()=>CPV.delete(key))}
+// v2.54: Kassette gibt es auch in „Video + Text“, die übrigen Untertitel nur im Mini
+function nurMini(l){return /^film/.test(l)&&l!=='filmvhs'}
 const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:false,anim:'aus',pos:'untertitel'},'Living well.'],
  ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
  ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel',pair:true},'His worry was / about tomorrow'],
  ['Kasten',{font:'arimosub',color:'auto',look:'filmbox',upper:false,anim:'aus',pos:'untertitel'},'auf dem Heimweg'],
- ['Schreibmaschine',{font:'courier',color:'auto',look:'filmmono',upper:false,anim:'aus',pos:'untertitel'},'die Muster'],['Vollschreiben',{font:'arimosub',color:'auto',look:'fill',upper:false,anim:'wort'},'und manchmal frag ich mich'],['Collage',{font:'archivon',color:'auto',look:'streu',upper:false,anim:'wort'},'sie sagt jaja'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar']];   // v2.38: Sticker raus (Nutzer: „wack“) – alte Videos rendern weiter
+ ['Schreibmaschine',{font:'courier',color:'auto',look:'filmmono',upper:false,anim:'aus',pos:'untertitel'},'die Muster'],['Kassette',{font:'arimob',color:'auto',look:'filmvhs',upper:false,anim:'aus',pos:'untertitel'},'take a week'],['Vollschreiben',{font:'arimosub',color:'auto',look:'fill',upper:false,anim:'wort'},'und manchmal frag ich mich'],['Collage',{font:'archivon',color:'auto',look:'streu',upper:false,anim:'wort'},'sie sagt jaja'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar']];   // v2.38: Sticker raus (Nutzer: „wack“) – alte Videos rendern weiter
 const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
  ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
@@ -14809,8 +14917,8 @@ function recCapStill(){if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
 function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
- if(TAB!=='mini'&&(!p||/^film/.test(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
- document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=/^film/.test(PRESETS[i][1].look)&&TAB!=='mini');const ps=$('presets').querySelector('.psep');if(ps)ps.hidden=TAB!=='mini';presetUI();prevBox()}
+ if(TAB!=='mini'&&(!p||nurMini(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=nurMini(PRESETS[i][1].look)&&TAB!=='mini');const ps=$('presets').querySelector('.psep');if(ps)ps.hidden=TAB!=='mini';presetUI();prevBox()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
  $('capAccBox').hidden=st.look!=='mix';document.querySelectorAll('#capAccSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.acc));
@@ -14819,7 +14927,7 @@ function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.look&&!/^film/.test(p.
  if(p.acc)capAcc=p.acc;if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p,demo],i)=>{if(i&&/^film/.test(PRESETS[i-1][1].look)&&!/^film/.test(p.look)){const d=document.createElement('div');d.className='psep';d.textContent='Text-Stile';d.hidden=true;$('presets').appendChild(d)}const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
- api('/api/capprev',{t:demo,style:Object.assign({},p,{size:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:p.look==='filmvhs'?3.6:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({pair:false,size:1},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 try{$('capMore').open=localStorage.getItem('capMore')==='1'}catch(e){}$('capMore').addEventListener('toggle',()=>{try{localStorage.setItem('capMore',$('capMore').open?'1':'0')}catch(e){}});
@@ -14836,7 +14944,7 @@ function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSo
  const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));if(!window.latLog&&A.currentTime>1){window.latLog=1;ev('ton_versatz',{out:+(A.outputLatency||0).toFixed(3),base:+(A.baseLatency||0).toFixed(3)})}
  const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
   if(t>=to){try{me.stop()}catch(e){}return}
-  prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+  prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh,capSeiten(capStyle())));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
 let capNow=0;
 // ---- Zeitleiste (v1.8): Einblendungen als Blöcke über der Wellenform, direkt verschieb- und dehnbar
 let VOICE=[],TLW=null,tlDrag=null,tlSel=-1;
@@ -16214,8 +16322,9 @@ class H(BaseHTTPRequestHandler):
             try:
                 ws = [float(x) for x in (b.get("ws") or [])][:40] or None
                 self.send_json(cap_preview(str(b.get("t") or "")[:240], b.get("style") or {}, float(b.get("pw") or 352),
-                                           max(0.2, min(30.0, float(b.get("dur") or 2.0))), ws, float(b.get("ar") or 0.5625),
-                                           float(b["r2"]) if b.get("r2") is not None else None))
+                                           max(0.1, min(30.0, float(b.get("dur") or 2.0))), ws, float(b.get("ar") or 0.5625),
+                                           float(b["r2"]) if b.get("r2") is not None else None,
+                                           (b.get("seiten") or [])[:200], float(b.get("at") or 0)))
             except Exception as e:
                 logline("Text-Vorschau: %r" % e)
                 self.send_json({"error": "Vorschau ging nicht: %s" % e})
