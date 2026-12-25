@@ -48,6 +48,10 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
  if(r.loading&&r.loading.length)msg.textContent='Lädt noch: „'+r.loading[0].replace(/\.(crdownload|download|part)$/i,'')+'“';
  else if(!(r.busy||[]).length&&OWN.length===n0)msg.textContent='✓ Alles da ('+OWN.length+')';
  clearInterval(ownReT);let k=0;ownReT=setInterval(()=>{if(++k>20||document.hidden)clearInterval(ownReT);else ownLoad(true)},1000)};
+// v2.60 – „der Weg, den ich jedes Mal gehe“: Suchbegriff bei Pexels im Standardbrowser öffnen. Der Server öffnet, weil
+// Links aus dem eigenen Fenster heraus sonst nicht sicher im Browser landen. Mehrere Begriffe = je ein Tab.
+$('pexGo').onclick=async()=>{const t=$('terms').value.trim();if(!t){$('terms').focus();return}
+ const r=await api('/api/pexels_web',{terms:t}).catch(()=>null);$('ownMsg').textContent=r&&r.ok?ownHint():'⚠ Der Browser ließ sich nicht öffnen.'};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}

@@ -652,3 +652,7 @@
 - [x] Laufende Erkennung übernehmen statt neu starten
 - [x] Rendern wartet auf neu gerechnete iPhone-Clips
 - [ ] Auf dem Mac prüfen: „Kamera-Zoom erkannt“ im Bericht
+
+## v2.60 – erledigt (2026-12-25)
+- [x] Knopf „Pexels ↗“ in der Clip-Suche: Suchbegriff im Standardbrowser bei Pexels öffnen (ab 15 s)
+- [ ] Auf dem Mac prüfen: öffnet sich der Standardbrowser?

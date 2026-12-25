@@ -90,6 +90,12 @@ def search_pixabay(key, term, n=60, page=1):
     return out, more
 
 
+def pexels_urls(terms):
+    """Such-Links für die Pexels-Webseite, je Begriff einer (v2.60)."""
+    ts = list(dict.fromkeys(t.strip() for t in re.split(r"[,\n;]+", str(terms)) if t.strip()))[:8]
+    return ["https://www.pexels.com/search/videos/%s/?min_duration=15" % urllib.parse.quote(t, safe="") for t in ts]
+
+
 def search_pexels(key, term, orientation=None, n=40, page=1):
     params = {"query": term, "per_page": n, "page": page}
     if orientation:

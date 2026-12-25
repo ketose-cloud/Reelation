@@ -39,8 +39,8 @@ button.pri{margin-top:14px}
 .holdBtn{width:100%;min-height:84px;margin-top:14px;font-size:17px;border:2px dashed var(--acc);background:transparent;user-select:none;-webkit-user-select:none}
 .holdBtn.on{background:var(--acc);color:#14121f;border-style:solid}
 /* Clips */
-.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
-.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:stretch}
+.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search button{white-space:nowrap}.search #pexGo{margin:0;width:auto;min-height:46px;padding:0 16px}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
 #typeIdeas{margin:10px 0 0}#typeIdeas:empty{display:none}
 .srcs{margin-top:10px}.srcrow{display:flex;flex-wrap:wrap;gap:4px 22px}
 #pickCard .empty{padding:72px 20px}

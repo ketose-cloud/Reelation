@@ -53,6 +53,17 @@ def install_webview_bg():
     threading.Thread(target=run, daemon=True).start()
 
 
+def open_in_browser(url):
+    """Seite im Standardbrowser öffnen (v2.60). True, wenn es geklappt hat."""
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["open", url], timeout=15).returncode == 0
+        return webbrowser.open(url)
+    except (OSError, subprocess.SubprocessError, webbrowser.Error) as e:
+        logline("BROWSER: %r" % e)
+        return False
+
+
 def open_browser_window(url):
     """Chromium-Browser im App-Modus (eigenes Fenster ohne Tabs), sonst normaler Browser."""
     if sys.platform == "darwin" and want_window():

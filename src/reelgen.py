@@ -49,10 +49,11 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.59"
+VERSION = "2.60"
 
 
 CHANGELOG = [
+    ("2.60", ["Knopf „Pexels ↗“ neben „Suchen“: öffnet deinen Suchbegriff direkt bei Pexels im Standardbrowser (Videos ab 15 Sekunden)"]),
     ("2.59", ["Dein gefilmter Zoom kommt auch bei „Neu mischen“ und neuem Schnitt ins Video, auch bei Videos aus älteren Versionen und wenig Material",
               "„Text erkennen“ macht weiter, wenn er schon zuhört, statt von vorn anzufangen",
               "Bekommen deine iPhone-Clips gerade neue Farben, wartet das Rendern kurz darauf"]),
@@ -2349,6 +2350,12 @@ def search_pixabay(key, term, n=60, page=1):
                             "term": term, "src": "Pixabay", "page": h.get("pageURL", ""), "tags": h.get("tags", ""),
                             "thumb": pb_thumb(h), "preview": ((h.get("videos") or {}).get("tiny") or {}).get("url", "")})
     return out, more
+
+
+def pexels_urls(terms):
+    """Such-Links für die Pexels-Webseite, je Begriff einer (v2.60)."""
+    ts = list(dict.fromkeys(t.strip() for t in re.split(r"[,\n;]+", str(terms)) if t.strip()))[:8]
+    return ["https://www.pexels.com/search/videos/%s/?min_duration=15" % urllib.parse.quote(t, safe="") for t in ts]
 
 
 def search_pexels(key, term, orientation=None, n=40, page=1):
@@ -14188,8 +14195,8 @@ button.pri{margin-top:14px}
 .holdBtn{width:100%;min-height:84px;margin-top:14px;font-size:17px;border:2px dashed var(--acc);background:transparent;user-select:none;-webkit-user-select:none}
 .holdBtn.on{background:var(--acc);color:#14121f;border-style:solid}
 /* Clips */
-.search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:stretch}
-.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
+.search{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:stretch}
+.search textarea{min-height:46px;height:46px;resize:none;padding:11px 14px;line-height:1.4}.search button{white-space:nowrap}.search #pexGo{margin:0;width:auto;min-height:46px;padding:0 16px}.search .pri{margin:0;width:auto;min-height:46px;padding:0 24px}
 #typeIdeas{margin:10px 0 0}#typeIdeas:empty{display:none}
 .srcs{margin-top:10px}.srcrow{display:flex;flex-wrap:wrap;gap:4px 22px}
 #pickCard .empty{padding:72px 20px}
@@ -14590,7 +14597,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 </div></div></section>
 
 <section class="pane" id="p-clips" hidden><div class="lay">
-<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? Englisch findet mehr · Enter = suchen"></textarea><button class="pri" id="find">Suchen</button></div>
+<div class="card main" id="pickCard"><div class="search"><textarea id="terms" rows="1" placeholder="Wonach suchen? Englisch findet mehr · Enter = suchen"></textarea><button class="pri" id="find">Suchen</button><button type="button" id="pexGo" title="Diesen Begriff bei Pexels im Browser öffnen (Videos ab 15 s)">Pexels ↗</button></div>
 <div class="chips" id="typeIdeas"></div>
 <details class="help srcs"><summary>Quellen</summary><div class="srcrow">
 <label class="chk"><input type="checkbox" id="pixabay" checked> Pixabay</label>
@@ -14862,6 +14869,10 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
  if(r.loading&&r.loading.length)msg.textContent='Lädt noch: „'+r.loading[0].replace(/\.(crdownload|download|part)$/i,'')+'“';
  else if(!(r.busy||[]).length&&OWN.length===n0)msg.textContent='✓ Alles da ('+OWN.length+')';
  clearInterval(ownReT);let k=0;ownReT=setInterval(()=>{if(++k>20||document.hidden)clearInterval(ownReT);else ownLoad(true)},1000)};
+// v2.60 – „der Weg, den ich jedes Mal gehe“: Suchbegriff bei Pexels im Standardbrowser öffnen. Der Server öffnet, weil
+// Links aus dem eigenen Fenster heraus sonst nicht sicher im Browser landen. Mehrere Begriffe = je ein Tab.
+$('pexGo').onclick=async()=>{const t=$('terms').value.trim();if(!t){$('terms').focus();return}
+ const r=await api('/api/pexels_web',{terms:t}).catch(()=>null);$('ownMsg').textContent=r&&r.ok?ownHint():'⚠ Der Browser ließ sich nicht öffnen.'};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
@@ -17971,6 +17982,10 @@ class H(BaseHTTPRequestHandler):
             if sys.platform == "darwin":
                 subprocess.run(["open", "-R", path])
             self.send_json({"path": path})
+        elif u.path == "/api/pexels_web":                             # v2.60: Suche bei Pexels im Standardbrowser
+            urls = pexels_urls(b.get("terms", ""))
+            logline("PEXELS IM BROWSER: %s" % " ".join(urls))
+            self.send_json({"ok": bool(urls) and all([open_in_browser(x) for x in urls])})
         elif u.path == "/api/reveal":
             path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
             if b.get("own") and sys.platform == "darwin":            # v2.21: Ordner Reel-Clips im Finder
@@ -18480,6 +18495,17 @@ def install_webview_bg():
         ok = pip_install(["pywebview"], ["--use-pep517"])
         logline("Fenster-Modus: pywebview %s – ab dem nächsten Start eigenes Fenster" % ("installiert" if ok else "NICHT installiert"))
     threading.Thread(target=run, daemon=True).start()
+
+
+def open_in_browser(url):
+    """Seite im Standardbrowser öffnen (v2.60). True, wenn es geklappt hat."""
+    try:
+        if sys.platform == "darwin":
+            return subprocess.run(["open", url], timeout=15).returncode == 0
+        return webbrowser.open(url)
+    except (OSError, subprocess.SubprocessError, webbrowser.Error) as e:
+        logline("BROWSER: %r" % e)
+        return False
 
 
 def open_browser_window(url):

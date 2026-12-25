@@ -1,4 +1,5 @@
 CHANGELOG = [
+    ("2.60", ["Knopf „Pexels ↗“ neben „Suchen“: öffnet deinen Suchbegriff direkt bei Pexels im Standardbrowser (Videos ab 15 Sekunden)"]),
     ("2.59", ["Dein gefilmter Zoom kommt auch bei „Neu mischen“ und neuem Schnitt ins Video, auch bei Videos aus älteren Versionen und wenig Material",
               "„Text erkennen“ macht weiter, wenn er schon zuhört, statt von vorn anzufangen",
               "Bekommen deine iPhone-Clips gerade neue Farben, wartet das Rendern kurz darauf"]),

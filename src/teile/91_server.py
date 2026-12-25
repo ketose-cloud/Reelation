@@ -1019,6 +1019,10 @@ class H(BaseHTTPRequestHandler):
             if sys.platform == "darwin":
                 subprocess.run(["open", "-R", path])
             self.send_json({"path": path})
+        elif u.path == "/api/pexels_web":                             # v2.60: Suche bei Pexels im Standardbrowser
+            urls = pexels_urls(b.get("terms", ""))
+            logline("PEXELS IM BROWSER: %s" % " ".join(urls))
+            self.send_json({"ok": bool(urls) and all([open_in_browser(x) for x in urls])})
         elif u.path == "/api/reveal":
             path = os.path.join(OUT, os.path.basename(b.get("file") or ""))
             if b.get("own") and sys.platform == "darwin":            # v2.21: Ordner Reel-Clips im Finder
