@@ -153,5 +153,5 @@ Auftrag: aus den Beispielen und aus der Arbeit bekannter Gestalter eigene Stile 
 - **Webdesign 2026 (Webflow):** ganze Farbsysteme statt einer Akzentfarbe, Text als Hauptdarsteller, eine unverwechselbare Bewegung. → Paletten, „Glas“.
 
 ## Datamosh (v2.71, 25.12.2026)
-- **supermosh** (github.com/supermosh, GPL-3.0): Datamosh im Browser, von Nino Filiu. Seit v2.72 rechnet Reelation nach demselben Verfahren (x264 ohne B-Bilder, Vollbilder weg, Bewegungsbilder halten).
+- **supermosh** (github.com/supermosh, GPL-3.0): Datamosh im Browser, von Nino Filiu. Seit v2.73 rechnet Reelation nach demselben Verfahren (x264 ohne B-Bilder, Vollbilder weg, Bewegungsbilder halten).
 - Umsetzung: ffmpeg `libx264`, Vollbilder aus dem Strom nehmen oder Bewegungsbilder wiederholen (`54_mosh.py`).

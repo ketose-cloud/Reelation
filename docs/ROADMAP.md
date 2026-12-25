@@ -667,7 +667,7 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
-## v2.72 – Datamosh neu (2026-12-26)
+## v2.73 – Datamosh neu (2026-12-26)
 - [x] Gleiche Technik wie supermosh (H.264), nur zwischen verschiedenen Clips, Ende auf einem Schnitt
 - [ ] Auf dem Mac ansehen; Tempo im Mini prüfen
 - [ ] Von Nino Filiu noch einbauen: Brechung, Dreiton, MotionCam
@@ -675,6 +675,11 @@
 ## v2.71 – Datamosh (2026-12-25)
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
+
+## v2.72 – Tech-Video neu gestaltet (2026-12-25)
+- [x] Fünf neue Stile (Messblatt, Wellen, Schrift, Rauch, Sand), neue Schriften, Paletten und Staub-Technik
+- [x] Eigener Clip als Linienbild in „Wellen“
+- [ ] Rückmeldung zu Wirkung und Tempo auf dem Mac
 
 ## v2.70 – Tech-Video: Stil „Raum“ (2026-12-25)
 - [x] Punktraum mit eigenem Clip als Wand aus Blöcken (nur ein Clip, läuft in Schleife)

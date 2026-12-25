@@ -1,24 +1,24 @@
 /* ---------- v2.69: Tech-Video – Daten, Farben, Werkzeug ----------
    Reine Rechnung: stMale(ctx, W, H, t, D, O) malt das Bild zur Zeit t (Sekunden ab Ausschnitt-Anfang). Vorschau und fertiges Video rufen dieselbe
    Funktion auf, deshalb sehen beide gleich aus. Kein Zufall und kein Gedächtnis zwischen den Bildern: gleicher Zeitpunkt = gleiches Bild.
-   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen, clip}. Die Stile stehen in 83_studio_mehr.js und 83_studio_raum.js. */
-// Paletten: fünf Farben, die in jeder Reihenfolge zusammen funktionieren. Die erste ist der Grund, dann Schlagzeug, Bass, Akkorde, Melodie.
-// „Farben tauschen“ rückt alle um eins weiter – so ergibt jede Palette fünf Fassungen.
+   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen, clip}. Die Stile stehen in 83_studio_mehr.js und 83_studio_wellen.js.
+   v2.72: von Grund auf neu – Haarlinien und echte Messwerte statt großer Farbflächen, eine Akzentfarbe, feine Schrift, Körnung. */
+// Paletten: Grund, Tinte, Akzent und zwei Nebenfarben. Gezeichnet wird fast alles in Tinte, der Akzent gehört dem, was gerade klingt.
+// „Farben tauschen“ dreht Grund und Tinte um (Negativ) und nimmt danach die nächste Akzentfarbe.
 const ST_FARBEN={
- ziegel:{n:'Ziegel',f:['#efe6d6','#d63f28','#1c2b57','#e9a727','#8db8cc']},
- kobalt:{n:'Kobalt',f:['#2142dc','#ffcf33','#0b1440','#f6f0e4','#ff7452']},
- pflaume:{n:'Pflaume',f:['#35102f','#ff5d3b','#f7a8c4','#ffe2c2','#8364ff']},
- wald:{n:'Wald',f:['#0f3a32','#f3e4c4','#ef7d43','#5fc09a','#e2c53d']},
- lachs:{n:'Lachs',f:['#ffb9a0','#c4203b','#123c48','#fff3e4','#f27a1a']},
- minze:{n:'Minze',f:['#bfe3d0','#ff5a4a','#10333f','#f8f4e3','#3f7fe0']},
- nacht:{n:'Nacht',f:['#0b0d14','#ff4b2b','#4d62ff','#f0eadf','#1fc2a0']},
- graphit:{n:'Graphit',f:['#e8e8e4','#ff4418','#17181b','#8e8f92','#c2c3c2']}};
-const ST_ANS={partitur:{n:'Partitur',std:'ziegel'},module:{n:'Module',std:'kobalt'},streifen:{n:'Streifen',std:'lachs'},schrift:{n:'Schrift',std:'minze'},glas:{n:'Glas',std:'pflaume'},raum:{n:'Raum',std:'nacht'}};
+ papier:{n:'Papier',f:['#ebe9e3','#171614','#e5401a','#a67c1e','#4f7f8f']},
+ weiss:{n:'Weiß',f:['#ffffff','#0b0b0b','#0b0b0b','#e0311c','#1f4fe0']},
+ nebel:{n:'Nebel',f:['#dde4e4','#10181b','#0b8fb0','#d8503a','#5a55b8']},
+ rosa:{n:'Rosa',f:['#f1dcdd','#2b1118','#d11a56','#7a4fc4','#c95f22']},
+ nacht:{n:'Nacht',f:['#0c0c0b','#ece7da','#ff5a2b','#4fa3bb','#9a89e6']},
+ tinte:{n:'Tinte',f:['#0a1230','#e4eaf6','#7fb2ff','#f3b07c','#a48ff0']},
+ glut:{n:'Glut',f:['#170504','#ffdcb4','#ee3f1c','#e79a3c','#7fa9b5']},
+ wald:{n:'Wald',f:['#0f1f1a','#e2eadf','#a4d68c','#e0b765','#62b0aa']}};
+const ST_ANS={blatt:{n:'Messblatt',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Rauch',std:'weiss'},sand:{n:'Sand',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
-const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join('');
-// Schriftfarbe auf einem Grund: die kräftigste Farbe der Palette, sonst fast Schwarz oder fast Weiß
-function stSchriftF(bg,F){const b=F.slice().sort((x,y)=>stKon(y,bg)-stKon(x,bg))[0];if(stKon(b,bg)>=6)return b;return stKon('#111114',bg)>stKon('#fdfbf6',bg)?'#111114':'#fdfbf6'}
-function stPalette(k,d){const P=(ST_FARBEN[k]||ST_FARBEN.ziegel).f,F=P.map((_,i)=>P[(i+(d||0))%5]),bg=F[0],ink=stSchriftF(bg,F);return{F,bg,ink,drums:F[1],bass:F[2],akkorde:F[3],melodie:F[4],fx:F[4],stimme:F[3]}}
+const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join(''),stRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),stRgba=(h,a)=>'rgba('+stRgb(h).join()+','+a+')';
+function stPalette(k,d){d=((d||0)%6+6)%6;const P=(ST_FARBEN[k]||ST_FARBEN.papier).f,um=d&1,z=d>>1,bg=um?P[1]:P[0],ink=um?P[0]:P[1],les=f=>{let g=f;for(let i=0;i<8&&stKon(g,bg)<2.6;i++)g=stMisch(g,ink,.16);return g},N=[2,3,4].map(i=>les(P[2+(i-2+z)%3])),F=[bg,ink,...N],g=p=>stMisch(bg,ink,p);
+ return{F,bg,ink,akz:N[0],b:N[1],c:N[2],dunkel:stHell(bg)<.2,g,drums:ink,bass:N[1],akkorde:N[0],melodie:N[2],fx:N[2],stimme:N[2]}}
 const stKl=(x,a=0,b=1)=>x<a?a:x>b?b:x,stMix=(a,b,p)=>a+(b-a)*p,stRnd=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
 
 /* ---- Daten: Projekt + Song-Stelle → alles in Sekunden ab Ausschnitt-Anfang ---- */
@@ -72,7 +72,11 @@ class StMal{
  // weicher Verlauf 0…1 und Drehung mit Überschwingen
  sanft(x){x=stKl(x);return x*x*(3-2*x)}
  feder(a,d=.09,f=2.6){return a<=0?0:1-Math.exp(-a/d)*Math.cos(2*Math.PI*f*a*(this.vs?1:0))}
- schrift(px,g=700,b='extra-condensed'){this.c.font=g+' '+b+' '+px+"px 'rg-archivo','Helvetica Neue',Arial,sans-serif"}
+ schrift(px,g=500){this.c.font=g+' '+px+"px 'rg-text','Helvetica Neue',Arial,sans-serif"}
+ mono(px,g=400){this.c.font=g+' '+px+"px 'rg-mono',Menlo,monospace"}
+ // Beschriftung (px in 1080er-Einheiten) und Haarlinie
+ b(x,X,Y,f,al,px=19,g=400){this.mono(px*this.u,g);this.s(x,X,Y,f,al)}
+ linie(x0,y0,x1,y1,f,w=1.2){const c=this.c;c.strokeStyle=f;c.lineWidth=Math.max(.7,w*this.u);c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke()}
  s(x,X,Y,f,al='left'){const c=this.c;c.fillStyle=f;c.textAlign=al;c.fillText(x,X,Y)}
  r(x,y,w,h,f){this.c.fillStyle=f;this.c.fillRect(x,y,w,h)}
  rahmen(x,y,w,h,fn){const c=this.c;c.save();c.beginPath();c.rect(x,y,w,h);c.clip();fn();c.restore()}
@@ -89,14 +93,35 @@ class StMal{
  /* Text: aktuelle Zeile, und wie weit ihr Platz im Bild offen ist (0…1; kurze Pausen halten ihn offen) */
  zeile(){if(!this.mitText)return null;const Z=this.O.zeilen,t=this.t;let i=-1;for(let j=0;j<Z.length;j++)if(Z[j].s-.12<=t)i=j;else break;if(i<0||t>=Z[i].bis+.0)return null;return Object.assign({i},Z[i])}
  offen(auf=.32){if(!this.mitText)return 0;const t=this.t;let a=null,b=null;for(const z of this.O.zeilen){if(b!=null&&z.s-b<1.3)b=Math.max(b,z.bis);else{if(b!=null&&t<=b+auf)break;a=z.s-.12;b=z.bis}}return a==null?0:this.sanft((t-a+auf)/auf)*this.sanft((b+auf-t)/auf)}
- // größter Satz, der in w × h passt: {px, R: [[{x, i, X, b}]], h}
- satz(ws,w,h,max,g=800,b='extra-condensed',zab=.92){const c=this.c;for(let px=max;px>8*this.u;px*=.94){this.schrift(px,g,b);const sp=px*.2,R=[[]];let X=0,ok=1;ws.forEach((x,i)=>{const bw=c.measureText(x).width;if(bw>w)ok=0;if(X&&X+bw>w){R.push([]);X=0}R[R.length-1].push({x,i,X,b:bw});X+=bw+sp});if(ok&&R.length*px*zab<=h)return{px,R,h:R.length*px*zab,la:px*zab}}return null}
- // Zeile Wort für Wort: kommende Wörter blass, das gesungene springt an und zittert nach
- wortweise(z,x,y,w,h,o){const S=this.satz(z.w.map(q=>o.gross?q.x.toUpperCase():q.x),w,h,o.max,o.g,o.b,o.zab),{c,t}=this;if(!S)return null;let Y=y+(o.unten?h-S.h:o.mitte?(h-S.h)/2:0)+S.la*.84;S.R.forEach(R=>{const e=R[R.length-1],vx=o.zentr?(w-e.X-e.b)/2:0;R.forEach(q=>{const W=z.w[q.i],a=t-W.t,bis=z.w[q.i+1]?z.w[q.i+1].t:z.e,jetzt=a>=0&&t<bis,k=S.px/(100*this.u);this.schrift(S.px,o.g,o.b);
-   c.globalAlpha=a<0?(o.blass==null?.26:o.blass):1;this.s(q.x,x+vx+q.X+this.vib(a,17,.1)*k*1.4,Y-S.px*.06*this.stoss(a,.07)+this.vib(a,13,.15)*k*2.4,jetzt&&o.jetzt?o.jetzt:o.f)});Y+=S.la});c.globalAlpha=1;return S}
- // kleine Kopfzeile: Name, Titel, Tempo und Takt
- kopf(f,y=this.ro){const{D,O,u}=this,px=(this.hoch?30:25)*u,x0=this.rx,x1=this.W-this.rx,q=this.takt(),re=(D.bpm?Math.round(D.bpm)+' BPM':'')+'   '+Math.max(1,q.n)+'.'+(1+stKl(Math.floor((this.t-q.t)/(D.takt||2)*D.zaehler+.001),0,D.zaehler-1));this.schrift(px,600,'normal');const c=this.c;this.s(re,x1,y+px*.8,f,'right');const platz=x1-x0-c.measureText('000 BPM   000.0').width-30*u;
-  let a=O.name||'',b=O.titel||'';this.schrift(px,800,'normal');const wa=a?c.measureText(a).width+px*.55:0;this.schrift(px,500,'normal');while(b.length>2&&wa+c.measureText(b).width>platz)b=b.slice(0,-1);this.s(b,x0+wa,y+px*.8,f);this.schrift(px,800,'normal');this.s(a,x0,y+px*.8,f);return y+px*1.5}
+ // größter Satz, der in w × h passt: {px, R: [[{x, i, X, b}]], h, la}
+ satz(ws,w,h,max,g=500,zab=1.02){const c=this.c;for(let px=max;px>8*this.u;px*=.95){this.schrift(px,g);const sp=c.measureText('n n').width-c.measureText('nn').width,R=[[]];let X=0,ok=1;ws.forEach((x,i)=>{const bw=c.measureText(x).width;if(bw>w)ok=0;if(X&&X+bw>w){R.push([]);X=0}R[R.length-1].push({x,i,X,b:bw});X+=bw+sp});if(ok&&R.length*px*zab<=h)return{px,R,h:R.length*px*zab,la:px*zab}}return null}
+ // Songtext: jedes Wort erscheint, wenn es gesungen wird, an seinem festen Platz. Es schwingt kurz nach wie eine Saite, mehr nicht.
+ text(x,y,w,h,o={}){const z=this.zeile();if(!z)return null;const S=this.satz(z.w.map(q=>q.x),w,h,(o.max||84)*this.u,o.g),{c,t,u}=this;if(!S)return null;let Y=y+(o.unten?h-S.h:0)+S.la*.8;const aus=this.sanft((z.bis-t)/.1);
+  S.R.forEach(R=>{R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.02)return;this.schrift(S.px,o.g||500);c.globalAlpha=this.sanft((a+.02)/.07)*aus;this.s(q.x,x+q.X,Y+this.vib(a,15,.1)*S.px/u*.035,o.f||this.P.ink)});Y+=S.la});c.globalAlpha=1;return S}
+ // Kopfzeile: Name, Titel, Tempo und Takt – klein, alle Stile gleich
+ kopf(y=this.ro){const{D,O,u,P,c}=this,px=25*u,x0=this.rx,x1=this.W-this.rx,q=this.takt(),re=(D.bpm?Math.round(D.bpm)+' BPM  ':'')+String(Math.max(1,q.n)).padStart(2,'0')+'.'+(1+stKl(Math.floor((this.t-q.t)/(D.takt||2)*D.zaehler+.001),0,D.zaehler-1)),Y=y+px*.8;this.mono(21*u);this.s(re,x1,Y,P.g(.62),'right');const platz=x1-x0-c.measureText(re).width-40*u;
+  let a=O.name||'',b=O.titel||'';this.schrift(px,600);const wa=a?c.measureText(a).width+px*.5:0;this.schrift(px,400);while(b.length>2&&wa+c.measureText(b).width>platz)b=b.slice(0,-1);this.s(b,x0+wa,Y,P.g(.62));this.schrift(px,600);this.s(a,x0,Y,P.ink);return y+px*1.6}
+ // Filmkorn: hält weiche Verläufe streifenfrei und nimmt dem Bild das Glatte
+ korn(st=.06){const c=this.c,n=Math.floor((this.t+this.D.start)*24),k=Math.max(1,this.u),g=stKorn(),s=g.width*k;c.save();c.globalAlpha=st*Math.min(1,.4+.6*this.u);c.imageSmoothingEnabled=k>1;const x0=-stRnd(n)*s,y0=-stRnd(n+.5)*s;for(let y=y0;y<this.H;y+=s)for(let x=x0;x<this.W;x+=s)c.drawImage(g,x,y,s,s);c.restore()}
 }
+let stKornB=null;function stKorn(){if(stKornB)return stKornB;const n=384,cv=stKornB=document.createElement('canvas');cv.width=cv.height=n;const g=cv.getContext('2d'),I=g.createImageData(n,n),d=I.data;for(let i=0;i<n*n;i++){const v=stRnd(i*.731)+stRnd(i*1.317+9)-1,j=i*4;d[j]=d[j+1]=d[j+2]=v>0?255:0;d[j+3]=Math.abs(v)*255}g.putImageData(I,0,0);return cv}
+// Leinwand auf Größe bringen und leeren
+function stLein(cv,w,h){if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}else cv.getContext('2d').clearRect(0,0,w,h);return cv}
+const ST_TON=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],stTon=k=>ST_TON[(k%12+12)%12]+(Math.floor(k/12)-1);
+
+/* ---- Staub: zehntausende Punkte werden zu Dichte zusammengezählt und erst am Ende in Farbe übersetzt. So entstehen echte Grauwerte aus feinem Korn statt
+   einzelner Kreise. Gewicht 1 = ein Punkt in 1080er-Größe; kleinere Leinwände bekommen dieselbe Helligkeit. ---- */
+class StStaub{
+ constructor(w,h){this.w=w;this.h=h;this.d=new Float32Array(w*h);this.F=null;this.cv=document.createElement('canvas');this.cv.width=w;this.cv.height=h;this.g=this.cv.getContext('2d');this.I=this.g.createImageData(w,h)}
+ leer(farbig){this.d.fill(0);if(farbig){if(!this.F)this.F=new Float32Array(this.w*this.h*3);else this.F.fill(0)}this.farbig=farbig;return this}
+ p(x,y,k){const X=x|0,Y=y|0,w=this.w;if(x<0||y<0||X>=w-1||Y>=this.h-1)return;const a=x-X,b=y-Y,i=Y*w+X,d=this.d,q=k*b,o=k-q;d[i]+=o*(1-a);d[i+1]+=o*a;d[i+w]+=q*(1-a);d[i+w+1]+=q*a}
+ pf(x,y,k,r,g,b){const X=x|0,Y=y|0,w=this.w;if(x<0||y<0||X>=w-1||Y>=this.h-1)return;const a=x-X,e=y-Y,i=Y*w+X,d=this.d,F=this.F,q=k*e,o=k-q;for(let n=0;n<4;n++){const j=i+(n&1)+(n>1?w:0),v=(n>1?q:o)*(n&1?a:1-a),z=j*3;d[j]+=v;F[z]+=v*r;F[z+1]+=v*g;F[z+2]+=v*b}}
+ // fertig(Tinte, Stärke): legt den Staub auf c; hell = dichte Stellen laufen Richtung dieser Farbe
+ fertig(c,f,st=1,hell){const{d,F,w,h}=this,D=this.I.data,[r,g,b]=stRgb(f),H=hell?stRgb(hell):null,T=stExp;for(let i=0,j=0,n=w*h;i<n;i++,j+=4){const v=d[i]*st;if(v<.002){D[j+3]=0;continue}const a=v>=7.99?1:T[v*128|0];D[j+3]=a*255;if(this.farbig&&F){const q=d[i],z=i*3;let R=F[z]/q,G=F[z+1]/q,B=F[z+2]/q;if(H){const m=v>1?Math.min(.85,(v-1)*.22):0;R+=(H[0]-R)*m;G+=(H[1]-G)*m;B+=(H[2]-B)*m}D[j]=R;D[j+1]=G;D[j+2]=B}else{D[j]=r;D[j+1]=g;D[j+2]=b}}this.g.putImageData(this.I,0,0);c.drawImage(this.cv,0,0)}
+}
+const stExp=new Float32Array(1024).map((_,i)=>1-Math.exp(-(i+.5)/128)),stStaubM=new Map();
+function stStaub(w,h,farbig){const k=w+'x'+h;let S=stStaubM.get(k);if(!S){if(stStaubM.size>3)stStaubM.delete(stStaubM.keys().next().value);stStaubM.set(k,S=new StStaub(w,h))}return S.leer(farbig)}
+// Zufallstabelle: für viele Punkte schneller als stRnd
+const stZ=new Float32Array(1<<18).map((_,i)=>stRnd(i*.6180339+i%977*.137));
 const ST_STIL={};
-function stMale(c,W,H,t,D,O){const m=new StMal(c,W,H,t,D,O);c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.globalCompositeOperation='source-over';c.textBaseline='alphabetic';c.lineJoin='round';c.lineCap='butt';m.r(0,0,W,H,m.P.bg);c.save();(ST_STIL[O.ansicht]||ST_STIL.partitur)(m);c.restore()}
+function stMale(c,W,H,t,D,O){const m=new StMal(c,W,H,t,D,O);c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.globalCompositeOperation='source-over';c.textBaseline='alphabetic';c.lineJoin='round';c.lineCap='butt';m.r(0,0,W,H,m.P.bg);c.save();(ST_STIL[O.ansicht]||ST_STIL.blatt)(m);c.restore()}

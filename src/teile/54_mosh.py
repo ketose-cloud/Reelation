@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Datamosh (v2.71, neu gerechnet in v2.72)
+# ---------------------------------------------------------------- Datamosh (v2.71, neu gerechnet in v2.73)
 # Nachricht 25.12.: „will ich unbedingt haben“ (Beispiel: supermosh.github.io von Nino Filiu).
 # Echtes Datamoshing, kein Filter: Ein Video speichert nur selten ganze Bilder, dazwischen steht nur, wohin sich die Blöcke bewegen. Fehlt an
 # einem Schnitt das ganze Bild, malt die Bewegung der neuen Einstellung mit den Pixeln der alten („Schmelzen“). Wird ein Bewegungs-Bild
