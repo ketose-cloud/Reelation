@@ -601,3 +601,12 @@
 - [x] Text-Vorschau = Video bei jedem Stil (ein Seitenplan für Vollschreiben/Collage, übrige Stile in Videogröße gerechnet)
 - [x] Neuer Untertitel „Kassette“ (Magenta, Videoband)
 - [ ] Farbe „Auto“: Vorschau kennt den Hintergrund nicht (löst sich, wenn „Video + Text“ auf dem neuen Bildmotor läuft)
+
+## Fest gewünscht (25.12.2026): Mini-Schnittplatz mit mehreren Clips
+„mehrere Clips reinladen und daraus so ein Hin- und Herschneiden bauen – ein kleiner, effektiver Editor“
+- [ ] Mehrere Videos in den Schnittplatz laden (Leiste mit Clips; reinziehen oder „＋ Clip“), je Clip eigener Zuschnitt/Neigung
+- [ ] Hin und Her: Taste 1–9 bzw. Antippen wechselt am Spielkopf zu diesem Clip, auch während es läuft (wie Multicam)
+- [ ] Performance-Clips zum selben Song legt die Lippensync-Suche von selbst richtig – beim Wechsel bleibt der Mund auf dem Text
+- [ ] Clips ohne Song (Stimmung, Auto, Stadt) laufen beim nächsten Wechsel dort weiter, wo sie aufgehört haben
+- Umbau: Stücke (`RECE`/`RECV`/`RECX`) bekommen ihre Quelle; `RECF`, `recDur`, `RECC`, `recStrip`, `MM.q` und Masken je Quelle statt einmal; `MM.plan.src` = (Quelle, Bild);
+  Server: `mini_edl`, `mini_ton_graph`, `maske_auftrag`, `build_mini` mit Quelle je Stück. Nicht vorher zu einer Datei zusammenrechnen: dann gäbe es nur einen Zuschnitt für alle.
