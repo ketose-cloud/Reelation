@@ -19,7 +19,8 @@
 /* v2.49 – Durchgang mit frischem Blick */
 :root{color-scheme:dark}
 #post #lookBox+*,#post .looks{margin-bottom:0}#post>h3{margin-top:20px}
-@media(max-width:1300px){#p-text .tbar label[for=wpc]{display:none}#p-text .tbar{flex-wrap:nowrap}#p-text .tbar button,#p-text .tbar .chk{white-space:nowrap;padding-left:12px;padding-right:12px}#p-text .tbar .chk{padding:0}}
+@media(max-width:1300px){#p-text .tbar label[for=wpc]{display:none}#p-text .tbar{flex-wrap:nowrap;gap:6px}#p-text .tbar button,#p-text .tbar .chk{white-space:nowrap;padding-left:10px;padding-right:10px;flex:none}#p-text .tbar .tsp{min-width:0}#p-text #wpc{flex:0 1 auto;min-width:0;width:auto;max-width:130px}#p-text .tbar .chk{padding:0}}
+@media(max-width:1120px){#p-text .tbar{flex-wrap:wrap}#p-text #wpc{flex:none;max-width:none}}
 [hidden]{display:none!important}
 .ic{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
 .tools button{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}.tools button:hover:not(:disabled) .ic{color:var(--acc)}

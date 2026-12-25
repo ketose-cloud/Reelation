@@ -29,7 +29,7 @@
 #weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #capLoop{width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}#capLoop.on{color:var(--acc);border-color:var(--acc)}
 #capRate{width:48px;padding:0;flex:none}#capRate.on{color:var(--acc);border-color:var(--acc)}
-#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0}
+#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0;padding:0 16px}
 .stN{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--mut);max-width:50%}.stN[hidden]{display:none}.stN>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stN button{width:36px;min-height:36px;padding:0;margin:0}
 .uq{position:absolute;left:46px;right:46px;top:0;height:38px;padding:0 11px;box-sizing:border-box;font-size:15px;line-height:38px;color:transparent;white-space:pre;overflow:hidden;pointer-events:none}.uq b{font-weight:inherit;text-decoration:underline dotted #ff9f43 2px;text-underline-offset:4px}
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}

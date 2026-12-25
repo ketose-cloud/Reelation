@@ -14029,7 +14029,8 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 /* v2.49 – Durchgang mit frischem Blick */
 :root{color-scheme:dark}
 #post #lookBox+*,#post .looks{margin-bottom:0}#post>h3{margin-top:20px}
-@media(max-width:1300px){#p-text .tbar label[for=wpc]{display:none}#p-text .tbar{flex-wrap:nowrap}#p-text .tbar button,#p-text .tbar .chk{white-space:nowrap;padding-left:12px;padding-right:12px}#p-text .tbar .chk{padding:0}}
+@media(max-width:1300px){#p-text .tbar label[for=wpc]{display:none}#p-text .tbar{flex-wrap:nowrap;gap:6px}#p-text .tbar button,#p-text .tbar .chk{white-space:nowrap;padding-left:10px;padding-right:10px;flex:none}#p-text .tbar .tsp{min-width:0}#p-text #wpc{flex:0 1 auto;min-width:0;width:auto;max-width:130px}#p-text .tbar .chk{padding:0}}
+@media(max-width:1120px){#p-text .tbar{flex-wrap:wrap}#p-text #wpc{flex:none;max-width:none}}
 [hidden]{display:none!important}
 .ic{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
 .tools button{display:inline-flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}.tools button:hover:not(:disabled) .ic{color:var(--acc)}
@@ -14083,7 +14084,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 #weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #capLoop{width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}#capLoop.on{color:var(--acc);border-color:var(--acc)}
 #capRate{width:48px;padding:0;flex:none}#capRate.on{color:var(--acc);border-color:var(--acc)}
-#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0}
+#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0;padding:0 16px}
 .stN{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--mut);max-width:50%}.stN[hidden]{display:none}.stN>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stN button{width:36px;min-height:36px;padding:0;margin:0}
 .uq{position:absolute;left:46px;right:46px;top:0;height:38px;padding:0 11px;box-sizing:border-box;font-size:15px;line-height:38px;color:transparent;white-space:pre;overflow:hidden;pointer-events:none}.uq b{font-weight:inherit;text-decoration:underline dotted #ff9f43 2px;text-underline-offset:4px}
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
