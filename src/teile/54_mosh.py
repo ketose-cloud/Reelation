@@ -1,35 +1,87 @@
-# ---------------------------------------------------------------- Datamosh (v2.71)
-# Nachricht 25.12.: „will ich unbedingt haben“ (Beispiel: supermosh.github.io, GPL → nichts daraus übernommen, die Technik selbst gebaut).
+# ---------------------------------------------------------------- Datamosh (v2.71, neu gerechnet in v2.72)
+# Nachricht 25.12.: „will ich unbedingt haben“ (Beispiel: supermosh.github.io von Nino Filiu).
 # Echtes Datamoshing, kein Filter: Ein Video speichert nur selten ganze Bilder, dazwischen steht nur, wohin sich die Blöcke bewegen. Fehlt an
-# einem Schnitt das ganze Bild, schiebt die Bewegung der neuen Einstellung die Pixel der alten („Schmelzen“). Wird ein Bewegungs-Bild
-# wiederholt, zieht es Schlieren („Ziehen“). Gerechnet wird mit MPEG-4 aus ffmpeg: Einstellung kodieren, Bilder umsortieren, wieder dekodieren.
+# einem Schnitt das ganze Bild, malt die Bewegung der neuen Einstellung mit den Pixeln der alten („Schmelzen“). Wird ein Bewegungs-Bild
+# wiederholt, zieht es Schlieren („Ziehen“).
+# Nachricht 26.12.: „bei weitem nicht so cool wie das, was er selber gemacht hatte“. Zwei Gründe: MPEG-4 schiebt grobe 16er-Blöcke, und das Video
+# floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
+# Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
 MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
-MOSH_KURZ = 544             # kurze Seite beim Rechnen: Blöcke sind im fertigen Bild doppelt so groß, das Bild fließt statt zu bröseln
-MOSH_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
+MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
+MOSH_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_X264 = ("ref=1:bframes=0:keyint=infinite:scenecut=0:weightp=0:threads=1:slices=1:sliced-threads=0:mbtree=0:rc-lookahead=0:"
+             "me=umh:subme=7:merange=48:partitions=all")          # jedes Bild baut nur auf dem Bild direkt davor auf → Bilder lassen sich umhängen
 
 
 def mosh_mass(W, H):
-    k = MOSH_KURZ / float(min(W, H))
+    k = min(1.0, MOSH_KURZ / float(min(W, H)))
     return max(16, int(round(W * k / 16)) * 16), max(16, int(round(H * k / 16)) * 16)
 
 
 def _mosh_roh(ein, vf, w, h, n, q):
-    """Bilder als MPEG-4-Rohstrom: ein ganzes Bild, danach nur noch Bewegung."""
+    """Bilder als H.264-Rohstrom: ein ganzes Bild, danach nur noch Bewegung."""
     r = subprocess.run([FFMPEG, "-v", "error"] + ein + ["-an", "-vf", (vf + "," if vf else "") + "scale=%d:%d:flags=area,setsar=1,format=yuv420p" % (w, h),
-                        "-frames:v", str(n), "-c:v", "mpeg4", "-q:v", str(q), "-bf", "0", "-g", "9999", "-strict", "-2",
-                        "-sc_threshold", "1000000000", "-threads", "1", "-f", "m4v", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        "-frames:v", str(n), "-c:v", "libx264", "-profile:v", "high", "-level", "5.1", "-preset", "medium", "-crf", str(q),
+                        "-x264-params", MOSH_X264, "-f", "h264", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if r.returncode or not r.stdout:
         raise RuntimeError("Datamosh: " + r.stderr.decode("utf-8", "ignore")[-300:])
     return r.stdout
 
 
+class _Bits:
+    """Liest den Anfang eines H.264-Pakets Bit für Bit."""
+
+    def __init__(self, b):
+        self.b, self.p = b, 0
+
+    def u(self, n):
+        v = 0
+        for _ in range(n):
+            v = v * 2 + (self.b[self.p >> 3] >> (7 - (self.p & 7)) & 1)
+            self.p += 1
+        return v
+
+    def ue(self):
+        n = 0
+        while not self.u(1):
+            n += 1
+        return (1 << n) - 1 + (self.u(n) if n else 0)
+
+
+def _nal_frei(b):
+    """Füll-Bytes (00 00 03) raus."""
+    return re.sub(b"\x00\x00\x03", b"\x00\x00", b)
+
+
 def _mosh_bilder(b):
-    """Rohstrom zerlegen → (Kopf, [(ganzes Bild?, Bytes)])."""
-    at = [m.start() for m in re.finditer(b"\x00\x00\x01\xb6", b)]
-    if not at:
+    """Rohstrom zerlegen → (SPS, PPS, [Bild-Pakete], Bits der Bildnummer). Das erste Paket ist das ganze Bild, danach kommt nur Bewegung."""
+    at = [m.start() for m in re.finditer(b"\x00\x00\x01", b)]
+    N = [b[i + 3:j].rstrip(b"\x00") for i, j in zip(at, at[1:] + [len(b)])]
+    art = lambda *k: [x for x in N if x and x[0] & 31 in k]
+    if not art(7) or not art(8) or not art(5):
         raise RuntimeError("Datamosh: keine Bilder")
-    return b[:at[0]], [(b[i + 4] >> 6 == 0, b[i:j]) for i, j in zip(at, at[1:] + [len(b)])]
+    r = _Bits(_nal_frei(art(7)[0]))
+    r.u(8)
+    profil = r.u(8)
+    r.u(16)
+    r.ue()
+    if profil >= 100:
+        r.ue(), r.ue(), r.ue(), r.u(2)
+    return art(7)[0], art(8)[0], art(1, 5), r.ue() + 4
+
+
+def _mosh_nummer(x, bits, nr):
+    """Bildnummer im Paket neu setzen: Der Dekoder soll glauben, die umgehängten Bilder folgten lückenlos aufeinander."""
+    y = bytearray(_nal_frei(x))
+    r = _Bits(y)
+    r.u(8), r.ue(), r.ue(), r.ue()
+    for k in range(bits):
+        q = r.p + k
+        m = 128 >> (q & 7)
+        y[q >> 3] = y[q >> 3] | m if nr >> (bits - 1 - k) & 1 else y[q >> 3] & ~m
+    return re.sub(b"\x00\x00(?=[\x00-\x03])", b"\x00\x00\x03", bytes(y))
 
 
 def _mosh_regung(ein, vf, n):
@@ -53,7 +105,7 @@ def mosh_folge(n, art, regung, fps=30.0):
         a = t + max(1, int((0.1 if art == "ziehen" else 0.22) * (ende - t)))
         b = max(a + 1, t + int(0.45 * (ende - t)))
         m = max(range(a, min(b, n)), key=lambda i: regung[i] if i < len(regung) else 0.0)
-        lang = min(int(0.9 * fps), int(0.5 * (ende - t)))
+        lang = min(int((0.9 if art == "ziehen" else 0.4) * fps), int(0.5 * (ende - t)))
         for i in range(m, min(n, m + lang)):
             f[i] = m
         t = ende
@@ -63,25 +115,37 @@ def mosh_folge(n, art, regung, fps=30.0):
 def mosh_strom(basis, szenen, art, w, h, fps=30.0):
     """basis = (ffmpeg-Eingabe, Filter) des Bilds, das zerfließt; szenen = [(Eingabe, Filter, Bilder)]. → Rohstrom: erst das Ausgangsbild
     (gehört nicht zum Ergebnis), dann genau so viele Bilder, wie die Szenen zusammen haben."""
-    kopf, b0 = _mosh_bilder(_mosh_roh(basis[0], basis[1], w, h, 1, 2))
-    aus = [kopf, b0[0][1]]
-    for ein, vf, n in szenen:
+    sps, pps, b0, bits = _mosh_bilder(_mosh_roh(basis[0], basis[1], w, h, 1, 12))
+    aus, nr = [sps, pps, b0[0]], 0
+
+    def eine(k):
+        ein, vf, n = szenen[k]
         reg = _mosh_regung(ein, vf, n)
-        if sum(reg) / max(1, len(reg)) < 0.45:           # steht still → es gibt nichts, was schieben könnte: langsam hineinfahren
-            vf = (vf + "," if vf else "") + "scale=%d:%d,setsar=1,zoompan=z='1+0.006*on':d=1:x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':s=%dx%d:fps=%.4f" % (w * 2, h * 2, w, h, fps)
-        P = _mosh_bilder(_mosh_roh(ein, vf, w, h, n, 6))[1]
-        gut = [i for i, x in enumerate(P) if not x[0]]
-        if not gut:                                       # nur ein Bild lang: das letzte bleibt stehen
-            aus += [aus[-1] if len(aus) > 2 else b0[0][1]] * n
-            continue
-        for i in mosh_folge(n, art, reg, fps):            # ganze Bilder fallen weg, an ihrer Stelle steht die nächste Bewegung
-            aus.append(P[min(gut, key=lambda j: abs(j - i) + (0.5 if j < i else 0))][1])
-    return b"".join(aus)
+        still = sum(reg) / max(1, len(reg)) < MOSH_STILL
+        vf = (vf + "," if vf else "") + "hqdn3d=3:2:5:4"      # Korn weg: sonst hält der Encoder Rauschen für Bewegung und das Bild wird schmutzig
+        if still:                                         # steht fast still → es gibt nichts, was schieben könnte: eine Kamera schwankt mit,
+            # so zeichnen sich die Umrisse des neuen Bilds ins alte
+            vf += (",scale=%d:%d,setsar=1,zoompan=z=1.3:d=1:x='(iw-iw/zoom)*(0.5%s0.5*sin(on*2*PI/%.1f))':y='(ih-ih/zoom)*(0.5+0.2*sin(on*2*PI/%.1f))':s=%dx%d:fps=%.4f,gblur=sigma=%.2f"
+                   % (w * 2, h * 2, "-+"[k % 2], 1.5 * fps, 2.4 * fps, w, h, fps, 3 * min(w, h) / 864.0))     # weich, sonst zeichnet jedes Blatt Schmutz ins alte Bild
+        return reg, _mosh_bilder(_mosh_roh(ein, vf, w, h, n, 30))
+    with ThreadPoolExecutor(4) as ex:
+        fertig = list(ex.map(eine, range(len(szenen))))
+    for (ein, vf, n), (reg, (_, pps, P, _)) in zip(szenen, fertig):
+        if len(P) < 2:                                    # nur ein Bild lang: das letzte bleibt stehen
+            P = [None, aus[-1] if len(aus) > 3 else b0[0]]
+        else:
+            aus.append(pps)
+        for i in mosh_folge(n, art, reg, fps):            # das ganze Bild vorn fällt weg, an seiner Stelle steht die erste Bewegung
+            nr = (nr + 1) % (1 << bits)
+            x = P[max(1, min(len(P) - 1, i))]
+            nr = nr if x[0] & 31 == 1 else 0
+            aus.append(_mosh_nummer(x, bits, nr) if nr or x[0] & 31 == 1 else x)
+    return b"".join(b"\x00\x00\x00\x01" + x for x in aus)
 
 
 def mosh_dekoder(strom, W, H, fps_txt="30"):
     """Rohstrom → yuv420p-Bilder in fertiger Größe (Prozess, stdout). Das Ausgangsbild vorn ist schon weg."""
-    p = subprocess.Popen([FFMPEG, "-v", "quiet", "-f", "m4v", "-framerate", fps_txt, "-i", "-", "-vf",
+    p = subprocess.Popen([FFMPEG, "-v", "quiet", "-f", "h264", "-framerate", fps_txt, "-i", "-", "-vf",
                           "trim=start_frame=1,setpts=N/(30*TB),scale=%d:%d:flags=bicubic,format=yuv420p" % (W, H), "-r", "30", "-f", "rawvideo", "-"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -172,48 +236,46 @@ def mosh_stellen(picks, grid, drop, stufe):
     Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
-    F, S = [0], []                                        # S = Schnitte, an denen wirklich etwas Neues kommt (kein Ranschnitt)
+    F, S = [0], []                                        # S = Schnitte zu einem anderen Clip: ein Video, das in sich selbst fließt, sieht nach nichts aus
     for i, p in enumerate(picks):
-        if i and not p.get("punch"):
+        if i and p.get("path") != picks[i - 1].get("path"):
             S.append(F[-1])
         F.append(F[-1] + int(round(p["L"] * 30)))
     N, innen = F[-1], F[1:-1]
     beats = [int(round(b * 30)) for b in (grid or {}).get("beats") or []]
     downs = [int(round(b * 30)) for b in (grid or {}).get("downs") or []]
-    if stufe == "voll" and S:                             # nach spätestens ein paar Szenen neu ansetzen, sonst bleibt nur noch Farbbrei
-        start = [S[0]]
-        for f in S[1:]:
-            if f - start[-1] >= 100 and N - f >= 40:
-                start.append(f)
-        return [(a, b, ("beides", "schmelzen")[k % 2], innen) for k, (a, b) in enumerate(zip(start, start[1:] + [N]))]
     if not S:                                             # ein Clip am Stück: an den Taktanfängen ziehen
         von = [d for d in downs if 30 < d < N - 30][::2] or list(range(60, max(61, N - 30), 120))
+        if stufe == "voll":
+            return [(von[0], N, "ziehen", innen)]
+    elif stufe == "voll":                                 # jeder Clip malt mit den Farben des vorigen; nach gut 5 s neu ansetzen, sonst wird es ein dunkler Brei
+        start = [S[0]]
+        for f in S[1:]:
+            if f - start[-1] >= 160 and N - f >= 50:
+                start.append(f)
+        return [(a, b, "schmelzen", innen) for a, b in zip(start, start[1:] + [N])]
     else:
-        von = S
+        dunkel = {b for p, b in zip(picks, F[1:]) if (p.get("cstat") or {}).get("y", 1) < 0.14}      # aus einem fast schwarzen Bild lässt sich nichts malen
+        von = [f for f in S if N - f >= 24 and f not in dunkel] or S
     D = int(round(drop * 30)) if drop else 0
-    haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 20 else None
+    haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else None
     if haupt is None:                                     # kein Drop: der Schnitt am Taktanfang, der am nächsten an der Mitte liegt
         takt = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
         haupt = min(von, key=lambda f: abs(f - 0.45 * N) + (0 if takt(f) else 45))
-    wahl = [haupt]
+
+    def ende(f, lang):
+        """Bis zu einem Schnitt: springt das Bild mitten in der Einstellung zurück, wirkt es wie ein Fehler."""
+        x = next((x for x in S + [N] if x - f >= lang), N) if S else N
+        if x - f > 170:                                   # sehr lange Einstellung: auf einem Schlag aufhören
+            x = min([b for b in beats if f + lang <= b < N - 10] or [min(N, f + lang)], key=lambda b: abs(b - f - lang - 20))
+        return N if N - x < 12 else x
+    aus = [(haupt, ende(haupt, 80 if S else 50), "beides" if S else "ziehen", innen)]
     if stufe != "drop":
         for f in sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1):
-            if all(abs(f - x) >= 110 for x in wahl) and f >= 20 and N - f >= 40:
-                wahl.append(f)
-    wahl.sort()
-    if stufe == "voll":
-        return [(wahl[0], N, "ziehen", innen)]
-    aus = []
-    for k, f in enumerate(wahl):
-        lang = 54 if f == haupt else 40
-        grenze = min(N, wahl[k + 1] if k + 1 < len(wahl) else N)
-        ziel = [x for x in innen + beats if f + 18 <= x < grenze] + ([grenze] if grenze - f <= lang + 15 else [])
-        ende = min(ziel, key=lambda x: abs(x - f - lang) - (8 if x in innen else 0)) if ziel else min(grenze, f + lang)
-        if N - ende < 10:
-            ende = N
-        art = "ziehen" if not S else "beides" if f == haupt else ("schmelzen", "beides")[k % 2]
-        aus.append((f, ende, art, innen))
-    return aus
+            e = ende(f, 50 if S else 40)
+            if f >= 20 and all(e + 30 <= a or f >= b + 30 for a, b, _, _ in aus):       # dazwischen ist das Bild kurz sauber
+                aus.append((f, e, "schmelzen" if S else "ziehen", innen))
+    return sorted(aus, key=lambda x: x[0])
 
 
 def mosh_ohne_fahrt(trans, picks, stellen):

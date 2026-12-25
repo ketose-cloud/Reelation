@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.72", ["Datamosh neu gerechnet: Das nächste Video malt sich jetzt aus den Farben und Formen des vorigen, viel feiner als vorher und ohne die groben Klötze",
+              "Es passiert nur noch an Schnitten zu einem anderen Clip und läuft bis zum nächsten Schnitt durch. Am besten wirkt es mit zwei oder mehr verschiedenen Clips, in denen sich etwas bewegt"]),
     ("2.71", ["Neu: Datamosh. Das Bild schmilzt in die nächste Szene oder zieht sich in Schlieren weiter, so wie bei einem kaputten Video. Es ist kein Filter: Reelation nimmt dem Video wirklich die Vollbilder weg",
               "„Video + Text“ und „Squash“: rechts neben dem fertigen Video unter „Datamosh“ auf Drop, Öfter oder Immer tippen. Schnitte, Look und Text bleiben, mit „Aus“ ist es wieder wie vorher",
               "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Beides, Schmelzen oder Ziehen"]),

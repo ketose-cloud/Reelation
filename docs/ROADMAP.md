@@ -667,6 +667,11 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
+## v2.72 – Datamosh neu (2026-12-26)
+- [x] Gleiche Technik wie supermosh (H.264), nur zwischen verschiedenen Clips, Ende auf einem Schnitt
+- [ ] Auf dem Mac ansehen; Tempo im Mini prüfen
+- [ ] Von Nino Filiu noch einbauen: Brechung, Dreiton, MotionCam
+
 ## v2.71 – Datamosh (2026-12-25)
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
