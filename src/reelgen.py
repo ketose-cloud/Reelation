@@ -55,7 +55,7 @@ VERSION = "2.71"
 CHANGELOG = [
     ("2.71", ["Neu: Datamosh. Das Bild schmilzt in die nächste Szene oder zieht sich in Schlieren weiter, so wie bei einem kaputten Video. Es ist kein Filter: Reelation nimmt dem Video wirklich die Vollbilder weg",
               "„Video + Text“ und „Squash“: rechts neben dem fertigen Video unter „Datamosh“ auf Drop, Öfter oder Immer tippen. Schnitte, Look und Text bleiben, mit „Aus“ ist es wieder wie vorher",
-              "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Schmelzen, Ziehen oder Beides"]),
+              "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Beides, Schmelzen oder Ziehen"]),
     ("2.70", ["Tech-Video, neuer Stil „Raum“: ein 3D-Raum aus lauter Punkten. Der Song schlägt am Horizont ein und rollt als Wellen auf dich zu, in der Mitte schwebt ein Körper aus Staub, den jeder Ton ausbeult",
               "Stell deinen eigenen Clip in den Raum: Töne drücken Blöcke aus dem Bild, der Kick läuft als Ring hindurch, die Snare reißt einzelne Teile los",
               "Dein Text ist dort erst loser Staub und fliegt beim Singen zu Wörtern zusammen"]),
@@ -7022,7 +7022,7 @@ def hist_list(name):
         r = e.get("rec") or {}
         if cur and hist_sig(r) == hist_sig(cur):
             continue
-        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")) + (" · Datamosh" if (r.get("o") or {}).get("mosh") else ""),
+        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")) + (" · Datamosh " + MOSH_STUFEN[(r.get("o") or {}).get("mosh")] if (r.get("o") or {}).get("mosh") in MOSH_STUFEN else ""),
                     "cut": CUT_NAMES.get(r.get("cut") or "normal", r.get("cut")), "t": time.strftime("%H:%M", time.localtime(e.get("t") or 0)),
                     "n": len(r.get("picks") or [])})
     return out
@@ -7752,8 +7752,8 @@ def tausch_anwenden(rec, liste):
 # Echtes Datamoshing, kein Filter: Ein Video speichert nur selten ganze Bilder, dazwischen steht nur, wohin sich die Blöcke bewegen. Fehlt an
 # einem Schnitt das ganze Bild, schiebt die Bewegung der neuen Einstellung die Pixel der alten („Schmelzen“). Wird ein Bewegungs-Bild
 # wiederholt, zieht es Schlieren („Ziehen“). Gerechnet wird mit MPEG-4 aus ffmpeg: Einstellung kodieren, Bilder umsortieren, wieder dekodieren.
-MOSH_ARTEN = ("schmelzen", "ziehen", "beides")
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "durchgehend"}
+MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
 MOSH_KURZ = 544             # kurze Seite beim Rechnen: Blöcke sind im fertigen Bild doppelt so groß, das Bild fließt statt zu bröseln
 MOSH_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 
@@ -15458,7 +15458,7 @@ details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}d
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
 .tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
 .tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
-.seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}.seg.seg4{grid-template-columns:repeat(4,1fr)}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
@@ -16033,7 +16033,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="moshBox" hidden><h3>Datamosh</h3><div class="seg" id="moshBtns"><button type="button" data-m="aus">Aus</button><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Jede Einstellung zerfließt in die nächste">Immer</button></div></div>
+<div id="moshBox" hidden><h3>Datamosh</h3><div class="seg seg4" id="moshBtns"><button type="button" data-m="aus">Aus</button><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Jede Einstellung zerfließt in die nächste">Immer</button></div></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p></div>
@@ -17070,7 +17070,7 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
  echo:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['bunt','linear-gradient(90deg,#33f2ff,#3f6cff,#d940f2,#ff5a40)'],['blau','#408cff'],['rot','#ff4033'],['weiss','#fff2e0'],['gruen','#4dff80']],
  strahlen:[['lila','#ad5cff'],['blau','#5299ff'],['gold','#ffbd4d'],['rot','#ff4733'],['weiss','#fff2e0']],
- mosh:[['schmelzen'],['ziehen'],['beides']]};   // v2.71: statt Farben die Art
+ mosh:[['beides'],['schmelzen'],['ziehen']]};   // v2.71: statt Farben die Art
 const FXCN={schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
@@ -18262,7 +18262,7 @@ const mmClip=S=>({S,rahmen:mmRahmen(S),neigung:S.crop&&S.crop.r||0,sw:S.mm.sw,sh
 const MO={da:new Map(),nr:0,t:0};
 function mmMoshTeile(F,fps,N,W,H){const o=[];F.forEach((x,k)=>{const ob=recObj(x);if(!ob.fx||ob.fx.m!=='mosh')return;const f0=Math.round(x.t0*fps),n=Math.min(N,Math.round(x.t1*fps))-f0;if(n<1)return;const S=srcOf(ob),p=F[k-1],r4=v=>+Math.max(0,v).toFixed(4);let vor=null;
   if(p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:srcOf(recObj(p)).crop,a:r4(p.a-p.t0+(f0-1)/fps)}}
-  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'schmelzen',vor};o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
+  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'beides',vor};o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
 async function mmMoshHol(P,neu){const r=await api('/api/motor/mosh',{w:P.W,h:P.H,fpsT:RECS[0].mm.fpsT,teile:P.mosh.map(x=>x.t),neu:neu?1:0});if(r.error)throw Error(r.error);
  r.teile.forEach((x,j)=>{const k=P.mosh[j].key;if(!x.ix||MO.da.has(k))return;MO.da.set(k,{id:x.datei,nr:1000+MO.nr++%1000,crop:null,mm:{q:new MotorQuelle('/motor/'+x.datei,x.ix),fps:P.fps,vrot:0,sw:P.W,sh:P.H}});while(MO.da.size>70)MO.da.delete(MO.da.keys().next().value)});
  return{da:P.mosh.filter(x=>MO.da.has(x.key)).length,von:P.mosh.length,fehler:r.fehler}}

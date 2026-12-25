@@ -151,3 +151,7 @@ Auftrag: aus den Beispielen und aus der Arbeit bekannter Gestalter eigene Stile 
 - **Josef Müller-Brockmann:** Musik in Maßverhältnissen statt in Bildern von Musik; viel Fläche, ein Satzspiegel. → „Partitur“, Aufteilung aller Stile.
 - **Norman McLaren:** ein Ton hat eine sichtbare Form, Lautstärke ist Dicke (bfi.org.uk). → Keile und Linsen in „Partitur“, Kacheln in „Module“.
 - **Webdesign 2026 (Webflow):** ganze Farbsysteme statt einer Akzentfarbe, Text als Hauptdarsteller, eine unverwechselbare Bewegung. → Paletten, „Glas“.
+
+## Datamosh (v2.71, 25.12.2026)
+- **supermosh** (github.com/supermosh, GPL-3.0): Datamosh im Browser. Wegen der Lizenz kein Code übernommen, nur gesehen, was es kann.
+- Eigener Weg: ffmpeg `mpeg4`, Vollbilder aus dem Strom nehmen oder Bewegungsbilder wiederholen (`54_mosh.py`).

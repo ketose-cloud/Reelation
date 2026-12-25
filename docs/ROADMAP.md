@@ -667,6 +667,10 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
+## v2.71 – Datamosh (2026-12-25)
+- [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
+- [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
+
 ## v2.70 – Tech-Video: Stil „Raum“ (2026-12-25)
 - [x] Punktraum mit eigenem Clip als Wand aus Blöcken (nur ein Clip, läuft in Schleife)
 - [ ] Auf 4 bis 5 Stile kürzen, sobald der Nutzer gewählt hat

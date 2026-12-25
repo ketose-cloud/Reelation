@@ -1,7 +1,7 @@
 CHANGELOG = [
     ("2.71", ["Neu: Datamosh. Das Bild schmilzt in die nächste Szene oder zieht sich in Schlieren weiter, so wie bei einem kaputten Video. Es ist kein Filter: Reelation nimmt dem Video wirklich die Vollbilder weg",
               "„Video + Text“ und „Squash“: rechts neben dem fertigen Video unter „Datamosh“ auf Drop, Öfter oder Immer tippen. Schnitte, Look und Text bleiben, mit „Aus“ ist es wieder wie vorher",
-              "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Schmelzen, Ziehen oder Beides"]),
+              "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Beides, Schmelzen oder Ziehen"]),
     ("2.70", ["Tech-Video, neuer Stil „Raum“: ein 3D-Raum aus lauter Punkten. Der Song schlägt am Horizont ein und rollt als Wellen auf dich zu, in der Mitte schwebt ein Körper aus Staub, den jeder Ton ausbeult",
               "Stell deinen eigenen Clip in den Raum: Töne drücken Blöcke aus dem Bild, der Kick läuft als Ring hindurch, die Snare reißt einzelne Teile los",
               "Dein Text ist dort erst loser Staub und fliegt beim Singen zu Wörtern zusammen"]),

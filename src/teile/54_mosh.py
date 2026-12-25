@@ -3,8 +3,8 @@
 # Echtes Datamoshing, kein Filter: Ein Video speichert nur selten ganze Bilder, dazwischen steht nur, wohin sich die Blöcke bewegen. Fehlt an
 # einem Schnitt das ganze Bild, schiebt die Bewegung der neuen Einstellung die Pixel der alten („Schmelzen“). Wird ein Bewegungs-Bild
 # wiederholt, zieht es Schlieren („Ziehen“). Gerechnet wird mit MPEG-4 aus ffmpeg: Einstellung kodieren, Bilder umsortieren, wieder dekodieren.
-MOSH_ARTEN = ("schmelzen", "ziehen", "beides")
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "durchgehend"}
+MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
 MOSH_KURZ = 544             # kurze Seite beim Rechnen: Blöcke sind im fertigen Bild doppelt so groß, das Bild fließt statt zu bröseln
 MOSH_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 
