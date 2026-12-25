@@ -433,6 +433,31 @@ class H(BaseHTTPRequestHandler):
                     f_.write(x_)
                     n -= len(x_)
             return self.send_json({"error": "Unterwegs abgebrochen."} if n else {"id": name})
+        if u.path == "/api/stimme":                      # v2.56: Gesangsspur zum Song (nur deine Stimme)
+            n, sid = int(self.headers.get("Content-Length") or 0), urllib.parse.unquote(self.headers.get("X-Song") or "")
+            raw = urllib.parse.unquote(self.headers.get("X-Filename") or "stimme.wav")
+            if n <= 0 or n > 2 * 1024 ** 3:
+                return self.send_json({"error": "Datei zu groß oder leer."})
+            t_ = os.path.join(TMP, "stimme_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6]))
+            try:
+                with open(t_, "wb") as f:
+                    left = n
+                    while left > 0:
+                        chunk = self.rfile.read(min(1 << 20, left))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        left -= len(chunk)
+                r = dict(stimme_setzen(sid, t_, raw))
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                logline("GESANGSSPUR FEHLER: %s" % str(e)[-300:])
+                r = {"error": "Die Datei ließ sich nicht lesen."}
+            finally:
+                if os.path.isfile(t_):
+                    os.remove(t_)
+            return self.send_json(r)
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -915,9 +940,13 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE,
+            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
                             "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
+        elif u.path == "/api/stimme_weg":
+            stimme_weg(b.get("id") or "")
+            self.send_json({"ok": True})
         elif u.path == "/api/transcribe":
+            job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
             j = Job(b)

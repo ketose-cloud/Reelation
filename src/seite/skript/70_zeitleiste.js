@@ -84,19 +84,22 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
  if(regKey()!==capsFor)await memLoad();
  const full=MEM&&MEM.frac>=0.9;if(full&&!confirm('Schon fertig. Neu erkennen und deine Zeilen ersetzen?'))return;
  if(!full&&CAPS_EDITED&&!(MEM&&MEM.frac>0)&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
- $('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
+ if(typeof FR!=='undefined')FR=null;$('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
  const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value});
  if(r.error){$('txMsg').textContent=r.error;$('txGo').disabled=false;return}
  const tp=async()=>{const st=await api('/api/status?id='+r.id);$('txMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
   if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
-  uSync('text');WORDS=st.result.words||[];VOICE=st.result.voice||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
+  txRein(st.result,key,full)};tp()};
+function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];
+  const P=WORDS.map(w=>w.p).filter(p=>p!=null).sort((a,b)=>a-b),gr=P.length?Math.min(0.4,P[Math.floor(P.length*0.2)]+1e-9):0;WORDS.forEach(w=>{if(w.p!=null&&w.p<=gr&&gr>0&&w.p<0.4)w.q=1});   // höchstens das unsicherste Fünftel
+  const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
   capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='Text aus dem Ausschnitt erkennen';
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
-  ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
+  ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
 let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);

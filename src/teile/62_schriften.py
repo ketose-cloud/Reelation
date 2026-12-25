@@ -80,7 +80,7 @@ CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film":
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 # v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
 CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
-CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
+CAP_ANIMS = ("aus", "flacker", "wort", "mit", "tippen", "pop")
 
 
 def font_path(key):

@@ -16,6 +16,9 @@ JOBS = {}
 
 def job_wait(t=20.0):
     """Ein abgebrochener Job räumt noch auf (laufendes ffmpeg-Stück) – kurz warten, statt „läuft schon“ zu melden."""
+    for j in list(JOBS.values()):                        # v2.56: die von selbst gestartete Erkennung macht sofort Platz (läuft still aus)
+        if j.state == "running" and j.opts.get("frueh"):
+            j.cancel, j.state = True, "cancelled"
     end = time.time() + t
     while time.time() < end and any(j.state == "running" and j.cancel for j in JOBS.values()):
         time.sleep(0.2)

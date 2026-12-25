@@ -153,13 +153,22 @@ def style_prompt(exclude_key=None, chars=320):
     return " ".join(out)[-chars:]
 
 
+GROSS = "large-v2"                                       # v2.56: tritt im Selbst-Test gegen das jetzige Modell an
+
+
+def whisper_wahl():
+    """Das Modell für „Sehr genau“: das große nur, wenn es an deinen Korrekturen messbar besser war."""
+    t = load_json(CFG, {}).get("modell_test") or {}
+    return GROSS if t.get("on") and whisper_da(GROSS) else "large-v3-turbo"
+
+
 def get_whisper(fw, name, say):
     if name not in WHISPER_MODELS:
-        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
+        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, {"small": "~480 MB", GROSS: "~3,1 GB"}.get(name, "~1,6 GB")), 20)
         try:
-            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+            WHISPER_MODELS[name] = fw.WhisperModel(whisper_ort(name) or name, device="cpu", compute_type="int8")
         except Exception as e:
-            if name == "small":
+            if name in ("small", GROSS):
                 raise
             logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
             name = "medium"
@@ -227,6 +236,89 @@ def sep_windows_sig(wins):
     return "|".join("%s:%.1f-%.1f:%d" % (k, a, b, len(ls)) for _, k, a, b, ls in wins)
 
 
+def asr_messen(model, win, use, kw, sh, r, was):
+    """Einen Ausschnitt erkennen und gegen deine Zeilen zählen: falsche Wörter, Zeilenanfänge, Dauer → r."""
+    import difflib
+    sid, key, a, b, lines = win
+    ref = [t for l in lines for t in _norm_tokens(l["t"])]
+    t0 = time.time()
+    audio = asr_audio(os.path.join(SONGS, sid), a, b, use, spur=False)      # ohne Gesangsspur: gemessen wird, was bei allen Songs gilt
+    words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
+    words = drop_loops(words)[0]
+    words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
+    if sh and words:
+        words = shift_words(words, sh, b - a)
+    r["t"] += time.time() - t0
+    hyp = [t for w in words for t in _norm_tokens(w["w"])]
+    err = _edits(ref, hyp)
+    r["err"] += err
+    r["ref"] += len(ref)
+    hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]     # Zeilenanfang: erstes Wort wiederfinden
+    sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
+    mp = {blk.a + q: blk.b + q for blk in sm.get_matching_blocks() for q in range(blk.size)}
+    pos = 0
+    for l in lines:
+        if pos in mp:
+            r["dt"].append(abs(hw[mp[pos]][1] + a - l["s"]))
+        pos += len(_norm_tokens(l["t"]))
+    logline("ERKENNUNGS-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, was, err, len(ref), time.time() - t0))
+
+
+def modell_test(wins, kw, sh, use, basis, say, stop):
+    """v2.56: das große Modell (3,1 GB) gegen das jetzige, gleiche Ausschnitte, gleiche Regeln. Nicht besser → es wird wieder gelöscht und erst
+    wieder probiert, wenn du viel Neues korrigiert hast. basis = {err, ref, t} des jetzigen."""
+    c = load_json(CFG, {})
+    alt = c.get("modell_test") or {}
+    if alt and basis["ref"] < 1.6 * alt.get("words", 0) and (alt.get("on") is False or alt.get("sig") == sep_windows_sig(wins)):
+        return alt
+    da = whisper_da(GROSS)
+    if not da and shutil.disk_usage(HOME).free < 12e9:
+        logline("MODELL-TEST: zu wenig freier Speicher")
+        return alt
+    import faster_whisper as fw
+    say("Einmalig: lade das große Sprachmodell zum Vergleichen (3,1 GB) …" if not da else "Teste das große Sprachmodell …", 92)
+    if not da:                                           # merken, dass WIR es geladen haben – nur dann wird es auch wieder gelöscht
+        c["modell_geladen"] = GROSS
+        save_json(CFG, c)
+    vorher = GROSS in WHISPER_MODELS
+    model = get_whisper(fw, GROSS, lambda *a: None)
+    r = {"err": 0, "ref": 0, "t": 0.0, "dt": []}
+    try:
+        for w_ in wins:
+            if stop():
+                raise TuneStop()
+            asr_messen(model, w_, use, kw, sh, r, GROSS)
+    finally:
+        if not vorher:
+            WHISPER_MODELS.pop(GROSS, None)              # gibt den Arbeitsspeicher frei
+    on = r["err"] < basis["err"] and (r["err"] <= basis["err"] * 0.9 or basis["err"] - r["err"] >= 3)
+    out = {"on": bool(on), "words": r["ref"], "err_on": r["err"], "err_off": basis["err"], "wer_on": round(r["err"] / float(max(1, r["ref"])), 3),
+           "wer_off": round(basis["err"] / float(max(1, basis["ref"])), 3), "t_on": round(r["t"] / len(wins), 1), "sig": sep_windows_sig(wins),
+           "date": time.strftime("%Y-%m-%d %H:%M")}
+    c = load_json(CFG, {})
+    c["modell_test"] = out
+    save_json(CFG, c)
+    logline("MODELL-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
+    if not on and c.get("modell_geladen") == GROSS:
+        modell_loeschen(GROSS)
+    return out
+
+
+def modell_loeschen(name):
+    """Das nur zum Vergleichen geladene Modell wieder weg (Zwischenspeicher von Hugging Face, genau dieser eine Ordner)."""
+    try:
+        from faster_whisper.utils import download_model
+        p = os.path.realpath(download_model(name, local_files_only=True))
+        while os.path.basename(p) and not os.path.basename(p).startswith("models--"):
+            p = os.path.dirname(p)
+        if os.path.basename(p).endswith("whisper-" + name):
+            n = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(p) for f in fs if not os.path.islink(os.path.join(d, f)))
+            shutil.rmtree(p, ignore_errors=True)
+            logline("MODELL-TEST: %s wieder gelöscht (%.1f GB)" % (name, n / 1e9))
+    except Exception as e:  # noqa
+        logline("Modell löschen: %r" % e)
+
+
 def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     """Misst an deinen korrigierten Zeilen (= Musterlösung): wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben,
     wie lange dauert es – einmal ohne, einmal mit Stimm-Trennung. Nur was messbar besser ist (≥ 10 % oder ≥ 3 Wörter weniger falsch),
@@ -238,45 +330,18 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     model = get_whisper(fw, "large-v3-turbo", say)
     lex = lyric_lexicon()
     import inspect
-    import difflib
     kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
     sh = timing_shift()
-    res = {False: {"err": 0, "ref": 0, "t": 0.0, "dt": []}, True: {"err": 0, "ref": 0, "t": 0.0, "dt": []}}
+    leer = lambda: {"err": 0, "ref": 0, "t": 0.0, "dt": []}
+    res = {False: leer(), True: leer()}
     sep_model(say)                                       # einmal laden, damit das nicht in die Zeit zählt
-    for k, (sid, key, a, b, lines) in enumerate(wins):
-        ref = [t for l in lines for t in _norm_tokens(l["t"])]
+    for k, w_ in enumerate(wins):
         for use in (False, True):
             if stop():
                 raise TuneStop()
-            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
+            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), w_[1][:30], "mit Trennung" if use else "ohne Trennung"),
                 10 + 80 * (2 * k + use) / (2 * len(wins)))
-            t0 = time.time()
-            audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
-            words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
-            words = drop_loops(words)[0]
-            words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
-            if sh and words:
-                words = shift_words(words, sh, b - a)
-            r = res[use]
-            r["t"] += time.time() - t0
-            hyp = [t for w in words for t in _norm_tokens(w["w"])]
-            r["err"] += _edits(ref, hyp)
-            r["ref"] += len(ref)
-            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]   # Zeilenanfang: erstes Wort wiederfinden
-            sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
-            pos, starts = 0, []
-            for l in lines:
-                starts.append((pos, l["s"]))
-                pos += len(_norm_tokens(l["t"]))
-            mp = {}
-            for blk in sm.get_matching_blocks():
-                for q in range(blk.size):
-                    mp[blk.a + q] = blk.b + q
-            for p_, s_ in starts:
-                if p_ in mp:
-                    r["dt"].append(abs(hw[mp[p_]][1] + a - s_))
-            logline("STIMM-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, "mit" if use else "ohne", _edits(ref, hyp), len(ref),
-                                                                         time.time() - t0))
+            asr_messen(model, w_, use, kw, sh, res[use], "mit Trennung" if use else "ohne Trennung")
     off, on = res[False], res[True]
     w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
     dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
@@ -290,7 +355,15 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     save_json(CFG, c)
     logline("STIMM-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
     say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
-        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
+        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 91)
+    try:
+        g = modell_test(wins, kw, sh, bool(better), res[bool(better)], say, stop)
+        if g.get("words"):
+            say("Großes Modell: %d statt %d falsch → %s" % (g["err_on"], g["err_off"], "wird jetzt benutzt" if g["on"] else "bleibt aus"), 100)
+    except TuneStop:
+        raise
+    except Exception as e:  # noqa
+        logline("MODELL-TEST ging nicht: %s" % str(e)[-300:])
     return out
 
 
@@ -360,7 +433,7 @@ def run_sep_test(job):
         job.state, job.error = "error", "Test fehlgeschlagen: %s" % e
 
 
-def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
+def asr_audio(path, start, end, sep=False, say=lambda m, *a: None, spur=True):
     """Ausschnitt (mit 0,3 s Vorlauf) als 16-kHz-Mono-Zahlen. sep: vorher die Stimme vom Beat trennen (Demucs), sonst nur filtern
     (Mitte L+R, Bass und Zischen raus). Audio selbst einlesen – so braucht faster-whisper kein PyAV
     (manche PyAV-Versionen passen nicht → „unexpected keyword argument 'metadata_errors'“)."""
@@ -369,7 +442,13 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
     wav = os.path.join(TMP, "asr_%s.wav" % uuid.uuid4().hex[:8])
     a0, dur = max(0.0, start - 0.3), end - start + 0.6
     done = False
-    if sep:
+    st = stimme_info(os.path.basename(path)) if spur else None
+    if st:                                               # v2.56: deine Gesangsspur – kein Beat, keine Trennung nötig
+        a0 = max(0.0, start - 0.3 - st["off"])
+        run_ff(["-ss", "%.3f" % a0, "-t", "%.3f" % max(0.1, dur - max(0.0, st["off"] - start + 0.3)), "-i", stimme_pfad(os.path.basename(path)),
+                "-af", "highpass=f=90,lowpass=f=7800,dynaudnorm=g=15:m=8", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+        a0, done = a0 + st["off"], True
+    if sep and not done:
         try:
             t0 = time.time()
             separate_vocals(path, a0, dur, wav, say)
@@ -389,7 +468,8 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
         miss = int(round((0.3 - (start - a0)) * 16000))
         if miss > 0:
             x = np.concatenate([np.zeros(miss, np.float32), x])
-        return x
+        need = int((end - start + 0.6) * 16000)          # Gesangsspur hört früher auf als der Song
+        return np.concatenate([x, np.zeros(need - len(x), np.float32)]) if st and len(x) < need else x
     finally:
         try:
             os.remove(wav)
@@ -431,7 +511,8 @@ def asr_words(model, audio, lang, prompt, kw, length):
 
 
 def _asr_words(model, audio, lang, prompt, kw, length):
-    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
+    kw = dict({"vad_filter": False}, **kw)
+    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, beam_size=5,
                                   condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
@@ -679,7 +760,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
     if not os.path.isfile(path):
         raise UserError("Song nicht gefunden.")
-    name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS else next(iter(WHISPER_MODELS))
+    name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS and whisper_wahl() != GROSS else next(iter(WHISPER_MODELS), GROSS)
     if only_loaded and not whisper_da(name):
         return None
     t0 = time.time()
@@ -725,15 +806,18 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     return out
 
 
-def whisper_da(name):
-    """Liegt das Sprachmodell schon auf dem Mac (geladen oder im Speicher)?"""
-    if name in WHISPER_MODELS:
-        return True
+def whisper_ort(name):
+    """Ordner des Sprachmodells, wenn es schon auf dem Mac liegt. Direkt von dort laden – sonst fragt es jedes Mal erst im Netz nach."""
     try:
         from faster_whisper.utils import download_model
-        return bool(download_model(name, local_files_only=True))
+        p = download_model(name, local_files_only=True)
+        return p if os.path.isfile(os.path.join(p, "model.bin")) else None
     except Exception:
-        return False
+        return None
+
+
+def whisper_da(name):
+    return name in WHISPER_MODELS or bool(whisper_ort(name))
 
 
 def align_inside(model, audio, items, lang=None):
@@ -781,9 +865,14 @@ def transcribe(job):
     fw = lazy_import("faster_whisper", ["faster-whisper"], job,
                      "Einmalig: installiere die Spracherkennung (faster-whisper) … das dauert 1–3 Minuten.")
     quality = o.get("quality") or "best"
-    name = "large-v3-turbo" if quality == "best" else "small"
+    name = whisper_wahl() if quality == "best" else "small"
+    if o.get("frueh") and not whisper_da(name):          # v2.56: von selbst nie etwas herunterladen
+        raise UserError("kein Modell")
     job.say("Schneide den Ausschnitt für die Erkennung …", 10)
-    use_sep = sep_wanted()
+    spur = stimme_info(os.path.basename(path))
+    use_sep = sep_wanted() and not spur
+    if spur:
+        job.say("Höre nur auf deine Gesangsspur", 12)
     audio = asr_audio(path, start, end, use_sep, job.say)
     model = get_whisper(fw, name, job.say)
     job.say("Höre zu und schreibe mit …", 45)
@@ -809,15 +898,17 @@ def transcribe(job):
             job.say("Dein Wortschatz als Hilfe: %d Wörter (z. B. %s)" % (len(lex), ", ".join(lex[:5])), 47)
     except Exception as e:
         logline("Wortschatz: %r" % e)
+    ruhe = {"vad_filter": True, "vad_parameters": {"min_silence_duration_ms": 400, "speech_pad_ms": 200}} if spur else {}
+    kw.update(ruhe)                                      # reine Stimme: Stille überspringen, sonst erfindet er dort minutenlang Text
     words, info = asr_words(model, audio, lang, prompt, kw, end - start)
     voice = vocal_regions(audio)
     # v2.49: die Hilfen (Wortschatz, Vorlage) können Whisper ganz verstummen lassen (gemessen: 0 statt 41 Wörter) → dann ohne nochmal
     sung = sum(v[1] - v[0] for v in voice) if voice else (end - start) * 0.5
-    if (kw or prompt) and len(words) < 0.7 * sung:
+    if (len(kw) > len(ruhe) or prompt) and len(words) < 0.7 * sung:
         job.say("Kaum etwas verstanden – versuche es ohne Vorlage nochmal …", 60)
-        w2, i2 = asr_words(model, audio, lang, lyrics[:600] if lyrics else None, {}, end - start)
+        w2, i2 = asr_words(model, audio, lang, lyrics[:600] if lyrics else None, ruhe, end - start)
         if len(w2) <= len(words) and lyrics:
-            w2, i2 = asr_words(model, audio, lang, None, {}, end - start)
+            w2, i2 = asr_words(model, audio, lang, None, ruhe, end - start)
         if len(w2) > len(words):
             words, info = w2, i2
     n0 = len(words)
@@ -826,7 +917,7 @@ def transcribe(job):
         logline("ERKENNUNG: Schleife %.1f–%.1f s, %d erfundene Wörter raus" % (loop[0], loop[1], n0 - len(words)))
         try:
             import inspect
-            kw2 = {"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}
+            kw2 = dict(ruhe, **({"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}))
             w2, l2 = drop_loops(asr_words(model, audio, lang, None, kw2, end - start)[0])
             in_ = lambda w: loop[0] - 0.05 <= (w["s"] + w["e"]) / 2 <= loop[1] + 0.05
             neu, alt = [w for w in w2 if in_(w)], [w for w in words if in_(w)]
@@ -857,8 +948,9 @@ def transcribe(job):
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
     t_ = load_json(CFG, {}).get("sep_test") or {}
-    if t_.get("words"):                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
-        w_ = t_["wer_on"] if use_sep else t_["wer_off"]
+    if t_.get("words") and not spur:                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
+        mt_ = load_json(CFG, {}).get("modell_test") or {}
+        w_ = mt_["wer_on"] if name == GROSS and mt_.get("wer_on") is not None else t_["wer_on"] if use_sep else t_["wer_off"]
         job.say("Gemessen an deinen Korrekturen: ca. %d %% der Wörter musst du noch ändern%s"
                 % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
@@ -998,8 +1090,12 @@ def gate_words(words, reg):
 def run_transcribe(job):
     try:
         transcribe(job)
+        if job.cancel:
+            raise JobCancel()
         job.state = "done"
         job.progress = 100
+    except JobCancel:
+        job.state = "cancelled"
     except UserError as e:
         job.state, job.error = "error", str(e)
     except Exception as e:

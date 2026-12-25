@@ -5,8 +5,15 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     dur = max(0.1, b - a)
     lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
     words = [w for l, _ in lines for w in l]
-    if r2 is not None and anim not in ("wort", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
+    if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
+    if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
+        out, n = [], len(words)
+        for t, r in cap_reveal_plan(text, dict(style, anim="wort"), a, b, ws, r2):
+            r = ("w", n, r[1]) if r and r[1] < n else None
+            if not out or out[-1][1] != r:               # die halbe Zwischenstufe von „Wort“ fällt weg
+                out.append((t, r))
+        return out
     if anim == "wort" and len(words) > 1:
         n = len(words)
         if ws and len(ws) == n:                         # echte Wort-Zeiten aus der Erkennung
@@ -432,7 +439,7 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     # gröberes Korn als im Video (kurze Bildseite 1080 wie in FORMATS).
     W1, H1 = (1080, int(1080 / ar) // 2 * 2) if ar <= 1 else (int(1080 * ar) // 2 * 2, 1080)   # nie kleiner: sonst bricht mancher Text anders um
     from PIL import Image
-    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "tippen", "pop") or r2 is not None \
+    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "mit", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:

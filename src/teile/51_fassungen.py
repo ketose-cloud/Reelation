@@ -204,7 +204,8 @@ def relook(job):
         intro = pick_intro(rnd, total, style, len(sources))
         say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
         picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
-                          grid, cap_starts(o), job)
+                          grid, cap_starts(o), job, kraft=song_kraft(os.path.join(SONGS, os.path.basename(str(o["song"]["id"]))),
+                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     elif tausch:

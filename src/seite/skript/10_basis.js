@@ -38,7 +38,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!(TAB==='text');exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+ $('recap').hidden=!(TAB==='text');$('nextPart').hidden=!song;exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
  // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}

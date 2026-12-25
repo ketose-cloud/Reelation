@@ -12,13 +12,15 @@ class MotorQuelle{
   return t.d.subarray(o-t.a,o-t.a+l)}
  // Bilder ab..bis in Anzeige-Reihenfolge. Wer ein Bild bekommt, muss es schließen (close) – sonst bleibt der Dekoder stehen.
  async *bilder(ab,bis=this.n){const S=this.ix.s,ziel=this.zeit[ab][0];let i=this.zeit[ab][1];while(i>0&&!(S[i][3]&&S[i][2]<=ziel))i--;
-  const q=[];let wach=null,fehler=null,voll=false,alt=-1e18,n=ab;const los=()=>{if(wach){wach();wach=null}};
-  const dec=new VideoDecoder({output:f=>{if(f.timestamp<alt)this.sprung++;alt=f.timestamp;q.push(f);los()},error:e=>{fehler=e;los()}});dec.configure(this.cfg);
+  const q=[];let warte=false,wach=null,fehler=null,voll=false,alt=-1e18,n=ab;const los=()=>{if(wach){wach();wach=null}};
+  const dec=new VideoDecoder({output:f=>{if(f.timestamp<alt)this.sprung++;alt=f.timestamp;let k=q.length;while(k&&q[k-1].timestamp>f.timestamp)k--;q.splice(k,0,f);los()},error:e=>{fehler=e;los()}});dec.configure(this.cfg);
   try{while(n<bis){if(fehler)throw fehler;
-    while(i<S.length&&q.length<4&&dec.decodeQueueSize<8&&!fehler){const s=S[i],d=await this.bytes(i);dec.decode(new EncodedVideoChunk({type:s[3]?'key':'delta',timestamp:s[2],data:d}));i++}
+    while(i<S.length&&(q.length<4||warte&&q.length<8)&&dec.decodeQueueSize<8&&!fehler){const s=S[i],d=await this.bytes(i);dec.decode(new EncodedVideoChunk({type:s[3]?'key':'delta',timestamp:s[2],data:d}));i++}
     if(i>=S.length&&!voll){voll=true;dec.flush().then(los,e=>{fehler=e;los()});}
     if(!q.length){if(voll&&!dec.decodeQueueSize){await mWarte(30);if(!q.length&&!fehler){await mWarte(200);if(!q.length)return}continue}
      await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
+    // v2.56: manche Dekoder geben Bilder nicht ganz in Reihenfolge aus → fehlt das nächste noch, kurz warten (höchstens 8 Bilder)
+    warte=q[0].timestamp>this.zeit[n][0]+500&&!voll&&q.length<8;if(warte){await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
     const f=q.shift();if(f.timestamp<ziel-500){f.close();continue}
     n++;yield f}}
   finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}}

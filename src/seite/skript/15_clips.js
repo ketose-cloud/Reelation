@@ -112,14 +112,14 @@ function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b
  $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
 // v2.17 – Bericht 20:38: „nach so 'nem gefinishten Video einen Knopf, um von neu anzufangen … nicht löschen, frische Instanz“.
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
+function ergLeer(){ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
+ last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}}
 function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('click',{label:'Neues Video'});
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
- sel.clear();upd();closeModal();
- ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
- last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
+ stand();sel.clear();upd();closeModal();ergLeer();
  if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
- $('songLib').value='';goStep('format')}
+ $('songLib').value='';goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};

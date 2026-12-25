@@ -6,16 +6,16 @@ function noFix(el){if(!el)return el;el.setAttribute('autocorrect','off');el.setA
 let capFollowOff=false;
 ['wheel','pointerdown','keydown','touchstart'].forEach(k=>$('caps').addEventListener(k,()=>{if(capSrc)capFollowOff=true},{passive:true}));
 // v2.38 – „ich unterbreche, und an der Stelle, wo ich schreibe, soll es stehen bleiben“: Tippen oder Klicken in eine Zeile hält an
-['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
+['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&!LOOP&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
 function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFolI=-1;
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
-  const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s);
+  const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,null,{zeile:c});
   const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;c.m=1;retimeSoon(c);prevShow();tlDraw();memSoon(true)};
   const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;c.m=1;retimeSoon(c);tlDraw();memSoon(true)};
   const t=document.createElement('input');t.type='text';noFix(t);t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t,w0=c.w;
-  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);if(c.k0)c.k=1;retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
+  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);unsicher();if(c.k0)c.k=1;retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
   t.onkeydown=ev2=>{if(ev2.altKey&&!ev2.metaKey&&!ev2.ctrlKey&&(ev2.key==='ArrowUp'||ev2.key==='ArrowDown')){ev2.preventDefault();capWordMove(i,ev2.key==='ArrowUp'?-1:1,focusRow);return}
    if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();uSync('text','Text in Zeile '+(i+1));const p=CAPS[i-1],pl=p.t.length;
@@ -32,7 +32,10 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFo
   // v2.49 – „meistens ist das letzte Wort oder das erste vom nächsten Vers zu früh oder zu spät“: ein Griff statt teilen + verbinden
   const mv=document.createElement('span');mv.className='mv';[[-1,'↑','Erstes Wort in die Zeile davor (⌥↑)',i>0],[1,'↓','Letztes Wort in die nächste Zeile (⌥↓)',i+1<CAPS.length]].forEach(([d,g,tt,ok])=>{const b=document.createElement('button');b.type='button';b.textContent=g;b.title=tt;b.setAttribute('aria-label',tt);b.disabled=!ok;
    b.onmousedown=e2=>e2.preventDefault();b.onclick=()=>capWordMove(i,d,focusRow);mv.appendChild(b)});
-  r.append(pl,t,mv,x,tm);box.appendChild(r)});tlDraw()}
+  const uq=document.createElement('span');uq.className='uq';uq.setAttribute('aria-hidden','true');
+  // v2.56: Wörter, bei denen sich die Erkennung unsicher war, sind unterstrichen – bis du sie änderst
+  const unsicher=()=>{uq.textContent='';if(!c.w||!c.w.some(w=>w.q))return;let k=0;t.value.split(/(\s+)/).forEach(p=>{if(!p.trim()||p==='/'){uq.append(p);return}const w=c.w[k++];if(w&&w.q){const b=document.createElement('b');b.textContent=p;uq.append(b)}else uq.append(p)});uq.scrollLeft=t.scrollLeft};
+  t.addEventListener('scroll',()=>{uq.scrollLeft=t.scrollLeft});unsicher();r.append(pl,t,mv,x,tm,uq);box.appendChild(r)});tlDraw()}
 function capWordMove(i,d,focusRow){const c=CAPS[i],o=CAPS[i+d];if(!c||!o)return;const T=c.t.trim().split(/\s+/).filter(x=>x!=='/'),n=T.length;if(n<2){uToast('Die Zeile hat nur ein Wort');return}
  uSync('text');const cw=c.w&&c.w.length===n?c.w:capReW([{w:'',s:c.s,e:c.e}],T.join(' '),c.s,c.e),oT=capToks(o.t),ow=o.w&&o.w.length===oT.length?o.w:capReW([{w:'',s:o.s,e:o.e}],o.t,o.s,o.e)||[];
  const k=d<0?0:n-1,wd=T[k],wt=cw[k];T.splice(k,1);c.t=T.join(' ');c.w=cw.filter((x,j)=>j!==k);

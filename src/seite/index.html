@@ -7,7 +7,7 @@
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
-<h2>Was für ein Video machst du?</h2>
+<div class="hkopf"><h2>Was für ein Video machst du?</h2><button type="button" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button></div>
 <div class="tabs big" id="tabs">
 <button type="button" data-t="squash"><em class="fr"><i style="--w:236px;--h:50px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
 <button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:98px;--h:174px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
@@ -55,7 +55,7 @@
 <div id="songUI" hidden>
 <div class="wave"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
-<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
+<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
 </div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
@@ -67,7 +67,7 @@
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <div class="tl" id="tl" title="Ziehen = verschieben · ⇧ dazu = alles ab hier · Ränder = Anfang/Ende · Klick = ab da abspielen"><canvas id="tlc"></canvas></div>
 
-<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button><button id="capRe" title="Legt deinen Text neu auf den Ton. Zeilen, die du selbst geschoben hast, bleiben stehen.">⏱ Timing neu</button>
+<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capLoop" aria-pressed="false" title="Schleife: ▶ an einer Zeile wiederholt genau diese Zeile – du kannst dabei tippen" aria-label="Schleife"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 9.5V8a3 3 0 0 1 3-3h8.5M13 2.5 15.5 5 13 7.5M16 10.5V12a3 3 0 0 1-3 3H4.500M7 12.500 4.500 15 7 17.500"/></svg></button><button id="capRate" title="Tempo beim Anhören: 1× → ¾× → ½×">1×</button><button id="capAdd">+ Zeile</button><button id="capRe" title="Legt deinen Text neu auf den Ton. Zeilen, die du selbst geschoben hast, bleiben stehen.">⏱ Timing neu</button>
 <span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="ich" selected>Wie ich schreibe</option><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6">Zweizeilig</option></select>
 <label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="caps" id="caps"></div>
@@ -78,7 +78,7 @@
 <label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
-<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
+<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="mit" title="Die Zeile steht blass da, jedes Wort leuchtet auf, wenn du es sagst">Mitlesen</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
 <label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
@@ -86,7 +86,7 @@
 <label for="capY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="capY" class="capYr" min="-15" max="15" step="0.5" value="0">
 <label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto</option><option value="stark">Schatten</option><option value="aus">Aus</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
-<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
+<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="mit">Mitlesen</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
 <label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
 </div></div></section>
 
@@ -128,6 +128,7 @@
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
 <button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
 <button id="exportBtn" class="pri">An Clip Transfer senden</button>
+<button id="nextPart" hidden style="width:100%;margin-top:8px">Gleicher Song, nächste Stelle</button>
 <button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>

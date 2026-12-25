@@ -315,7 +315,7 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
                 png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
                 boosted.append(bst)
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
-                if prof and (anim in ("wort", "tippen", "pop") or row2 is not None) else [(0.0, None)]
+                if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
             boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
             x = {"a": a, "b": b, "x": box[0] if prof else 0, "y": box[1] if prof else 0,   # Profile: nur der Kasten, an seinen Platz
                  "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,

@@ -54,4 +54,4 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const vc=e.ta
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
 let capAcc='rot';
 function capStyle(){return{acc:capAcc,font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value,pair:$('capPair').checked,yoff:+(+$('capY').value/100).toFixed(3)}}
-function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;return o})}
+function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;const q=ws&&c.w.map((w,i)=>w.q?i:-1).filter(i=>i>=0);if(q&&q.length)o.q=q;return o})}

@@ -34,7 +34,7 @@ $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0
 // v2.52 – „mehrmals probiert“: Nach jeder Text-Korrektur wurde das ganze Video neu gebaut (andere Schnitte, Minuten). Gibt es schon ein Video zu
 // genau dieser Song-Stelle, setzt „Text ins Video“ nur den Text neu – Sekunden, gleiche Schnitte
 let lastFor='',vidFor={};
-function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on)}
+function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
 $('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}

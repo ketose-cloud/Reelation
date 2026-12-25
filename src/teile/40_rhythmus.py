@@ -201,14 +201,38 @@ READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
 SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
 
 
-def scene_blocks(lens, at, drop, style, rnd):
+def song_kraft(path, start, total):
+    """v2.56 – wie laut ist der Song wo? → Funktion Zeit → Faktor für die Szenenlänge: laute Teile 0,75 (schneller), ruhige 1,25. Bei
+    gleichmäßig lauten Stellen (unter 3 dB Unterschied) None: dann entscheidet wie bisher nur der Takt."""
+    try:
+        np = lazy_import("numpy", ["numpy"])
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % start, "-t", "%.3f" % total, "-i", path, "-vn", "-ac", "1", "-ar", "8000",
+                            "-f", "f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        x = np.frombuffer(r.stdout, dtype=np.float32)
+        n = len(x) // 2000                               # vier Werte je Sekunde, über 2 s geglättet
+        if n < 12:
+            return None
+        e = (x[:n * 2000].reshape(n, 2000) ** 2).mean(1)
+        db = 10 * np.log10(np.convolve(np.pad(e, 4, mode="edge"), np.ones(9) / 9, mode="valid") + 1e-7)
+        lo, hi = np.percentile(db, 10), np.percentile(db, 90)
+        if hi - lo < 3.0:
+            return None
+        k = np.clip((db - lo) / (hi - lo), 0, 1)
+        logline("SONG-ENERGIE: %.1f dB Unterschied → Szenen in ruhigen Teilen länger, in lauten kürzer" % (hi - lo))
+        return lambda t: float(1.25 - 0.5 * k[min(n - 1, max(0, int((t + 1.0) * 4)))])
+    except Exception as e:  # noqa
+        logline("Song-Energie: %r" % e)
+        return None
+
+
+def scene_blocks(lens, at, drop, style, rnd, kraft=None):
     """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
     bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
     first = (at + 1) if at is not None else 0
     out = [(L, []) for L in lens[:first]]
     cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else 1.0)
+    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
     target, t0 = None, T
     for L in lens[first:]:
         at_drop = bool(drop) and abs(T - drop) < 0.06

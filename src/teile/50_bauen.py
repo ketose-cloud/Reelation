@@ -227,7 +227,8 @@ def build(job):
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
             intro = pick_intro(rnd, vtotal, vstyle, len(sources))
             plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
-                                      grid, cap_starts(o), job)
+                                      grid, cap_starts(o), job,
+                                      kraft=song_kraft(song["path"], float(song.get("start") or 0), vtotal) if song and song.get("path") else None)
             say_intro(job, plans[vstyle])
         if vlook == "auto":
             # v2.17: bewertet genau die Stellen, die im Video landen (die längsten Einstellungen) – nicht irgendwo im Clip

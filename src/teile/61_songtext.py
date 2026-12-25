@@ -105,13 +105,15 @@ def lyrics_region(sid, start, end):
             o_["m"] = 1
         if l.get("a"):
             o_["a"] = l["a"]
+        if l.get("q"):
+            o_["q"] = l["q"]
         lines.append(o_)
     cov = [[round(max(a, start) - start, 2), round(min(b, end) - start, 2)] for a, b in d["covered"] if b > start and a < end]
     frac = sum(b - a for a, b in cov) / max(0.1, end - start)
     dur, ddur = song_duration(sid), float(d.get("dur") or 0)
     return {"key": key, "name": d["name"], "lines": lines, "covered": cov, "frac": round(min(1.0, frac), 3),
             "text": lyrics_text(d), "pasted": d.get("pasted") or "", "parts": len(d["covered"]),
-            "total_lines": len(d["lines"]), "dur_mismatch": bool(ddur and dur and abs(dur - ddur) > 1.0)}
+            "total_lines": len(d["lines"]), "stimme": stimme_info(sid), "dur_mismatch": bool(ddur and dur and abs(dur - ddur) > 1.0)}
 
 
 def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
@@ -137,6 +139,8 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
                     n_["m"] = 1
                 if l.get("a") in (1, 2):                  # v2.53: Wörter liegen auf der Stimme
                     n_["a"] = l["a"]
+                if l.get("q"):                            # v2.56: Nummern der unsicheren Wörter
+                    n_["q"] = [int(x) for x in l["q"][:40] if str(x).isdigit()]
                 new.append(n_)
 
         def inside(l):      # liegt eine alte Zeile überwiegend in diesem Ausschnitt?

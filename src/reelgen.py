@@ -3963,6 +3963,9 @@ JOBS = {}
 
 def job_wait(t=20.0):
     """Ein abgebrochener Job räumt noch auf (laufendes ffmpeg-Stück) – kurz warten, statt „läuft schon“ zu melden."""
+    for j in list(JOBS.values()):                        # v2.56: die von selbst gestartete Erkennung macht sofort Platz (läuft still aus)
+        if j.state == "running" and j.opts.get("frueh"):
+            j.cancel, j.state = True, "cancelled"
     end = time.time() + t
     while time.time() < end and any(j.state == "running" and j.cancel for j in JOBS.values()):
         time.sleep(0.2)
@@ -4223,14 +4226,38 @@ READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
 SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
 
 
-def scene_blocks(lens, at, drop, style, rnd):
+def song_kraft(path, start, total):
+    """v2.56 – wie laut ist der Song wo? → Funktion Zeit → Faktor für die Szenenlänge: laute Teile 0,75 (schneller), ruhige 1,25. Bei
+    gleichmäßig lauten Stellen (unter 3 dB Unterschied) None: dann entscheidet wie bisher nur der Takt."""
+    try:
+        np = lazy_import("numpy", ["numpy"])
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % start, "-t", "%.3f" % total, "-i", path, "-vn", "-ac", "1", "-ar", "8000",
+                            "-f", "f32le", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        x = np.frombuffer(r.stdout, dtype=np.float32)
+        n = len(x) // 2000                               # vier Werte je Sekunde, über 2 s geglättet
+        if n < 12:
+            return None
+        e = (x[:n * 2000].reshape(n, 2000) ** 2).mean(1)
+        db = 10 * np.log10(np.convolve(np.pad(e, 4, mode="edge"), np.ones(9) / 9, mode="valid") + 1e-7)
+        lo, hi = np.percentile(db, 10), np.percentile(db, 90)
+        if hi - lo < 3.0:
+            return None
+        k = np.clip((db - lo) / (hi - lo), 0, 1)
+        logline("SONG-ENERGIE: %.1f dB Unterschied → Szenen in ruhigen Teilen länger, in lauten kürzer" % (hi - lo))
+        return lambda t: float(1.25 - 0.5 * k[min(n - 1, max(0, int((t + 1.0) * 4)))])
+    except Exception as e:  # noqa
+        logline("Song-Energie: %r" % e)
+        return None
+
+
+def scene_blocks(lens, at, drop, style, rnd, kraft=None):
     """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
     bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
     first = (at + 1) if at is not None else 0
     out = [(L, []) for L in lens[:first]]
     cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else 1.0)
+    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
     target, t0 = None, T
     for L in lens[first:]:
         at_drop = bool(drop) and abs(T - drop) < 0.06
@@ -4827,7 +4854,7 @@ def plan_score(picks, style="mid"):
     return sc
 
 
-def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0):
+def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None):
     """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
     Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
     Cutter bewertet (`plan_score`). Nur der beste geht weiter in Hook-Suche, Feinschliff und Rendern. Neu mischen = neue
@@ -4835,7 +4862,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     t0, cands = time.time(), []
     for k in range(n):
         r_ = random.Random(rnd.random())
-        pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro), grid, total, anchors, drop)
+        pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
             sc = plan_score(test, style)
@@ -4854,7 +4881,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     return mark_wished(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job))
 
 
-def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid"):
+def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
     """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
@@ -4871,7 +4898,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, prev, T = [], None, 0.0
     solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
-    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd)   # v2.23: Szenen statt Einzelschnitte
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft)   # v2.23: Szenen statt Einzelschnitte
     first = (solo + 1) if solo is not None else 0
     seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
     for bi, (L, offs) in enumerate(blocks):
@@ -4912,9 +4939,9 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
     return mark_intro(picks, (min(at, len(picks) - 1) if at is not None else None), intro)
 
 
-def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None):
+def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None, kraft=None):
     if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
-        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style)
+        return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style, kraft)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""
     for s in sources:
@@ -6135,7 +6162,8 @@ def build(job):
                 job.say("  Länge %s: %.1f s (organisch, endet auf vollem 8-Takt-Abschnitt)" % (STYLES[vstyle].split(" (")[0], vtotal))
             intro = pick_intro(rnd, vtotal, vstyle, len(sources))
             plans[vstyle] = plan_best(sources, vtotal, vstyle, bpm, slowmo, fx == "on" and not o.get("variants"), rnd, drop, intro,
-                                      grid, cap_starts(o), job)
+                                      grid, cap_starts(o), job,
+                                      kraft=song_kraft(song["path"], float(song.get("start") or 0), vtotal) if song and song.get("path") else None)
             say_intro(job, plans[vstyle])
         if vlook == "auto":
             # v2.17: bewertet genau die Stellen, die im Video landen (die längsten Einstellungen) – nicht irgendwo im Clip
@@ -6623,7 +6651,8 @@ def relook(job):
         intro = pick_intro(rnd, total, style, len(sources))
         say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
         picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
-                          grid, cap_starts(o), job)
+                          grid, cap_starts(o), job, kraft=song_kraft(os.path.join(SONGS, os.path.basename(str(o["song"]["id"]))),
+                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None)
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     elif tausch:
@@ -7401,13 +7430,22 @@ def style_prompt(exclude_key=None, chars=320):
     return " ".join(out)[-chars:]
 
 
+GROSS = "large-v2"                                       # v2.56: tritt im Selbst-Test gegen das jetzige Modell an
+
+
+def whisper_wahl():
+    """Das Modell für „Sehr genau“: das große nur, wenn es an deinen Korrekturen messbar besser war."""
+    t = load_json(CFG, {}).get("modell_test") or {}
+    return GROSS if t.get("on") and whisper_da(GROSS) else "large-v3-turbo"
+
+
 def get_whisper(fw, name, say):
     if name not in WHISPER_MODELS:
-        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, "~1,6 GB" if name != "small" else "~480 MB"), 20)
+        say("Lade Sprachmodell „%s“ … (beim ersten Mal einmalig %s Download)" % (name, {"small": "~480 MB", GROSS: "~3,1 GB"}.get(name, "~1,6 GB")), 20)
         try:
-            WHISPER_MODELS[name] = fw.WhisperModel(name, device="cpu", compute_type="int8")
+            WHISPER_MODELS[name] = fw.WhisperModel(whisper_ort(name) or name, device="cpu", compute_type="int8")
         except Exception as e:
-            if name == "small":
+            if name in ("small", GROSS):
                 raise
             logline("Turbo-Modell nicht ladbar (%r) → nehme medium" % e)
             name = "medium"
@@ -7475,6 +7513,89 @@ def sep_windows_sig(wins):
     return "|".join("%s:%.1f-%.1f:%d" % (k, a, b, len(ls)) for _, k, a, b, ls in wins)
 
 
+def asr_messen(model, win, use, kw, sh, r, was):
+    """Einen Ausschnitt erkennen und gegen deine Zeilen zählen: falsche Wörter, Zeilenanfänge, Dauer → r."""
+    import difflib
+    sid, key, a, b, lines = win
+    ref = [t for l in lines for t in _norm_tokens(l["t"])]
+    t0 = time.time()
+    audio = asr_audio(os.path.join(SONGS, sid), a, b, use, spur=False)      # ohne Gesangsspur: gemessen wird, was bei allen Songs gilt
+    words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
+    words = drop_loops(words)[0]
+    words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
+    if sh and words:
+        words = shift_words(words, sh, b - a)
+    r["t"] += time.time() - t0
+    hyp = [t for w in words for t in _norm_tokens(w["w"])]
+    err = _edits(ref, hyp)
+    r["err"] += err
+    r["ref"] += len(ref)
+    hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]     # Zeilenanfang: erstes Wort wiederfinden
+    sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
+    mp = {blk.a + q: blk.b + q for blk in sm.get_matching_blocks() for q in range(blk.size)}
+    pos = 0
+    for l in lines:
+        if pos in mp:
+            r["dt"].append(abs(hw[mp[pos]][1] + a - l["s"]))
+        pos += len(_norm_tokens(l["t"]))
+    logline("ERKENNUNGS-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, was, err, len(ref), time.time() - t0))
+
+
+def modell_test(wins, kw, sh, use, basis, say, stop):
+    """v2.56: das große Modell (3,1 GB) gegen das jetzige, gleiche Ausschnitte, gleiche Regeln. Nicht besser → es wird wieder gelöscht und erst
+    wieder probiert, wenn du viel Neues korrigiert hast. basis = {err, ref, t} des jetzigen."""
+    c = load_json(CFG, {})
+    alt = c.get("modell_test") or {}
+    if alt and basis["ref"] < 1.6 * alt.get("words", 0) and (alt.get("on") is False or alt.get("sig") == sep_windows_sig(wins)):
+        return alt
+    da = whisper_da(GROSS)
+    if not da and shutil.disk_usage(HOME).free < 12e9:
+        logline("MODELL-TEST: zu wenig freier Speicher")
+        return alt
+    import faster_whisper as fw
+    say("Einmalig: lade das große Sprachmodell zum Vergleichen (3,1 GB) …" if not da else "Teste das große Sprachmodell …", 92)
+    if not da:                                           # merken, dass WIR es geladen haben – nur dann wird es auch wieder gelöscht
+        c["modell_geladen"] = GROSS
+        save_json(CFG, c)
+    vorher = GROSS in WHISPER_MODELS
+    model = get_whisper(fw, GROSS, lambda *a: None)
+    r = {"err": 0, "ref": 0, "t": 0.0, "dt": []}
+    try:
+        for w_ in wins:
+            if stop():
+                raise TuneStop()
+            asr_messen(model, w_, use, kw, sh, r, GROSS)
+    finally:
+        if not vorher:
+            WHISPER_MODELS.pop(GROSS, None)              # gibt den Arbeitsspeicher frei
+    on = r["err"] < basis["err"] and (r["err"] <= basis["err"] * 0.9 or basis["err"] - r["err"] >= 3)
+    out = {"on": bool(on), "words": r["ref"], "err_on": r["err"], "err_off": basis["err"], "wer_on": round(r["err"] / float(max(1, r["ref"])), 3),
+           "wer_off": round(basis["err"] / float(max(1, basis["ref"])), 3), "t_on": round(r["t"] / len(wins), 1), "sig": sep_windows_sig(wins),
+           "date": time.strftime("%Y-%m-%d %H:%M")}
+    c = load_json(CFG, {})
+    c["modell_test"] = out
+    save_json(CFG, c)
+    logline("MODELL-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
+    if not on and c.get("modell_geladen") == GROSS:
+        modell_loeschen(GROSS)
+    return out
+
+
+def modell_loeschen(name):
+    """Das nur zum Vergleichen geladene Modell wieder weg (Zwischenspeicher von Hugging Face, genau dieser eine Ordner)."""
+    try:
+        from faster_whisper.utils import download_model
+        p = os.path.realpath(download_model(name, local_files_only=True))
+        while os.path.basename(p) and not os.path.basename(p).startswith("models--"):
+            p = os.path.dirname(p)
+        if os.path.basename(p).endswith("whisper-" + name):
+            n = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(p) for f in fs if not os.path.islink(os.path.join(d, f)))
+            shutil.rmtree(p, ignore_errors=True)
+            logline("MODELL-TEST: %s wieder gelöscht (%.1f GB)" % (name, n / 1e9))
+    except Exception as e:  # noqa
+        logline("Modell löschen: %r" % e)
+
+
 def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     """Misst an deinen korrigierten Zeilen (= Musterlösung): wie viele Wörter wären falsch, wie weit liegen Zeilenanfänge daneben,
     wie lange dauert es – einmal ohne, einmal mit Stimm-Trennung. Nur was messbar besser ist (≥ 10 % oder ≥ 3 Wörter weniger falsch),
@@ -7486,45 +7607,18 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     model = get_whisper(fw, "large-v3-turbo", say)
     lex = lyric_lexicon()
     import inspect
-    import difflib
     kw = {"hotwords": " ".join(lex)} if lex and "hotwords" in inspect.signature(model.transcribe).parameters else {}
     sh = timing_shift()
-    res = {False: {"err": 0, "ref": 0, "t": 0.0, "dt": []}, True: {"err": 0, "ref": 0, "t": 0.0, "dt": []}}
+    leer = lambda: {"err": 0, "ref": 0, "t": 0.0, "dt": []}
+    res = {False: leer(), True: leer()}
     sep_model(say)                                       # einmal laden, damit das nicht in die Zeit zählt
-    for k, (sid, key, a, b, lines) in enumerate(wins):
-        ref = [t for l in lines for t in _norm_tokens(l["t"])]
+    for k, w_ in enumerate(wins):
         for use in (False, True):
             if stop():
                 raise TuneStop()
-            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), key[:30], "mit Trennung" if use else "ohne Trennung"),
+            say("Test %d/%d (%s): %s …" % (k + 1, len(wins), w_[1][:30], "mit Trennung" if use else "ohne Trennung"),
                 10 + 80 * (2 * k + use) / (2 * len(wins)))
-            t0 = time.time()
-            audio = asr_audio(os.path.join(SONGS, sid), a, b, use)
-            words, _ = asr_words(model, audio, "de", style_prompt(key), kw, b - a)
-            words = drop_loops(words)[0]
-            words = onset_fix(align_words(model, audio, words, b - a, "de"), voice_curve(audio)) if words else words
-            if sh and words:
-                words = shift_words(words, sh, b - a)
-            r = res[use]
-            r["t"] += time.time() - t0
-            hyp = [t for w in words for t in _norm_tokens(w["w"])]
-            r["err"] += _edits(ref, hyp)
-            r["ref"] += len(ref)
-            hw = [(t, w["s"]) for w in words for t in _norm_tokens(w["w"])[:1]]   # Zeilenanfang: erstes Wort wiederfinden
-            sm = difflib.SequenceMatcher(None, ref, [t for t, _ in hw], autojunk=False)
-            pos, starts = 0, []
-            for l in lines:
-                starts.append((pos, l["s"]))
-                pos += len(_norm_tokens(l["t"]))
-            mp = {}
-            for blk in sm.get_matching_blocks():
-                for q in range(blk.size):
-                    mp[blk.a + q] = blk.b + q
-            for p_, s_ in starts:
-                if p_ in mp:
-                    r["dt"].append(abs(hw[mp[p_]][1] + a - s_))
-            logline("STIMM-TEST %s %s: %d/%d Wörter falsch, %.1f s" % (key, "mit" if use else "ohne", _edits(ref, hyp), len(ref),
-                                                                         time.time() - t0))
+            asr_messen(model, w_, use, kw, sh, res[use], "mit Trennung" if use else "ohne Trennung")
     off, on = res[False], res[True]
     w_off, w_on = off["err"] / float(max(1, off["ref"])), on["err"] / float(max(1, on["ref"]))
     dt = lambda r: sum(r["dt"]) / len(r["dt"]) if r["dt"] else None
@@ -7538,7 +7632,15 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
     save_json(CFG, c)
     logline("STIMM-TEST ERGEBNIS: %s" % json.dumps(out, ensure_ascii=False))
     say("Ohne Trennung: %d von %d Wörtern falsch (%.0f %%), %.0f s · Mit Trennung: %d falsch (%.0f %%), %.0f s"
-        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 100)
+        % (off["err"], off["ref"], 100 * w_off, out["t_off"], on["err"], 100 * w_on, out["t_on"]), 91)
+    try:
+        g = modell_test(wins, kw, sh, bool(better), res[bool(better)], say, stop)
+        if g.get("words"):
+            say("Großes Modell: %d statt %d falsch → %s" % (g["err_on"], g["err_off"], "wird jetzt benutzt" if g["on"] else "bleibt aus"), 100)
+    except TuneStop:
+        raise
+    except Exception as e:  # noqa
+        logline("MODELL-TEST ging nicht: %s" % str(e)[-300:])
     return out
 
 
@@ -7608,7 +7710,7 @@ def run_sep_test(job):
         job.state, job.error = "error", "Test fehlgeschlagen: %s" % e
 
 
-def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
+def asr_audio(path, start, end, sep=False, say=lambda m, *a: None, spur=True):
     """Ausschnitt (mit 0,3 s Vorlauf) als 16-kHz-Mono-Zahlen. sep: vorher die Stimme vom Beat trennen (Demucs), sonst nur filtern
     (Mitte L+R, Bass und Zischen raus). Audio selbst einlesen – so braucht faster-whisper kein PyAV
     (manche PyAV-Versionen passen nicht → „unexpected keyword argument 'metadata_errors'“)."""
@@ -7617,7 +7719,13 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
     wav = os.path.join(TMP, "asr_%s.wav" % uuid.uuid4().hex[:8])
     a0, dur = max(0.0, start - 0.3), end - start + 0.6
     done = False
-    if sep:
+    st = stimme_info(os.path.basename(path)) if spur else None
+    if st:                                               # v2.56: deine Gesangsspur – kein Beat, keine Trennung nötig
+        a0 = max(0.0, start - 0.3 - st["off"])
+        run_ff(["-ss", "%.3f" % a0, "-t", "%.3f" % max(0.1, dur - max(0.0, st["off"] - start + 0.3)), "-i", stimme_pfad(os.path.basename(path)),
+                "-af", "highpass=f=90,lowpass=f=7800,dynaudnorm=g=15:m=8", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+        a0, done = a0 + st["off"], True
+    if sep and not done:
         try:
             t0 = time.time()
             separate_vocals(path, a0, dur, wav, say)
@@ -7637,7 +7745,8 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None):
         miss = int(round((0.3 - (start - a0)) * 16000))
         if miss > 0:
             x = np.concatenate([np.zeros(miss, np.float32), x])
-        return x
+        need = int((end - start + 0.6) * 16000)          # Gesangsspur hört früher auf als der Song
+        return np.concatenate([x, np.zeros(need - len(x), np.float32)]) if st and len(x) < need else x
     finally:
         try:
             os.remove(wav)
@@ -7679,7 +7788,8 @@ def asr_words(model, audio, lang, prompt, kw, length):
 
 
 def _asr_words(model, audio, lang, prompt, kw, length):
-    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, vad_filter=False, beam_size=5,
+    kw = dict({"vad_filter": False}, **kw)
+    segs, info = model.transcribe(audio, language=lang, word_timestamps=True, beam_size=5,
                                   condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
@@ -7927,7 +8037,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
     if not os.path.isfile(path):
         raise UserError("Song nicht gefunden.")
-    name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS else next(iter(WHISPER_MODELS))
+    name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS and whisper_wahl() != GROSS else next(iter(WHISPER_MODELS), GROSS)
     if only_loaded and not whisper_da(name):
         return None
     t0 = time.time()
@@ -7973,15 +8083,18 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     return out
 
 
-def whisper_da(name):
-    """Liegt das Sprachmodell schon auf dem Mac (geladen oder im Speicher)?"""
-    if name in WHISPER_MODELS:
-        return True
+def whisper_ort(name):
+    """Ordner des Sprachmodells, wenn es schon auf dem Mac liegt. Direkt von dort laden – sonst fragt es jedes Mal erst im Netz nach."""
     try:
         from faster_whisper.utils import download_model
-        return bool(download_model(name, local_files_only=True))
+        p = download_model(name, local_files_only=True)
+        return p if os.path.isfile(os.path.join(p, "model.bin")) else None
     except Exception:
-        return False
+        return None
+
+
+def whisper_da(name):
+    return name in WHISPER_MODELS or bool(whisper_ort(name))
 
 
 def align_inside(model, audio, items, lang=None):
@@ -8029,9 +8142,14 @@ def transcribe(job):
     fw = lazy_import("faster_whisper", ["faster-whisper"], job,
                      "Einmalig: installiere die Spracherkennung (faster-whisper) … das dauert 1–3 Minuten.")
     quality = o.get("quality") or "best"
-    name = "large-v3-turbo" if quality == "best" else "small"
+    name = whisper_wahl() if quality == "best" else "small"
+    if o.get("frueh") and not whisper_da(name):          # v2.56: von selbst nie etwas herunterladen
+        raise UserError("kein Modell")
     job.say("Schneide den Ausschnitt für die Erkennung …", 10)
-    use_sep = sep_wanted()
+    spur = stimme_info(os.path.basename(path))
+    use_sep = sep_wanted() and not spur
+    if spur:
+        job.say("Höre nur auf deine Gesangsspur", 12)
     audio = asr_audio(path, start, end, use_sep, job.say)
     model = get_whisper(fw, name, job.say)
     job.say("Höre zu und schreibe mit …", 45)
@@ -8057,15 +8175,17 @@ def transcribe(job):
             job.say("Dein Wortschatz als Hilfe: %d Wörter (z. B. %s)" % (len(lex), ", ".join(lex[:5])), 47)
     except Exception as e:
         logline("Wortschatz: %r" % e)
+    ruhe = {"vad_filter": True, "vad_parameters": {"min_silence_duration_ms": 400, "speech_pad_ms": 200}} if spur else {}
+    kw.update(ruhe)                                      # reine Stimme: Stille überspringen, sonst erfindet er dort minutenlang Text
     words, info = asr_words(model, audio, lang, prompt, kw, end - start)
     voice = vocal_regions(audio)
     # v2.49: die Hilfen (Wortschatz, Vorlage) können Whisper ganz verstummen lassen (gemessen: 0 statt 41 Wörter) → dann ohne nochmal
     sung = sum(v[1] - v[0] for v in voice) if voice else (end - start) * 0.5
-    if (kw or prompt) and len(words) < 0.7 * sung:
+    if (len(kw) > len(ruhe) or prompt) and len(words) < 0.7 * sung:
         job.say("Kaum etwas verstanden – versuche es ohne Vorlage nochmal …", 60)
-        w2, i2 = asr_words(model, audio, lang, lyrics[:600] if lyrics else None, {}, end - start)
+        w2, i2 = asr_words(model, audio, lang, lyrics[:600] if lyrics else None, ruhe, end - start)
         if len(w2) <= len(words) and lyrics:
-            w2, i2 = asr_words(model, audio, lang, None, {}, end - start)
+            w2, i2 = asr_words(model, audio, lang, None, ruhe, end - start)
         if len(w2) > len(words):
             words, info = w2, i2
     n0 = len(words)
@@ -8074,7 +8194,7 @@ def transcribe(job):
         logline("ERKENNUNG: Schleife %.1f–%.1f s, %d erfundene Wörter raus" % (loop[0], loop[1], n0 - len(words)))
         try:
             import inspect
-            kw2 = {"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}
+            kw2 = dict(ruhe, **({"no_repeat_ngram_size": 4} if "no_repeat_ngram_size" in inspect.signature(model.transcribe).parameters else {}))
             w2, l2 = drop_loops(asr_words(model, audio, lang, None, kw2, end - start)[0])
             in_ = lambda w: loop[0] - 0.05 <= (w["s"] + w["e"]) / 2 <= loop[1] + 0.05
             neu, alt = [w for w in w2 if in_(w)], [w for w in words if in_(w)]
@@ -8105,8 +8225,9 @@ def transcribe(job):
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
     t_ = load_json(CFG, {}).get("sep_test") or {}
-    if t_.get("words"):                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
-        w_ = t_["wer_on"] if use_sep else t_["wer_off"]
+    if t_.get("words") and not spur:                                  # v2.34: die gemessene Zahl zeigen statt „lernt“ zu behaupten
+        mt_ = load_json(CFG, {}).get("modell_test") or {}
+        w_ = mt_["wer_on"] if name == GROSS and mt_.get("wer_on") is not None else t_["wer_on"] if use_sep else t_["wer_off"]
         job.say("Gemessen an deinen Korrekturen: ca. %d %% der Wörter musst du noch ändern%s"
                 % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
@@ -8246,8 +8367,12 @@ def gate_words(words, reg):
 def run_transcribe(job):
     try:
         transcribe(job)
+        if job.cancel:
+            raise JobCancel()
         job.state = "done"
         job.progress = 100
+    except JobCancel:
+        job.state = "cancelled"
     except UserError as e:
         job.state, job.error = "error", str(e)
     except Exception as e:
@@ -8364,13 +8489,15 @@ def lyrics_region(sid, start, end):
             o_["m"] = 1
         if l.get("a"):
             o_["a"] = l["a"]
+        if l.get("q"):
+            o_["q"] = l["q"]
         lines.append(o_)
     cov = [[round(max(a, start) - start, 2), round(min(b, end) - start, 2)] for a, b in d["covered"] if b > start and a < end]
     frac = sum(b - a for a, b in cov) / max(0.1, end - start)
     dur, ddur = song_duration(sid), float(d.get("dur") or 0)
     return {"key": key, "name": d["name"], "lines": lines, "covered": cov, "frac": round(min(1.0, frac), 3),
             "text": lyrics_text(d), "pasted": d.get("pasted") or "", "parts": len(d["covered"]),
-            "total_lines": len(d["lines"]), "dur_mismatch": bool(ddur and dur and abs(dur - ddur) > 1.0)}
+            "total_lines": len(d["lines"]), "stimme": stimme_info(sid), "dur_mismatch": bool(ddur and dur and abs(dur - ddur) > 1.0)}
 
 
 def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
@@ -8396,6 +8523,8 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
                     n_["m"] = 1
                 if l.get("a") in (1, 2):                  # v2.53: Wörter liegen auf der Stimme
                     n_["a"] = l["a"]
+                if l.get("q"):                            # v2.56: Nummern der unsicheren Wörter
+                    n_["q"] = [int(x) for x in l["q"][:40] if str(x).isdigit()]
                 new.append(n_)
 
         def inside(l):      # liegt eine alte Zeile überwiegend in diesem Ausschnitt?
@@ -8514,7 +8643,7 @@ CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film":
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 # v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
 CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
-CAP_ANIMS = ("aus", "flacker", "wort", "tippen", "pop")
+CAP_ANIMS = ("aus", "flacker", "wort", "mit", "tippen", "pop")
 
 
 def font_path(key):
@@ -8945,8 +9074,15 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     dur = max(0.1, b - a)
     lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
     words = [w for l, _ in lines for w in l]
-    if r2 is not None and anim not in ("wort", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
+    if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
+    if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
+        out, n = [], len(words)
+        for t, r in cap_reveal_plan(text, dict(style, anim="wort"), a, b, ws, r2):
+            r = ("w", n, r[1]) if r and r[1] < n else None
+            if not out or out[-1][1] != r:               # die halbe Zwischenstufe von „Wort“ fällt weg
+                out.append((t, r))
+        return out
     if anim == "wort" and len(words) > 1:
         n = len(words)
         if ws and len(ws) == n:                         # echte Wort-Zeiten aus der Erkennung
@@ -9372,7 +9508,7 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     # gröberes Korn als im Video (kurze Bildseite 1080 wie in FORMATS).
     W1, H1 = (1080, int(1080 / ar) // 2 * 2) if ar <= 1 else (int(1080 * ar) // 2 * 2, 1080)   # nie kleiner: sonst bricht mancher Text anders um
     from PIL import Image
-    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "tippen", "pop") or r2 is not None \
+    plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "mit", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
@@ -10561,7 +10697,7 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
                 png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
                 boosted.append(bst)
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
-                if prof and (anim in ("wort", "tippen", "pop") or row2 is not None) else [(0.0, None)]
+                if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
             boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
             x = {"a": a, "b": b, "x": box[0] if prof else 0, "y": box[1] if prof else 0,   # Profile: nur der Kasten, an seinen Platz
                  "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
@@ -10644,6 +10780,80 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return info
+
+
+# ---------------------------------------------------------------- Gesangsspur (v2.56)
+# Rap über Beat ist für jede Spracherkennung das Schwerste. Hast du die Spur nur mit deiner Stimme (aus dem Studio-Projekt), hören Erkennung und
+# Timing nur noch darauf. Sie muss nicht gleich lang sein: der Versatz zum Song wird gemessen und Stück für Stück geprüft.
+
+
+def stimme_pfad(sid):
+    return os.path.join(SONGS, os.path.basename(str(sid)) + ".stimme.wav")
+
+
+def stimme_info(sid):
+    m = load_json(os.path.join(SONGS, os.path.basename(str(sid)) + ".json"), {})
+    st = m.get("stimme")
+    return st if st and os.path.isfile(stimme_pfad(sid)) else None
+
+
+def stimme_versatz(ve, se):
+    """Songzeit = Spurzeit + Versatz (s). ve/se = Einsatz-Kurven (100/s) von Spur und Song. Gibt (Versatz, Anteil der Stücke, die passen)."""
+    np = lazy_import("numpy", ["numpy"])
+    if len(ve) < 400 or len(se) < 400:
+        return None, 0.0
+    n = 1 << int(np.ceil(np.log2(len(se) + len(ve))))
+    c = np.fft.irfft(np.fft.rfft(se, n) * np.conj(np.fft.rfft(ve, n)), n)
+    lag = np.concatenate([c[-(len(ve) - 200):], c[:len(se) - 200]])            # beide Richtungen: Spur beginnt vor oder nach dem Song
+    kand = []
+    for _ in range(4):                                   # Refrains wiederholen sich → mehrere Stellen prüfen, die stückweise beste gewinnt
+        i = int(np.argmax(lag))
+        kand.append(i - (len(ve) - 200))
+        lag[max(0, i - 50):i + 51] = -1e9
+    best = (None, 0.0)
+    for k in kand:
+        ok = all_ = 0
+        for a in range(0, len(ve) - 799, 400):
+            v = ve[a:a + 800]
+            if v.max() < 1.5:                            # keine Stimme
+                continue
+            if a + k - 30 < 0 or a + k + 830 > len(se):  # Stimme außerhalb des Songs: zählt als daneben, am Rand (halbes Stück) gar nicht
+                all_ += a + k + 400 < 0 or a + k + 400 > len(se)
+                continue
+            r = [float(np.dot(v, se[a + k + d:a + k + d + 800])) for d in range(-30, 31)]
+            all_ += 1
+            ok += abs(int(np.argmax(r)) - 30) <= 4
+        q = ok / all_ if all_ else 0.0
+        if q > best[1]:
+            best = (k / 100.0, q)
+    return best
+
+
+def stimme_setzen(sid, src, name):
+    sp = os.path.join(SONGS, os.path.basename(sid))
+    if not os.path.isfile(sp):
+        raise UserError("Erst den Song laden.")
+    off, q = stimme_versatz(audio_env(src), audio_env(sp))
+    logline("GESANGSSPUR %s → %s: Versatz %s s, %d %% der Stücke passen" % (name, sid, off, round(100 * q)))
+    if off is None or q < 0.6:
+        raise UserError("Die Spur passt nicht zum Song – anderes Tempo oder andere Version?")
+    ziel = stimme_pfad(sid)
+    run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", ziel + ".neu.wav"])
+    os.replace(ziel + ".neu.wav", ziel)
+    mp = os.path.join(SONGS, os.path.basename(sid) + ".json")
+    m = load_json(mp, {})
+    m["stimme"] = {"off": round(off, 3), "name": name, "passt": round(q, 2)}
+    save_json(mp, m)
+    return m["stimme"]
+
+
+def stimme_weg(sid):
+    mp = os.path.join(SONGS, os.path.basename(str(sid)) + ".json")
+    m = load_json(mp, {})
+    if m.pop("stimme", None):
+        save_json(mp, m)
+    if os.path.isfile(stimme_pfad(sid)):
+        os.remove(stimme_pfad(sid))
 
 
 # ---------------------------------------------------------------- Mini-Musikvideo (v2.27, umgebaut v2.29)
@@ -13849,12 +14059,23 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 #tsSl[hidden]{display:none}#tsS{position:relative;height:48px;border-radius:10px;background:#0d0f19 center/100% 100% no-repeat;cursor:grab;touch-action:none;overflow:hidden}#tsS:active{cursor:grabbing}#tsS:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
 #tsWeg{width:100%;margin-top:8px}
+/* ===== v2.56 Weitermachen, Schleife, Gesangsspur, unsichere Wörter ===== */
+.hkopf{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#capLoop{width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}#capLoop.on{color:var(--acc);border-color:var(--acc)}
+#capRate{width:48px;padding:0;flex:none}#capRate.on{color:var(--acc);border-color:var(--acc)}
+#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0}
+.stN{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--mut);max-width:50%}.stN[hidden]{display:none}.stN>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stN button{width:36px;min-height:36px;padding:0;margin:0}
+.uq{position:absolute;left:46px;right:46px;top:0;height:38px;padding:0 11px;box-sizing:border-box;font-size:15px;line-height:38px;color:transparent;white-space:pre;overflow:hidden;pointer-events:none}.uq b{font-weight:inherit;text-decoration:underline dotted #ff9f43 2px;text-underline-offset:4px}
+#post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
+#p-result:has(#spiel:not([hidden])) .bar{display:none}
+#capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo">Re<i>el</i>ation</span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
-<h2>Was für ein Video machst du?</h2>
+<div class="hkopf"><h2>Was für ein Video machst du?</h2><button type="button" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button></div>
 <div class="tabs big" id="tabs">
 <button type="button" data-t="squash"><em class="fr"><i style="--w:236px;--h:50px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
 <button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:98px;--h:174px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
@@ -13902,7 +14123,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div id="songUI" hidden>
 <div class="wave"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
-<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button></div>
+<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
 </div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
@@ -13914,7 +14135,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <textarea id="lyrics" placeholder="Einfach den kompletten Songtext reinkopieren. Die passende Stelle findet er selbst und übernimmt deine Schreibweise und Zeilenumbrüche."></textarea></details>
 <div class="tl" id="tl" title="Ziehen = verschieben · ⇧ dazu = alles ab hier · Ränder = Anfang/Ende · Klick = ab da abspielen"><canvas id="tlc"></canvas></div>
 
-<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capAdd">+ Zeile</button><button id="capRe" title="Legt deinen Text neu auf den Ton. Zeilen, die du selbst geschoben hast, bleiben stehen.">⏱ Timing neu</button>
+<div class="btns tbar"><button id="capPlay">▶ Mit Text anhören</button><button id="capLoop" aria-pressed="false" title="Schleife: ▶ an einer Zeile wiederholt genau diese Zeile – du kannst dabei tippen" aria-label="Schleife"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 9.5V8a3 3 0 0 1 3-3h8.5M13 2.5 15.5 5 13 7.5M16 10.5V12a3 3 0 0 1-3 3H4.500M7 12.500 4.500 15 7 17.500"/></svg></button><button id="capRate" title="Tempo beim Anhören: 1× → ¾× → ½×">1×</button><button id="capAdd">+ Zeile</button><button id="capRe" title="Legt deinen Text neu auf den Ton. Zeilen, die du selbst geschoben hast, bleiben stehen.">⏱ Timing neu</button>
 <span class="tsp"></span><label class="inl" for="wpc" title="Wie viel Text pro Einblendung, wenn er neu aufteilt">Pro Einblendung</label><select id="wpc" class="sm"><option value="ich" selected>Wie ich schreibe</option><option value="1">1 Wort</option><option value="2">2 Wörter</option><option value="3">3 Wörter</option><option value="4">4 Wörter</option><option value="6">Zweizeilig</option></select>
 <label class="chk"><input type="checkbox" id="showTimes" onchange="document.getElementById('caps').classList.toggle('times',this.checked)"> Zeiten</label></div>
 <div class="caps" id="caps"></div>
@@ -13925,7 +14146,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
-<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
+<label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="mit" title="Die Zeile steht blass da, jedes Wort leuchtet auf, wenn du es sagst">Mitlesen</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
 <label>Farbe</label><div class="seg" id="capColSeg"><button type="button" data-v="auto" title="Pro Zeile Weiß oder Schwarz – was auf dem Bild darunter besser lesbar ist">Auto</button><button type="button" data-v="weiss">Weiß</button><button type="button" data-v="schwarz">Schwarz</button></div>
 <select id="capColor" hidden><option value="auto">Auto</option><option value="weiss">Weiß</option><option value="schwarz">Schwarz</option></select><input type="color" id="capCustom" value="#ff3cf0" hidden>
 <div class="row"><div><label for="capSize">Größe <b id="capSizeV">100</b> %</label><input type="range" id="capSize" min="50" max="200" step="5" value="100"></div>
@@ -13933,7 +14154,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <label for="capY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="capY" class="capYr" min="-15" max="15" step="0.5" value="0">
 <label for="capContrast">Lesbarkeit</label><select id="capContrast" title="Auto misst den Hintergrund unter jeder Zeile und legt nur dort einen Schatten drunter, wo es nötig ist"><option value="auto">Auto</option><option value="stark">Schatten</option><option value="aus">Aus</option></select>
 <label for="capShift">Alles verschieben <b id="capShiftV">0.00 s</b></label><input type="range" id="capShift" min="-0.6" max="0.6" step="0.05" value="0">
-<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
+<select id="capAnim" hidden><option value="aus">Ganz</option><option value="wort">Wort für Wort</option><option value="mit">Mitlesen</option><option value="tippen">Tippen</option><option value="pop">Pop</option><option value="flacker">Flackern</option></select>
 <label class="chk"><input type="checkbox" id="capUpper"> GROSSBUCHSTABEN (Blocksatz)</label></details></aside>
 </div></div></section>
 
@@ -13975,6 +14196,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
 <button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
 <button id="exportBtn" class="pri">An Clip Transfer senden</button>
+<button id="nextPart" hidden style="width:100%;margin-top:8px">Gleicher Song, nächste Stelle</button>
 <button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
@@ -14068,7 +14290,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!(TAB==='text');exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+ $('recap').hidden=!(TAB==='text');$('nextPart').hidden=!song;exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
  // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
@@ -14275,14 +14497,14 @@ function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b
  $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
 // v2.17 – Bericht 20:38: „nach so 'nem gefinishten Video einen Knopf, um von neu anzufangen … nicht löschen, frische Instanz“.
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
+function ergLeer(){ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
+ last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}}
 function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('click',{label:'Neues Video'});
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
- sel.clear();upd();closeModal();
- ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';
- last=null;cur=null;curInfo=null;try{lookPrevClose()}catch(e){}
+ stand();sel.clear();upd();closeModal();ergLeer();
  if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
- $('songLib').value='';goStep('format')}
+ $('songLib').value='';goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
@@ -14472,7 +14694,7 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(!song||song.id!==id)return;
   if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
    if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
-   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
   if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
@@ -14504,11 +14726,11 @@ async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade 
  await useSong(j,f.name);songLib()}
 // v2.15 – „man sieht nicht, welcher Teil vom Song schon Text hat“: gespeicherte Zeilen als Balken über der Welle
 async function songLyr(){if(!song)return;const id=song.id;try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);
- if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);draw()}}catch(e){}}
+ if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);song.stimme=r.stimme||null;stimmeUI();draw()}}catch(e){}}
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';beatsAI(j.id);songLyr();
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
@@ -15151,7 +15373,7 @@ $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0
 // v2.52 – „mehrmals probiert“: Nach jeder Text-Korrektur wurde das ganze Video neu gebaut (andere Schnitte, Minuten). Gibt es schon ein Video zu
 // genau dieser Song-Stelle, setzt „Text ins Video“ nur den Text neu – Sekunden, gleiche Schnitte
 let lastFor='',vidFor={};
-function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on)}
+function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
 $('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
@@ -15339,7 +15561,7 @@ document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const vc=e.ta
 function fontsUI(){document.querySelectorAll('#fonts button').forEach(b=>b.classList.toggle('on',b.dataset.f===capFont))}
 let capAcc='rot';
 function capStyle(){return{acc:capAcc,font:capFont,color:$('capColor').value,custom:$('capCustom').value,look:$('capLook').value,anim:$('capAnim').value,size:(+$('capSize').value)/100,pos:$('capPos').value,contrast:$('capContrast').value,upper:$('capUpper').checked,shift:+$('capShift').value,pair:$('capPair').checked,yoff:+(+$('capY').value/100).toFixed(3)}}
-function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;return o})}
+function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;const q=ws&&c.w.map((w,i)=>w.q?i:-1).filter(i=>i>=0);if(q&&q.length)o.q=q;return o})}
 // v2.30 – „ich cutte die Sätze da, wo ich sie sage – im Zweizeiligen muss er dann 1, 2 zusammenfügen“: je zwei deiner Zeilen
 // werden EINE Einblendung (eine Zeile pro Reihe), die zweite kommt dazu, wenn du sie rappst (r2). Gespeichert wird nie gepaart.
 function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];
@@ -15372,7 +15594,7 @@ function group(ws,n){const phr=[],ich=n==='ich',two=!ich&&n>=6,tgt=ich?(LEARN.n>
   for(const ph of phr){const m=ph.length,best=[0],from=[0];
    for(let j=1;j<=m;j++){best[j]=1e9;for(let i=Math.max(0,j-maxw);i<j;i++){const v=best[i]+cost(ph,i,j);if(v<best[j]){best[j]=v;from[j]=i}}}
    tot+=best[m];const cuts=[];for(let j=m;j>0;j=from[j])cuts.unshift([from[j],j]);
-   cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>({w:w.w,s:w.s,e:w.e}))})})}
+   cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>Object.assign({w:w.w,s:w.s,e:w.e},w.q?{q:1}:{}))})})}
   return[tot,out]};
  let R=run(0);if(fp)for(let q=1;q<16;q++){const r=run(q/16);if(r[0]<R[0])R=r}const out=R[1];
  // v2.34 – gemessen an deinen Zeitleisten-Korrekturen: 38 von 43 Zeilenenden hast du LÄNGER gezogen, im Mittel +0,43 s (der Text war
@@ -15395,7 +15617,7 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
-  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a)c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
+  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a)c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));if(c.w)(l.q||[]).forEach(k=>{if(c.w[k])c.w[k].q=1});return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
   let m='';$('txGo').textContent='Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % schon da – Erkennen ergänzt den Rest.';
@@ -15454,16 +15676,16 @@ function noFix(el){if(!el)return el;el.setAttribute('autocorrect','off');el.setA
 let capFollowOff=false;
 ['wheel','pointerdown','keydown','touchstart'].forEach(k=>$('caps').addEventListener(k,()=>{if(capSrc)capFollowOff=true},{passive:true}));
 // v2.38 – „ich unterbreche, und an der Stelle, wo ich schreibe, soll es stehen bleiben“: Tippen oder Klicken in eine Zeile hält an
-['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
+['keydown','pointerdown'].forEach(k=>$('caps').addEventListener(k,e=>{if(capSrc&&!LOOP&&e.target&&e.target.tagName==='INPUT'&&e.key!=='Escape'){try{capSrc.stop()}catch(x){}}},true));
 function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFolI=-1;
  if(!CAPS.length){box.innerHTML='<p class="hint">Noch kein Text.</p>';tlDraw();return}
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
-  const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s);
+  const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s,null,{zeile:c});
   const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;c.m=1;retimeSoon(c);prevShow();tlDraw();memSoon(true)};
   const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;c.m=1;retimeSoon(c);tlDraw();memSoon(true)};
   const t=document.createElement('input');t.type='text';noFix(t);t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t,w0=c.w;
-  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);if(c.k0)c.k=1;retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
+  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);unsicher();if(c.k0)c.k=1;retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
   t.onkeydown=ev2=>{if(ev2.altKey&&!ev2.metaKey&&!ev2.ctrlKey&&(ev2.key==='ArrowUp'||ev2.key==='ArrowDown')){ev2.preventDefault();capWordMove(i,ev2.key==='ArrowUp'?-1:1,focusRow);return}
    if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();uSync('text','Text in Zeile '+(i+1));const p=CAPS[i-1],pl=p.t.length;
@@ -15480,7 +15702,10 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFo
   // v2.49 – „meistens ist das letzte Wort oder das erste vom nächsten Vers zu früh oder zu spät“: ein Griff statt teilen + verbinden
   const mv=document.createElement('span');mv.className='mv';[[-1,'↑','Erstes Wort in die Zeile davor (⌥↑)',i>0],[1,'↓','Letztes Wort in die nächste Zeile (⌥↓)',i+1<CAPS.length]].forEach(([d,g,tt,ok])=>{const b=document.createElement('button');b.type='button';b.textContent=g;b.title=tt;b.setAttribute('aria-label',tt);b.disabled=!ok;
    b.onmousedown=e2=>e2.preventDefault();b.onclick=()=>capWordMove(i,d,focusRow);mv.appendChild(b)});
-  r.append(pl,t,mv,x,tm);box.appendChild(r)});tlDraw()}
+  const uq=document.createElement('span');uq.className='uq';uq.setAttribute('aria-hidden','true');
+  // v2.56: Wörter, bei denen sich die Erkennung unsicher war, sind unterstrichen – bis du sie änderst
+  const unsicher=()=>{uq.textContent='';if(!c.w||!c.w.some(w=>w.q))return;let k=0;t.value.split(/(\s+)/).forEach(p=>{if(!p.trim()||p==='/'){uq.append(p);return}const w=c.w[k++];if(w&&w.q){const b=document.createElement('b');b.textContent=p;uq.append(b)}else uq.append(p)});uq.scrollLeft=t.scrollLeft};
+  t.addEventListener('scroll',()=>{uq.scrollLeft=t.scrollLeft});unsicher();r.append(pl,t,mv,x,tm,uq);box.appendChild(r)});tlDraw()}
 function capWordMove(i,d,focusRow){const c=CAPS[i],o=CAPS[i+d];if(!c||!o)return;const T=c.t.trim().split(/\s+/).filter(x=>x!=='/'),n=T.length;if(n<2){uToast('Die Zeile hat nur ein Wort');return}
  uSync('text');const cw=c.w&&c.w.length===n?c.w:capReW([{w:'',s:c.s,e:c.e}],T.join(' '),c.s,c.e),oT=capToks(o.t),ow=o.w&&o.w.length===oT.length?o.w:capReW([{w:'',s:o.s,e:o.e}],o.t,o.s,o.e)||[];
  const k=d<0?0:n-1,wd=T[k],wt=cw[k];T.splice(k,1);c.t=T.join(' ');c.w=cw.filter((x,j)=>j!==k);
@@ -15520,7 +15745,7 @@ const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neo
 function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
  if(m==='flash'){const k=Math.floor((t!=null?t:performance.now()/1000)/0.34)+i*3,neo=['neon','glow'].includes($('capLook').value);return'hsl('+Math.round((330+k*137.5)%360)+',100%,'+(neo?56:68)+'%)'}
  if(CAP_PAL[m])return CAP_PAL[m][(i*2)%CAP_PAL[m].length];return['#c8fff4','#4b4bff','#ff3b1f','#ff3cf0','#b8ff1a','#c9a8ff','#e01b1b','#3fe0ff'][(i*5+2)%8]}
-function prevShow(c){const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';capPrevImg().hidden=true;return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];capMark(i);
+function prevShow(c){if(!capSrc)capVidZeit(c?Math.min(c.e-0.05,c.s+0.15):0);const sp=$('capPrevT');if(!c){sp.textContent='';cpvKey='';capPrevImg().hidden=true;return}const i=CAPS.indexOf(c),st=capStyle(),v=FONTS[st.font]||[0,0,1];capMark(i);
  if(NEW3[st.look])return prevShow3(sp,c,i,st);capPrevImg().hidden=true;sp.style.width='';sp.style.left='';sp.style.right='';
  let t=st.upper?c.t.toUpperCase():c.t;sp.style.whiteSpace='pre-line';sp.textContent=capLines(t).join('\n');sp.style.fontFamily="'rg-"+st.font+"',Impact,sans-serif";sp.style.fontWeight=v[3]||400;const col=capColor(i,capSrc?capNow:null),dark=$('capColor').value==='schwarz';
  const pw=$('capPrev').clientWidth||112;let fs=pw*0.1*st.size*(v[4]||1)*(st.look==='spaced'?0.7:1);sp.style.fontSize=fs+'px';
@@ -15571,7 +15796,7 @@ function capWsRel(c){const w=capWs(c);return w&&w.map(x=>+Math.max(0,x-+(+c.s).t
 // Wörter behalten ihre Zeit, wenn du den Text änderst: gleiche Wörter bleiben, neue teilen sich den Platz der ersetzten
 function capToks(t){return String(t).replace(/\//g,' ').split(/\s+/).filter(Boolean)}
 function capReW(w0,t,s,e){const N=capToks(t);if(!w0||!w0.length||!N.length)return undefined;const A=w0.map(x=>nw(x.w||'')),B=N.map(nw),n=A.length,m=B.length;
- if(n===m)return N.map((x,k)=>Object.assign({},w0[k],{w:x}));
+ if(n===m)return N.map((x,k)=>{const o=Object.assign({},w0[k],{w:x});if(A[k]!==B[k])delete o.q;return o});
  const L=Array.from({length:n+1},()=>new Array(m+1).fill(0));for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i][j]=A[i]&&A[i]===B[j]?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
  const hit=new Array(m).fill(-1);for(let i=0,j=0;i<n&&j<m;){if(A[i]&&A[i]===B[j]){hit[j]=i;i++;j++}else if(L[i+1][j]>=L[i][j+1])i++;else j++}
  const out=[];for(let j=0;j<m;){if(hit[j]>=0){out.push(Object.assign({},w0[hit[j]],{w:N[j]}));j++;continue}
@@ -15644,7 +15869,7 @@ function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.look&&!/^film/.test(p.
  if(p.acc)capAcc=p.acc;if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p,demo],i)=>{if(i&&/^film/.test(PRESETS[i-1][1].look)&&!/^film/.test(p.look)){const d=document.createElement('div');d.className='psep';d.textContent='Text-Stile';d.hidden=true;$('presets').appendChild(d)}const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
- api('/api/capprev',{t:demo,style:Object.assign({},p,{size:p.look==='filmvhs'?3.6:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:p.look==='filmvhs'?3.6:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'||p.look==='fill'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({pair:false,size:1},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 try{$('capMore').open=localStorage.getItem('capMore')==='1'}catch(e){}$('capMore').addEventListener('toggle',()=>{try{localStorage.setItem('capMore',$('capMore').open?'1':'0')}catch(e){}});
@@ -15654,14 +15879,26 @@ capApply(PRESETS[0][1]);capLoad();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift','capPair'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
-function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
- rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
- capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
+// v2.56 – eine Stelle in Schleife und langsamer hören. Langsamer ohne tiefere Stimme: der Ausschnitt wird aus überlappenden 50-ms-Stücken neu
+// zusammengesetzt (WSOLA – jedes Stück dort, wo die Welle am besten anschließt)
+let LOOP=false,RATE=1,DEHN={k:''};
+function dehnen(rate){const k=regKey()+'|'+rate;if(DEHN.k===k)return DEHN.b;const B=song.buf,sr=B.sampleRate,i0=Math.floor(song.start*sr),n=Math.min(B.length-i0,Math.floor((song.end-song.start)*sr)),C=[];for(let c=0;c<B.numberOfChannels;c++)C.push(B.getChannelData(c).subarray(i0,i0+n));
+ const H=Math.round(sr*0.025),N=2*H,S=Math.round(sr*0.012),K=Math.ceil(n/rate/H),out=ac().createBuffer(C.length,(K+2)*H,sr),O=C.map((x,c)=>out.getChannelData(c)),win=Float32Array.from({length:N},(x,i)=>0.5-0.5*Math.cos(2*Math.PI*i/N)),R=C[0];
+ const pass=(q,p,st)=>{let s=0,e=1e-6;for(let j=0;j<H;j+=st){const y=R[p+j]||0;s+=(R[q+j]||0)*y;e+=y*y}return s/Math.sqrt(e)};let prev=0;
+ for(let i=0;i<K;i++){const z=Math.round(i*H*rate);let p=z;if(i){let b=-1e9;const q=prev+H;for(let d=-S;d<=S;d+=4){if(z+d<0)continue;const v=pass(q,z+d,4);if(v>b){b=v;p=z+d}}const p0=p;for(let d=-3;d<4;d++){if(p0+d<0)continue;const v=pass(q,p0+d,2);if(v>b){b=v;p=p0+d}}}
+  for(let c=0;c<C.length;c++){const X=C[c],Y=O[c],o=i*H;for(let j=0;j<N;j++){const g=i||j>=H?win[j]:1;Y[o+j]+=(X[p+j]||0)*g}}prev=p}
+ DEHN={k,b:out};return out}
+function playCaps(a,b,z){if(!song)return;const nochmal=z&&z.nochmal;if(!nochmal)capFollowOff=false;capFolI=-1;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();
+ const D=song.end-song.start,rate=RATE;let L=z&&z.zeile;if(LOOP&&b==null&&!L&&a>0)L=CAPS.find(c=>a>=c.s-0.02&&a<c.e);if(LOOP&&L&&CAPS.includes(L)){a=Math.max(0,L.s-0.2);b=Math.min(D,L.e+0.15)}
+ capSrc.buffer=rate===1?song.buf:dehnen(rate);capSrc.connect(A.destination);if(!nochmal)capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const to=b!=null?Math.min(b,D):D;capSrc.start(0,rate===1?song.start+(a||0):(a||0)/rate);const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
+ capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
  const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));if(!window.latLog&&A.currentTime>1){window.latLog=1;ev('ton_versatz',{out:+(A.outputLatency||0).toFixed(3),base:+(A.baseLatency||0).toFixed(3)})}
- const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
-  if(t>=to){try{me.stop()}catch(e){}return}
-  prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh,capSeiten(capStyle())));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+ const tick=()=>{if(capSrc!==me)return;const el=A.currentTime-t0,t=(a||0)+Math.max(0,el-lat)*rate,sh=+$('capShift').value;capNow=t;
+  if((a||0)+el*rate>=to){if(LOOP&&song){playCaps(L?L.s:a,L?null:b,{nochmal:1,zeile:L});return}if(t>=to){try{me.stop()}catch(e){}return}}
+  capVidZeit(t,true);prevShow(capAtT(CAPS,t,sh,capSeiten(capStyle())));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+$('capLoop').onclick=()=>{LOOP=!LOOP;$('capLoop').classList.toggle('on',LOOP);$('capLoop').setAttribute('aria-pressed',LOOP);ev('click',{label:'Schleife',v:LOOP});if(LOOP&&capSrc)playCaps(Math.max(0.01,capNow))};
+$('capRate').onclick=()=>{RATE=RATE===1?.75:RATE===.75?.5:1;$('capRate').textContent={1:'1×',.75:'¾×',.5:'½×'}[RATE];$('capRate').classList.toggle('on',RATE<1);ev('click',{label:'Tempo',v:RATE});if(capSrc)playCaps(Math.max(0.01,capNow))};
 let capNow=0;
 // ---- Zeitleiste (v1.8): Einblendungen als Blöcke über der Wellenform, direkt verschieb- und dehnbar
 let VOICE=[],TLW=null,tlDrag=null,tlSel=-1;
@@ -15749,19 +15986,22 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
  if(regKey()!==capsFor)await memLoad();
  const full=MEM&&MEM.frac>=0.9;if(full&&!confirm('Schon fertig. Neu erkennen und deine Zeilen ersetzen?'))return;
  if(!full&&CAPS_EDITED&&!(MEM&&MEM.frac>0)&&!confirm('Neu erkennen? Die jetzigen Zeilen werden ersetzt.'))return;
- $('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
+ if(typeof FR!=='undefined')FR=null;$('txGo').disabled=true;$('txMsg').textContent='Starte …';const key=regKey();
  const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value});
  if(r.error){$('txMsg').textContent=r.error;$('txGo').disabled=false;return}
  const tp=async()=>{const st=await api('/api/status?id='+r.id);$('txMsg').textContent=(st.log||[]).slice(-1)[0]||'…';
   if(st.state==='running'){setTimeout(tp,800);return}$('txGo').disabled=false;
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
-  uSync('text');WORDS=st.result.words||[];VOICE=st.result.voice||[];const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
+  txRein(st.result,key,full)};tp()};
+function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];
+  const P=WORDS.map(w=>w.p).filter(p=>p!=null).sort((a,b)=>a-b),gr=P.length?Math.min(0.4,P[Math.floor(P.length*0.2)]+1e-9):0;WORDS.forEach(w=>{if(w.p!=null&&w.p<=gr&&gr>0&&w.p<0.4)w.q=1});   // höchstens das unsicherste Fünftel
+  const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
   capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='Text aus dem Ausschnitt erkennen';
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
-  ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept})};tp()};
+  ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
 let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
@@ -15771,6 +16011,59 @@ $('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap')
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();
+/* ---------- v2.56: weitermachen, nächste Stelle, Erkennung vorab, Gesangsspur ---------- */
+// Stand merken: was gerade auf dem Tisch liegt. Startseite → ein Klick holt alles zurück (auch nach „Neues Video“ oder einem Neustart)
+let stBusy=false,stSig='';
+function stand(){if(stBusy||STEP==='format'||!song&&!sel.size&&!last)return;
+ const s={tab:TAB,vfmt:VFMT,step:STEP,song:song?{id:song.id,name:song.name,a:+song.start.toFixed(3),b:+song.end.toFixed(3),own:OWNSND?1:0}:null,sel:TAB==='mini'?[]:[...sel.values()].slice(0,40),terms:$('terms').value,last:last&&!jobRun?last:null,vf:last&&vidFor[last]||''};
+ const j=JSON.stringify(s);if(j===stSig)return;stSig=j;try{localStorage.setItem('stand',j)}catch(e){}}
+setInterval(stand,3000);window.addEventListener('pagehide',stand);
+function standHolen(){try{return JSON.parse(localStorage.getItem('stand')||'null')}catch(e){return null}}
+function weiterUI(){const b=$('weiter'),s=standHolen(),frei=!song&&!sel.size&&!last;b.hidden=!(s&&frei);if(b.hidden)return;
+ const st=(s.tab==='mini'?MINI_STEPS:STEPS).find(x=>x[0]===s.step),n=s.song?s.song.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34)+' · '+fmt(s.song.a)+'–'+fmt(s.song.b):s.sel.length?s.sel.length+(s.sel.length===1?' Clip':' Clips'):{squash:'Squash',text:'Video + Text',mini:'Mini-Musikvideo'}[s.tab];
+ b.lastElementChild.textContent=n+(st?' · '+st[1]:'')}
+$('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=true;const b=$('weiter');b.disabled=true;ev('weiter',{tab:s.tab,step:s.step});
+ try{setTab(s.tab);if(s.vfmt&&VFMTS.some(x=>x[0]===s.vfmt)){VFMT=s.vfmt;vfUI()}$('terms').value=s.terms||'';
+  let ok=true;if(s.song){if(s.song.own)await recAsSong({id:s.song.id,name:s.song.name},s.song.name);else{if(!LIB.length)await songLib();const x=LIB.find(x=>x.id===s.song.id);if(x)await useSong(x,x.name)}
+   ok=!!song&&song.id===s.song.id;if(ok){song.fest=1;setRegion(s.song.a,s.song.b,true);uBase('song')}}
+  (s.sel||[]).forEach(c=>{if(!String(c.id).startsWith('own_')||OWN.some(o=>o.id===c.id))sel.set(c.id,c)});if(sel.size)upd();
+  if(s.tab==='mini'){let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}if(r&&r.id&&!RECS.length){if(!RECLIB.length)await recLib();await recHol(r)}}
+  let step=s.step,da=false;if(s.last){const L=await api('/api/videos');const x=L.find(x=>x.f===s.last);if(x){da=true;if(s.vf)vidFor[s.last]=s.vf;if(x.sent)sentF.add(s.last);if(step==='result')show(s.last);else{last=s.last;$('recap').hidden=TAB!=='text'}}}
+  if(step==='result'&&!da)step=s.tab==='mini'?'rec':'clips';if(!ok&&step!=='result')step='song';if(STEP!=='result')goStep(step)}
+ catch(e){uToast('Ging nicht ganz: '+(e.message||e))}finally{stBusy=false;b.disabled=false;weiterUI()}};
+setTimeout(weiterUI,300);
+// Gleicher Song, nächste Stelle: gleiche Länge, direkt dahinter; Clips und Video weg, Format/Stil bleiben
+$('nextPart').onclick=async()=>{if(!song||$('go').disabled)return;const L=song.end-song.start,D=song.an.dur;try{memSave(true)}catch(e){}ev('click',{label:'Nächste Stelle'});ergLeer();
+ sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));$('drop').value='';const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();uBase('song');goStep('song')};
+/* ---- Erkennung vorab: steht der Ausschnitt 4 s still und hat noch keinen Text, hört er schon zu (nur wenn das Modell auf dem Mac liegt) */
+let FR=null,frKey='',frAt=0,frNo=new Set();
+async function frLos(){if(!song||!['song','text'].includes(STEP)||TAB==='squash'||jobRun||$('txGo').disabled)return;const k=regKey();
+ if(k!==frKey){frKey=k;frAt=Date.now();if(FR&&FR.key!==k){api('/api/cancel',{id:FR.id}).catch(()=>{});FR=null}return}
+ if(FR||frNo.has(k)||Date.now()-frAt<4000||srcNode&&STEP==='song'&&Date.now()-frAt<9000)return;
+ if($('songWait').textContent.startsWith('Song wird')||!song.an.ai&&Date.now()-frAt<15000)return;           // erst der Takt, der rastet den Ausschnitt noch ein
+ frNo.add(k);let m;try{m=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end)}catch(e){return}
+ if(regKey()!==k||m.frac>0||capsFor===k&&CAPS.length||FR)return;
+ const r=await api('/api/transcribe',{song:{id:song.id,start:song.start,end:song.end},lang:$('lang').value,quality:$('quality').value,lyrics:$('lyrics').value||m.pasted||'',frueh:1});if(r.error)return;
+ FR={key:k,id:r.id};frWarten(FR)}
+async function frWarten(F){while(FR===F){let st;try{st=await api('/api/status?id='+F.id)}catch(e){break}if(FR!==F)return;
+  if(st.state==='running'){if(STEP==='text'&&capsFor===F.key&&!CAPS.length)$('txMsg').textContent=(st.log||[]).slice(-1)[0]||'…';await new Promise(z=>setTimeout(z,900));continue}
+  if(st.state!=='done'){if(STEP==='text'&&!CAPS.length&&st.error!=='kein Modell')$('txMsg').textContent='';break}
+  for(let i=0;i<30&&capsFor!==F.key&&regKey()===F.key;i++){if(STEP==='text')await new Promise(z=>setTimeout(z,300));else{await memLoad();await new Promise(z=>setTimeout(z,50))}}
+  if(FR!==F)return;if(regKey()===F.key&&capsFor===F.key&&!CAPS.length)txRein(st.result,F.key,false);break}if(FR===F)FR=null}
+setInterval(()=>{frLos().catch(()=>{})},1000);
+/* ---- Gesangsspur: nur deine Stimme, für Erkennung und Timing */
+function stimmeUI(){const s=song&&song.stimme;$('stB').hidden=!!s;$('stN').hidden=!s;if(s)$('stN').firstElementChild.textContent='Gesangsspur: '+s.name}
+$('fStimme').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!song)return;const id=song.id,m=$('stMsg');m.textContent='Suche die Stelle im Song …';let r;
+ try{r=await (await fetch('/api/stimme',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name),'X-Song':encodeURIComponent(id)},body:f})).json()}catch(x){r={error:'Hochladen ging nicht.'}}
+ if(!song||song.id!==id)return;if(r.error){m.textContent=r.error;ev('stimme_fehler',{e:r.error});return}m.textContent='✓ Passt. Erkennung und Timing hören jetzt nur auf deine Stimme.';song.stimme=r;frNo.clear();rtNo='';stimmeUI();ev('stimme',{off:r.off,passt:r.passt})};
+$('stX').onclick=async()=>{if(!song)return;await api('/api/stimme_weg',{id:song.id});song.stimme=null;$('stMsg').textContent='';stimmeUI()};
+/* ---- Text-Schritt: gibt es zu dieser Stelle schon ein Video, läuft es (ohne den alten Text) hinter der Vorschau mit */
+function capVid(on){let v=$('capPrevV');if(!on){if(v){v.pause();v.removeAttribute('src');v.load();v.remove()}return}
+ if(!v){v=document.createElement('video');v.id='capPrevV';v.muted=true;v.playsInline=true;v.preload='auto';$('capPrev').prepend(v)}
+ const u='/v/'+encodeURIComponent(last)+'?ohne=1&s='+((ER&&ER.f===last&&ER.stand)||0);if(v.dataset.u!==u){v.dataset.u=u;v.src=u}}
+function capVidZeit(t,lauf){const v=$('capPrevV');if(!v||!v.duration)return;t=Math.max(0,Math.min(v.duration-0.05,t));
+ if(!lauf){if(!v.paused)v.pause();if(Math.abs(v.currentTime-t)>0.04)v.currentTime=t;return}
+ if(v.playbackRate!==RATE)v.playbackRate=RATE;if(v.paused&&!v.dataset.w){v.currentTime=t;v.dataset.w=1;v.play().catch(()=>{}).finally(()=>{delete v.dataset.w})}else if(!v.seeking&&Math.abs(v.currentTime-t)>0.15)v.currentTime=t+0.03}
 /* ---------- Neuer Bildmotor (v2.50, Vorbereitung): Vorschau und Export aus derselben Rechnung ---------- */
 // Quelle = Video bildgenau lesen, Buehne = Bild + Effekt + Text auf dem Grafikchip, motorExport = dieselbe Bühne als Datei.
 const mWarte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -15785,13 +16078,15 @@ class MotorQuelle{
   return t.d.subarray(o-t.a,o-t.a+l)}
  // Bilder ab..bis in Anzeige-Reihenfolge. Wer ein Bild bekommt, muss es schließen (close) – sonst bleibt der Dekoder stehen.
  async *bilder(ab,bis=this.n){const S=this.ix.s,ziel=this.zeit[ab][0];let i=this.zeit[ab][1];while(i>0&&!(S[i][3]&&S[i][2]<=ziel))i--;
-  const q=[];let wach=null,fehler=null,voll=false,alt=-1e18,n=ab;const los=()=>{if(wach){wach();wach=null}};
-  const dec=new VideoDecoder({output:f=>{if(f.timestamp<alt)this.sprung++;alt=f.timestamp;q.push(f);los()},error:e=>{fehler=e;los()}});dec.configure(this.cfg);
+  const q=[];let warte=false,wach=null,fehler=null,voll=false,alt=-1e18,n=ab;const los=()=>{if(wach){wach();wach=null}};
+  const dec=new VideoDecoder({output:f=>{if(f.timestamp<alt)this.sprung++;alt=f.timestamp;let k=q.length;while(k&&q[k-1].timestamp>f.timestamp)k--;q.splice(k,0,f);los()},error:e=>{fehler=e;los()}});dec.configure(this.cfg);
   try{while(n<bis){if(fehler)throw fehler;
-    while(i<S.length&&q.length<4&&dec.decodeQueueSize<8&&!fehler){const s=S[i],d=await this.bytes(i);dec.decode(new EncodedVideoChunk({type:s[3]?'key':'delta',timestamp:s[2],data:d}));i++}
+    while(i<S.length&&(q.length<4||warte&&q.length<8)&&dec.decodeQueueSize<8&&!fehler){const s=S[i],d=await this.bytes(i);dec.decode(new EncodedVideoChunk({type:s[3]?'key':'delta',timestamp:s[2],data:d}));i++}
     if(i>=S.length&&!voll){voll=true;dec.flush().then(los,e=>{fehler=e;los()});}
     if(!q.length){if(voll&&!dec.decodeQueueSize){await mWarte(30);if(!q.length&&!fehler){await mWarte(200);if(!q.length)return}continue}
      await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
+    // v2.56: manche Dekoder geben Bilder nicht ganz in Reihenfolge aus → fehlt das nächste noch, kurz warten (höchstens 8 Bilder)
+    warte=q[0].timestamp>this.zeit[n][0]+500&&!voll&&q.length<8;if(warte){await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
     const f=q.shift();if(f.timestamp<ziel-500){f.close();continue}
     n++;yield f}}
   finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}}
@@ -16648,6 +16943,31 @@ class H(BaseHTTPRequestHandler):
                     f_.write(x_)
                     n -= len(x_)
             return self.send_json({"error": "Unterwegs abgebrochen."} if n else {"id": name})
+        if u.path == "/api/stimme":                      # v2.56: Gesangsspur zum Song (nur deine Stimme)
+            n, sid = int(self.headers.get("Content-Length") or 0), urllib.parse.unquote(self.headers.get("X-Song") or "")
+            raw = urllib.parse.unquote(self.headers.get("X-Filename") or "stimme.wav")
+            if n <= 0 or n > 2 * 1024 ** 3:
+                return self.send_json({"error": "Datei zu groß oder leer."})
+            t_ = os.path.join(TMP, "stimme_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6]))
+            try:
+                with open(t_, "wb") as f:
+                    left = n
+                    while left > 0:
+                        chunk = self.rfile.read(min(1 << 20, left))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        left -= len(chunk)
+                r = dict(stimme_setzen(sid, t_, raw))
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                logline("GESANGSSPUR FEHLER: %s" % str(e)[-300:])
+                r = {"error": "Die Datei ließ sich nicht lesen."}
+            finally:
+                if os.path.isfile(t_):
+                    os.remove(t_)
+            return self.send_json(r)
         if u.path == "/api/song":
             n = int(self.headers.get("Content-Length") or 0)
             mini = self.headers.get("X-Mini") == "1"
@@ -17130,9 +17450,13 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE,
+            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
                             "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
+        elif u.path == "/api/stimme_weg":
+            stimme_weg(b.get("id") or "")
+            self.send_json({"ok": True})
         elif u.path == "/api/transcribe":
+            job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
             j = Job(b)

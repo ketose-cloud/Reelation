@@ -24,3 +24,14 @@
 #tsSl[hidden]{display:none}#tsS{position:relative;height:48px;border-radius:10px;background:#0d0f19 center/100% 100% no-repeat;cursor:grab;touch-action:none;overflow:hidden}#tsS:active{cursor:grabbing}#tsS:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
 #tsWeg{width:100%;margin-top:8px}
+/* ===== v2.56 Weitermachen, Schleife, Gesangsspur, unsichere Wörter ===== */
+.hkopf{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#capLoop{width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}#capLoop.on{color:var(--acc);border-color:var(--acc)}
+#capRate{width:48px;padding:0;flex:none}#capRate.on{color:var(--acc);border-color:var(--acc)}
+#songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0}
+.stN{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--mut);max-width:50%}.stN[hidden]{display:none}.stN>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stN button{width:36px;min-height:36px;padding:0;margin:0}
+.uq{position:absolute;left:46px;right:46px;top:0;height:38px;padding:0 11px;box-sizing:border-box;font-size:15px;line-height:38px;color:transparent;white-space:pre;overflow:hidden;pointer-events:none}.uq b{font-weight:inherit;text-decoration:underline dotted #ff9f43 2px;text-underline-offset:4px}
+#post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
+#p-result:has(#spiel:not([hidden])) .bar{display:none}
+#capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}

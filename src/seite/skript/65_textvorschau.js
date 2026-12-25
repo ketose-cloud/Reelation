@@ -36,7 +36,7 @@ function capWsRel(c){const w=capWs(c);return w&&w.map(x=>+Math.max(0,x-+(+c.s).t
 // Wörter behalten ihre Zeit, wenn du den Text änderst: gleiche Wörter bleiben, neue teilen sich den Platz der ersetzten
 function capToks(t){return String(t).replace(/\//g,' ').split(/\s+/).filter(Boolean)}
 function capReW(w0,t,s,e){const N=capToks(t);if(!w0||!w0.length||!N.length)return undefined;const A=w0.map(x=>nw(x.w||'')),B=N.map(nw),n=A.length,m=B.length;
- if(n===m)return N.map((x,k)=>Object.assign({},w0[k],{w:x}));
+ if(n===m)return N.map((x,k)=>{const o=Object.assign({},w0[k],{w:x});if(A[k]!==B[k])delete o.q;return o});
  const L=Array.from({length:n+1},()=>new Array(m+1).fill(0));for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i][j]=A[i]&&A[i]===B[j]?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
  const hit=new Array(m).fill(-1);for(let i=0,j=0;i<n&&j<m;){if(A[i]&&A[i]===B[j]){hit[j]=i;i++;j++}else if(L[i+1][j]>=L[i][j+1])i++;else j++}
  const out=[];for(let j=0;j<m;){if(hit[j]>=0){out.push(Object.assign({},w0[hit[j]],{w:N[j]}));j++;continue}
@@ -109,7 +109,7 @@ function capApply(p){if(p.look&&!NEW3[p.look])return;if(p.look&&!/^film/.test(p.
  if(p.acc)capAcc=p.acc;if(p.pair!=null)$('capPair').checked=!!p.pair;if(p.yoff!=null){$('capY').value=Math.round(p.yoff*1000)/10;capYUI()}if(p.custom)$('capCustom').value=p.custom;if(p.size)$('capSize').value=Math.round(p.size*100);if(p.upper!=null)$('capUpper').checked=!!p.upper;$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;fontsUI()}
 PRESETS.forEach(([n,p,demo],i)=>{if(i&&/^film/.test(PRESETS[i-1][1].look)&&!/^film/.test(p.look)){const d=document.createElement('div');d.className='psep';d.textContent='Text-Stile';d.hidden=true;$('presets').appendChild(d)}const b=document.createElement('button');b.type='button';
  b.innerHTML='<span class="st3"><img alt=""></span><small></small>';b.querySelector('small').textContent=n;
- api('/api/capprev',{t:demo,style:Object.assign({},p,{size:p.look==='filmvhs'?3.6:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;if(p.look==='fill')im.classList.add('fillT')}).catch(()=>{});
+ api('/api/capprev',{t:demo,style:Object.assign({},p,{size:p.look==='filmvhs'?3.6:/^film/.test(p.look)?2.3:p.look==='fill'?1.2:1,pos:'mitte',anim:'aus',contrast:'aus'},p.look==='streu'?{color:'eigen',custom:'#e0303a'}:{}),pw:220,dur:2,ar:p.look==='streu'||p.look==='fill'?1.7:undefined}).then(r=>{const q=r&&r.steps;if(!q||!q[0])return;const im=b.querySelector('img'),pg=p.look==='fill'||p.look==='streu';im.src=q[pg?q.length-1:0].img;}).catch(()=>{});
  b.onclick=()=>{capApply(Object.assign({pair:false,size:1},p,{color:$('capColor').value}));capSave();uPush({k:'set',el:'Text-Stil',v:n,where:'Schrift'});prevShow(CAPS[0])};$('presets').appendChild(b)});
 document.querySelectorAll('#capAnimSeg button').forEach(b=>b.onclick=()=>{$('capAnim').value=b.dataset.v;capSave();uPush({k:'set',el:'Text-Anzeige',v:b.dataset.v,where:'Schrift'});prevShow(CAPS[0]);if(CAPS[0]&&b.dataset.v!=='aus'&&song&&!capSrc)playCaps(CAPS[0].s,CAPS[0].e)});
 try{$('capMore').open=localStorage.getItem('capMore')==='1'}catch(e){}$('capMore').addEventListener('toggle',()=>{try{localStorage.setItem('capMore',$('capMore').open?'1':'0')}catch(e){}});
@@ -119,12 +119,24 @@ capApply(PRESETS[0][1]);capLoad();
 ['capColor','capLook','capAnim','capSize','capPos','capContrast','capUpper','capCustom','capShift','capPair'].forEach(id=>$(id).addEventListener('input',()=>{capSave();$('capCustom').hidden=$('capColor').value!=='eigen';$('capSizeV').textContent=$('capSize').value;
  const v=+$('capShift').value;$('capShiftV').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+' s';prevShow(CAPS[0])}));
 let capSrc=null,capRaf=0;
-function playCaps(a,b,rate){if(!song)return;capFollowOff=false;capFolI=-1;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();capSrc.buffer=song.buf;capSrc.connect(A.destination);
- rate=rate||1;capSrc.playbackRate.value=rate;capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const D=song.end-song.start,to=b!=null?Math.min(b,D):D;capSrc.start(0,song.start+(a||0));const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
- capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw();if(HOLD)holdEnded()}};
+// v2.56 – eine Stelle in Schleife und langsamer hören. Langsamer ohne tiefere Stimme: der Ausschnitt wird aus überlappenden 50-ms-Stücken neu
+// zusammengesetzt (WSOLA – jedes Stück dort, wo die Welle am besten anschließt)
+let LOOP=false,RATE=1,DEHN={k:''};
+function dehnen(rate){const k=regKey()+'|'+rate;if(DEHN.k===k)return DEHN.b;const B=song.buf,sr=B.sampleRate,i0=Math.floor(song.start*sr),n=Math.min(B.length-i0,Math.floor((song.end-song.start)*sr)),C=[];for(let c=0;c<B.numberOfChannels;c++)C.push(B.getChannelData(c).subarray(i0,i0+n));
+ const H=Math.round(sr*0.025),N=2*H,S=Math.round(sr*0.012),K=Math.ceil(n/rate/H),out=ac().createBuffer(C.length,(K+2)*H,sr),O=C.map((x,c)=>out.getChannelData(c)),win=Float32Array.from({length:N},(x,i)=>0.5-0.5*Math.cos(2*Math.PI*i/N)),R=C[0];
+ const pass=(q,p,st)=>{let s=0,e=1e-6;for(let j=0;j<H;j+=st){const y=R[p+j]||0;s+=(R[q+j]||0)*y;e+=y*y}return s/Math.sqrt(e)};let prev=0;
+ for(let i=0;i<K;i++){const z=Math.round(i*H*rate);let p=z;if(i){let b=-1e9;const q=prev+H;for(let d=-S;d<=S;d+=4){if(z+d<0)continue;const v=pass(q,z+d,4);if(v>b){b=v;p=z+d}}const p0=p;for(let d=-3;d<4;d++){if(p0+d<0)continue;const v=pass(q,p0+d,2);if(v>b){b=v;p=p0+d}}}
+  for(let c=0;c<C.length;c++){const X=C[c],Y=O[c],o=i*H;for(let j=0;j<N;j++){const g=i||j>=H?win[j]:1;Y[o+j]+=(X[p+j]||0)*g}}prev=p}
+ DEHN={k,b:out};return out}
+function playCaps(a,b,z){if(!song)return;const nochmal=z&&z.nochmal;if(!nochmal)capFollowOff=false;capFolI=-1;stopSong();try{capSrc&&capSrc.stop()}catch(e){}cancelAnimationFrame(capRaf);const A=ac();A.resume();capSrc=A.createBufferSource();
+ const D=song.end-song.start,rate=RATE;let L=z&&z.zeile;if(LOOP&&b==null&&!L&&a>0)L=CAPS.find(c=>a>=c.s-0.02&&a<c.e);if(LOOP&&L&&CAPS.includes(L)){a=Math.max(0,L.s-0.2);b=Math.min(D,L.e+0.15)}
+ capSrc.buffer=rate===1?song.buf:dehnen(rate);capSrc.connect(A.destination);if(!nochmal)capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>(a||0))));const to=b!=null?Math.min(b,D):D;capSrc.start(0,rate===1?song.start+(a||0):(a||0)/rate);const t0=A.currentTime;const me=capSrc;$('capPlay').textContent='■ Stopp';
+ capSrc.onended=()=>{if(capSrc===me){capSrc=null;$('capPlay').textContent='▶ Mit Text anhören';prevShow(null);tlDraw()}};
  // v2.22: was du hörst, kommt um die Ausgabe-Verzögerung später (Bluetooth bis 0,3 s) – Text so lange zurückhalten
  const lat=Math.min(0.5,(A.outputLatency||0)+(A.baseLatency||0));if(!window.latLog&&A.currentTime>1){window.latLog=1;ev('ton_versatz',{out:+(A.outputLatency||0).toFixed(3),base:+(A.baseLatency||0).toFixed(3)})}
- const tick=()=>{if(capSrc!==me)return;const t=(a||0)+Math.max(0,A.currentTime-t0-lat)*rate,sh=+$('capShift').value;capNow=t;
-  if(t>=to){try{me.stop()}catch(e){}return}
-  prevShow(HOLD?(HOLD.down?CAPS[HOLD.k]:null):capAtT(CAPS,t,sh,capSeiten(capStyle())));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+ const tick=()=>{if(capSrc!==me)return;const el=A.currentTime-t0,t=(a||0)+Math.max(0,el-lat)*rate,sh=+$('capShift').value;capNow=t;
+  if((a||0)+el*rate>=to){if(LOOP&&song){playCaps(L?L.s:a,L?null:b,{nochmal:1,zeile:L});return}if(t>=to){try{me.stop()}catch(e){}return}}
+  capVidZeit(t,true);prevShow(capAtT(CAPS,t,sh,capSeiten(capStyle())));draw(song.start+t);tlDraw(t);capRaf=requestAnimationFrame(tick)};tick()}
+$('capLoop').onclick=()=>{LOOP=!LOOP;$('capLoop').classList.toggle('on',LOOP);$('capLoop').setAttribute('aria-pressed',LOOP);ev('click',{label:'Schleife',v:LOOP});if(LOOP&&capSrc)playCaps(Math.max(0.01,capNow))};
+$('capRate').onclick=()=>{RATE=RATE===1?.75:RATE===.75?.5:1;$('capRate').textContent={1:'1×',.75:'¾×',.5:'½×'}[RATE];$('capRate').classList.toggle('on',RATE<1);ev('click',{label:'Tempo',v:RATE});if(capSrc)playCaps(Math.max(0.01,capNow))};
 let capNow=0;

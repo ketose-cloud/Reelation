@@ -30,7 +30,7 @@ function group(ws,n){const phr=[],ich=n==='ich',two=!ich&&n>=6,tgt=ich?(LEARN.n>
   for(const ph of phr){const m=ph.length,best=[0],from=[0];
    for(let j=1;j<=m;j++){best[j]=1e9;for(let i=Math.max(0,j-maxw);i<j;i++){const v=best[i]+cost(ph,i,j);if(v<best[j]){best[j]=v;from[j]=i}}}
    tot+=best[m];const cuts=[];for(let j=m;j>0;j=from[j])cuts.unshift([from[j],j]);
-   cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>({w:w.w,s:w.s,e:w.e}))})})}
+   cuts.forEach(([i,j])=>{const part=ph.slice(i,j);out.push({t:part.map(w=>w.w).join(' '),s:part[0].s,e:part[part.length-1].e,w:part.map(w=>Object.assign({w:w.w,s:w.s,e:w.e},w.q?{q:1}:{}))})})}
   return[tot,out]};
  let R=run(0);if(fp)for(let q=1;q<16;q++){const r=run(q/16);if(r[0]<R[0])R=r}const out=R[1];
  // v2.34 – gemessen an deinen Zeitleisten-Korrekturen: 38 von 43 Zeilenenden hast du LÄNGER gezogen, im Mittel +0,43 s (der Text war
