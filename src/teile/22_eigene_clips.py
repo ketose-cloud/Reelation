@@ -456,6 +456,22 @@ def own_farben():
             own_save([dict(x, farb=HDR_VER) if x["id"] == e["id"] else x for x in own_list()])
 
 
+def farben_warten(job, paths, t=240.0):
+    """v2.59 – Bericht 25.12. 06:48: „Neu mischen“ lief los, während zwei von drei iPhone-Clips noch neu gerechnet wurden. Mitten im Video
+    kämen so alte und neue Farben zusammen. Nur die Clips dieses Videos zählen, und nach t Sekunden geht es in jedem Fall weiter."""
+    files, d, end, gesagt = {os.path.basename(p) for p in paths}, own_inbox(), time.time() + t, False
+    offen = lambda: [e for e in own_list() if e["file"] in files and e.get("farb") != HDR_VER and e.get("src_file")
+                     and os.path.isfile(os.path.join(d, e["src_file"]))]
+    while offen() and time.time() < end:
+        if job.cancel:
+            raise JobCancel()
+        if not gesagt:
+            job.say("Deine iPhone-Clips bekommen gerade neue Farben – gleich geht es los …")
+            gesagt = True
+            OWN_WAKE.set()
+        time.sleep(0.5)
+
+
 def own_unique(d, name):
     base, ext = os.path.splitext(os.path.basename(name) or "clip.mp4")
     nm, k = base + (ext or ".mp4"), 2

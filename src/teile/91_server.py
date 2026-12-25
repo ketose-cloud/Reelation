@@ -946,6 +946,14 @@ class H(BaseHTTPRequestHandler):
             stimme_weg(b.get("id") or "")
             self.send_json({"ok": True})
         elif u.path == "/api/transcribe":
+            if not b.get("frueh"):                       # v2.59: hört er zu genau dieser Stelle schon zu, weiterlaufen lassen statt von vorn
+                wie = lambda x: [x.get("song"), x.get("lang"), x.get("quality") or "best", (x.get("lyrics") or "").strip()]
+                j = next((j for j in list(JOBS.values()) if j.opts.get("frueh") and j.state == "running" and not j.cancel
+                          and wie(j.opts) == wie(b)), None)
+                if j:
+                    j.opts.pop("frueh", None)            # ab jetzt dein Auftrag: nichts verdrängt ihn mehr
+                    logline("ERKENNUNG läuft schon – übernommen")
+                    return self.send_json({"id": j.id})
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})

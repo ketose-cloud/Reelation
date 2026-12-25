@@ -394,3 +394,12 @@ def zoom_moves(path, crop=None, dur=0.0, fps=15):  # noqa: C901
 def ohne_zoom(cuts, zooms):
     """Harte Schnitte, die in Wahrheit ein Zoom sind, streichen."""
     return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]
+
+
+def zoom_messen(s, job):
+    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen)."""
+    s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+    if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
+        s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
+        job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
+            "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))

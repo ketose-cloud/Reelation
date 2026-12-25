@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.58
+# Stand 25.12.2026 – v2.59
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.58 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.59 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,12 +12,13 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
-## Neu in v2.58
-- iPhone-HDR nicht mehr überbelichtet (an drei echten iPhone-Clips geprüft); schon geladene eigene Clips rechnen sich einmal von selbst neu.
-- Gefilmte Kamera-Zooms werden erkannt und laufen ganz im Video (Log: „Kamera-Zoom erkannt“, „dein Zoom ist ganz im Video“).
+## Neu in v2.59
+- Gefilmter Zoom kommt auch beim Neu mischen/neuen Schnitt ins Video, auch bei Videos von vor v2.58 und bei wenig Material.
+- „Text erkennen“ übernimmt eine schon laufende Erkennung; Rendern wartet, solange iPhone-Clips neue Farben bekommen.
+- Vom Mac bestätigt (v2.58): iPhone-Farben passen.
 
 ## Als Nächstes auf dem Mac ansehen
-1. iPhone-Clips: zu dunkel, zu hell, passt? Stellschraube ist `HDR_KURVE` in `22_eigene_clips.py` (danach `HDR_VER` hochzählen).
+1. Im Log nach „Kamera-Zoom erkannt“ und „dein Zoom ist ganz im Video“ sehen: findet er den Zoom in seinem Clip? (auf dem Mac noch nie gelaufen)
 2. Zoom: kommt er an einer guten Stelle, oder soll er auf den Drop?
 3. Tippen aus v2.57: zu viele oder zu wenige Vertipper? Stellschraube in `tipp_plan()` (`0.6` = Wahrscheinlichkeit je Wort).
 4. iPhone-Aufnahmen im Mini-Musikvideo, die vor v2.58 geladen wurden, neu laden (das Original wird dort nicht aufgehoben).

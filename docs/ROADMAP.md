@@ -646,3 +646,9 @@
 - [x] Gefilmte Zooms erkennen und ganz zeigen
 - [ ] Zoom auf den Drop oder einen starken Schlag legen
 - [ ] Zoom auch im Mini-Musikvideo berücksichtigen (dort gilt er noch als Bildschnitt)
+
+## v2.59 – erledigt (2026-12-25), aus dem Bericht vom 25.12. 06:48
+- [x] Zoom auch bei „Neu mischen“ und neuem Schnitt, auch bei wenig Material
+- [x] Laufende Erkennung übernehmen statt neu starten
+- [x] Rendern wartet auf neu gerechnete iPhone-Clips
+- [ ] Auf dem Mac prüfen: „Kamera-Zoom erkannt“ im Bericht

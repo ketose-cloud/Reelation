@@ -176,6 +176,7 @@ def relook(job):
     o["captions"], o["capstyle"], o["lofi"] = m.get("captions") or [], m.get("capstyle") or {}, m.get("lofi") or o.get("lofi") or "leicht"
     if o.get("song") and not os.path.isfile(o["song"].get("path") or ""):
         raise UserError("Der Song dazu ist nicht mehr da.")
+    farben_warten(job, [s_["path"] for s_ in sources])
     look = job.opts.get("look") if job.opts.get("look") in LOOK_NAMES else rec["look"]
     if not ent and "_avoid" not in o:                    # altes Video (vor v2.10): Zufall wie beim ersten Rendern
         fx = legacy_fix(name, rec)
@@ -196,6 +197,8 @@ def relook(job):
         o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
+            if "zooms" not in s_:                        # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht
+                zoom_messen(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
         grid = beat_grid(o.get("song"), total)

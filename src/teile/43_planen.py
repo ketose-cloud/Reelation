@@ -92,6 +92,36 @@ def _zoom_legen(c, picks, idx, paare, rnd):
     return None
 
 
+def _zoom_einzeln(c, picks, idx, zs):
+    """v2.59: Passt der Zoom nicht in die Reihenfolge vorwärts durch den Clip (knappes Material), nur EINE Einstellung verschieben – so,
+    dass sie den Zoom ganz zeigt und keine Stelle doppelt kommt. → {Nummer: Einstellung} oder None."""
+    dur, best = float(c.get("dur") or 0), None
+    for z in zs:
+        for k in idx:
+            p = picks[k]
+            w = p["L"] * p["speed"]
+            if p.get("pin0") or w < z["b"] - z["a"] + 0.2 or k - 1 in idx or k + 1 in idx:
+                continue                                 # Nachbar aus demselben Clip → würde springen
+            for n in range(int(max(0.0, dur - w - 0.1) / 0.05) + 1):
+                x = n * 0.05
+                if x > z["a"] - 0.1 or x + w < z["b"] + 0.1 or any(x - 0.02 < q < x + w + 0.02 for q in c.get("cuts") or ()):
+                    continue
+                if any(x < picks[q]["start"] + picks[q]["L"] * picks[q]["speed"] + 0.05 and picks[q]["start"] < x + w + 0.05 for q in idx if q != k):
+                    continue
+                d = abs(z["a"] - ZOOM_VOR - x) - abs(z["k"])
+                if best is None or d < best[0]:
+                    best = (d, k, x, w)
+    if not best:
+        return None
+    _, k, x, w = best
+    p = dict(picks[k], start=round(x, 3), need=round(min(w + 0.4, max(0.3, dur - x)), 3), pin0=True, zoom=True)
+    for q in ("grid", "mot", "cstat", "subj"):
+        p.pop(q, None)
+    if p.get("hook"):
+        p["hookcam"] = "still"
+    return {k: p}
+
+
 def pin_zoom(picks, sources, rnd, job=None):
     """Möglichst alle gefilmten Zooms ins Video: jeder bekommt eine Einstellung, die ohnehin diesen Clip zeigt (Schnitte im Takt bleiben)."""
     for c in sources:
@@ -111,6 +141,8 @@ def pin_zoom(picks, sources, rnd, job=None):
                     break
             if best:
                 break
+        if not best:
+            best, m = _zoom_einzeln(c, picks, idx, zs), 1
         if best:
             for k, p in best.items():
                 picks[k] = p

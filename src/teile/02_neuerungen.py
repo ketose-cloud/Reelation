@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.59", ["Dein gefilmter Zoom kommt auch bei „Neu mischen“ und neuem Schnitt ins Video, auch bei Videos aus älteren Versionen und wenig Material",
+              "„Text erkennen“ macht weiter, wenn er schon zuhört, statt von vorn anzufangen",
+              "Bekommen deine iPhone-Clips gerade neue Farben, wartet das Rendern kurz darauf"]),
     ("2.58", ["iPhone-Videos (HDR) sind nicht mehr überbelichtet: Himmel, Wasser und helle Wände behalten ihre Zeichnung. Schon geladene eigene Clips werden von selbst neu gerechnet",
               "Dein Zoom kommt ins Video: Zoomst du beim Filmen rein oder raus, erkennt er das und zeigt den Zoom ganz (vorher hielt er ihn für einen Schnitt)"]),
     ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",

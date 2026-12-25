@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.58"
+VERSION = "2.59"
 
 
 CHANGELOG = [
+    ("2.59", ["Dein gefilmter Zoom kommt auch bei „Neu mischen“ und neuem Schnitt ins Video, auch bei Videos aus älteren Versionen und wenig Material",
+              "„Text erkennen“ macht weiter, wenn er schon zuhört, statt von vorn anzufangen",
+              "Bekommen deine iPhone-Clips gerade neue Farben, wartet das Rendern kurz darauf"]),
     ("2.58", ["iPhone-Videos (HDR) sind nicht mehr überbelichtet: Himmel, Wasser und helle Wände behalten ihre Zeichnung. Schon geladene eigene Clips werden von selbst neu gerechnet",
               "Dein Zoom kommt ins Video: Zoomst du beim Filmen rein oder raus, erkennt er das und zeigt den Zoom ganz (vorher hielt er ihn für einen Schnitt)"]),
     ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",
@@ -3170,6 +3173,22 @@ def own_farben():
             own_save([dict(x, farb=HDR_VER) if x["id"] == e["id"] else x for x in own_list()])
 
 
+def farben_warten(job, paths, t=240.0):
+    """v2.59 – Bericht 25.12. 06:48: „Neu mischen“ lief los, während zwei von drei iPhone-Clips noch neu gerechnet wurden. Mitten im Video
+    kämen so alte und neue Farben zusammen. Nur die Clips dieses Videos zählen, und nach t Sekunden geht es in jedem Fall weiter."""
+    files, d, end, gesagt = {os.path.basename(p) for p in paths}, own_inbox(), time.time() + t, False
+    offen = lambda: [e for e in own_list() if e["file"] in files and e.get("farb") != HDR_VER and e.get("src_file")
+                     and os.path.isfile(os.path.join(d, e["src_file"]))]
+    while offen() and time.time() < end:
+        if job.cancel:
+            raise JobCancel()
+        if not gesagt:
+            job.say("Deine iPhone-Clips bekommen gerade neue Farben – gleich geht es los …")
+            gesagt = True
+            OWN_WAKE.set()
+        time.sleep(0.5)
+
+
 def own_unique(d, name):
     base, ext = os.path.splitext(os.path.basename(name) or "clip.mp4")
     nm, k = base + (ext or ".mp4"), 2
@@ -3783,6 +3802,15 @@ def zoom_moves(path, crop=None, dur=0.0, fps=15):  # noqa: C901
 def ohne_zoom(cuts, zooms):
     """Harte Schnitte, die in Wahrheit ein Zoom sind, streichen."""
     return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]
+
+
+def zoom_messen(s, job):
+    """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen)."""
+    s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+    if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
+        s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
+        job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
+            "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
 
 
 def bar_scan(path, dur):
@@ -4876,6 +4904,36 @@ def _zoom_legen(c, picks, idx, paare, rnd):
     return None
 
 
+def _zoom_einzeln(c, picks, idx, zs):
+    """v2.59: Passt der Zoom nicht in die Reihenfolge vorwärts durch den Clip (knappes Material), nur EINE Einstellung verschieben – so,
+    dass sie den Zoom ganz zeigt und keine Stelle doppelt kommt. → {Nummer: Einstellung} oder None."""
+    dur, best = float(c.get("dur") or 0), None
+    for z in zs:
+        for k in idx:
+            p = picks[k]
+            w = p["L"] * p["speed"]
+            if p.get("pin0") or w < z["b"] - z["a"] + 0.2 or k - 1 in idx or k + 1 in idx:
+                continue                                 # Nachbar aus demselben Clip → würde springen
+            for n in range(int(max(0.0, dur - w - 0.1) / 0.05) + 1):
+                x = n * 0.05
+                if x > z["a"] - 0.1 or x + w < z["b"] + 0.1 or any(x - 0.02 < q < x + w + 0.02 for q in c.get("cuts") or ()):
+                    continue
+                if any(x < picks[q]["start"] + picks[q]["L"] * picks[q]["speed"] + 0.05 and picks[q]["start"] < x + w + 0.05 for q in idx if q != k):
+                    continue
+                d = abs(z["a"] - ZOOM_VOR - x) - abs(z["k"])
+                if best is None or d < best[0]:
+                    best = (d, k, x, w)
+    if not best:
+        return None
+    _, k, x, w = best
+    p = dict(picks[k], start=round(x, 3), need=round(min(w + 0.4, max(0.3, dur - x)), 3), pin0=True, zoom=True)
+    for q in ("grid", "mot", "cstat", "subj"):
+        p.pop(q, None)
+    if p.get("hook"):
+        p["hookcam"] = "still"
+    return {k: p}
+
+
 def pin_zoom(picks, sources, rnd, job=None):
     """Möglichst alle gefilmten Zooms ins Video: jeder bekommt eine Einstellung, die ohnehin diesen Clip zeigt (Schnitte im Takt bleiben)."""
     for c in sources:
@@ -4895,6 +4953,8 @@ def pin_zoom(picks, sources, rnd, job=None):
                     break
             if best:
                 break
+        if not best:
+            best, m = _zoom_einzeln(c, picks, idx, zs), 1
         if best:
             for k, p in best.items():
                 picks[k] = p
@@ -6344,6 +6404,7 @@ def build(job):
         job.progress = 12 + 38.0 * len(sources) / nsrc
     if not sources:
         raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
+    farben_warten(job, [s["path"] for s in sources])
     def analyze(s):
         s["crop"] = detect_crop(s["path"], s["dur"])
         bar = bool(s["crop"])
@@ -6359,10 +6420,7 @@ def build(job):
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
-        s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
-        if s["zooms"]:                                   # v2.58: ein schneller Zoom ist kein harter Schnitt
-            s["cuts"] = ohne_zoom(s["cuts"], s["zooms"])
-            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s["term"], ", ".join("%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
+        zoom_messen(s, job)
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
@@ -6894,6 +6952,7 @@ def relook(job):
     o["captions"], o["capstyle"], o["lofi"] = m.get("captions") or [], m.get("capstyle") or {}, m.get("lofi") or o.get("lofi") or "leicht"
     if o.get("song") and not os.path.isfile(o["song"].get("path") or ""):
         raise UserError("Der Song dazu ist nicht mehr da.")
+    farben_warten(job, [s_["path"] for s_ in sources])
     look = job.opts.get("look") if job.opts.get("look") in LOOK_NAMES else rec["look"]
     if not ent and "_avoid" not in o:                    # altes Video (vor v2.10): Zufall wie beim ersten Rendern
         fx = legacy_fix(name, rec)
@@ -6914,6 +6973,8 @@ def relook(job):
         o.pop("_tausch", None)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
+            if "zooms" not in s_:                        # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht
+                zoom_messen(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
         grid = beat_grid(o.get("song"), total)
@@ -17837,6 +17898,14 @@ class H(BaseHTTPRequestHandler):
             stimme_weg(b.get("id") or "")
             self.send_json({"ok": True})
         elif u.path == "/api/transcribe":
+            if not b.get("frueh"):                       # v2.59: hört er zu genau dieser Stelle schon zu, weiterlaufen lassen statt von vorn
+                wie = lambda x: [x.get("song"), x.get("lang"), x.get("quality") or "best", (x.get("lyrics") or "").strip()]
+                j = next((j for j in list(JOBS.values()) if j.opts.get("frueh") and j.state == "running" and not j.cancel
+                          and wie(j.opts) == wie(b)), None)
+                if j:
+                    j.opts.pop("frueh", None)            # ab jetzt dein Auftrag: nichts verdrängt ihn mehr
+                    logline("ERKENNUNG läuft schon – übernommen")
+                    return self.send_json({"id": j.id})
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})

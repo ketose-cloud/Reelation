@@ -143,6 +143,7 @@ def build(job):
         job.progress = 12 + 38.0 * len(sources) / nsrc
     if not sources:
         raise UserError("Kein Clip ließ sich laden. Prüf deine Internetverbindung.")
+    farben_warten(job, [s["path"] for s in sources])
     def analyze(s):
         s["crop"] = detect_crop(s["path"], s["dur"])
         bar = bool(s["crop"])
@@ -158,10 +159,7 @@ def build(job):
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
         s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
-        s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
-        if s["zooms"]:                                   # v2.58: ein schneller Zoom ist kein harter Schnitt
-            s["cuts"] = ohne_zoom(s["cuts"], s["zooms"])
-            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s["term"], ", ".join("%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
+        zoom_messen(s, job)
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
