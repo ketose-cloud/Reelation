@@ -602,11 +602,37 @@
 - [x] Neuer Untertitel „Kassette“ (Magenta, Videoband)
 - [ ] Farbe „Auto“: Vorschau kennt den Hintergrund nicht (löst sich, wenn „Video + Text“ auf dem neuen Bildmotor läuft)
 
-## Fest gewünscht (25.12.2026): Mini-Schnittplatz mit mehreren Clips
-„mehrere Clips reinladen und daraus so ein Hin- und Herschneiden bauen – ein kleiner, effektiver Editor“
-- [ ] Mehrere Videos in den Schnittplatz laden (Leiste mit Clips; reinziehen oder „＋ Clip“), je Clip eigener Zuschnitt/Neigung
-- [ ] Hin und Her: Taste 1–9 bzw. Antippen wechselt am Spielkopf zu diesem Clip, auch während es läuft (wie Multicam)
-- [ ] Performance-Clips zum selben Song legt die Lippensync-Suche von selbst richtig – beim Wechsel bleibt der Mund auf dem Text
-- [ ] Clips ohne Song (Stimmung, Auto, Stadt) laufen beim nächsten Wechsel dort weiter, wo sie aufgehört haben
-- Umbau: Stücke (`RECE`/`RECV`/`RECX`) bekommen ihre Quelle; `RECF`, `recDur`, `RECC`, `recStrip`, `MM.q` und Masken je Quelle statt einmal; `MM.plan.src` = (Quelle, Bild);
-  Server: `mini_edl`, `mini_ton_graph`, `maske_auftrag`, `build_mini` mit Quelle je Stück. Nicht vorher zu einer Datei zusammenrechnen: dann gäbe es nur einen Zuschnitt für alle.
+## v2.55 – erledigt (2026-12-25): Mini-Schnittplatz mit mehreren Clips
+- [x] Beliebig viele Videos, Leiste mit Nummern, je Clip eigener Zuschnitt/Neigung, ein Format für alle
+- [x] Stellen raussuchen: Clip öffnen, drüberziehen, sammeln, daraus schneiden („Alle rein“ der Reihe nach)
+- [x] Tasten 1–9 wechseln am Spielkopf, auch beim Abspielen
+- [x] Passend legen nur, wenn der Song im Ton des Clips mitläuft – sonst bestimmst du
+- [ ] Auf dem Mac prüfen: Tempo mit 3+ Clips in 4K, Wechsel beim Abspielen
+
+## Plan ab 25.12.2026 (aus drei Recherchen, Begründung und Quellen in `docs/RECHERCHE.md`)
+**1 – Sicherheitsnetz (zuerst, sieht man nicht)**
+- [ ] Tests ins Repo statt in Wegwerf-Ordner; `scripts/bauen.py` sagt, welche zu den geänderten Bereichen gehören
+- [ ] Update-Rückfall: vorige Version behalten und nach zwei fehlgeschlagenen Starts von selbst nehmen
+- [ ] `CLAUDE.md` von rund 17.000 auf rund 2.000 Wörter kürzen (Geschichte nach `docs/`); `bauen.py` meldet genannte Funktionen, die es nicht mehr gibt
+- [ ] Toter Code raus: `LOOKS`, `img_bg`, `plan_lengths`, `CAP_NEW`, `FILL_GAP`
+
+**2 – Schneller zum fertigen Video (merkst du jeden Tag)**
+- [ ] Eine Einstellung austauschen: 3–4 gleich lange Vorschläge direkt an der Stelle, der Rest bleibt; Inhalt im Stück verschieben (Slip)
+- [ ] „Weitermachen“ auf der Startseite (Song, Stelle, Schritt); „Gleicher Song, nächste Stelle“
+- [ ] Eine Textzeile in Schleife und langsamer hören; Erkennung startet schon im Song-Schritt
+
+**3 – Text genauer**
+- [ ] Eigene Gesangsspur (Acapella) dazulegen → Erkennung und Timing laufen darauf (braucht: hast du die Spuren?)
+- [ ] Größeres Modell (large-v2, rund 3,1 GB) im Selbst-Test gegen das jetzige – nur übernehmen, wenn messbar besser (braucht: ok für den Download?)
+- [ ] Unsichere Wörter markieren
+
+**4 – „Video + Text“: Vorschau = Video auch dort**
+- [ ] Gemischte Lösung: ffmpeg baut das Bild wie bisher, der neue Motor zeigt den Text live darüber. Kein kompletter Umzug (hoher Aufwand, wenig Gewinn)
+- [ ] Motor härten: Bilder nach Zeitstempel sortieren, Decoder bei kleinen Sprüngen weiterbenutzen
+
+**5 – Kleine Versuche**
+- [ ] Anzeige „Mitlesen“ (ganze Zeile blass, aktuelles Wort voll); Wortgröße nach Lautstärke bei Collage/Vollschreiben
+- [ ] Szenenlänge nach Energie im Song
+
+**Bewusst nicht:** Text automatisch von einer Sprach-KI „verbessern“ lassen, eigenes Modell trainieren, SAM2Matting (nicht frei nutzbar), Umzug auf Swift, Vecteezy/Storyblocks/Videvo/Mixkit.
+**Offen:** Coverr als Quelle – erlaubt mit einem sichtbaren Link in der App, gut für Stimmung, schwach bei Autos/Luxus.

@@ -95,6 +95,26 @@ def mini_runs(rec, sp, cuts=None):
     return runs
 
 
+def rec_ton(rec):
+    """v2.55: Lautstärke des Clips für die Ansicht „Stellen raussuchen“ – 20 Werte je Sekunde, 0–99. Kein Ton → leer."""
+    p = rec + ".ton.json"
+    if os.path.isfile(p):
+        return load_json(p, [])
+    out = []
+    try:
+        np = lazy_import("numpy", ["numpy"])
+        x = np.frombuffer(subprocess.run([FFMPEG, "-v", "error", "-i", rec, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout, np.int16)
+        n = len(x) // 400
+        if n:
+            v = np.abs(x[:n * 400].astype(np.float32)).reshape(n, 400).max(1)
+            if v.max() > 150:                           # fast stumm zählt als „kein Ton“
+                out = [int(q) for q in np.clip(v / v.max() * 99, 0, 99)]
+        save_json(p, out)
+    except Exception as e:
+        logline("Lautstärke des Clips: %r" % e)
+    return out
+
+
 def mini_takes(dur, cuts):
     """Takes = Abschnitte zwischen harten Schnitten (mind. 1,5 s)."""
     pts = [0.0] + [c for c in sorted(cuts) if 0.5 < c < dur - 0.5] + [dur]
@@ -228,17 +248,33 @@ def crop_chain(cw, ch, cx, cy, rot=0.0):
                cw, ch, (D - cw) // 2, (D - ch) // 2))
 
 
-def mini_edl(raw, dur):
-    """v2.41: Timeline vom Schnittplatz = [[von, bis], …] (Zeit im Video), höchstens 200 Stücke (v2.47: auch kurze Reste zwischen V1 und V2)."""
+def mini_quellen(o):
+    """v2.55 – „mehrere Clips reinladen und hin- und herschneiden“: alle Clips des Schnittplatzes, der erste ist der Haupt-Clip (Bildrate, Name)."""
     out = []
-    for c_ in (raw or [])[:200]:
+    for c_ in (o.get("clips") or [{"id": o.get("rec"), "crop": o.get("crop")}])[:40]:
+        p = os.path.join(SONGS, os.path.basename(str(c_.get("id") or "")))
+        pr = media_probe(p) if os.path.isfile(p) else None
+        if not pr:
+            raise UserError("Einen deiner Clips finde ich nicht mehr." if out or o.get("clips") else "In dieser Datei finde ich kein Video.")
+        sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
+        crop, rot = mini_rahmen(c_.get("crop"), sw, sh)
+        out.append({"rec": p, "sw": sw, "sh": sh, "dur": pr[2], "crop": crop, "rot": rot})
+    return out
+
+
+def mini_edl(raw, dur):
+    """v2.41: Timeline vom Schnittplatz = [[von, bis, Effekt, Clip], …] (Zeit im Video), höchstens 400 Stücke (v2.47: auch kurze Reste zwischen
+    V1 und V2). dur = Länge des Videos, v2.55 bei mehreren Clips die Liste ihrer Längen. → [(von, bis, Effekt, Clip-Nummer)]"""
+    out, durs = [], dur if isinstance(dur, (list, tuple)) else [dur]
+    for c_ in (raw or [])[:400]:
         try:
-            a_, b_ = max(0.0, float(c_[0])), min(float(dur), float(c_[1]))
+            q_ = int(c_[3]) if len(c_) > 3 and c_[3] else 0
+            a_, b_ = max(0.0, float(c_[0])), min(float(durs[q_]), float(c_[1]))
         except (TypeError, ValueError, IndexError):
             continue
         fx = c_[2] if len(c_) > 2 and isinstance(c_[2], dict) and c_[2].get("m") in FX_MODES else None   # v2.42: Effekt je Stück
         if b_ - a_ >= 0.01:
-            out.append((round(a_, 3), round(b_, 3), fx))
+            out.append((round(a_, 3), round(b_, 3), fx, q_))
     return out
 
 
@@ -246,40 +282,41 @@ def mini_fill(edl, L, dur, own):
     """Mit Song: Timeline genau L lang – zu lang wird hinten gekappt, zu kurz läuft das letzte Stück weiter (wie die Vorschau zeigt),
     reicht das Video nicht, kommt die Timeline nochmal von vorn. Mit Ton aus dem Video: so lang wie die Stücke zusammen."""
     if own:
-        return [(a, b, False) for a, b, _ in edl], round(sum(b - a for a, b, _ in edl), 3), \
-            [(a, b, False, fx) for a, b, fx in edl]
+        return [(a, b, False) for a, b, *_ in edl], round(sum(x[1] - x[0] for x in edl), 3), \
+            [(a, b, False, fx, q) for a, b, fx, q in edl]
+    durs = dur if isinstance(dur, (list, tuple)) else [dur]
     segs, t = [], 0.0
-    for a, b, fx in edl:
+    for a, b, fx, q in edl:
         if t >= L - 1e-3:
             break
         take = min(b - a, L - t)
-        segs.append((a, a + take, fx))
+        segs.append((a, a + take, fx, q))
         t += take
     if t < L - 1e-3:
-        a, b, fx = segs[-1]
-        ext = min(dur, b + (L - t)) - b
+        a, b, fx, q = segs[-1]
+        ext = min(durs[q], b + (L - t)) - b
         if ext > 0.02:
-            segs[-1] = (a, b + ext, fx)
+            segs[-1] = (a, b + ext, fx, q)
             t += ext
         k = 0
         while t < L - 1e-3 and k < 400:
-            a, b, fx = edl[k % len(edl)]
+            a, b, fx, q = edl[k % len(edl)]
             take = min(b - a, L - t)
-            segs.append((a, a + take, fx))
+            segs.append((a, a + take, fx, q))
             t += take
             k += 1
     segs = [x for x in segs if x[1] - x[0] > 0.02]
-    return [(a, b, False) for a, b, _ in segs], L, [(a, b, False, fx) for a, b, fx in segs]
+    return [(a, b, False) for a, b, *_ in segs], L, [(a, b, False, fx, q) for a, b, fx, q in segs]
 
 
-def mini_frames(segs, fps):
+def mini_frames(segs, fps, clip=None):
     """v2.49 – „ich hab das Gefühl, die Cuts springen“: gemessen lag der Bildschnitt bis zu 2 Bilder neben der Stelle, an der der Effekt
     umschaltet (jedes Stück brachte seinen Rundungsrest mit, `fps` rundete danach nochmal). Jetzt steht für jedes Stück fest, welche Bilder
     ihm gehören. Rückgabe [(erstes Bild, Ende-Bild, Startzeit im Video, geht nahtlos weiter?)]."""
     out, t = [], 0.0
     for j, (a, b, rev) in enumerate(segs):
-        f0, f1 = int(round(t * fps)), int(round((t + b - a) * fps))
-        cont = bool(j and not rev and not segs[j - 1][2] and abs(segs[j - 1][1] - a) < 0.02)
+        f0, f1 = int(t * fps + 0.5), int((t + b - a) * fps + 0.5)   # wie Math.round im Fenster (round() rundet x,5 zur geraden Zahl)
+        cont = bool(j and not rev and not segs[j - 1][2] and abs(segs[j - 1][1] - a) < 0.02 and not (clip and clip[j] != clip[j - 1]))
         a_ = a + f0 / fps - t                             # genau auf dem Bildraster ablesen → nahtlose Stücke laufen ohne Ruck durch
         t += b - a
         if f1 > f0:
@@ -287,13 +324,15 @@ def mini_frames(segs, fps):
     return out
 
 
-def mini_cut_graph(segs, frames, fps_txt):
-    """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen)."""
+def mini_cut_graph(segs, frames, fps_txt, clip=None, bild=None):
+    """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen).
+    v2.55: clip[j] = Eingabe des Stücks, bild[clip] = dessen Zuschnitt auf die fertige Größe (verschiedene Clips → erst dann aneinander)."""
     fc = []
     for i, (f0, f1, a, _, j) in enumerate(frames):
         b, rev, n = segs[j][1], segs[j][2], f1 - f0
-        fc.append("[0:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS[s%d]"
-                  % (max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", i))
+        q = clip[j] if clip else 0
+        fc.append("[%d:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS%s[s%d]"
+                  % (q, max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", "," + bild[q] if bild else "", i))
     fc.append("%sconcat=n=%d:v=1:a=0[cat]" % ("".join("[s%d]" % i for i in range(len(frames))), len(frames)))
     return fc
 
@@ -349,13 +388,8 @@ def build_mini(job):
     L = s1 - s0
     if L < 2:
         raise UserError("Die Stelle im Song ist zu kurz.")
-    pr = media_probe(rec)
-    if not pr:
-        raise UserError("In dieser Datei finde ich kein Video.")
-    sw, sh, dur, _, rot = pr
-    if rot in (90, 270):
-        sw, sh = sh, sw
-    crop, rot = mini_rahmen(o.get("crop"), sw, sh)       # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
+    qs = mini_quellen(o)                                # v2.30: Rahmen selbst gesetzt (Anteile des Bilds) – „zuschneiden in 16:9, 5:4 … oder frei“
+    rec, (sw, sh, dur, crop, rot) = qs[0]["rec"], [qs[0][k] for k in ("sw", "sh", "dur", "crop", "rot")]
     fmt, OW, OH, fname = mini_groesse(o.get("fmt"), crop, sw, sh)
     caps = clean_caps(o.get("captions"), words=True)
     style = dict(o.get("capstyle") or {})
@@ -365,14 +399,14 @@ def build_mini(job):
             % (sw, sh, dur, s0, s1, L, len(caps), fname), 5)
     at = o.get("at")
     own = os.path.basename(rec) == os.path.basename(sp)  # v2.38: Ton aus dem Video selbst
-    edl = mini_edl(o.get("edl"), dur)
+    edl = mini_edl(o.get("edl"), [q["dur"] for q in qs])
     segfx = []
     if edl:                                             # v2.41: Timeline aus dem Schnittplatz – Stücke in deiner Reihenfolge
-        segs_, L, segfx = mini_fill(edl, L, dur, own)
+        segs_, L, segfx = mini_fill(edl, L, [q["dur"] for q in qs], own)
         plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
         at = segs_[0][0]
         job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
-                                               ", ".join("%s–%s" % (fmt_t(a), fmt_t(b)) for a, b, _ in edl[:8])), 15)
+                                               ", ".join("%s%s–%s" % ("Clip %d " % (q + 1) if len(qs) > 1 else "", fmt_t(a), fmt_t(b)) for a, b, _, q in edl[:8])), 15)
     elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
         at = max(0.0, min(float(at), max(0.0, dur - L)))
         plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
@@ -434,22 +468,28 @@ def build_mini(job):
         job.say("Video %d/%d: %s%s …" % (k + 1, len(plans), " + ".join("%s–%s%s" % (fmt_t(a), fmt_t(b), " rückwärts" if r else "")
                                                                          for a, b, r in segs), " (lippensynchron)" if pl["sync"] else ""),
                 p0 + 25 / len(plans))
-        frames = mini_frames(segs, fps[1])
-        fc = mini_cut_graph(segs, frames, fps[0])
+        clip = [x[4] for x in segfx] if len({x[4] for x in segfx}) > 1 or any(x[4] for x in segfx) else None
+        if clip:                                        # v2.55: jeder Clip mit eigenem Zuschnitt, danach gleiche Größe für alle
+            bild = ["%s,scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (crop_chain(*(q["crop"] or mini_crop(q["rec"], 0.0, min(8.0, q["dur"]), q["sw"], q["sh"], OW / OH)), q["rot"]), OW, OH)
+                    for q in qs]
+            vf = vf.replace(crop_chain(cw, ch, cx, cy, rot) + ",", "", 1)
+        frames = mini_frames(segs, fps[1], clip)
+        fc = mini_cut_graph(segs, frames, fps[0], clip, bild if clip else None)
         fc.append("[cat]%s,format=yuv420p[v]" % vf)
+        ein = [x for q in (qs if clip else qs[:1]) for x in ("-i", q["rec"])]
         if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
-            aud = [(a, b, False) for a, b, _ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
-            fc += mini_ton_graph([(a, b) for a, b, _ in aud], L)
+            aud = [(a, b, False) for a, b, *_ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
+            fc += mini_ton_graph([(a, b) for a, b, _ in aud], L, len(ein) // 2)
             fcs = ";".join(fc)
-            ff_h264(["-i", rec, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
+            ff_h264(ein + ["-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "[aud]", "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", out], q="out")
         else:
             fcs = ";".join(fc)
-            ff_h264(["-i", rec, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "1:a",
+            ff_h264(ein + ["-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-filter_complex", fcs, "-map", "[v]", "-map", "%d:a" % (len(ein) // 2),
                      "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-af", mini_ton(L), "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
-        save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
+        save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
         fxl = [(FX_MODES[p_[2]["m"]], p_[0] / fps[1], p_[1] / fps[1]) for p_ in pieces if p_[2]]

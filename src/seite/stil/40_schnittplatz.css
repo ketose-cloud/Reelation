@@ -119,3 +119,22 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .recBox.mot #recMot{display:block;position:absolute;inset:0;pointer-events:none}
 .recBox.mot.drag #recMot{visibility:hidden}
 #recMot canvas{display:block;width:100%;height:100%}
+/* v2.55: Clip-Leiste und „Stellen raussuchen“ */
+.recKz{display:flex;gap:12px;align-items:center;margin-top:10px}.recKz .recBar{margin:0 0 0 auto;flex:none}.recKz .recBar select{width:128px;min-height:42px;height:42px;font-size:13px;padding:0 26px 0 12px}
+.recKlips{display:flex;gap:8px;align-items:stretch;overflow-x:auto;scrollbar-width:none;flex:0 1 auto;min-width:0}
+#recKopf[hidden]{display:none}#recStage{position:relative}.recEcke{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:46%;font-size:12px;line-height:1.35;color:var(--mut);pointer-events:none;z-index:4}.recEcke span:empty{display:none}.recEcke #recMsg,.recEcke #recLadt{background:rgba(12,14,26,.88);border-radius:8px;padding:5px 9px;color:#fff}
+.recKlips button,.recKlips .kplus{width:auto;margin:0;flex:none}
+.recKlips .kSchnitt,.recKlips .kplus{height:42px;min-height:0;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:#141829;color:var(--mut);font:600 13px/1 system-ui,sans-serif;display:inline-flex;align-items:center;cursor:pointer}
+.recKlips .kSchnitt.on{border-color:var(--acc);color:#fff}.recKlips .kplus{border-style:dashed}.recKlips .kplus:hover,.recKlips .kSchnitt:hover{color:#fff}
+.recKlips .kl{position:relative;flex:none;width:72px;height:42px;border-radius:9px;overflow:hidden;background:#1c2134;border:2px solid transparent;box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.recKlips .kl:hover{border-color:#5a6390}.recKlips .kl.on{border-color:var(--acc)}.recKlips .kl.laedt{opacity:.5}
+.recKlips .kl canvas{width:100%;height:100%;display:block}
+.recKlips .kl .kn{position:absolute;left:3px;top:3px;width:20px;height:18px;min-height:0;padding:0;border:0;border-radius:5px;background:var(--f);color:#0b0d18;font:800 11px/18px system-ui,sans-serif;text-align:center}
+.recKlips .kl .kn:disabled{opacity:1;cursor:default}.recKlips .kl i{position:absolute;right:3px;bottom:3px;padding:2px;border-radius:5px;background:rgba(0,0,0,.7);font:normal 10px/1 system-ui,sans-serif}.nurSchnitt{padding-top:16px}.nurSchnitt>h3:first-child{margin-top:0}
+.recKlips .kl .kx,.recShelf .sx .sxw{position:absolute;right:2px;top:2px;width:18px;height:18px;min-height:0;margin:0;padding:0;border:0;border-radius:5px;background:rgba(0,0,0,.72);color:#fff;font:700 12px/18px system-ui,sans-serif;text-align:center;opacity:0}
+.recKlips .kl:hover .kx,.recShelf .sx:hover .sxw,.kx:focus-visible,.sxw:focus-visible{opacity:1!important}
+.recShelf .sx.drin canvas{opacity:.45}.recShelf .sx.on{border-color:var(--acc)}#recAlleB{flex:none;border-radius:10px;width:auto;min-height:36px;margin:0;font-weight:600}
+#p-rec:not(.offen) #recReinB,#p-rec.offen .recTools,#p-rec.offen #recSplit,#p-rec.offen #recReset,#p-rec.offen .nurSchnitt{display:none}
+.recCtl #recReinB{color:var(--acc);border-color:var(--acc)}.recCtl #recReinB.voll{background:var(--acc);color:#111}
+.recBox video{position:absolute;left:0;top:0}.recBox.nur .crop{border-color:transparent;box-shadow:none;cursor:pointer;overflow:hidden}.recBox.nur .crop .h{display:none}.recBox.nur #recAll{display:none}
+.recBox.mot.spielt #recVid{visibility:visible}.recBox.spielt #recMot,.recBox.spielt #recAll{visibility:hidden}

@@ -12,11 +12,11 @@ const UDOM={
   load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];$('drop').value=o[2];info();draw()}},
  clips:{key:()=>TAB,snap:()=>{const a=[...sel.values()];a.forEach(c=>UCL.set(c.id,c));return JSON.stringify(a.map(c=>c.id+(c.from0?'^':'')))},
   load:s=>{sel.clear();JSON.parse(s).forEach(k=>{const f0=k.endsWith('^'),id=f0?k.slice(0,-1):k,c=UCL.get(id);if(c){c.from0=f0;sel.set(id,c)}});upd();renderTray(true)}},
- rec:{key:()=>RECF&&song?RECF.id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',
-  snap:()=>RECF&&song&&RECC&&RECE.length?JSON.stringify({E:RECE,V:RECV,X:RECX,o:recOutL,c:RECC,y:recSyncAt,f:REC.fmt,m:REC.move,g:REC.grade}):null,
-  load:s=>{const o=JSON.parse(s);recStop();RECE=o.E;RECV=o.V;RECX=o.X;recOutL=o.o;recSel=null;RECC=o.c;recSyncAt=o.y;REC.fmt=o.f;REC.move=o.m;REC.grade=o.g;
+ rec:{key:()=>RECS.length&&song?RECS[0].id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',
+  snap:()=>RECF&&song&&RECC&&RECE.length?JSON.stringify({S:RECS.map(s=>[s.id,s.crop]),E:RECE,V:RECV,X:RECX,o:recOutL,y:recSyncAt,f:REC.fmt,m:REC.move,g:REC.grade}):null,
+  load:s=>{const o=JSON.parse(s);recStop();RECE=o.E;RECV=o.V;RECX=o.X;recOutL=o.o;recSel=null;stSel=null;RECS=o.S.map(([id,c])=>{const s=RECALL.get(id);if(c)s.crop=c;return s});if(!RECS.includes(RECF)){recOffen=false;RECF=RECS[0]}mmStart();recSyncAt=o.y;REC.fmt=o.f;REC.move=o.m;REC.grade=o.g;
    recAt=RECE.length?RECE[0].a:0;recEdited=true;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}
-   recSegs();cropDraw();recT=Math.min(recT,recTotal());recDraw();prevBox();renderStepper();recMsg('');recShowTl(recT)}}};
+   recSegs();cropAlle();recLayout();recKlips();recMerken();recT=Math.min(recT,recTotal());recDraw();prevBox();renderStepper();recMsg('');recShowTl(recT)}}};
 Object.keys(UDOM).forEach(d=>UNDO[d]={u:[],r:[],last:null,lx:null,key:null,lab:''});
 const uDom=()=>({text:'text',song:'song',clips:'clips',rec:'rec'})[STEP]||null;
 function uFresh(d){const D=UNDO[d],k=UDOM[d].key();if(D.key!==k){D.key=k;D.u=[];D.r=[];D.last=null;D.lab=''}return D}

@@ -107,3 +107,22 @@ Eigene Recherche dazu: [`SCHNITT-RECHERCHE.md`](SCHNITT-RECHERCHE.md) (v1.7).
 - HDR → SDR mit ffmpeg: https://dev.to/masonwritescode/ffmpeg-hdr-to-sdr-tone-mapping-that-doesnt-look-washed-out-2026-24ie · iPhone-HLG/LUT: https://lists.cinelerra-gg.org/pipermail/cin/2025-April/009646.html
 - ntsc-rs: https://github.com/ntsc-rs/ntsc-rs · https://ntsc.rs/ · ffmpeg-next: https://docs.rs/ffmpeg-next/7.0.1/ffmpeg_next/codec/subtitle/index.html · ez-ffmpeg: https://docs.rs/crate/ez-ffmpeg/0.18.1 · video-rs: https://github.com/diseptennea/video-rs · FilmCraft: https://github.com/storytold/filmcraft/wiki
 
+## Drei Recherchen vom 25.12.2026: Technik, Bedienung, Musik/KI
+Zusammengefasst aus drei Suchläufen. Angaben zum eigenen Code sind nachgeprüft, die Zahlen aus den Studien stammen aus den Suchläufen und sind nicht einzeln gegengelesen.
+
+### Technik
+- *Tests, die bleiben:* Geerbter Code macht KI-Arbeit schlechter, bestehende Tests gleichen das aus ([Peking](https://arxiv.org/abs/2610.14768)); Zuordnung „Code → Tests“ hilft mehr als „schreib erst Tests“ ([TDAD](https://arxiv.org/abs/2603.17973)). Mehr: [SMU](https://arxiv.org/abs/2602.07900), [Lund/CodeScene](https://arxiv.org/abs/2601.02200), [2610.21914](https://arxiv.org/abs/2610.21914), [CMU](https://arxiv.org/abs/2601.13597).
+- *Kurze Anleitung:* Lange Anleitungsdateien helfen nicht ([ETH Zürich](https://arxiv.org/abs/2602.11988)), veraltete schaden ([2611.09802](https://arxiv.org/abs/2611.09802)). Unsere `CLAUDE.md` hat rund 17.000 Wörter und nannte Funktionen, die es nicht mehr gibt.
+- *Bildvergleich in Tests:* Ebenen einzeln vergleichen ([2208.02335](https://arxiv.org/abs/2208.02335)). Schnittplan mit Motiv-Position und Bewegung gegen Lautstärke: [DIRECT](https://arxiv.org/abs/2604.04875).
+
+### Bedienung
+- *Alternativen direkt an der Stelle* schlagen das Neu-Generieren: [VideoDiff](https://arxiv.org/abs/2502.10190) (UT Austin/Adobe, CHI 2025), [Micro-Edits](https://arxiv.org/abs/2610.40653) (Cornell/Adobe, UIST 2026). Vorbilder: Final Cut „Auditions“, Resolve „Take Selector“. Nie über Handarbeit neu generieren.
+- *Mitlesen:* ganze Zeile blass, aktuelles Wort voll ([2501.02233](https://arxiv.org/abs/2501.02233), [2308.14922](https://arxiv.org/abs/2308.14922)). Die ersten 5 Sekunden hängen stark mit der Ansehdauer zusammen ([CUHK/Snap](https://arxiv.org/abs/2410.00289)); ein Zusammenhang, kein Beweis.
+- *KI-Oberflächen sehen gleich aus:* [2607.22928](https://arxiv.org/abs/2607.22928), [2610.11539](https://arxiv.org/abs/2610.11539).
+
+### Musik und Texterkennung
+- *Gesangsspur statt Mischung:* größter Hebel bei gesungenem Text, falsche Wörter 25,8 → 17,5 % ([2506.15514](https://arxiv.org/abs/2506.15514)). `audio_sync()` muss dafür die ganze Datei in beide Richtungen absuchen und das Ergebnis stückweise prüfen.
+- *Wortzeiten über Buchstaben statt Wortteile:* 77–95 % statt 55–67 % innerhalb 0,1 s ([Edinburgh](https://arxiv.org/abs/2509.09987)); Lizenz des Codes noch ungeprüft.
+- *Szenenlänge nach Song-Energie:* [2605.27067](https://arxiv.org/abs/2605.27067).
+- *Nicht:* Textkorrektur durch Sprach-KI ([2610.30385](https://arxiv.org/abs/2610.30385), [2509.25048](https://arxiv.org/abs/2509.25048)), eigenes Nachtrainieren ([2606.21990](https://arxiv.org/abs/2606.21990), [2506.02339](https://arxiv.org/abs/2506.02339)).
+- *Lernen aus deinen Zahlen:* Für einen mittleren Zusammenhang braucht es rund 85 Videos – bis dahin vorsichtig gewichten.

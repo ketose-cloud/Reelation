@@ -1,36 +1,45 @@
 /* ---------- Mini-Schnittplatz auf dem neuen Bildmotor (v2.51): was du siehst, wird genau so gespeichert ----------
    MM.an = läuft; sonst arbeitet alles wie bis v2.50 (zwei <video>, ffmpeg). Geht unterwegs etwas schief → mmFehler() schaltet zurück. */
-const MM={an:false,bu:null,q:null,plan:null,sig:'',wunsch:null,laeuft:false,mk:null,tx:null,txBau:0,seed:1+Math.floor(Math.random()*9e4),bilder:new Map(),laden:new Map()};
+// v2.55 – mehrere Clips: eine Bildnummer gilt über alle Clips, G = Clip-Nummer (S.nr) · 1e6 + Bild im Clip. S.mm = {q: MotorQuelle, fps, vrot, sw, sh}
+const MG=1e6,mmNr=G=>Math.floor(G/MG);
+const MM={an:false,bu:null,plan:null,sig:'',wunsch:null,laeuft:false,mk:null,tx:null,txBau:0,seed:1+Math.floor(Math.random()*9e4),bilder:new Map(),laden:new Map()};
 const mmAn=()=>MM.an&&TAB==='mini',mmGewollt=()=>localStorage.getItem('motorAus')!=='1';
 const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804],'11':[1080,1080],'916':[1080,1920]};
-function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
-async function mmLade(id){MM.an=false;MM.q=null;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');
- if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
- try{const r=await api('/api/motor/aufnahme',{id});if(!RECF||RECF.id!==id)return;if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');if(!RECF||RECF.id!==id)return;
-  MM.q=q;MM.fps=r.fps;MM.vrot=r.ix.rot;[MM.sw,MM.sh]=r.ix.rot%180?[r.ix.h,r.ix.w]:[r.ix.w,r.ix.h];MM.an=true;$('recBox').classList.add('mot');if(STEP==='rec'&&RECE.length)recShowTl(recT)}catch(e){mmFehler(e,'Laden')}}
+function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;MM.aus=true;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
+async function mmLade(S){if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
+ try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
+   S.mm={q,fps:r.fps,vrot:r.ix.rot,sw:r.ix.rot%180?r.ix.h:r.ix.w,sh:r.ix.rot%180?r.ix.w:r.ix.h}}
+  if(RECS.includes(S))mmStart()}catch(e){if(RECS.includes(S))mmFehler(e,'Laden')}}
+// läuft nur, wenn der Motor ALLE geladenen Clips lesen kann – sonst zeigt die Vorschau (wie bis v2.50) die Videos selbst
+function mmStart(){const an=mmGewollt()&&!MM.aus&&RECS.length>0&&RECS.every(x=>x.mm);if(an&&MM.an){MM.plan=null;if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT);return}if(an===MM.an)return;MM.an=an;MM.plan=null;MM.sig='';$('recBox').classList.toggle('mot',an);if(an)recLayout();if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
 // Maße wie mini_rahmen()/mini_groesse() im Server – die Masken müssen Pixel für Pixel passen
-function mmRahmen(){const c=RECC||{x:0,y:0,w:1,h:1},k=v=>Math.max(0,Math.min(1,v)),x=k(c.x),y=k(c.y),w=k(c.w),h=k(c.h),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(Math.min(w,1-x)*MM.sw),e(Math.min(h,1-y)*MM.sh),Math.trunc(x*MM.sw),Math.trunc(y*MM.sh)]}
+function mmRahmen(S){const c=S.crop||{x:0,y:0,w:1,h:1},{sw,sh}=S.mm,k=v=>Math.max(0,Math.min(1,v)),x=k(c.x),y=k(c.y),w=k(c.w),h=k(c.h),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(Math.min(w,1-x)*sw),e(Math.min(h,1-y)*sh),Math.trunc(x*sw),Math.trunc(y*sh)]}
 function mmGroesse(r){if(MM_GR[REC.fmt])return MM_GR[REC.fmt];const a=r[0]/r[1];let[w,h]=a>=1?[1080*a,1080]:[1080,1080/a];const k=Math.min(1,1920/Math.max(w,h)),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(w*k),e(h*k)]}
 // Der Bauplan: für jedes fertige Bild steht fest, welches Bild der Aufnahme es zeigt und welcher Effekt gilt (wie mini_frames/fx_plan)
-function mmPlan(){const F=recFlat(),T=recTotal(),r=mmRahmen(),[W,H]=mmGroesse(r),sig=JSON.stringify([RECF.id,F.map(x=>[x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),r,RECC&&RECC.r||0,W,H,REC.grade,REC.move]);
- if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps,N=Math.max(1,Math.round(T*fps)),Z=MM.q.zeit,src=new Int32Array(N),st=[];let i=0;
- F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0);
-  for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=i}
-  st.push({f0,f1,fx:recObj(x).fx||null,cont:!!p&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
- const win=mfPlan(st,fps),P=MM.plan={sig,N,fps,src,st,win,W,H,rahmen:r,neigung:RECC&&RECC.r||0,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
+const mmClip=S=>({S,rahmen:mmRahmen(S),neigung:S.crop&&S.crop.r||0,sw:S.mm.sw,sh:S.mm.sh,vrot:S.mm.vrot});
+function mmPlan(){const F=recFlat(),T=recTotal(),qs=new Map(),[W,H]=mmGroesse(mmRahmen(RECS[0]));F.forEach(x=>{const S=srcOf(recObj(x));if(!qs.has(S.nr))qs.set(S.nr,mmClip(S))});
+ const sig=JSON.stringify([F.map(x=>[srcOf(recObj(x)).nr,x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),[...qs].map(([k,q])=>[k,q.S.id,q.rahmen,q.neigung]),W,H,REC.grade,REC.move]);
+ if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps=RECS[0].mm.fps,N=Math.max(1,Math.round(T*fps)),src=new Int32Array(N),st=[];let i=0;
+ F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0),S=srcOf(recObj(x)),Z=S.mm.q.zeit,g0=S.nr*MG;if(i>=Z.length)i=0;
+  for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=g0+i}
+  st.push({f0,f1,fx:recObj(x).fx||null,cont:!!p&&srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
+ const win=mfPlan(st,fps),P=MM.plan={sig,N,fps,src,st,win,W,H,qs,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
  const echt=new Set(st.filter(x=>!x.cont).map(x=>x.f0));let s=-1;for(let n=0;n<N;n++){const h=mmWie(P,n);if(!h.fa&&!h.fb){s=-1;continue}if(s<0||echt.has(n)){s=n;P.runs.push([])}P.start[n]=s;const R=P.runs[P.runs.length-1];if(R[R.length-1]!==src[n])R.push(src[n])}
  return P}
 function mmWie(P,n){const w=P.win.find(x=>n>=x.von&&n<x.bis);if(w)return{fa:w.fa,fb:w.fb,art:w.art,p:(n-w.von+1)/(w.bis-w.von+1)};const s=P.st.find(x=>n>=x.f0&&n<x.f1)||P.st[P.st.length-1];return{fa:s.fx,fb:s.fx,art:'',p:1}}
 function mmZoom(P,n){const A=({rein:1,raus:-1}[P.move]||0)*Math.min(.10,Math.max(.06,.0042*P.L)),u=Math.min(1,n/(Math.max(.5,P.L)*P.fps)),e=.6*u+.4*(.5-.5*Math.cos(Math.PI*u));return A>0?1+A*e:A<0?1-A*(1-e):1}
 // ---- Masken: der Server rechnet sie einmal im Hintergrund, hier werden sie geholt und ausgepackt
 function mmMaskenAuftrag(P,neu){if(!P.runs.length){MM.mk=null;return Promise.resolve(null)}const n=Math.min(P.N-1,Math.floor(recT*P.fps)),i=P.src[n],R=P.runs.slice().sort((a,b)=>(b.includes(i)?1:0)-(a.includes(i)?1:0));
- return api('/api/motor/maske',{rec:RECF.id,crop:RECC,fmt:REC.fmt,runs:R,neu:neu?1:0}).then(r=>{if(r.error)throw Error(r.error);if(!MM.mk||MM.mk.key!==r.key){MM.mk={key:r.key,roh:new Map(),auf:new Map()};if(MM.bu)MM.bu.mk.forEach((t,k)=>{MM.bu.g.deleteTexture(t);MM.bu.mk.delete(k)})}
-  Object.assign(MM.mk,{sig:P.sig,da:r.da,von:r.von,fehler:r.fehler});return r})}
+ const nrs=[...new Set(R.map(r=>mmNr(r[0])))],teile=nrs.map(k=>({rec:P.qs.get(k).S.id,crop:P.qs.get(k).S.crop,runs:R.filter(r=>mmNr(r[0])===k).map(r=>r.map(g=>g%MG))}));
+ return api('/api/motor/maske',{w:P.W,h:P.H,teile,neu:neu?1:0}).then(r=>{if(r.error)throw Error(r.error);if(!MM.mk)MM.mk={keys:new Map(),roh:new Map(),auf:new Map()};const M=MM.mk;
+  nrs.forEach((k,j)=>{if(M.keys.get(k)===r.keys[j])return;M.keys.set(k,r.keys[j]);[M.roh,M.auf].forEach(m=>[...m.keys()].forEach(g=>{if(mmNr(g)===k)m.delete(g)}));if(MM.bu)[...MM.bu.mk].forEach(([g,t])=>{if(mmNr(g)===k){MM.bu.g.deleteTexture(t);MM.bu.mk.delete(g)}})});
+  Object.assign(M,{sig:P.sig,da:r.da,von:r.von,fehler:r.fehler});return r})}
 let mmMkT=0;
 function mmMaskenWach(P){clearTimeout(mmMkT);if(!P.runs.length)return;const f=async(neu)=>{if(!mmAn()||MM.plan!==P)return;let r;try{r=await mmMaskenAuftrag(P,neu)}catch(e){recMsg('Person: '+e.message);return}if(MM.plan!==P)return;
   if(r.fehler){recMsg('Personen-Erkennung ging nicht: '+r.fehler);return}const war=MM.mkText;if(r.da<r.von){MM.mkText=true;recMsg('✨ Findet dich im Bild … '+Math.floor(100*r.da/r.von)+' %');if(!recProbe&&MM.fehlt)mmZeig(recT);mmMkT=setTimeout(f,700)}
   else{if(war){MM.mkText=false;recMsg('')}if(!recProbe)mmZeig(recT);mmTextWach()}};mmMkT=setTimeout(()=>f(true),250)}
-async function mmHolen(idx){const M=MM.mk;if(!M)return;const w=idx.filter(i=>!M.roh.has(i));if(!w.length)return;const r=await fetch('/motor/maske?key='+M.key+'&i='+w.slice(0,48).join(','));if(!r.ok)return;const b=await r.arrayBuffer(),n=new DataView(b).getUint32(0),k=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,n)));let p=4+n;for(const[i,l,info]of k){M.roh.set(i,{z:new Uint8Array(b,p,l),info});p+=l}}
+async function mmHolen(idx){const M=MM.mk;if(!M)return;const nach=new Map();for(const g of idx)if(!M.roh.has(g)){const k=mmNr(g);nach.set(k,(nach.get(k)||[]).concat(g%MG))}
+ for(const[nr,w]of nach){const key=M.keys.get(nr);if(!key)continue;const r=await fetch('/motor/maske?key='+key+'&i='+w.slice(0,48).join(','));if(!r.ok||M.keys.get(nr)!==key)continue;const b=await r.arrayBuffer(),n=new DataView(b).getUint32(0),k=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,n)));let p=4+n;for(const[i,l,info]of k){M.roh.set(nr*MG+i,{z:new Uint8Array(b,p,l),info});p+=l}}}
 async function mmAuspacken(i){const M=MM.mk;let d=M.auf.get(i);if(d)return d;const x=M.roh.get(i);if(!x)return null;d=new Uint8Array(await new Response(new Blob([x.z]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());M.auf.set(i,d);while(M.auf.size>40)M.auf.delete(M.auf.keys().next().value);return d}
 const mmEcho=(P,n)=>{const o=[];for(let q=1;q<=6;q++){const m=n-MF_GAP*q;if(m>=P.start[n])o.push(P.src[m])}return o};
 // alles bereitlegen, was Bild n an Masken braucht; false = noch nicht da
@@ -48,27 +57,27 @@ const mmHolRoh=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+' fehlt');return r.ar
 const mmFrist=(p,ms,was)=>{let t;return Promise.race([p,new Promise((_,x)=>{t=setTimeout(()=>x(Error(was+' bleibt stehen')),ms)})]).finally(()=>clearTimeout(t))};
 // Bild n rechnen (das Video-Bild liegt schon auf dem Chip)
 function mmMale(P,n){const bu=MM.bu,h=mmWie(P,n),fx=h.fa||h.fb,i=P.src[n],d=fx&&MM.mk&&MM.mk.auf.get(i);let echo=[];if(d&&[h.fa,h.fb].some(f=>f&&f.m==='echo'))echo=mmEcho(P,n).map(x=>{const y=MM.mk.auf.get(x);return y&&bu.maske(x,y)}).filter(Boolean);
- bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:mmZoom(P,n),sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
+ const q=P.qs.get(mmNr(i));bu.male({rahmen:q.rahmen,neigung:q.neigung,zoom:mmZoom(P,n),sw:q.sw,sh:q.sh,vrot:q.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
 // ---- Bilder der Aufnahme in der Reihenfolge des Bauplans; der nächste Schnitt wird schon vorher aufgemacht
 async function *mmFluss(P,von=0,bis=P.N){const S=[],s=P.src;for(let n=von;n<bis;n++){const l=S[S.length-1];if(l&&s[n]-s[n-1]>=0&&s[n]-s[n-1]<=15)l.e=n;else S.push({s:n,e:n})}
- const auf=[],mach=k=>{if(k<S.length&&!auf[k]){const it=MM.q.bilder(s[S[k].s],s[S[k].e]+1);auf[k]={it,nx:it.next()};auf[k].nx.catch(()=>{})}};let cur=null;
+ const auf=[],mach=k=>{if(k<S.length&&!auf[k]){const g=s[S[k].s],it=P.qs.get(mmNr(g)).S.mm.q.bilder(g%MG,s[S[k].e]%MG+1);auf[k]={it,nx:it.next()};auf[k].nx.catch(()=>{})}};let cur=null;
  try{for(let k=0;k<S.length;k++){mach(k);mach(k+1);const g=auf[k];let i=s[S[k].s]-1;
    for(let n=S[k].s;n<=S[k].e;n++){while(i<s[n]){const r=await g.nx;if(r.done)break;if(cur)cur.close();cur=r.value;i++;g.nx=i<s[S[k].e]?g.it.next():Promise.resolve({done:true})}
     const w=n<S[k].e&&s[n+1]===i;const f=cur?(w?cur.clone():cur):null;if(!w)cur=null;yield{n,f}}
    g.it.return();auf[k]=null}}
  finally{if(cur)cur.close();auf.forEach(g=>{if(g){g.nx.then(r=>{if(r&&r.value)r.value.close()}).catch(()=>{});g.it.return()}})}}
 // Das ganze (dunkle) Bild rund um den Rahmen
-function mmRund(f){const c=$('recAll'),b=$('recBox'),dp=Math.min(2,devicePixelRatio||1),w=Math.round(b.clientWidth*dp),h=Math.round(b.clientHeight*dp);if(!w||!h)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d'),r=MM.vrot;x.setTransform(1,0,0,1,0,0);
+function mmRund(f,S){if(recNurBild()||S!==RECF)return;const c=$('recAll'),b=$('recBox'),dp=Math.min(2,devicePixelRatio||1),w=Math.round(b.clientWidth*dp),h=Math.round(b.clientHeight*dp);if(!w||!h)return;if(c.width!==w||c.height!==h){c.width=w;c.height=h}const x=c.getContext('2d'),r=S.mm.vrot;x.setTransform(1,0,0,1,0,0);
  if(r){x.translate(w/2,h/2);x.rotate(r*Math.PI/180);const[a,d]=r%180?[h,w]:[w,h];x.drawImage(f,-a/2,-d/2,a,d)}else x.drawImage(f,0,0,w,h)}
 // ---- Standbild an der Timeline-Stelle t: genau das fertige Bild. Beim schnellen Ziehen zählt immer nur die letzte Stelle.
-function mmZeig(t,quelle){MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC)break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
+function mmZeig(t,quelle){if(recOffen&&quelle==null)quelle=RECF.t;MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC||RECS.some(x=>!x.mm))break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
    const bu=mmBuehne(P);await mmFrist(mmBereit(bu),15000,'Farbtabelle');if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
-   if(w.quelle!=null){const Z=MM.q.zeit;let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmFrist(mmBildHolen(i),12000,'Video lesen');if(MM.bu!==bu)continue;bu.male({rahmen:P.rahmen,neigung:P.neigung,zoom:1,sw:MM.sw,sh:MM.sh,vrot:MM.vrot,kino:P.kino,how:null,k:0});recVidTf(1);bu.zeig(bu.ohne);continue}
-   await mmFrist(mmBildHolen(P.src[n]),12000,'Video lesen');const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
+   if(w.quelle!=null){const S=RECF,Z=S.mm.q.zeit,q=mmClip(S);let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmFrist(mmBildHolen(S,i),12000,'Video lesen');if(MM.bu!==bu)continue;bu.male(Object.assign({zoom:1,kino:P.kino,how:null,k:0},q));recVidTf(1);bu.zeig(bu.ohne);$('recMot').dataset.q=S.nr+':'+i;continue}
+   await mmFrist(mmBildHolen(P.qs.get(mmNr(P.src[n])).S,P.src[n]%MG),12000,'Video lesen');const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
    const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
-   mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;
+   mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;$('recMot').dataset.q=mmNr(P.src[n])+':'+P.src[n]%MG;
    const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
-async function mmBildHolen(i){if(MM.bu.vidNr===i)return;for await(const f of MM.q.bilder(i,i+1)){MM.bu.setVideo(f,i);mmRund(f);f.close()}}
+async function mmBildHolen(S,i){const g=S.nr*MG+i;if(MM.bu.vidNr===g&&(recNurBild()||MM.rund===g))return;for await(const f of S.mm.q.bilder(i,i+1)){MM.bu.setVideo(f,g);mmRund(f,S);MM.rund=g;f.close()}}
 // ---- Text: der Server liefert alle Zeilen als fertige Bilder (derselbe Code wie beim Einbrennen)
 function mmCaps(){return capsEdl(capsOut()).filter(x=>x.s<MM.plan.L-.1).map(x=>x.e>MM.plan.L?Object.assign({},x,{e:+MM.plan.L.toFixed(2)}):x)}
 const mmTextSig=(P,c)=>JSON.stringify([P.sig,c,capStyle()]);
@@ -91,15 +100,20 @@ function mmTextLade(t,v){if(!MM.tx)return;for(const x of MM.tx.eb)if(x.b>=t&&x.a
 function mmEbenen(t){return mmAktiv(t).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);let X=x.x+s[2],Y=x.y+s[3];if(x.sway)Y+=MM.plan.H*.0045*Math.sin(2*Math.PI*.45*(t-x.a));if(x.jit){const r=mfRnd(Math.round(t*1000));if(r()>.75)X+=(r()-.5)*8}return im&&{im,url:s[1],x:Math.trunc(X),y:Math.trunc(Y),w:s[4],h:s[5],hue:x.flash==null?null:137.5*Math.floor((t-x.a)/.34+x.flash)}}).filter(Boolean)}
 async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recCap').hidden=true;await Promise.all(mmAktiv(t).map(x=>mmBild(mmStufe(x,t)[1])));return mmEbenen(t)}
 // ---- Abspielen: der Ton gibt die Zeit vor, Bilder liegen ein paar im Voraus bereit
-async function mmProbe(me,p0,ton,bis=1e9){const P=mmPlan(),bu=mmBuehne(P),q=[],n0=Math.min(P.N-1,Math.floor(p0*P.fps+.02)),st={gemalt:0,weg:0,leer:0,ohne:0};let ende=false,wach=null,letzt=-1;me.mm=true;me.zu=()=>{q.forEach(x=>x.f&&x.f.close());q.length=0;if(wach)wach()};
- const mitText=mmTextDa();if(mitText)$('recCap').hidden=true;$('recFxImg').hidden=true;MM.letzter=MM.letzter===P?P:(mmMaskenWach(P),P);
- (async()=>{for await(const x of mmFluss(P,n0)){if(recProbe!==me){if(x.f)x.f.close();return}await mmMasken(P,x.n);if(mitText)mmTextLade(x.n/P.fps,1.2);if(recProbe!==me){if(x.f)x.f.close();return}q.push(x);while(q.length>=8&&recProbe===me)await new Promise(r=>{wach=r;setTimeout(r,60)})}ende=true})().catch(e=>{if(recProbe===me){recStop();mmFehler(e,'Abspielen')}});
+// me.neu() (v2.55): während es läuft, hat sich der Schnitt geändert (Taste 1–9) → der Ton läuft weiter, nur der Bild-Nachschub wird neu gelegt
+async function mmProbe(me,p0,ton,bis=1e9){let P=mmPlan(),q=[],ende=false,wach=null,letzt=-1,mitText=mmTextDa(),capL=null,cst=null,gen=0;const bu=mmBuehne(P),st={gemalt:0,weg:0,leer:0,ohne:0,neu:0};me.mm=true;
+ const leer=()=>{q.forEach(x=>x.f&&x.f.close());q=[]};me.zu=()=>{gen++;leer();if(wach)wach()};
+ const text=()=>{mitText=mmTextDa();if(mitText){$('recCap').hidden=true;capL=null}else if(!capL){capL=recCaps(cst=capStyle())}};
+ const nachschub=n0=>{const g=++gen,pl=P,da=()=>recProbe===me&&g===gen;ende=false;MM.letzter=MM.letzter===pl?pl:(mmMaskenWach(pl),pl);
+  (async()=>{for await(const x of mmFluss(pl,n0)){if(!da()){if(x.f)x.f.close();return}await mmMasken(pl,x.n);if(mitText)mmTextLade(x.n/pl.fps,1.2);if(!da()){if(x.f)x.f.close();return}q.push(x);while(q.length>=8&&da())await new Promise(r=>{wach=r;setTimeout(r,60)})}if(da())ende=true})().catch(e=>{if(da()){recStop();mmFehler(e,'Abspielen')}})};
+ const n0=Math.min(P.N-1,Math.floor(p0*P.fps+.02));text();$('recFxImg').hidden=true;nachschub(n0);
  await mmBereit(bu);const w0=performance.now();while(q.length<5&&!ende&&recProbe===me&&performance.now()-w0<4000)await mWarte(8);if(recProbe!==me)return;if(mitText)await Promise.race([Promise.all(mmAktiv(n0/P.fps).map(x=>mmBild(mmStufe(x,n0/P.fps)[1]))),mWarte(800)]);if(recProbe!==me)return;
- const zeit=ton(),capL=mitText?null:recCaps(capStyle()),cst=capStyle();$('recTag').textContent='';recFollow(1);
+ const zeit=ton();$('recTag').textContent='';recFollow(1);
+ me.neu=()=>{const alt=P;P=mmPlan();if(P===alt)return;if(P.W!==alt.W||P.H!==alt.H){recStop();return}leer();letzt=-1;st.neu++;text();if(wach){wach();wach=null}nachschub(Math.min(P.N-1,Math.floor(zeit()*P.fps+.02)))};
  const tick=()=>{if(recProbe!==me)return;const t=zeit();if(t>=Math.min(P.L,bis)){if(bis<1e9){recStop();recShowTl(me.zurueck);return}MM.letzteProbe=st;ev('mini_motor',st);recT=0;recStop();recShowTl(0);return}
   try{const n=Math.min(P.N-1,Math.floor(t*P.fps+.02));let x=null;while(q.length&&q[0].n<=n){if(x){if(x.f)x.f.close();st.weg++}x=q.shift()}if(wach){wach();wach=null}
    if(x&&n-x.n>P.fps/4){if(x.f)x.f.close();x=null;st.weg++;letzt=n}   // schon zu alt: nicht mehr rechnen, der Nachschub braucht die Zeit und holt den Ton so wieder ein
-   if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n}else if(n>letzt+1&&!ende)st.leer++;
+   if(x){if(x.f){bu.setVideo(x.f,P.src[x.n]);mmRund(x.f,P.qs.get(mmNr(P.src[x.n])).S);x.f.close()}if(!mmMale(P,x.n))st.ohne++;bu.texte(mitText?mmEbenen(x.n/P.fps):[]);bu.zeig(bu.mit);recVidTf(mmZoom(P,x.n));st.gemalt++;letzt=x.n;$('recMot').dataset.n=x.n;$('recMot').dataset.q=mmNr(P.src[x.n])+':'+P.src[x.n]%MG}else if(n>letzt+1&&!ende)st.leer++;
    recT=t;if(!recFollow(1))recPhDraw();if(capL){const sh=+$('capShift').value||0;recCapPaint(recCapAt(t,capL),t-sh,cst,capL)}}catch(e){recStop();mmFehler(e,'Abspielen');return}
   me.raf=requestAnimationFrame(tick)};tick()}
 // Übergang kurz vorspielen (ohne Ton): 0,4 s davor bis 0,5 s danach. false = Masken noch nicht da
@@ -138,4 +152,4 @@ async function mmExportLauf(me,say){let e1=null,e2=null;const stopp=()=>MM.ex!==
   info.bilderS=+((performance.now()-t2)/1000).toFixed(1);info.malEchtzeit=+(P.L/info.bilderS).toFixed(1);info.farben=weg;return{ohne,mit:mitId,n:P.N,seed:MM.seed,voll:weg==='begrenzt'?0:e1.farbraum==='begrenzt'?0:1,info,probe:{w:54,h:ph,b:probe}}}
  finally{if(e1)e1.weg();if(e2)e2.weg();if(MM.ex===me)MM.ex=null}}
 // Schalter in den Einstellungen: aus = alles läuft wie bis v2.50
-$('motAn').checked=mmGewollt();$('motAn').onchange=()=>{const an=$('motAn').checked;try{an?localStorage.removeItem('motorAus'):localStorage.setItem('motorAus','1')}catch(e){}ev('set',{el:'Neuer Bildmotor',v:an?'an':'aus'});recStop();if(!RECF)return;if(an)mmLade(RECF.id);else{MM.an=false;$('recBox').classList.remove('mot');if(RECE.length&&STEP==='rec')recShowTl(recT)}};
+$('motAn').checked=mmGewollt();$('motAn').onchange=()=>{const an=$('motAn').checked;try{an?localStorage.removeItem('motorAus'):localStorage.setItem('motorAus','1')}catch(e){}ev('set',{el:'Neuer Bildmotor',v:an?'an':'aus'});recStop();if(!RECF)return;MM.aus=false;if(an)RECS.forEach(mmLade);else{MM.an=false;$('recBox').classList.remove('mot');if(RECE.length&&STEP==='rec')recShowTl(recT)}};

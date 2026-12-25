@@ -1,4 +1,9 @@
 CHANGELOG = [
+    ("2.55", ["Mini-Musikvideo mit mehreren Clips: beliebig viele Videos laden und hin- und herschneiden – auch Hoch- und Querformat gemischt",
+              "Stellen raussuchen: Clip antippen, über die guten Stellen ziehen – sie sammeln sich unten, daraus baust du den Schnitt",
+              "Läuft dein Song im Ton eines Clips mit, legt sich die Stelle von selbst passend (🎯). Sonst liegt alles da, wo du es hinlegst",
+              "Tasten 1–9 wechseln am Spielkopf zum Clip – auch während es läuft",
+              "Mehr Platz fürs Bild, Meldungen verdecken keine Knöpfe mehr"]),
     ("2.54", ["Vorschau = Video: Vollschreiben und Collage zeigen in der Vorschau genau die Seiten, die ins Video kommen",
               "Vollschreiben ist im Video jetzt so riesig wie in der Vorschau – keine Textwände mehr",
               "Alle anderen Stile: gleiches Korn, gleiches Flackern, gleiche Wort-Einsätze in Vorschau und Video",

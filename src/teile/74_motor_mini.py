@@ -38,50 +38,56 @@ def maske_ordner(key):
 
 
 def maske_auftrag(b):
-    """Welche Bilder eine Maske brauchen (Stücke in Reihenfolge). Läuft im Hintergrund; ein neuer Auftrag löst den alten ab."""
-    rec = os.path.join(SONGS, os.path.basename(str(b.get("rec") or "")))
-    pr = media_probe(rec) if os.path.isfile(rec) else None
-    if not pr:
-        return {"error": "Video nicht gefunden."}
-    sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
-    crop, rot = mini_rahmen(b.get("crop"), sw, sh)
-    crop = crop or (sw // 2 * 2, sh // 2 * 2, 0, 0)
-    _, W, H, _ = mini_groesse(b.get("fmt"), crop, sw, sh)
-    key = hashlib.sha1(repr((os.path.basename(rec), os.path.getsize(rec), crop, round(rot, 2), W, H, 1)).encode()).hexdigest()[:14]
-    runs = [[int(i) for i in r][:20000] for r in (b.get("runs") or [])[:300] if r]
+    """Welche Bilder eine Maske brauchen. b["teile"] = je Clip {rec, crop, runs: Stücke in Reihenfolge}, W×H = fertige Größe.
+    Läuft im Hintergrund; ein neuer Auftrag löst den alten ab."""
+    W, H, teile = int(b["w"]), int(b["h"]), []
+    for x in (b.get("teile") or [])[:40]:
+        rec = os.path.join(SONGS, os.path.basename(str(x.get("rec") or "")))
+        pr = media_probe(rec) if os.path.isfile(rec) else None
+        if not pr:
+            return {"error": "Video nicht gefunden."}
+        sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
+        crop, rot = mini_rahmen(x.get("crop"), sw, sh)
+        crop = crop or (sw // 2 * 2, sh // 2 * 2, 0, 0)
+        key = hashlib.sha1(repr((os.path.basename(rec), os.path.getsize(rec), crop, round(rot, 2), W, H, 1)).encode()).hexdigest()[:14]
+        runs = [[int(i) for i in r][:20000] for r in (x.get("runs") or [])[:300] if r]
+        teile.append({"key": key, "rec": rec, "crop": crop, "rot": rot, "W": W, "H": H, "runs": runs})
     with MASKE_LOCK:
-        maske_ordner(key)
+        for x in teile:
+            maske_ordner(x["key"])
+            os.utime(os.path.join(motor_dir(), "m_" + x["key"]))
         MASKE["nr"] += 1
-        MASKE["will"] = {"key": key, "rec": rec, "crop": crop, "rot": rot, "W": W, "H": H, "runs": runs, "nr": MASKE["nr"]}
+        MASKE["will"] = {"teile": teile, "nr": MASKE["nr"]}
         MASKE["fehler"] = ""
         if not (MASKE["lauf"] and MASKE["lauf"].is_alive()):
             MASKE["lauf"] = threading.Thread(target=maske_lauf, daemon=True)
             MASKE["lauf"].start()
-    os.utime(os.path.join(motor_dir(), "m_" + key))
-    return maske_stand(key, runs)
+    alle = {(x["key"], i) for x in teile for r in x["runs"] for i in r}
+    return {"keys": [x["key"] for x in teile], "da": sum(1 for k, i in alle if i in MASKE_DA.get(k, {})), "von": len(alle), "fehler": MASKE["fehler"]}
 
 
-def maske_stand(key, runs=None):
-    w = MASKE["will"]
-    if runs is None:
-        runs = w["runs"] if w and w["key"] == key else []
-    da, alle = MASKE_DA.get(key, {}), {i for r in runs for i in r}
-    return {"key": key, "da": sum(1 for i in alle if i in da), "von": len(alle), "fehler": MASKE["fehler"]}
+def maske_offen(w):
+    """Das nächste Stück, dem noch Masken fehlen: (Clip, Bilder) oder None."""
+    for x in (w or {}).get("teile") or []:
+        da = MASKE_DA.get(x["key"], {})
+        for r in x["runs"]:
+            if any(i not in da for i in r):
+                return x, r
+    return None
 
 
 def maske_lauf():
     try:
         while True:
             w = MASKE["will"]
-            da = MASKE_DA.get(w["key"], {}) if w else {}
-            run = next((r for r in w["runs"] if any(i not in da for i in r)), None) if w else None
-            if run is None:
+            t = maske_offen(w)
+            if t is None:
                 with MASKE_LOCK:
                     if MASKE["will"] is w:
                         MASKE["lauf"] = None
                         break
                 continue
-            maske_stueck(w, run)
+            maske_stueck(w, *t)
     except Exception as e:  # noqa
         import traceback
         logline("MASKEN FEHLER: " + traceback.format_exc()[-700:])
@@ -101,7 +107,7 @@ def maske_info(m, bild):
     return d
 
 
-def maske_stueck(w, run):
+def maske_stueck(auftrag, w, run):
     """Ein Stück ohne harten Schnitt der Reihe nach (das Netz merkt sich die Bilder davor). Bricht ab, sobald etwas anderes dran ist."""
     np = lazy_import("numpy", ["numpy"])
     key, d = w["key"], maske_ordner(w["key"])
@@ -143,10 +149,10 @@ def maske_stueck(w, run):
                         n += 1
                 i += 1
                 v = MASKE["will"]
-                if v is not w:                              # neuer Auftrag: weiter, wenn dieses Stück noch gebraucht wird
-                    if v["key"] != key or run not in v["runs"]:
+                if v is not auftrag:                        # neuer Auftrag: weiter, wenn dieses Stück noch gebraucht wird
+                    if not any(x["key"] == key and run in x["runs"] for x in v["teile"]):
                         break
-                    w = v
+                    auftrag = v
     finally:
         rd.kill()
         rd.wait()
@@ -298,12 +304,13 @@ def mini_motor(job):
     out = os.path.join(OUT, name)
     base, meta = base_paths(out)
     job.say("Ton dazu …", 92)
+    qs = mini_quellen(o)
     aud = mini_edl(o.get("aud"), dur)
     pre = ["-r", fps[0], "-f", "h264", "-i"]
     copy = ["-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
             % (1 if mo.get("voll") else 0), "-c:a", "aac", "-b:a", "256k", "-t", "%.3f" % L, "-movflags", "+faststart"]
     if os.path.basename(rec) == os.path.basename(sp):
-        fc = ";".join(mini_ton_graph([(a, b) for a, b, _ in aud] or [(s0, s0 + L)], L))
+        fc = ";".join(mini_ton_graph([(a, b) for a, b, *_ in aud] or [(s0, s0 + L)], L))
         run_ff(pre + [roh[0], "-i", sp, "-filter_complex", fc, "-map", "0:v", "-map", "[aud]"] + copy + [base])
     else:
         run_ff(pre + [roh[0], "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L)] + copy + [base])
@@ -318,9 +325,9 @@ def mini_motor(job):
     for p in roh:
         if os.path.isfile(p):
             os.remove(p)
-    edl = mini_edl(o.get("edl"), dur)
+    edl = mini_edl(o.get("edl"), [q["dur"] for q in qs])
     style = mini_stil(o.get("capstyle"))
-    save_json(meta, {"mini": {"rec": os.path.basename(rec), "song": song, "segs": [[a, b, False] for a, b, _ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
+    save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
                               "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
                      "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
     a0 = edl[0][0] if edl else 0.0

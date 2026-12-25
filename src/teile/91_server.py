@@ -150,7 +150,7 @@ class H(BaseHTTPRequestHandler):
                     run_ff(["-i", rec, "-vf", "fps=%.5f,scale=-2:96,tile=%dx%d" % (n / max(0.5, dur), cols, -(-n // cols)), "-frames:v", "1", "-q:v", "5", out])
                 except Exception as e:
                     logline("Filmstreifen: %s" % str(e)[-200:])
-            self.send_json({"img": "/song/" + urllib.parse.quote(sid + ".strip2.jpg") if os.path.isfile(out) else "", "n": n, "cols": cols, "dur": dur})
+            self.send_json({"img": "/song/" + urllib.parse.quote(sid + ".strip2.jpg") if os.path.isfile(out) else "", "n": n, "cols": cols, "dur": dur, "ton": rec_ton(rec)})
         elif u.path == "/api/own":
             d = own_inbox()
             self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY),
@@ -862,7 +862,7 @@ class H(BaseHTTPRequestHandler):
                 if u.path.endswith("maske"):
                     r_ = maske_auftrag(b)
                     if b.get("neu"):
-                        motor_putzen("m_", 4)
+                        motor_putzen("m_", max(6, 2 + len(b.get("teile") or [])))
                     self.send_json(r_)
                 else:
                     self.send_json(motor_aufnahme(str(b.get("id") or "")) if u.path.endswith("aufnahme") else motor_text(b))
