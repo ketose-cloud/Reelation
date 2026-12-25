@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.71
+# Stand 25.12.2026 – v2.72
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.71 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.72 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,12 +12,17 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
+## Neu in v2.72
+- Tech-Video von Grund auf neu („noch ziemlich trashig … super KI-generiert“): Messblatt, Wellen, Schrift, Rauch, Sand ersetzen alle sechs Stile aus v2.69/2.70.
+  Wellen und Schrift waren die Ideen, die ihm gefielen („die Umsetzung war noch sehr trashig“). Regeln dafür in `CLAUDE.md` unter v2.72.
+- Auf dem Mac ansehen: Wirkung, Tempo (Wellen, Rauch und Sand rechnen Zehntausende Punkte je Bild), eigener Clip in „Wellen“.
+
 ## Neu in v2.71
 - Datamosh (`54_mosh.py`): in Video + Text und Squash neben dem fertigen Video (Aus/Drop/Öfter/Immer), im Mini als Effekt je Stück (Beides/Schmelzen/Ziehen).
 - Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei seinen eigenen Aufnahmen.
 
 ## Neu in v2.70
-- Tech-Video, sechster Stil „Raum“ (`83_studio_raum.js`): Punktraum, Boden aus Sechzehntel-Kämmen, Staubkörper oder eigener Clip als Block-Wand. Der Nutzer wollte
+- (seit v2.72 ersetzt) Tech-Video, sechster Stil „Raum“ (`83_studio_raum.js`): Punktraum, Boden aus Sechzehntel-Kämmen, Staubkörper oder eigener Clip als Block-Wand. Der Nutzer wollte
   4 bis 5 Stile: Er soll sagen, welcher rausfliegt.
 
 ## Neu in v2.69
