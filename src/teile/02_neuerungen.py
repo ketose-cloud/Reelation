@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.70", ["Tech-Video, neuer Stil „Raum“: ein 3D-Raum aus lauter Punkten. Der Song schlägt am Horizont ein und rollt als Wellen auf dich zu, in der Mitte schwebt ein Körper aus Staub, den jeder Ton ausbeult",
+              "Stell deinen eigenen Clip in den Raum: Töne drücken Blöcke aus dem Bild, der Kick läuft als Ring hindurch, die Snare reißt einzelne Teile los",
+              "Dein Text ist dort erst loser Staub und fliegt beim Singen zu Wörtern zusammen"]),
     ("2.69", ["Tech-Video neu gestaltet: fünf eigene Stile statt 16 Ansichten. Partitur, Module, Streifen, Schrift und Glas",
               "Partitur: dein Song als Notenblatt aus Formen, das sich am Strich mit Farbe füllt. Module: Baukasten, in dem sich jede Kachel mit ihrem Ton dreht. Streifen: Töne drücken das Feld auseinander",
               "Schrift: die Buchstaben sind das Instrument und werden breit, wenn ihr Ton klingt. Glas: Töne leuchten hinter Riffelglas, deine Wörter treten beim Singen scharf hervor",

@@ -4,8 +4,8 @@
 // Getippt, aber noch nicht bestätigt (Feld hat noch den Fokus) → ⌘Z holt den Stand vor dem Tippen. Anderer Song/Ausschnitt (key) = neuer Verlauf.
 var UNDO={},UCL=new Map();
 const UDOM={
- studio:{key:()=>tvKey,snap:()=>song&&tvBereit()?JSON.stringify([TV.ansicht,TV.je,TV.text,TV.vib,VFMT,tvNamen()]):null,
-  load:s=>{const a=JSON.parse(s);[TV.ansicht,TV.je,TV.text,TV.vib,VFMT]=a;TVN[song.name]=a[5];document.activeElement.blur();vfUI();tvMerk();tvUI();tvBilder()}},
+ studio:{key:()=>tvKey,snap:()=>song&&tvBereit()?JSON.stringify([TV.ansicht,TV.je,TV.text,TV.vib,VFMT,tvNamen(),TV.clip]):null,
+  load:s=>{const a=JSON.parse(s);[TV.ansicht,TV.je,TV.text,TV.vib,VFMT]=a;TVN[song.name]=a[5];TV.clip=a[6];document.activeElement.blur();vfUI();tvMerk();tvUI();tvBilder()}},
  text:{key:()=>capsFor||'',snap:()=>JSON.stringify(CAPS.map(c=>({t:c.t,s:c.s,e:c.e,w:c.w,m:c.m,k:c.k,a:c.a}))),
   load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS.forEach(c=>c.a=c.a||2);CAPS_EDITED=true;capsUI();
    memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);

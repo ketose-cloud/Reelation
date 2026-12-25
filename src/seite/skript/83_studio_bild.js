@@ -1,7 +1,7 @@
 /* ---------- v2.69: Tech-Video – Daten, Farben, Werkzeug ----------
    Reine Rechnung: stMale(ctx, W, H, t, D, O) malt das Bild zur Zeit t (Sekunden ab Ausschnitt-Anfang). Vorschau und fertiges Video rufen dieselbe
    Funktion auf, deshalb sehen beide gleich aus. Kein Zufall und kein Gedächtnis zwischen den Bildern: gleicher Zeitpunkt = gleiches Bild.
-   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen}. Die fünf Stile stehen in 83_studio_mehr.js. */
+   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen, clip}. Die Stile stehen in 83_studio_mehr.js und 83_studio_raum.js. */
 // Paletten: fünf Farben, die in jeder Reihenfolge zusammen funktionieren. Die erste ist der Grund, dann Schlagzeug, Bass, Akkorde, Melodie.
 // „Farben tauschen“ rückt alle um eins weiter – so ergibt jede Palette fünf Fassungen.
 const ST_FARBEN={
@@ -13,7 +13,7 @@ const ST_FARBEN={
  minze:{n:'Minze',f:['#bfe3d0','#ff5a4a','#10333f','#f8f4e3','#3f7fe0']},
  nacht:{n:'Nacht',f:['#0b0d14','#ff4b2b','#4d62ff','#f0eadf','#1fc2a0']},
  graphit:{n:'Graphit',f:['#e8e8e4','#ff4418','#17181b','#8e8f92','#c2c3c2']}};
-const ST_ANS={partitur:{n:'Partitur',std:'ziegel'},module:{n:'Module',std:'kobalt'},streifen:{n:'Streifen',std:'lachs'},schrift:{n:'Schrift',std:'minze'},glas:{n:'Glas',std:'pflaume'}};
+const ST_ANS={partitur:{n:'Partitur',std:'ziegel'},module:{n:'Module',std:'kobalt'},streifen:{n:'Streifen',std:'lachs'},schrift:{n:'Schrift',std:'minze'},glas:{n:'Glas',std:'pflaume'},raum:{n:'Raum',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join('');
 // Schriftfarbe auf einem Grund: die kräftigste Farbe der Palette, sonst fast Schwarz oder fast Weiß

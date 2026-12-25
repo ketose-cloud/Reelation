@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.69"
+VERSION = "2.70"
 
 
 CHANGELOG = [
+    ("2.70", ["Tech-Video, neuer Stil „Raum“: ein 3D-Raum aus lauter Punkten. Der Song schlägt am Horizont ein und rollt als Wellen auf dich zu, in der Mitte schwebt ein Körper aus Staub, den jeder Ton ausbeult",
+              "Stell deinen eigenen Clip in den Raum: Töne drücken Blöcke aus dem Bild, der Kick läuft als Ring hindurch, die Snare reißt einzelne Teile los",
+              "Dein Text ist dort erst loser Staub und fliegt beim Singen zu Wörtern zusammen"]),
     ("2.69", ["Tech-Video neu gestaltet: fünf eigene Stile statt 16 Ansichten. Partitur, Module, Streifen, Schrift und Glas",
               "Partitur: dein Song als Notenblatt aus Formen, das sich am Strich mit Farbe füllt. Module: Baukasten, in dem sich jede Kachel mit ihrem Ton dreht. Streifen: Töne drücken das Feld auseinander",
               "Schrift: die Buchstaben sind das Instrument und werden breit, wenn ihr Ton klingt. Glas: Töne leuchten hinter Riffelglas, deine Wörter treten beim Singen scharf hervor",
@@ -14294,13 +14297,28 @@ def studio_bauen(job):
             "-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
             % (1 if o.get("voll") else 0), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
     os.remove(roh)
-    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps")}, "segs": [], "sources": []})
+    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip")}, "segs": [], "sources": []})
     save_json(base_paths(out)[1], {"tech": 1, "captions": o.get("captions") or [], "capstyle": {}, "lofi": "aus"})
     job.files.append({"file": name, "name": "Tech-Video", "label": str(o.get("ansicht") or "")})
     job.file = name
     record_event({"type": "tech", "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "ansicht": o.get("ansicht"), "farbe": o.get("farbe"),
                   "text": bool(o.get("text")), "fps": fps, "sek": o.get("sek")})
     job.say("Fertig", 100)
+
+
+def studio_clip(cid):
+    """Eigenes Video für den Stil „Raum“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
+    p = own_path(str(cid or ""))
+    if not p:
+        return {"error": "Den Clip gibt es nicht mehr."}
+    try:
+        ix = mp4_index(p)
+    except (struct.error, KeyError, IndexError, OSError) as e:
+        logline("TECH-VIDEO: Clip nicht lesbar (%r)" % e)
+        ix = None
+    if not ix or not ix["desc"]:
+        return {"error": "Dieses Video lässt sich nicht direkt lesen."}
+    return {"url": "/own/" + urllib.parse.quote(os.path.basename(p)), "ix": ix}
 
 
 def run_studio(job):
@@ -15481,12 +15499,14 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 #tvZl{flex:1;min-width:0;height:48px;cursor:pointer;touch-action:none;border-radius:8px;background:#0f1220}#tvUhr{font-variant-numeric:tabular-nums;font-size:13px;color:var(--mut);white-space:nowrap}
 #p-studio .side h3{margin:18px 0 8px}#p-studio .side h3:first-child{margin-top:0}#p-studio .seg button{min-height:36px;font-size:13.5px}
 .tvPr{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:start;font-size:13px;line-height:1.45}.tvPr b{font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tvPr span{grid-column:1/-1;color:var(--mut)}.tvPr #tvPs{color:#4ade80}.tvPr #tvPs.warn{color:var(--acc)}.tvPr button{width:28px;min-height:28px;height:28px;padding:0;margin:0}
-#tvAns{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}#tvAns.quer{grid-template-columns:repeat(3,1fr)}#tvAns button{width:auto;min-width:0;min-height:0;margin:0;padding:4px 4px 6px;display:flex;flex-direction:column;gap:5px;align-items:center;font-size:12px;line-height:1.2}#tvAns canvas{width:100%;display:block;border-radius:5px;background:#0f1220}#tvAns button.on{border-color:var(--acc);color:var(--acc);background:rgba(255,214,0,.08)}#tvAns span{white-space:nowrap}
+#tvAns{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}#tvAns.quer{grid-template-columns:repeat(3,1fr)}#tvAns button{width:auto;min-width:0;min-height:0;margin:0;padding:4px 4px 6px;display:flex;flex-direction:column;gap:5px;align-items:center;font-size:12px;line-height:1.2}#tvAns canvas{width:100%;display:block;border-radius:5px;background:#0f1220}#tvAns button.on{border-color:var(--acc);color:var(--acc);background:rgba(255,214,0,.08)}#tvAns span{white-space:nowrap}
 #p-studio #tvFmt{grid-template-columns:repeat(7,1fr);padding:3px;gap:2px}#p-studio #tvFmt button{padding:0;font-size:12.5px}
 #tvFarbe{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}#tvFarbe button{width:auto;min-width:0;min-height:0;margin:0;padding:6px 4px;display:flex;flex-direction:column;gap:6px;align-items:center;font-size:12px}#tvFarbe i{display:block;width:100%;height:26px;border-radius:5px}#tvFarbe button.on{border-color:var(--acc);color:var(--acc)}
 #tvLage .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 0}#tvLage button{width:auto;min-height:34px;margin:0;padding:0 6px;font-size:13px}
 .tvSp{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:10px;align-items:center;margin-top:6px;font-size:13px}.tvSp span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tvSp select{min-height:32px;height:32px;margin:0;font-size:12.5px;padding:0 24px 0 9px}
 #post.tech #finBox,#post.tech #txtBox{display:none}
+/* v2.70: Clip im Raum */
+#p-studio .side #tvClipBox h3{margin-top:18px}#tvClips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}#p-studio #tvClips button{flex:none;width:64px;min-width:64px;height:44px;min-height:44px;margin:0;padding:0;overflow:hidden;font-size:12px}#tvClips img{width:100%;height:100%;object-fit:cover;display:block}#tvClips button.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc);color:var(--acc)}
 /* ===== v2.62 Leben: sanfte Bewegung =====
    Regeln (Quellen in docs/RECHERCHE.md): Selten = besonders (nur das Logo glänzt), alles andere unter 0,3 s, nur opacity/transform,
    nichts beim Tippen, Spulen und Ziehen. „.lb“ am <html> setzt 90_leben.js – fehlt es (Schalter aus, macOS „Bewegung reduzieren“), steht alles still. */
@@ -15645,6 +15665,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <details class="more" id="tvLage"><summary>Verschieben <small id="tvOff"></small></summary><div class="btns"><button type="button" data-d="-1T">− Takt</button><button type="button" data-d="-1S">− Schlag</button><button type="button" data-d="-0.01">− 10 ms</button><button type="button" data-d="1T">＋ Takt</button><button type="button" data-d="1S">＋ Schlag</button><button type="button" data-d="0.01">＋ 10 ms</button></div><button type="button" class="chip" data-d="auto" style="margin-top:8px">Automatisch</button></details>
 <details class="more"><summary>Spuren <small>was ist was</small></summary><div id="tvSp"></div></details></div>
 <h3>Stil</h3><div id="tvAns"></div>
+<div id="tvClipBox" hidden><h3>Dein Clip im Raum</h3><div id="tvClips"></div><label class="filebtn">Video wählen<input type="file" id="tvClipF" accept="video/*"></label></div>
 <h3>Text</h3><div class="seg seg2" id="tvText"><button type="button" data-v="1">An</button><button type="button" data-v="0">Aus</button></div><p class="hint" id="tvTh" hidden>Zu dieser Stelle gibt es noch keinen Text. <button type="button" class="link" id="tvThB" style="width:auto;margin:0;display:inline;padding:0;min-height:0">Text holen</button></p>
 <h3>Format</h3><div class="seg" id="tvFmt"></div>
 <h3>Farben</h3><div id="tvFarbe"></div><button type="button" id="tvTausch" title="Gleiche Palette, andere Verteilung auf Hintergrund und Instrumente">Farben tauschen</button>
@@ -17139,8 +17160,8 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
 // Getippt, aber noch nicht bestätigt (Feld hat noch den Fokus) → ⌘Z holt den Stand vor dem Tippen. Anderer Song/Ausschnitt (key) = neuer Verlauf.
 var UNDO={},UCL=new Map();
 const UDOM={
- studio:{key:()=>tvKey,snap:()=>song&&tvBereit()?JSON.stringify([TV.ansicht,TV.je,TV.text,TV.vib,VFMT,tvNamen()]):null,
-  load:s=>{const a=JSON.parse(s);[TV.ansicht,TV.je,TV.text,TV.vib,VFMT]=a;TVN[song.name]=a[5];document.activeElement.blur();vfUI();tvMerk();tvUI();tvBilder()}},
+ studio:{key:()=>tvKey,snap:()=>song&&tvBereit()?JSON.stringify([TV.ansicht,TV.je,TV.text,TV.vib,VFMT,tvNamen(),TV.clip]):null,
+  load:s=>{const a=JSON.parse(s);[TV.ansicht,TV.je,TV.text,TV.vib,VFMT]=a;TVN[song.name]=a[5];TV.clip=a[6];document.activeElement.blur();vfUI();tvMerk();tvUI();tvBilder()}},
  text:{key:()=>capsFor||'',snap:()=>JSON.stringify(CAPS.map(c=>({t:c.t,s:c.s,e:c.e,w:c.w,m:c.m,k:c.k,a:c.a}))),
   load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS.forEach(c=>c.a=c.a||2);CAPS_EDITED=true;capsUI();
    memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);
@@ -18027,7 +18048,7 @@ $('motAn').checked=mmGewollt();$('motAn').onchange=()=>{const an=$('motAn').chec
 /* ---------- v2.69: Tech-Video – Daten, Farben, Werkzeug ----------
    Reine Rechnung: stMale(ctx, W, H, t, D, O) malt das Bild zur Zeit t (Sekunden ab Ausschnitt-Anfang). Vorschau und fertiges Video rufen dieselbe
    Funktion auf, deshalb sehen beide gleich aus. Kein Zufall und kein Gedächtnis zwischen den Bildern: gleicher Zeitpunkt = gleiches Bild.
-   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen}. Die fünf Stile stehen in 83_studio_mehr.js. */
+   D = Daten (stDaten), O = {ansicht, farbe, dreh, text, vib, name, titel, zeilen, clip}. Die Stile stehen in 83_studio_mehr.js und 83_studio_raum.js. */
 // Paletten: fünf Farben, die in jeder Reihenfolge zusammen funktionieren. Die erste ist der Grund, dann Schlagzeug, Bass, Akkorde, Melodie.
 // „Farben tauschen“ rückt alle um eins weiter – so ergibt jede Palette fünf Fassungen.
 const ST_FARBEN={
@@ -18039,7 +18060,7 @@ const ST_FARBEN={
  minze:{n:'Minze',f:['#bfe3d0','#ff5a4a','#10333f','#f8f4e3','#3f7fe0']},
  nacht:{n:'Nacht',f:['#0b0d14','#ff4b2b','#4d62ff','#f0eadf','#1fc2a0']},
  graphit:{n:'Graphit',f:['#e8e8e4','#ff4418','#17181b','#8e8f92','#c2c3c2']}};
-const ST_ANS={partitur:{n:'Partitur',std:'ziegel'},module:{n:'Module',std:'kobalt'},streifen:{n:'Streifen',std:'lachs'},schrift:{n:'Schrift',std:'minze'},glas:{n:'Glas',std:'pflaume'}};
+const ST_ANS={partitur:{n:'Partitur',std:'ziegel'},module:{n:'Module',std:'kobalt'},streifen:{n:'Streifen',std:'lachs'},schrift:{n:'Schrift',std:'minze'},glas:{n:'Glas',std:'pflaume'},raum:{n:'Raum',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join('');
 // Schriftfarbe auf einem Grund: die kräftigste Farbe der Palette, sonst fast Schwarz oder fast Weiß
@@ -18234,11 +18255,65 @@ function stAkkName(K){const pc=[...new Set(K.map(k=>k%12))],tief=Math.min(...K)%
 function stAkkorde(D){if(D.akk)return D.akk;let L=D.toene.filter(q=>q.r==='akkorde');if(L.length<3)L=D.toene.filter(q=>q.r==='melodie');if(L.length<3)L=D.toene;const E=[];L.forEach(q=>{const e=E[E.length-1];if(e&&q.t-e.t<.05)e.n.push(q);else E.push({t:q.t,n:[q]})});
  const A=E.map(e=>{const M=new Map();L.forEach(q=>{if(q.t<=e.t+.05&&q.t+Math.max(.1,q.l)>e.t+.07)M.set(q.k,q)});return{t:e.t,n:[...M.values()].sort((a,b)=>a.k-b.k)}}).filter(a=>a.n.length);
  A.forEach((a,i)=>{const nx=A[i+1];a.b=Math.min(nx?nx.t:1e9,Math.max(...a.n.map(q=>q.t+Math.max(.1,q.l))));a.name=stAkkName(a.n.map(q=>q.k))});return D.akk=A}
+/* ---------- v2.70: Tech-Video – Stil „Raum“ ----------
+   Ein dunkler (oder heller) Raum aus lauter Punkten. Am Horizont schlägt der Song ein: Jede Sechzehntel rollt als Punktkamm über den Boden auf dich zu, hoch dort,
+   wo ein Ton lag. In der Mitte schwebt ein Körper aus Staub, der sich beim Klingen ausbeult – oder dein eigener Clip, aus dem die Töne Blöcke herausdrücken.
+   Wie überall: alles hängt nur an der Zeit t. Der Clip kommt fertig als Bild herein (O.clip, siehe 84_studio.js). */
+const stTextPkt=new Map();
+// Punkte je Wort: ein grobes Raster der Buchstaben, einmal gerechnet und gemerkt
+function stWortPunkte(x,px,g,b,u){const k=x+'|'+px.toFixed(1)+g+b;let P=stTextPkt.get(k);if(P)return P;const cv=document.createElement('canvas'),q=cv.getContext('2d',{willReadFrequently:true}),f=g+' '+b+' '+px+"px 'rg-archivo','Helvetica Neue',Arial,sans-serif";q.font=f;const w=cv.width=Math.ceil(q.measureText(x).width)+4,h=cv.height=Math.ceil(px*1.3);q.font=f;q.fillText(x,0,px);const d=q.getImageData(0,0,w,h).data,s=Math.max(2,Math.round(px/26));P=[];for(let y=0;y<h;y+=s)for(let X=0;X<w;X+=s)if(d[(y*w+X)*4+3]>128)P.push(X,y-px);if(stTextPkt.size>160)stTextPkt.clear();stTextPkt.set(k,P);return P}
+ST_STIL.raum=m=>{const{c,D,t,W,H,u,P}=m,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null,min=Math.min(W,H),hy=H*(m.hoch?.6:m.quer?.6:.6),
+  kick=m.letzt(D.hits.kick),ka=kick?t-kick.t:9,ks=m.stoss(ka,.16)*(kick?kick.v:0),sn=m.letzt(D.hits.snare),sa=sn?t-sn.t:9,ss=m.stoss(sa,.14)*(sn?sn.v:0),lo=D.lo,hi=D.hi,xk=k=>(k-lo)/(hi-lo)*2-1,
+  // Kamera: schwebt langsam, der Kick stößt sie an
+  r0=t+D.start,kx=Math.sin(r0*.23)*.16,cx=W/2-kx*W*.1,f=min*.9,dunkel=stHell(P.bg)<.25,rolle=q=>P[q]||P.melodie,pl={},farbe=(fa,a)=>{const k=fa+Math.round(a*10);return pl[k]||(pl[k]=stMisch(P.bg,fa,Math.round(stKl(a)*10)/10))},
+  topf=new Map(),pkt=(x,y,s,fa)=>{if(x<-s||x>W||y<-s||y>H)return;let L=topf.get(fa);if(!L)topf.set(fa,L=[]);L.push(x,y,s)},leer=()=>{topf.forEach((L,fa)=>{c.fillStyle=fa;for(let i=0;i<L.length;i+=3)c.fillRect(L[i],L[i+1],L[i+2],L[i+2])});topf.clear()};
+ // Licht am Horizont
+ const li=c.createRadialGradient(cx,hy,0,cx,hy,W*.75);li.addColorStop(0,stRgba(stMisch(P.bg,P.drums,.55),.42+.4*ks));li.addColorStop(1,stRgba(P.bg,0));c.save();c.translate(0,hy);c.scale(1,.5);c.translate(0,-hy);c.fillStyle=li;c.fillRect(0,hy-W,W,W*2);c.restore();
+ // Boden: Kämme aus Punkten, jeder ist ein Sechzehntel des Songs
+ const st=(D.takt||2)/16,t0=D.takte.length?D.takte[0].t:0,n0=Math.floor((t-t0)/st),ph=(t-t0)/st-n0,lauf=m.quer?46:40,vz=.2,hoehe=min*.21,tz=D.toene,px48=bild&&bild.px;
+ for(let k=lauf;k>=0;k--){const alt=(k+ph)*st,z=1/(.1+Math.pow((k+ph)/lauf,1.75)*1.9),y0=hy+min*.62/z*1.05,wd=W*.62/z*2.1+W*.32,zeit=t-alt;if(y0>H+hoehe*1.6)continue;
+  const T=tz.filter(q=>q.t<zeit+st&&q.t+Math.max(.06,q.l)>zeit),tief=1/z,kk=D.hits.kick.find(q=>q.t>=zeit&&q.t<zeit+st),nah=stKl(k/lauf),n=Math.round(stKl(W/u*(.16+.26*nah),90,620)*(m.quer?1.35:1)),gr=Math.max(1,(1.5+3.4*nah)*u);
+  for(let i=0;i<n;i++){const r1=stRnd(i*1.7+(n0-k)*3.1),x=(i+r1)/n*2-1;let h=0,e0=0,fa=P.ink;T.forEach(q=>{const d=(x-xk(q.k)*.8)/(q.r==='bass'?.2:.085),e=q.v*Math.exp(-d*d);h+=e*(q.r==='bass'?.62:.95);if(e>e0){e0=e;fa=rolle(q.r)}});if(kk)h+=.2*kk.v*Math.exp(-x*x*3);h=1.3*Math.tanh(h/1.3);
+   const zi=T.length?m.vs*Math.sin(x*26+t*47+n0-k)*.05*h:0,X=cx+x*wd*.5+kx*W*.25*nah,Y=y0-(h+zi)*hoehe*(.28+tief*.62)+(stRnd(i*3.3+(n0-k)*1.7)-.5)*(3+9*nah)*u;let g=fa;if(px48&&e0<.25){const j=(31*48+Math.floor((x+1)/2*47.9))*4;g='#'+[0,1,2].map(v=>(px48[j+v]>>4<<4|8).toString(16).padStart(2,'0')).join('')}
+   pkt(X,Y,gr*(1+.7*Math.min(1,h)),farbe(g,stKl(.24+.5*nah+.55*e0)))}}
+ leer();
+ // Staub in der Luft, zieht an der Kamera vorbei
+ for(let i=0;i<(m.quer?900:760);i++){const q=(stRnd(i*7.7)+r0*.035*(1+stRnd(i)))%1,z=1.02-q,s=.32/z,x=cx+(stRnd(i*1.3)-.5)*W*2.3*s,y=hy-(stRnd(i*2.9)*1.15-.08)*H*1.15*s;if(y>hy+min*.02)continue;pkt(x,y,Math.max(1,(1+3.2*q*q)*u*(1+.8*ss)),farbe(i%9?P.ink:P.akkorde,stKl(q*1.4)*.62))}leer();
+ const my=H*(m.hoch?(m.mitText?.36:.36):m.mitText?.36:.39),klang=tz.filter(q=>q.t<=t&&t-q.t-q.l<1.1).map(q=>({q,e:m.huelle(q,.26)*(.5+.6*q.v),a:t-q.t})).filter(q=>q.e>.02);
+ if(bild)m.wand(bild,my,klang,ks,ka,ss,sa,xk,leer,pkt,farbe);
+ else{ // Körper aus Staub: jeder Ton hat seine Stelle auf der Kugel und beult sie dort aus
+  const N=m.quer?8200:9600,R=min*(m.hoch?.29:.235)*(1+.09*ks),dr=r0*.32,ce=Math.cos(dr),se=Math.sin(dr),kn=Math.cos(.38),sk=Math.sin(.38),O=klang.map(({q,e,a})=>{const p=xk(q.k)*2.2+(q.r==='bass'?1.4:q.r==='melodie'?-.6:0),b=(q.r==='bass'?-.75:q.r==='akkorde'?-.05:.6)+(q.k*7%12-5.5)*.075;return{x:Math.sin(p-dr)*Math.cos(b),y:Math.sin(b),z:Math.cos(p-dr)*Math.cos(b),e,a,f:rolle(q.r),w:q.r==='bass'?11:30,h:(q.r==='bass'?.42:.5)*e*(1+m.vs*.32*Math.sin(2*Math.PI*9*a)*Math.exp(-a/.3))}});
+  for(let i=0;i<N;i++){const y=1-2*(i+.5)/N,rr=Math.sqrt(1-y*y),w=i*2.399963,x=Math.cos(w)*rr,z=Math.sin(w)*rr;let h=0,b=0,fa=P.ink;for(const o of O){const d=x*o.x+y*o.y+z*o.z;if(d<.7)continue;const e=Math.exp((d-1)*o.w);h+=o.h*e;if(o.e*e>b){b=o.e*e;fa=o.f}}h=.52*Math.tanh(h/.52);
+   const korn=(stRnd(i)-.5)*(.05+.22*ss+.1*b),q=R*(1+h+korn+.035*Math.sin(x*5+r0*1.1)*Math.sin(y*6-r0*.8)),X=(x*ce+z*se),Z=(z*ce-x*se),Y=y*kn-Z*sk,Z2=Z*kn+y*sk,s=1/(1.0-Z2*.22*(q/R));if(Z2<-.35&&i%2)continue;pkt(cx+X*q*s,my-Y*q*s,Math.max(1,(1.5+1.7*stKl(Z2+.3)+2*b)*u*s),farbe(fa,stKl(.2+.55*stKl(Z2*.6+.5)+.7*b)))}leer();
+  // Funken: was gerade anschlägt, wirft Staub nach außen
+  O.forEach((o,j)=>{if(o.a>.9)return;const n=70;for(let i=0;i<n;i++){const r1=stRnd(i*3.7+j*11+o.x*99),r2=stRnd(i*9.1+o.y*77),v=(.5+1.5*r1)*o.a*(1.5-o.a*.6),x=o.x+(r2-.5)*.5+o.x*v,y=o.y+(stRnd(i+r1)-.5)*.5+o.y*v-.35*o.a*o.a,z=o.z,X=x*ce+z*se;pkt(cx+X*R*1.12,my-y*R*1.12,(2+3*r2)*u,farbe(o.f,(1-o.a/.9)*.9))}});leer()}
+ m.kopf(P.ink);const z=m.zeile();if(!z)return;
+ // Text: kommende Wörter sind loser Staub, beim Singen fliegen die Punkte zusammen und werden fest
+ const o={g:850,b:'condensed'},w=W-2*m.rx,ho=H*(m.hoch?.24:.3),S=m.satz(z.w.map(q=>q.x),w,ho,(m.quer?150:178)*u,o.g,o.b,.96);if(!S)return;let y=H-m.ru*(m.hoch?1.9:1.25)-S.h+S.la*.84;const sch=c.createLinearGradient(0,y-S.la*1.6,0,H);sch.addColorStop(0,stRgba(P.bg,0));sch.addColorStop(.32,stRgba(P.bg,.72));sch.addColorStop(1,stRgba(P.bg,.86));c.fillStyle=sch;const of=m.offen();c.globalAlpha=of;c.fillRect(0,y-S.la*1.6,W,H);c.globalAlpha=1;
+ S.R.forEach(R=>{R.forEach(q=>{const a=t-z.w[q.i].t,zu=m.sanft((a+.1)/.22),x0=m.rx+q.X+m.vib(a,16,.12)*2,y0=y+m.vib(a,13,.15)*4;if(zu<1){const L=stWortPunkte(q.x,S.px,o.g,o.b,u),s=Math.max(1.4,S.px/26*.62),we=(1-zu)*S.px*.2;c.fillStyle=P.ink;c.globalAlpha=.42+.58*zu;for(let i=0;i<L.length;i+=2){if(zu<.02&&i%4)continue;const r1=stRnd(i*1.9+q.i),r2=stRnd(i*4.3+q.i*7);c.fillRect(x0+L[i]+(r1-.5)*we+Math.sin(t*2+i)*2*u*(1-zu),y0+L[i+1]+(r2-.5)*we,s,s)}c.globalAlpha=1}
+   if(zu>.6){c.globalAlpha=stKl((zu-.6)/.4);m.schrift(S.px,o.g,o.b);m.s(q.x,x0,y0,P.ink);c.globalAlpha=1}});y+=S.la})};
+
+/* Dein Clip als Wand aus Blöcken: Töne drücken Säulen heraus, der Kick läuft als Ring durch, die Snare reißt einzelne Blöcke los. Am Rand löst er sich in Staub auf. */
+StMal.prototype.wand=function(bild,my,klang,ks,ka,ss,sa,xk,leer,pkt,farbe){const m=this,{c,W,H,t,u,P}=m,cv=bild.cv,ar=stKl(cv.width/cv.height,.8,m.hoch?1.2:1.9),bw=m.hoch?W*.9:Math.min(W*.74,H*.56*ar),bh=Math.min(bw/ar,H*(m.hoch?.46:.6)),q=bw/bh,ca=cv.width/cv.height,sw=ca>q?cv.height*q:cv.width,sh=ca>q?cv.height:cv.width/q,sx=(cv.width-sw)/2,sy=(cv.height-sh)/2,nx=Math.round(m.quer?40:32),ny=Math.max(8,Math.round(nx/q)),g=bw/nx,gh=bh/ny,cx=W/2,x0=cx-bw/2,y0=my-bh/2,B=[],
+  hell=(i,j)=>{const a=((Math.min(31,Math.floor((sy+(j+.5)/ny*sh)/cv.height*32))*48+Math.min(47,Math.floor((sx+(i+.5)/nx*sw)/cv.width*48)))*4);return[bild.px[a],bild.px[a+1],bild.px[a+2]]},sno=Math.floor((t-sa)*50);
+ for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const X=(i+.5)/nx*2-1,Y=(j+.5)/ny*2-1,r=stRnd(i*7.3+j*3.9),rand=Math.max(Math.abs(X)*1.0,Math.abs(Y)*.98);let z=0;
+  klang.forEach(({q:n,e,a})=>{const dx=(X-xk(n.k)*.86)/(n.r==='bass'?.13:.045),y=n.r==='bass'?.62:n.r==='akkorde'?.05:-.5,dy=(Y-y)/(n.r==='bass'?.34:.3);z+=e*Math.exp(-dx*dx-dy*dy)*(.75+.5*r)*(1+m.vs*.35*Math.sin(2*Math.PI*9*a)*Math.exp(-a/.3))});
+  z=.62*Math.tanh(z*.8/.62);const ab=Math.hypot(X*q,Y),ring=(ab-ka*3.4)/.2;z+=.34*Math.exp(-ka/.32)*Math.exp(-ring*ring)*(ka<1.4?1:0);let dx=0,dy=0,al=1;const los=stRnd(i*1.31+j*8.7+sno*.77);if(sa<.9&&los>.955){const w=m.sanft(sa/.08)*Math.exp(-sa/.34);z+=1.05*w;dy=-w*26*u*(los-.955)*22;dx=X*w*30*u}
+  // ausgefranster Rand
+  if(rand>.86&&r<(rand-.86)*4.6*(1+.5*ss)){const F=hell(i,j),fa='#'+F.map(v=>(v>>4<<4|8).toString(16).padStart(2,'0')).join('');for(let k=0;k<5;k++){const a1=stRnd(i*3.1+j*5.7+k),a2=stRnd(i*9.7+j*1.1+k*3),w=(t*.16*(1+a1)+a2)%1;pkt(cx+X*bw/2*(1+w*.5)+(a1-.5)*g,my+Y*bh/2*(1+w*.42)+(a2-.5)*gh,(2+3*a1)*u,farbe(fa,(1-w)*.95))}continue}
+  B.push([z,i,j,dx,dy])}
+ leer();B.sort((a,b)=>a[0]-b[0]);const fx=cx,fy=my;
+ B.forEach(([z,i,j,dx,dy])=>{const s=1/(1-Math.min(.62,z*.27)),x=fx+(x0+i*g-fx)*s+dx,y=fy+(y0+j*gh-fy)*s+dy,w=g*s,h=gh*s;
+  if(z>.05){ // Seiten des Blocks: von der Wand bis zur Vorderseite
+   const F=hell(i,j),bx=x0+i*g,by=y0+j*gh,sei=k=>'rgb('+F.map(v=>Math.round(v*k)).join()+')',L=x+w/2>fx,U=y+h/2>fy;c.fillStyle=sei(.42);c.beginPath();if(L){c.moveTo(x,y);c.lineTo(bx,by);c.lineTo(bx,by+gh);c.lineTo(x,y+h)}else{c.moveTo(x+w,y);c.lineTo(bx+g,by);c.lineTo(bx+g,by+gh);c.lineTo(x+w,y+h)}c.fill();
+   c.fillStyle=sei(.62);c.beginPath();if(U){c.moveTo(x,y);c.lineTo(bx,by);c.lineTo(bx+g,by);c.lineTo(x+w,y)}else{c.moveTo(x,y+h);c.lineTo(bx,by+gh);c.lineTo(bx+g,by+gh);c.lineTo(x+w,y+h)}c.fill()}
+  c.drawImage(cv,sx+i/nx*sw,sy+j/ny*sh,sw/nx,sh/ny,x,y,w+(z>.05?0:.6),h+(z>.05?0:.6));
+  if(z>.12){c.strokeStyle=stRgba(P.ink,Math.min(.5,z*.3));c.lineWidth=Math.max(1,1.2*u);c.strokeRect(x,y,w,h)}})};
 
 /* ---------- v2.68: Tech-Video – Schritt „Stil“ und fertiges Video ----------
    Projekt (Ableton/FL Studio) + Song-Stelle + deine Zeilen → 83_studio_bild.js malt. Hier: laden, einstellen, anhören, exportieren. */
-const TV={ansicht:'partitur',je:{},text:1,vib:2},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
-try{const a=JSON.parse(localStorage.getItem('tech')||'{}');['ansicht','je','text','vib','name'].forEach(k=>{if(a[k]!=null)TV[k]=a[k]})}catch(e){}if(!ST_ANS[TV.ansicht])TV.ansicht='partitur';if(!TV.je||typeof TV.je!=='object')TV.je={};
+const TV={ansicht:'partitur',je:{},text:1,vib:2,clip:''},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
+try{const a=JSON.parse(localStorage.getItem('tech')||'{}');['ansicht','je','text','vib','name','clip'].forEach(k=>{if(a[k]!=null)TV[k]=a[k]})}catch(e){}if(!ST_ANS[TV.ansicht])TV.ansicht='partitur';if(!TV.je||typeof TV.je!=='object')TV.je={};
 // Farben merkt sich jeder Stil für sich: [Palette, wie oft getauscht]
 const tvFarb=k=>{const a=TV.je[k];return a&&ST_FARBEN[a[0]]?a:[ST_ANS[k].std,0]},tvPal=(k=TV.ansicht)=>{const[f,d]=tvFarb(k);return{ansicht:k,farbe:f,dreh:d}};
 let TVN={};try{TVN=JSON.parse(localStorage.getItem('techNamen')||'{}')||{}}catch(e){}   // Name + Titel je Song
@@ -18252,7 +18327,7 @@ function tvSchrift(){return tvSchriftP||(tvSchriftP=(async()=>{const f=new FontF
 function tvWav(b){const v=new DataView(b);let q=12;while(q<b.byteLength-8&&v.getUint32(q,false)!==0x64617461)q+=8+v.getUint32(q+4,true);const n=(b.byteLength-q-8)>>2,l=new Float32Array(n),r=new Float32Array(n);for(let i=0,o=q+8;i<n;i++,o+=4){l[i]=v.getInt16(o,true)/32768;r[i]=v.getInt16(o+2,true)/32768}return{l,r,sr:44100}}
 function tvSpitzen(){const d=song.buf.getChannelData(0),N=6000,p=new Float32Array(N);for(let i=0;i<d.length;i++){const j=Math.floor(i/d.length*N),v=Math.abs(d[i]);if(v>p[j])p[j]=v}const m=Math.max(...p)||1;return p.map(v=>v/m)}
 function tvZeilen(){const sh=+$('capShift').value||0,C=capsFor===regKey()?capsClean():[];return C.map((c,i)=>{const W=capToks(c.t),ws=c.w&&c.w.length===W.length?c.w:W.map((x,j)=>c.s+(c.e-c.s)*j/W.length),nx=C[i+1];return{s:c.s+sh,e:c.e+sh,bis:Math.min(nx?nx.s:1e9,c.e+.35)+sh,w:W.map((x,j)=>({x,t:ws[j]+sh}))}})}
-function tvOpt(){const n=tvNamen();return{...tvPal(),text:TV.text,vib:TV.vib,name:n.name,titel:n.titel,zeilen:tvZl}}
+function tvOpt(){const n=tvNamen();return{...tvPal(),text:TV.text,vib:TV.vib,name:n.name,titel:n.titel,zeilen:tvZl,clip:tvClipB}}
 const tvBereit=()=>!!(TVD&&song&&tvKey===regKey());
 function tvBau(){if(!TVT)return;TVD=stDaten(TVS,song.start,song.end,TVT,TVT.spitzen,song.an.dur,{bpm:curBpm(),downs:song.an.downs})}
 
@@ -18270,6 +18345,21 @@ async function tvDatei(f,still){if(!song){tvPend=f;if(TAB!=='studio')setTab('stu
  $('tvDrop').classList.remove('laedt');if(!song||song.id!==id)return;if(r.error){tvMsg(r.error);uToast(r.error);return}
  TVS=r;tvOhne='';tvMsg('');if(TVT&&tvKey===regKey())tvBau();tvUI();tvBilder()}
 
+/* ---- v2.70 Clip im Raum: eines deiner Videos, Bild für Bild gelesen. tvClipB = das Bild, das gerade im Raum steht ---- */
+let tvClipQ=null,tvClipB=null,tvClipBusy=false,tvClipWill=-1,tvClips=null;
+const tvClipAn=()=>TV.ansicht==='raum'&&TV.clip&&tvClipQ&&tvClipQ.id===TV.clip,tvClipNr=t=>{const q=tvClipQ.q;return Math.floor(((t*q.fps)%q.n+q.n)%q.n)};
+async function tvClipLaden(){const id=TV.clip;if(!id||tvClipQ&&tvClipQ.id===id){if(!id){tvClipQ=null;tvClipB=null}return}tvClipB=null;tvClipQ=null;
+ try{const r=await api('/api/studio/clip',{id});if(r.error)throw Error(r.error);const q=new MotorQuelle(r.url,r.ix);if(!await q.geht())throw Error('Dieses Video lässt sich hier nicht lesen');if(TV.clip!==id)return;tvClipQ={id,q};await tvClipBild(tvT);tvMal();tvBilder()}
+ catch(e){if(TV.clip===id){TV.clip='';tvMerk();tvMsg('Clip ging nicht: '+(e.message||e));tvClipUI()}}}
+// Bild zum Zeitpunkt t holen und hinstellen (im Export wartet jedes Bild darauf)
+async function tvClipBild(t){const Q=tvClipQ,i=tvClipNr(t);if(tvClipB&&tvClipB.q===Q&&tvClipB.i===i)return;const f=await Q.q.einzel(i);if(!f)return;if(Q!==tvClipQ){f.close();return}const w=f.displayWidth,h=f.displayHeight,k=Math.min(1,1280/Math.max(w,h)),cv=tvClipB&&tvClipB.cv||document.createElement('canvas');stLein(cv,Math.round(w*k),Math.round(h*k));cv.getContext('2d').drawImage(f,0,0,cv.width,cv.height);f.close();
+ const kl=tvClipB&&tvClipB.kl||document.createElement('canvas');kl.width=48;kl.height=32;const g=kl.getContext('2d',{willReadFrequently:true});g.drawImage(cv,0,0,48,32);tvClipB={q:Q,i,cv,kl,px:g.getImageData(0,0,48,32).data}}
+// Vorschau: immer nur eine Anfrage, danach das neueste Bild
+async function tvClipNach(t){if(!tvClipAn())return;tvClipWill=t;if(tvClipBusy)return;tvClipBusy=true;try{while(tvClipWill>=0&&tvClipAn()){const z=tvClipWill;tvClipWill=-1;const v=tvClipB&&tvClipB.i;await tvClipBild(z);if(!tvLauf&&tvClipB&&tvClipB.i!==v)tvMal()}}catch(e){}finally{tvClipBusy=false}}
+function tvClipUI(){const an=TV.ansicht==='raum',L=$('tvClips');$('tvClipBox').hidden=!an;if(!an)return;if(!tvClips){tvClips=[];api('/api/own').then(r=>{tvClips=r.clips||[];if(TV.clip&&!tvClips.some(c=>c.id===TV.clip)){TV.clip='';tvMerk()}tvClipUI()}).catch(()=>{tvClips=null});return}
+ const sig=tvClips.map(c=>c.id).join();if(L.dataset.sig!==sig){L.dataset.sig=sig;L.innerHTML='';[{id:'',page:'Ohne Clip'}].concat(tvClips).forEach(c=>{const b=document.createElement('button');b.type='button';b.dataset.v=c.id;b.title=(c.page||c.term||'').replace(/^Datei: /,'');b.setAttribute('aria-label',b.title);if(c.thumb){const i=new Image();i.alt='';i.loading='lazy';i.src=c.thumb;b.appendChild(i)}else b.textContent=c.id?c.term:'Ohne';b.onclick=()=>{if(TV.clip!==c.id)tvSetz({clip:c.id},'Clip')};L.appendChild(b)})}
+ L.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===(TV.clip||'')));if((TV.clip||'')!==(tvClipQ?tvClipQ.id:''))tvClipLaden()}
+
 /* ---- Bedienfeld ---- */
 function tvUI(){if(!song)return;const pr=TVS&&TVS.projekt,frei=!pr&&tvOhne!==song.id,n=tvNamen();$('tvDrop').hidden=!frei||$('tvStage').classList.contains('laedt');$('tvPlayer').hidden=frei;$('p-studio').classList.toggle('leer',frei);
  $('tvProj').hidden=!pr;$('tvLade').hidden=!!pr;
@@ -18280,7 +18370,7 @@ function tvUI(){if(!song)return;const pr=TVS&&TVS.projekt,frei=!pr&&tvOhne!==son
  document.querySelectorAll('#tvFmt button').forEach(b=>b.classList.toggle('on',b.dataset.v===VFMT));const[fa,dr]=tvFarb(TV.ansicht);document.querySelectorAll('#tvFarbe button').forEach(b=>{const an=b.dataset.v===fa;b.classList.toggle('on',an);b.setAttribute('aria-pressed',an);tvStreif(b.firstElementChild,b.dataset.v,an?dr:0)});
  [['tvText','text'],['tvVib','vib']].forEach(([i,k])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.classList.toggle('on',+b.dataset.v===+TV[k])));
  $('tvTh').hidden=!(TV.text&&!tvZl.length&&tvBereit());if(document.activeElement!==$('tvName'))$('tvName').value=n.name;if(document.activeElement!==$('tvTitel'))$('tvTitel').value=n.titel;
- tvGroesse();tvMal();renderStepper()}
+ tvClipUI();tvGroesse();tvMal();renderStepper()}
 function tvStreif(el,k,d){const F=stPalette(k,d).F;el.style.background='linear-gradient(90deg,'+F.map((f,i)=>f+' '+(i?40+(i-1)*15:0)+'% '+(40+i*15)+'%').join(',')+')'}
 function tvSetz(o,lab){Object.assign(TV,o);tvMerk();uPush({k:'set',el:'Tech '+Object.keys(o)[0],v:Object.values(o)[0],where:'Stil'});tvUI();if(!('ansicht'in o))tvBilder();uSync('studio',lab)}
 function tvSpuren(){const L=$('tvSp'),pr=TVS.projekt;L.innerHTML='';pr.spuren.forEach(s=>{const d=document.createElement('div'),n=document.createElement('span'),w=document.createElement('select');d.className='tvSp';n.textContent=s.name;n.title=s.name+(s.noten.length?' · '+s.noten.length+' Töne':'');w.setAttribute('aria-label','Was ist '+s.name);
@@ -18290,7 +18380,7 @@ let tvOffT=0;function tvSchieb(d){if(!TVS||!TVD)return;const lg=TVS.lage,off=d==
 /* ---- Vorschau ---- */
 function tvGroesse(){const st=$('tvStage'),[W,H]=TV_GR[VFMT]||TV_GR.reel,cv=$('tvCv'),sw=st.clientWidth,sh=st.clientHeight;if(!sw||!sh)return;const k=Math.min(sw/W,sh/H),w=Math.floor(W*k),h=Math.floor(H*k),d=Math.min(2,devicePixelRatio||1),z=Math.min(1,k*d);
  cv.style.width=w+'px';cv.style.height=h+'px';const a=Math.round(W*z),b=Math.round(H*z);if(cv.width!==a||cv.height!==b){cv.width=a;cv.height=b}}
-function tvMal(){if(!tvBereit()||STEP!=='studio')return;const cv=$('tvCv');stMale(cv.getContext('2d'),cv.width,cv.height,tvT,TVD,tvOpt());tvLeiste()}
+function tvMal(){if(!tvBereit()||STEP!=='studio')return;const cv=$('tvCv');stMale(cv.getContext('2d'),cv.width,cv.height,tvT,TVD,tvOpt());tvLeiste();tvClipNach(tvT)}
 function tvLeiste(){const cv=$('tvZl'),w=cv.clientWidth,h=cv.clientHeight,d=devicePixelRatio||1;if(!w)return;if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);cv._b=null}
  const c=cv.getContext('2d'),L=TVD.L,k=tvKey+w+(TVS?TVS.lage.off:'')+tvZl.length;if(!cv._b||cv._k!==k){cv._k=k;const b=cv._b=document.createElement('canvas');b.width=cv.width;b.height=cv.height;const g=b.getContext('2d');g.scale(d,d);TVD.takte.forEach(q=>{if(q.t>=0&&q.t<L){g.fillStyle=(q.n-1)%4?'rgba(255,255,255,.08)':'rgba(255,255,255,.22)';g.fillRect(q.t/L*w,0,1,h)}});
    const T=TVT,n=Math.floor(w/3);g.fillStyle='#8d95b8';for(let i=0;i<n;i++){let m=0;const a=Math.floor((T.vor+i/n*L)*T.sr),e=Math.min(T.l.length,Math.floor((T.vor+(i+1)/n*L)*T.sr));for(let j=a;j<e;j+=24)m=Math.max(m,Math.abs(T.l[j]));const y=Math.max(2,m*(h-16));g.fillRect(i*3,(h-y)/2-2,2,y)}
@@ -18313,6 +18403,7 @@ Object.entries(ST_ANS).forEach(([k,n])=>{const b=document.createElement('button'
 VFMTS.forEach(([k,l,ar,n])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.textContent=l;b.title=n;b.onclick=()=>{VFMT=k;try{localStorage.setItem('vfmt',k)}catch(e){}vfUI();uPush({k:'set',el:'Format',v:k,where:'Stil'});tvUI();tvBilder();uSync('studio','Format')};$('tvFmt').appendChild(b)});
 Object.entries(ST_FARBEN).forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.innerHTML='<i></i><span></span>';b.lastElementChild.textContent=f.n;b.onclick=()=>{if(tvFarb(TV.ansicht)[0]!==k)tvSetz({je:{...TV.je,[TV.ansicht]:[k,0]}},'Farben')};$('tvFarbe').appendChild(b)});
 [['tvText','text','Text'],['tvVib','vib','Vibration']].forEach(([i,k,n])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.onclick=()=>tvSetz({[k]:+b.dataset.v},n)));
+$('tvClipF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;tvMsg('„'+f.name+'“ wird vorbereitet …');let j;try{j=await(await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f})).json()}catch(x){j={error:'Hochladen hat nicht geklappt.'}}tvMsg(j.error||'');if(j.clip){tvClips=[j.clip].concat((tvClips||[]).filter(c=>c.id!==j.clip.id));tvSetz({clip:j.clip.id},'Clip')}};
 ['tvName','tvTitel'].forEach(i=>{$(i).addEventListener('input',()=>{if(!song)return;const n=TVN[song.name]={name:$('tvName').value,titel:$('tvTitel').value};if(i==='tvName')TV.name=n.name;tvMerk();if(!tvLauf)tvMal()});$(i).addEventListener('change',()=>uSync('studio','Name'))});
 $('tvTausch').onclick=()=>{const[f,d]=tvFarb(TV.ansicht);tvSetz({je:{...TV.je,[TV.ansicht]:[f,(d+1)%5]}},'Farben')};
 $('tvPlay').onclick=tvPlay;$('tvThB').onclick=()=>goStep('text');$('tvOhneB').onclick=()=>{tvOhne=song.id;tvUI();tvBilder()};
@@ -18321,17 +18412,17 @@ $('tvWeg').onclick=async()=>{tvStop();await api('/api/studio',{song:song.id,weg:
 document.querySelectorAll('#tvLage button').forEach(b=>b.onclick=()=>{const v=b.dataset.d,T=TVD?TVD.takt:2;tvSchieb(v==='auto'?null:v.endsWith('T')?parseFloat(v)*T:v.endsWith('S')?parseFloat(v)*T/(TVD?TVD.zaehler:4):+v)});
 
 /* ---- Fertiges Video: jedes Bild mit derselben Funktion wie in der Vorschau ---- */
-async function tvGo(){if(!song){goStep('song');return}if(!tvBereit()){tvSetup();return}tvStop();$('navNext').disabled=true;await timingReady();$('navNext').disabled=false;if(STEP!=='studio')return;tvZl=tvZeilen();memSave(true);
+async function tvGo(){if(!song){goStep('song');return}if(!tvBereit()){tvSetup();return}tvStop();$('navNext').disabled=true;await timingReady();if(TV.ansicht==='raum'&&TV.clip&&!tvClipAn())await tvClipLaden();$('navNext').disabled=false;if(STEP!=='studio')return;tvZl=tvZeilen();memSave(true);
  if(TVD.L>180){tvMsg('Höchstens 3 Minuten. Kürz den Ausschnitt im Schritt „Song“.');return}
- const O=tvOpt(),D=TVD,S={id:song.id,start:song.start,end:song.end,name:song.name},C=TV.text?capsClean():[],an=TV.ansicht,fm=VFMT;$('log').textContent='';$('barI').style.width='0';busyUI('Malt dein Tech-Video …');let z='',e=null;
+ const O=tvOpt(),D=TVD;if(TV.ansicht!=='raum'||!TV.clip)O.clip=null;const S={id:song.id,start:song.start,end:song.end,name:song.name},C=TV.text?capsClean():[],an=TV.ansicht,fm=VFMT;$('log').textContent='';$('barI').style.width='0';busyUI('Malt dein Tech-Video …');let z='',e=null;
  try{e=await tvExport(D,O,fm,(t,p)=>{if(t!==z){z=t;$('log').textContent=t;const x=$('stage').querySelector('.empty span');if(x)x.textContent=t}$('barI').style.width=p+'%'})}catch(x){api('/api/motor/log',{m:'Tech-Video ging nicht: '+(x.message||x)}).catch(()=>{});if(jobRun)jobNein('Das Video ließ sich hier nicht bauen ('+(x.message||x)+').');return}
  if(!e||!jobRun)return;const r=await api('/api/studio/bauen',Object.assign(e,{song:S,fmt:fm,ansicht:an,farbe:O.farbe,dreh:O.dreh,text:O.text,titel:O.titel,captions:C}));if(r.error)return jobNein(r.error);jobGo(r.id)}
 async function tvExport(D,O,fm,say){const me=MM.ex={z:performance.now()},w=setInterval(()=>{if(performance.now()-me.z>30000)me.fest(Error('Export bleibt stehen'))},1000);
  try{return await Promise.race([tvExportLauf(me,D,O,fm,say),new Promise((_,x)=>me.fest=x)])}finally{clearInterval(w);if(MM.ex===me)MM.ex=null}}
 async function tvExportLauf(me,D,O,fm,say){if(typeof VideoEncoder==='undefined')throw Error('dafür braucht es macOS 13.3 oder neuer');const[W,H]=TV_GR[fm],fps=60,N=Math.round(D.L*fps),t0=performance.now(),stopp=()=>MM.ex!==me;let enc=null,bu=null;
- try{say('Bereitet vor …',1);await tvSchrift();const weg=await mmFarbWeg(),cfg=await MotorKodierer.cfg(W,H,fps);cfg.bitrate=Math.round(W*H*fps*.16);if(stopp())return null;
+ try{say('Bereitet vor …',1);await tvSchrift();tvClipWill=-1;while(O.clip&&tvClipBusy)await mWarte(20);const weg=await mmFarbWeg(),cfg=await MotorKodierer.cfg(W,H,fps);cfg.bitrate=Math.round(W*H*fps*.16);if(stopp())return null;
   bu=new MiniBuehne(W,H);const g=bu.g,x=bu.tex(g.NEAREST),cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d',{alpha:false});enc=new MotorKodierer(W,H,fps,cfg);
-  for(let i=0;i<N;i++){if(stopp())return null;stMale(c,W,H,i/fps,D,O);if(bu.tot)throw Error('Grafikchip weg');for(const q of bu.belegt)bu.frei[q.k].push(q);bu.belegt=[];
+  for(let i=0;i<N;i++){if(stopp())return null;if(O.clip){await tvClipBild(i/fps);O.clip=tvClipB}stMale(c,W,H,i/fps,D,O);if(bu.tot)throw Error('Grafikchip weg');for(const q of bu.belegt)bu.frei[q.k].push(q);bu.belegt=[];
    if(weg==='begrenzt'){g.activeTexture(g.TEXTURE0);g.bindTexture(g.TEXTURE_2D,x);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,cv);await enc.rein(mmYuvBild(bu,{x},i,fps),i)}else await enc.rein(new VideoFrame(cv,mmZeiten(i,fps)),i);
    me.z=performance.now();if(i%6===0){const s=(me.z-t0)/1000,rest=s/(i+1)*(N-i-1);say('Malt die Bilder … '+Math.round(100*i/N)+' %'+(s>4&&rest>6?' · noch '+Math.ceil(rest)+' s':''),2+88*i/N);await mWarte(0)}}
   say('Speichert …',91);const roh=await enc.fertig();if(stopp())return null;return{roh,fps,n:N,voll:weg==='begrenzt'?0:enc.farbraum==='begrenzt'?0:1,sek:+((performance.now()-t0)/1000).toFixed(1)}}
@@ -19299,6 +19390,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"at": round(hit, 3) if hit is not None else None, "runs": runs})
         elif u.path == "/api/studio":                     # v2.68: Projekt zum Song holen oder von Hand ändern
             self.send_json((studio_aendern(b) if len(b) > 1 else studio_stand(b.get("song"))) or {})
+        elif u.path == "/api/studio/clip":
+            self.send_json(studio_clip(b.get("id")))
         elif u.path == "/api/studio/bauen":
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):

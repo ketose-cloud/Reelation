@@ -919,6 +919,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json({"at": round(hit, 3) if hit is not None else None, "runs": runs})
         elif u.path == "/api/studio":                     # v2.68: Projekt zum Song holen oder von Hand ändern
             self.send_json((studio_aendern(b) if len(b) > 1 else studio_stand(b.get("song"))) or {})
+        elif u.path == "/api/studio/clip":
+            self.send_json(studio_clip(b.get("id")))
         elif u.path == "/api/studio/bauen":
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):

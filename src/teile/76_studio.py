@@ -579,13 +579,28 @@ def studio_bauen(job):
             "-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
             % (1 if o.get("voll") else 0), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
     os.remove(roh)
-    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps")}, "segs": [], "sources": []})
+    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip")}, "segs": [], "sources": []})
     save_json(base_paths(out)[1], {"tech": 1, "captions": o.get("captions") or [], "capstyle": {}, "lofi": "aus"})
     job.files.append({"file": name, "name": "Tech-Video", "label": str(o.get("ansicht") or "")})
     job.file = name
     record_event({"type": "tech", "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "ansicht": o.get("ansicht"), "farbe": o.get("farbe"),
                   "text": bool(o.get("text")), "fps": fps, "sek": o.get("sek")})
     job.say("Fertig", 100)
+
+
+def studio_clip(cid):
+    """Eigenes Video für den Stil „Raum“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
+    p = own_path(str(cid or ""))
+    if not p:
+        return {"error": "Den Clip gibt es nicht mehr."}
+    try:
+        ix = mp4_index(p)
+    except (struct.error, KeyError, IndexError, OSError) as e:
+        logline("TECH-VIDEO: Clip nicht lesbar (%r)" % e)
+        ix = None
+    if not ix or not ix["desc"]:
+        return {"error": "Dieses Video lässt sich nicht direkt lesen."}
+    return {"url": "/own/" + urllib.parse.quote(os.path.basename(p)), "ix": ix}
 
 
 def run_studio(job):

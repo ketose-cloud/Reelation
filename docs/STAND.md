@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.69
+# Stand 25.12.2026 – v2.70
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.69 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.70 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.70
+- Tech-Video, sechster Stil „Raum“ (`83_studio_raum.js`): Punktraum, Boden aus Sechzehntel-Kämmen, Staubkörper oder eigener Clip als Block-Wand. Der Nutzer wollte
+  4 bis 5 Stile: Er soll sagen, welcher rausfliegt.
 
 ## Neu in v2.69
 - Tech-Video hat jetzt fünf eigene Stile (Partitur, Module, Streifen, Schrift, Glas) statt der 16 Ansichten. Acht Paletten × „Farben tauschen“, je Stil gemerkt.

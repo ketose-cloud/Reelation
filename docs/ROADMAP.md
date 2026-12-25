@@ -667,6 +667,11 @@
 - [x] Film-LUT: mehrere Schnitte schrieben beim allerersten Mal dieselbe Zwischendatei → Abbruch
 - [ ] Auf dem Mac prüfen: Abstand und Stärke des Logos, läuft alles flüssig?
 
+## v2.70 – Tech-Video: Stil „Raum“ (2026-12-25)
+- [x] Punktraum mit eigenem Clip als Wand aus Blöcken (nur ein Clip, läuft in Schleife)
+- [ ] Auf 4 bis 5 Stile kürzen, sobald der Nutzer gewählt hat
+- [ ] Auf dem Mac: Tempo beim Abspielen (rund 25.000 Punkte je Bild)
+
 ## v2.69 – Tech-Video: fünf eigene Stile (2026-12-25)
 - [x] Partitur, Module, Streifen, Schrift, Glas; alte 16 Ansichten entfernt; acht Paletten mit „Farben tauschen“; alle Stile auch ohne Projekt
 - [ ] Auf dem Mac ansehen: Tempo beim Export (Glas rechnet am meisten), Wirkung der Bewegung, welche Stile bleiben
