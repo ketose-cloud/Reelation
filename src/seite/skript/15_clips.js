@@ -134,5 +134,5 @@ function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').inner
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 $('mSel').onclick=()=>{if(modalClip)toggle(modalClip)};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 async function buildSel(nv){if(TAB==='text'&&song){if(regKey()!==capsFor)await memLoad();$('build').disabled=true;await timingReady();$('build').disabled=false}memSave(true);const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
- const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}lastMode='sel';lastNv=nv;jobGo(r.id)}
+ const r=await api('/api/generate',o);if(r.error)return jobNein(r.error);lastMode='sel';lastNv=nv;jobGo(r.id)}
 $('find').onclick=find;$('terms').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();findNow()}});$('build').onclick=()=>buildSel(1);

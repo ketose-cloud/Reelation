@@ -343,14 +343,14 @@ def streu_steps(page):
     return out
 
 
-def streu_ebenen(caps, style, W, H, seed, work, bg_von):
+def streu_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Collage als Bild-Ebenen (siehe text_ebenen)."""
     pages = streu_pages(caps, W, H, style)
     col0 = streu_color(style)
     bst = 0.9 if style.get("contrast") == "stark" else 0.0
     auto = (style.get("color") or "auto") == "auto" and style.get("contrast") != "aus"
     bg = bg_von() if auto and pages else None
-    eb, nimg, lit = [], 0, 0
+    eb, nimg, lit, arbeit = [], 0, 0, []
     for k, p in enumerate(pages, start=1):
         steps = streu_steps(p)
         if not steps:
@@ -365,10 +365,13 @@ def streu_ebenen(caps, style, W, H, seed, work, bg_von):
         seq = []
         for j, t0 in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%04d.png" % (k, j))
-            streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1)
+            arbeit.append(lambda p=p, t0=t0, col=col, hk=hk, f_=f_: streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1))
             nimg += 1
             seq.append((f_, (steps[j + 1] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": steps[0], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
+    if stand:
+        stand(0, len(arbeit))
+    nebenher(arbeit, stand)
     anims = [a[0] for p in pages for c in p["chunks"] for a in c["an"] if a]
     logline("Collage: %d Seiten (%d heller wegen dunklem Bild), %d Bilder, Animationen: %s" % (len(pages), lit, nimg,
             ", ".join("%s %d" % (a, anims.count(a)) for a in STREU_ANIMS if anims.count(a))))

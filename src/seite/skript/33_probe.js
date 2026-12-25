@@ -76,5 +76,5 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
   at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
- if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
+ if(r.error)return jobNein(r.error);
  ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}

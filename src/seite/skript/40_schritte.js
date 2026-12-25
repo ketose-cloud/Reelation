@@ -19,7 +19,8 @@ const STEPS=[['format','Format'],['rec','Aufnahme'],['song','Song'],['text','Tex
 // v2.30 – „die Stelle von mir selbst will ich wählen“: Song + Text zuerst, dann im Video die Stelle (Fenster = Länge der Song-Stelle)
 const MINI_STEPS=[['format','Format'],['song','Song'],['text','Text'],['rec','Bild'],['result','Video']];
 function steps(){return TAB==='mini'?MINI_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
-function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
+ if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
@@ -38,7 +39,7 @@ let lastFor='',vidFor={};
 function navRes(){const on=STEP==='result'&&!!last&&!$('post').hidden;$('exportBtn').hidden=$('newVid').hidden=!on}
 new MutationObserver(()=>navRes()).observe($('post'),{attributes:true,attributeFilter:['hidden']});
 function navTxtUI(){navRes();const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
-$('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
+$('navTxt').onclick=()=>{goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
 new MutationObserver(navBuild).observe($('build'),{attributes:true,childList:true,characterData:true,subtree:true});

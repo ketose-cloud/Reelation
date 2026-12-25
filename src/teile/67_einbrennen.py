@@ -77,6 +77,16 @@ def bild_ohne_text(video):
 _SCHLIFF = threading.RLock()
 
 
+TEXT_STAND = {"nr": 0, "da": 0, "von": 0}                # v2.66: wie weit das Setzen ist (/api/textstand); nr zählt hoch = das davor hört auf
+
+_TEXT_SETZT = threading.Lock()
+
+
+def text_abbruch():
+    TEXT_STAND.update(nr=TEXT_STAND["nr"] + 1, da=0, von=0)
+    return TEXT_STAND["nr"]
+
+
 def text_live(video, captions=None, capstyle=None):
     """v2.56: dieselben Text-Ebenen wie beim Einbrennen – das Fenster legt sie sofort über das Bild ohne Text, eingebrannt wird danach."""
     base, meta = base_paths(video)
@@ -86,8 +96,16 @@ def text_live(video, captions=None, capstyle=None):
     m = load_json(meta, {})
     style = capstyle if capstyle is not None else m.get("capstyle") or {}
     W, H = video_size(base)
-    r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
-                   src=src)
+    nr = text_abbruch()
+
+    def stand(n, dazu=0):
+        if TEXT_STAND["nr"] != nr:
+            raise TextAbbruch()
+        TEXT_STAND["da"] += n
+        TEXT_STAND["von"] += dazu
+    with _TEXT_SETZT:                                    # der abgelöste Auftrag hört nach dem laufenden Bild auf, dann ist hier frei
+        r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
+                       src=src, stand=stand)
     return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
 
 
@@ -259,9 +277,10 @@ def caps_norm(caps):
     return out
 
 
-def text_ebenen(caps, style, W, H, seed, work, bg_von):
+def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Der ganze Text als Bild-Ebenen – dieselben für ffmpeg (burn_captions) und den neuen Bildmotor (v2.51).
     caps = [(Text, Start, Ende[, Wort-Anfänge[, Start 2. Zeile]])], bg_von() liefert das Bild darunter (bg_frames), nur wenn nötig.
+    stand(fertig, dazu) meldet den Fortschritt und darf mit TextAbbruch aufhören (v2.66).
     Ebene = {a, b: von/bis in s, seq: [(PNG, Dauer)], stufen: Bildfolge?, x, y, ende: letztes Bild, flash, jit, sway, offs}."""
     try:
         sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
@@ -272,9 +291,9 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     if str(style.get("look") or "").startswith("film"):  # Nachricht 14.12.: „wie es war, gar nicht schlecht“ → Regeln nur für Untertitel
         caps = caps_norm(caps)
     if style.get("look") == "fill":                     # v2.38 Vollschreiben: eigener Weg (Seiten statt Einzelzeilen)
-        return fill_ebenen(caps, style, W, H, seed, work, bg_von)
+        return fill_ebenen(caps, style, W, H, seed, work, bg_von, stand)
     if style.get("look") == "streu":                    # v2.44 Collage: verstreute Wörter, jedes 2.–3. animiert
-        return streu_ebenen(caps, style, W, H, seed, work, bg_von)
+        return streu_ebenen(caps, style, W, H, seed, work, bg_von, stand)
     rnd = random.Random(seed)
     cols = caption_colors(len(caps), style, rnd)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
@@ -284,65 +303,84 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     autos = CAP_AUTO_LOOK.get(look, CAP_AUTO)
     auto_col = any(c == ["auto"] for c in cols)
     bg = bg_von() if mode == "auto" or auto_col else None
-    boosted, prev_auto = [], None
-    eb, k = [], 0
+    stand = stand or (lambda n, dazu=0: None)
+    # v2.66 in drei Runden, damit vieles nebeneinander geht: (1) jede Zeile in den möglichen Farben messen, (2) der Reihe nach entscheiden,
+    # (3) die endgültigen Bilder rechnen
+    zeilen = []
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
         for (a, b), col in zip(parts, seq):
-            k += 1
             flash = col == "flash"
             c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
-            rs = cap_seed(t)
-            out_ = os.path.join(work, "c%03d.png" % k)
-            if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
-                if len(autos) == 1:
-                    c_ = autos[0]
-                else:
-                    score = {}
-                    for c2 in autos:
-                        png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
-                        score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
-                    c_ = min(autos, key=lambda c2: score[c2])
-                    if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
-                        c_ = prev_auto
-                    prev_auto = c_
-            png, box = caption_png(t, style, W, H, c_, random.Random(rs), out_)
-            bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
-            if flash and mode == "auto":
-                bst = max(bst, 0.3)                    # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
-            if bst > 0.05:
-                png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
-                boosted.append(bst)
+            farben = list(autos) if col == "auto" else [c_]
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
                 if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
-            boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
-            x = {"a": a, "b": b, "x": box[0] if prof else 0, "y": box[1] if prof else 0,   # Profile: nur der Kasten, an seinen Platz
-                 "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
-                 "flash": i * 3 if flash else None}
-            if boil:                                   # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
-                n_v, stp = boil
-                files = [png] + [caption_png(t, dict(style, _boil=j), W, H, c_, random.Random(rs),
-                                             os.path.join(work, "c%03d_b%d.png" % (k, j)), bst)[0] for j in range(1, n_v)]
-                n_ = 0
-                x["seq"], x["stufen"], tt = [], True, 0.0
-                while tt < b - a + 0.1:
-                    x["seq"].append((files[n_ % n_v], stp))
-                    tt += stp
-                    n_ += 1
-                x["ende"] = files[(n_ - 1) % n_v]
-            elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
-                x["seq"], x["stufen"] = [], True
-                schon = {}
-                for j, (t0, rv) in enumerate(plan):
-                    f_ = png if rv is None else schon.get(rv) or caption_png(t, style, W, H, c_, random.Random(rs),
-                                                                             os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
-                    schon[rv] = f_
-                    x["seq"].append((f_, (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
-            else:
-                x["seq"] = [(png, b - a + 0.1)]
-            x["offs"] = flicker_offs(a, b, random.Random(rs)) if anim == "flacker" else []
-            eb.append(x)
+            zeilen.append({"t": t, "s": s, "a": a, "b": b, "i": i, "flash": flash, "farben": farben, "plan": plan, "eine": len(parts) == 1})
+
+    def messen(z, k, n, c2):
+        f_ = os.path.join(work, "m%03d_%d.png" % (k, n))
+        png, box = caption_png(z["t"], style, W, H, c2, random.Random(cap_seed(z["t"])), f_)
+        r = legibility_boost(bg, png, box, z["a"], z["b"], c2, look, W, H)
+        os.remove(png)
+        return r
+    probe = [(z, k, n, c2) for k, z in enumerate(zeilen, start=1) if mode == "auto" or len(z["farben"]) > 1 for n, c2 in enumerate(z["farben"])]
+    stand(0, len(probe) + sum(CAP_BOIL[look][0] if look in CAP_BOIL and len(z["plan"]) == 1 and z["eine"] else len({None} | {rv for _, rv in z["plan"]})
+                              for z in zeilen))
+    werte = {(p[1], p[3]): r for p, r in zip(probe, nebenher([lambda p=p: messen(*p) for p in probe], stand))}
+    boosted, prev_auto = [], None
+    eb, arbeit, kasten = [], [], []
+
+    def bild(z, c_, bst, name, rv=None, boil_=None):     # Auftrag merken, Pfad gibt es schon
+        f_ = os.path.join(work, name)
+        arbeit.append(lambda: caption_png(z["t"], style if boil_ is None else dict(style, _boil=boil_), W, H, c_,
+                                          random.Random(cap_seed(z["t"])), f_, bst, rv)[1])
+        return f_
+    for k, z in enumerate(zeilen, start=1):
+        a, b, farben, plan = z["a"], z["b"], z["farben"], z["plan"]
+        c_ = farben[0]
+        if len(farben) > 1:                              # beide Farben probiert, die lesbarere nehmen; knapp → wie davor
+            score = {c2: werte[(k, c2)] for c2 in farben}
+            c_ = min(farben, key=lambda c2: score[c2])
+            if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
+                c_ = prev_auto
+            prev_auto = c_
+        bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else werte[(k, c_)]
+        if z["flash"] and mode == "auto":
+            bst = max(bst, 0.3)                          # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
+        if bst > 0.05:
+            boosted.append(bst)
+        haupt = bst if bst > 0.05 else 0.0
+        kasten.append(len(arbeit))
+        png = bild(z, c_, haupt, "c%03d.png" % k)
+        boil = CAP_BOIL.get(look) if len(plan) == 1 and z["eine"] else None
+        x = {"a": a, "b": b, "x": 0, "y": 0, "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
+             "flash": z["i"] * 3 if z["flash"] else None}
+        if boil:                                         # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
+            n_v, stp = boil
+            files = [png] + [bild(z, c_, bst, "c%03d_b%d.png" % (k, j), None, j) for j in range(1, n_v)]
+            n_ = 0
+            x["seq"], x["stufen"], tt = [], True, 0.0
+            while tt < b - a + 0.1:
+                x["seq"].append((files[n_ % n_v], stp))
+                tt += stp
+                n_ += 1
+            x["ende"] = files[(n_ - 1) % n_v]
+        elif len(plan) > 1 and a == z["s"]:              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+            x["seq"], x["stufen"] = [], True
+            schon = {None: png}
+            for j, (t0, rv) in enumerate(plan):
+                if rv not in schon:
+                    schon[rv] = bild(z, c_, bst, "c%03d_%02d.png" % (k, j), rv)
+                x["seq"].append((schon[rv], (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
+        else:
+            x["seq"] = [(png, b - a + 0.1)]
+        x["offs"] = flicker_offs(a, b, random.Random(cap_seed(z["t"]))) if anim == "flacker" else []
+        eb.append(x)
+    kaesten = nebenher(arbeit, stand)
+    if prof:                                             # Profile: nur der Kasten, an seinen Platz
+        for x, n in zip(eb, kasten):
+            x["x"], x["y"] = kaesten[n][:2]
     return eb, {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 

@@ -178,6 +178,50 @@ def _ink_bands(m, thr=0.1):
     return bands
 
 
+class TextAbbruch(Exception):
+    """Der Text wird gerade neu verlangt (oder ein Video wird gebaut) – das angefangene Setzen hört auf (v2.66)."""
+
+
+def nebenher(arbeit, stand=None):
+    """v2.66: Bilder nebeneinander rechnen (NumPy und Pillow geben dabei den Weg frei). arbeit = [Funktion], Ergebnisse in derselben Reihenfolge.
+    stand(fertig) nach jedem Bild – wirft es, wird der Rest nicht mehr angefangen."""
+    from concurrent.futures import ThreadPoolExecutor
+    if not arbeit:
+        return []
+    pool = ThreadPoolExecutor(max(2, min(6, (os.cpu_count() or 4) - 1)))
+    try:
+        out = []
+        for f in [pool.submit(a) for a in arbeit]:
+            out.append(f.result())
+            if stand:
+                stand(1)
+        return out
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+_KORN = {}
+_KORN_LOCK = threading.Lock()
+
+
+def _korn(seed, h, w, size, blur):
+    """Rauschen des Kopierers: für alle Tipp-Stufen einer Zeile gleich, deshalb nur einmal gerechnet (v2.66) – gleiche Bilder, weniger Arbeit."""
+    np = lazy_import("numpy", ["numpy"])
+    k = (seed, h, w, round(size, 3))
+    with _KORN_LOCK:
+        r = _KORN.get(k)
+    if r is None:
+        r_ = np.random.default_rng(seed)
+        lo = blur(r_.random((h, w)).astype(np.float32), max(1.0, size * 0.018))
+        lo = (lo - lo.mean()) / (lo.std() + 1e-6)
+        r = (lo, 0.82 + 0.18 * r_.random((h, w)), r_.random((h, w)) > 0.015, r_.random((h, w)) > 0.992)
+        with _KORN_LOCK:
+            while len(_KORN) > 4:
+                _KORN.pop(next(iter(_KORN)))
+            _KORN[k] = r
+    return r
+
+
 def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0):
     """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
     np = lazy_import("numpy", ["numpy"])
@@ -232,9 +276,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         # v2.38 – „Kopierer muss noch geiler werden“: körnige Kanten wie eine schlechte Kopie (Schwelle mit Rauschen), Tonerspritzer
         # rund um die Buchstaben, leicht versetzter Geisterabdruck. boil = Bildnummer beim „Kochen“: nur das Rauschen ändert sich,
         # die Schlieren bleiben stehen (sonst zappelt alles).
-        r_ = np.random.default_rng(rnd.randrange(1 << 30) + 7919 * boil)
-        lo = blur(r_.random(m.shape).astype(np.float32), max(1.0, size * 0.018))
-        lo = (lo - lo.mean()) / (lo.std() + 1e-6)
+        lo, korn, loch, spritz = _korn(rnd.randrange(1 << 30) + 7919 * boil, h, w, size, blur)
         m = np.clip((blur(m, max(1.0, size * 0.02)) + 0.09 * lo - 0.5) * 9 + 0.5, 0, 1)
         core = blur(m, max(1.0, size * 0.012))
         k = max(3, int(size * 0.1))
@@ -250,10 +292,10 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
             band = np.roll(a[y0:y0 + hh], sh, axis=1)
             a[y0:y0 + hh] = np.maximum(a[y0:y0 + hh] * 0.5, band * rnd.uniform(0.4, 0.85))
         a = blur(a, max(0.8, size * 0.006))
-        a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
+        a = a * korn * loch                              # Tonerkorn
         a = np.clip((a - 0.08) * 1.25, 0, 1)
         ring = np.clip(dil(m, size * 0.22) - m, 0, 1)
-        dots = (r_.random(m.shape) > 0.992).astype(np.float32) * ring
+        dots = spritz.astype(np.float32) * ring
         a = np.maximum(a, blur(dots, max(0.6, size * 0.006)) * 1.6)            # Tonerspritzer
         gx, gy = int(size * 0.035), int(size * 0.02)
         ghost = np.roll(np.roll(a, gx, axis=1), gy, axis=0) * 0.28                 # Geisterabdruck (verrutscht)
@@ -381,52 +423,87 @@ def cap_seed(text):
     return zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
 
 
-def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
-    """Fertiges RGBA-Bild (beschnitten) + Platz im Video (x0, y0). Gleicher Rahmen für alle reveal-Stufen."""
+_CAPBILD = {}                                            # v2.66: fertige Zeilen-Bilder (als PNG), ältestes zuerst
+_CAPBILD_LOCK = threading.Lock()
+CAPBILD_MAX = 160 << 20                                  # so viele Bytes höchstens – etwa drei ganze Texte in Videogröße
+
+
+def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
+    """Das Bild einer Stufe, noch ohne Platz im Video: (PNG, Breite, Höhe, Maße). Einmal gerechnet bleibt es im Speicher (v2.66) – Bericht 25.12.
+    22:05: „Text ins Video“ rechnete mit Kopierer + Tippen 174 Bilder neu, 22 s, beim Einbrennen gleich nochmal, auch wenn nur ein Wort anders war."""
     np = lazy_import("numpy", ["numpy"])
+    import io
     from PIL import Image
     look = style.get("look")
-    zoom = reveal[1] if reveal and reveal[0] == "s" else None
-    key = repr((text, W, H, sorted((k, repr(v)) for k, v in style.items() if k in ("look", "size", "upper"))))
-    if key not in _CAPVOLL:                              # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
-        while len(_CAPVOLL) > 2:
-            _CAPVOLL.pop(next(iter(_CAPVOLL), None), None)
-        _CAPVOLL[key] = cap_masks(text, style, W, H)
-    full, meta = _CAPVOLL.get(key) or cap_masks(text, style, W, H)
-    size = meta["main"]
-    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     acc = str(style.get("acc") or "rot")
     if acc == "wechsel":
         acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
-    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT),
-                  int(style.get("_boil") or 0))
+    boil = int(style.get("_boil") or 0)
+    wie = repr((text, W, H, look, style.get("size"), bool(style.get("upper"))))
+    key = (wie, color, zufall, round(float(boost), 6), reveal, acc if look == "mix" else "", boil)
+    with _CAPBILD_LOCK:
+        r = _CAPBILD.pop(key, None)
+        if r:
+            _CAPBILD[key] = r                            # zuletzt gebraucht = ans Ende
+            return r
+    zoom = reveal[1] if reveal and reveal[0] == "s" else None
+    voll = _CAPVOLL.get(wie)
+    if voll is None:                                     # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
+        voll = cap_masks(text, style, W, H)
+        while len(_CAPVOLL) > 7:
+            try:
+                _CAPVOLL.pop(next(iter(_CAPVOLL)), None)
+            except (StopIteration, RuntimeError):        # ein anderer Auftrag räumt gerade auch
+                break
+        _CAPVOLL[wie] = voll
+    full, meta = voll
+    size = meta["main"]
+    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil)
     ink = np.maximum.reduce([a for a in full.values()])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
         ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
+    xa, xb, ya, yb = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
     if zoom:                                            # Pop: um die Mitte der Schrift skaliert, Rahmen bleibt gleich
-        cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+        cx, cy = (xa + xb) / 2, (ya + yb) / 2
         zw, zh = max(1, int(img.width * zoom)), max(1, int(img.height * zoom))
         z = img.resize((zw, zh), Image.BICUBIC)
         img2 = Image.new("RGBA", img.size, (0, 0, 0, 0))
         img2.paste(z, (int(cx - cx * zoom), int(cy - cy * zoom)))
         img = img2
     m = int(size * CAP_PROF[look].get("pad", 0.7)) + 4   # Rand fürs Leuchten/Schatten (Kasten braucht mehr)
-    x_a, x_b = max(0, xs.min() - m), min(img.width, xs.max() + m + 1)
-    y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
+    x_a, x_b = max(0, xa - m), min(img.width, xb + m + 1)
+    y_a, y_b = max(0, ya - m), min(img.height, yb + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
-    cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
-    P = CAP_PROF[look]
+    cxi = (xa + xb) / 2 - x_a                            # Mitte der echten Schrift
     if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
         al = np.asarray(img)[..., 3]
-        xa = np.nonzero(al.max(axis=0) > 128)[0]
-        if len(xa):
-            cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
+        xw = np.nonzero(al.max(axis=0) > 128)[0]
+        if len(xw):
+            cxi = float(0.5 * cxi + 0.5 * (xw.min() + xw.max()) / 2)
+    bio = io.BytesIO()
+    img.save(bio, "PNG", compress_level=1)
+    r = (bio.getvalue(), img.width, img.height,
+         {"xa": xa, "ya": ya, "yb": yb, "x_a": x_a, "y_a": y_a, "cxi": cxi, "m": m, "meta": meta})
+    with _CAPBILD_LOCK:
+        _CAPBILD[key] = r
+        summe = sum(len(x[0]) for x in _CAPBILD.values())
+        while summe > CAPBILD_MAX and len(_CAPBILD) > 1:
+            summe -= len(_CAPBILD.pop(next(iter(_CAPBILD)))[0])
+    return r
+
+
+def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
+    """Fertiges Bild (beschnitten, PNG) + Kasten im Video (x0, y0, b, h). Gleicher Rahmen für alle reveal-Stufen."""
+    png, bw, bh, q = _cap_bild(text, style, W, H, color, rnd.random(), boost, reveal)
+    look, meta, y_a, cxi = style.get("look"), q["meta"], q["y_a"], q["cxi"]
+    P = CAP_PROF[look]
     cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
-        x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
+        x0 = int(round(W / 2 - meta["tref"] / 2 - (q["xa"] - q["x_a"])))
     rows = meta.get("rows") or []
     # v2.33 – „Untertitel in der Höhe verschieben, weil er in einem blöden Bereich gelandet ist“: yoff = Anteil der Bildhöhe
     # (− = höher, + = tiefer), gilt für jeden Stil relativ zu seiner Position; Hochformat bleibt in der sicheren Zone
@@ -440,26 +517,32 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
         y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
-        y0 = max(0, min(y0, H - img.height))           # nach unten geschoben: nie aus dem Bild
+        y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:
         # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere
         # wuchs nach unten. Jetzt steht die Mitte des ganzen Blocks dort. Aus der Schrift gerechnet (nicht aus der Tinte), damit Texte mit
         # gleich vielen Zeilen gleich stehen; bei Bogen, Schräge und Schreibschrift zählt die echte Tinte.
-        mid = (ys.min() + ys.max()) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
-        y0 = safe_y(int(round(H * cyp - (mid - y_a))), img.height, W, H, m)
-    if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
+        mid = (q["ya"] + q["yb"]) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
+        y0 = safe_y(int(round(H * cyp - (mid - y_a))), bh, W, H, q["m"])
+    if x0 < 0 or y0 < 0 or x0 + bw > W or y0 + bh > H:   # nichts über den Bildrand hinaus
+        import io
+        from PIL import Image
         l_, t_ = max(0, -x0), max(0, -y0)
-        img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
+        img = Image.open(io.BytesIO(png)).crop((l_, t_, min(bw, W - x0), min(bh, H - y0)))
+        bio = io.BytesIO()
+        img.save(bio, "PNG", compress_level=1)
+        png, bw, bh = bio.getvalue(), img.width, img.height
         x0, y0 = x0 + l_, y0 + t_
-    return img, x0, y0
+    return png, (x0, y0, bw, bh)
 
 
 def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
     """Text-Profile ab v2.15/v2.26 (siehe CAP_PROF). Speichert NUR den Kasten (nicht das ganze Bild) –
     burn_captions legt ihn an (x, y). Gibt (Pfad, Kasten x, y, b, h) zurück."""
-    img, x0, y0 = cap_image(text, style, W, H, color, rnd, boost, reveal)
-    img.save(out, optimize=False, compress_level=1)
-    return out, (x0, y0, img.width, img.height)
+    png, box = cap_image(text, style, W, H, color, rnd, boost, reveal)
+    with open(out, "wb") as fh:
+        fh.write(png)
+    return out, box
 
 
 _CAPPREV = {}
@@ -514,23 +597,23 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
-    out = []
-    schon = {}
-    for jb, (t0, rv) in enumerate(plan):
-        if not boil and rv in schon:                     # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild
-            out.append(dict(schon[rv], at=round(t0, 3)))
-            continue
-        img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
-        w1, h1 = img.size
-        if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
-            x0 = out[0]["x"] * W1
+
+    def stufe(jb, rv):
+        png, (x0, y0, w1, h1) = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
         if W < W1:
-            img = img.resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
-        bio = io.BytesIO()
-        img.save(bio, "PNG", compress_level=1)
-        out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
-                    "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
-        schon[rv] = out[-1]
+            img = Image.open(io.BytesIO(png)).resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
+            bio = io.BytesIO()
+            img.save(bio, "PNG", compress_level=1)
+            png = bio.getvalue()
+        return {"img": "data:image/png;base64," + base64.b64encode(png).decode(), "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1}
+    # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild; beim Kochen ist jede Stufe eine eigene Variante
+    wer = [jb if boil else rv for jb, (_, rv) in enumerate(plan)]
+    neu = {w_: (jb, plan[jb][1]) for jb, w_ in reversed(list(enumerate(wer)))}
+    fertig = dict(zip(neu, nebenher([lambda a_=a_: stufe(*a_) for a_ in neu.values()])))
+    out = [dict(fertig[w_], at=round(t0, 3)) for w_, (t0, _) in zip(wer, plan)]
+    if boil:                                             # alle Varianten stehen wie die erste (so macht es auch das Video)
+        for x_ in out:
+            x_["x"] = out[0]["x"]
     r = {"steps": out}
     if boil:
         r["loop"] = boil[0] * boil[1]

@@ -63,6 +63,8 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b)
         elif u.path == "/api/config":
             self.send_json(load_json(CFG, {}))
+        elif u.path == "/api/textstand":
+            self.send_json(TEXT_STAND)
         elif u.path == "/api/status":
             j = JOBS.get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
             if not j:
@@ -717,6 +719,7 @@ class H(BaseHTTPRequestHandler):
                 logline("ABGEBROCHEN: Job %s" % j.id)
             self.send_json({"ok": True})
         elif u.path == "/api/generate":
+            text_abbruch()                               # v2.66: das neue Video bringt den Text mit – nicht noch nebenher setzen
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
@@ -970,6 +973,8 @@ class H(BaseHTTPRequestHandler):
             f = os.path.join(OUT, os.path.basename(str(b.get("file") or "")))
             try:
                 r = text_live(f, b.get("captions"), b.get("capstyle"))
+            except TextAbbruch:
+                r = {"live": False, "abbruch": 1}
             except Exception as e:
                 logline("TEXT LIVE FEHLER: %r" % e)
                 r = {"live": False}

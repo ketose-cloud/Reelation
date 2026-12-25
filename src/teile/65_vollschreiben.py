@@ -189,13 +189,13 @@ def fill_steps(page):
     return out
 
 
-def fill_ebenen(caps, style, W, H, seed, work, bg_von):
+def fill_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Vollschreiben als Bild-Ebenen (siehe text_ebenen)."""
     pages = fill_pages(caps, W, H, style)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     col0 = caption_colors(1, style, random.Random(seed))[0][0]
     bg = bg_von() if mode == "auto" or col0 == "auto" else None
-    eb, boosted = [], []
+    eb, boosted, arbeit = [], [], []
     for k, p in enumerate(pages, start=1):
         alle = len(p["words"])
         rs = random.Random(seed * 100 + k)
@@ -215,9 +215,14 @@ def fill_ebenen(caps, style, W, H, seed, work, bg_von):
         steps, seq = fill_steps(p), []
         for j, (t0, n) in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-            fill_image(p, n, W, H, col, bst, rs).save(f_, compress_level=1)
+            arbeit.append(lambda p=p, n=n, col=col, bst=bst, f_=f_: fill_image(p, n, W, H, col, bst).save(f_, compress_level=1))
             seq.append((f_, (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": p["a"], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
+        if stand:
+            stand(0)
+    if stand:
+        stand(0, len(arbeit))
+    nebenher(arbeit, stand)
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 

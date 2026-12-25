@@ -189,7 +189,7 @@ def motor_putzen(art, bleiben=3):
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
 
 
-def motor_text(b, src=None):
+def motor_text(b, src=None, stand=None):
     """Der ganze Text als Bild-Ebenen fürs Fenster. bg = kleine Bilder aus der Vorschau (54 px breit, 3/s) für den Lesbarkeits-Test."""
     from PIL import Image
     W, H, seed = int(b["w"]), int(b["h"]), int(b.get("seed") or 1)
@@ -204,28 +204,27 @@ def motor_text(b, src=None):
     os.makedirs(d, exist_ok=True)
     t0, eb, info = time.time(), [], {}
     if caps:
-        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None)
-    masse, out = {}, []
+        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None, stand)
+    out = []
 
     def bild(p):                                            # auf die Tinte zuschneiden: weniger Speicher auf dem Grafikchip
-        n = os.path.basename(p)
-        if n not in masse:
-            im = Image.open(p)
-            bb = im.getchannel("A").getbbox() if im.mode == "RGBA" else (0, 0) + im.size
-            bb = bb or (0, 0, 2, 2)
-            if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.9 * im.size[0] * im.size[1]:
-                im.crop(bb).save(p, compress_level=1)
-            else:
-                bb = (0, 0) + im.size
-            masse[n] = ["/motor/t_%s/%s" % (key, n), bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]]
-        return masse[n]
+        im = Image.open(p)
+        bb = im.getchannel("A").getbbox() if im.mode == "RGBA" else (0, 0) + im.size
+        bb = bb or (0, 0, 2, 2)
+        if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.9 * im.size[0] * im.size[1]:
+            im.crop(bb).save(p, compress_level=1)
+        else:
+            bb = (0, 0) + im.size
+        return ["/motor/t_%s/%s" % (key, os.path.basename(p)), bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]]
+    alle = list(dict.fromkeys(p for x in eb for p in [f_ for f_, _ in x["seq"]] + ([x["ende"]] if x.get("ende") else [])))
+    masse = dict(zip(alle, nebenher([lambda p=p: bild(p) for p in alle], stand and (lambda n: stand(0)))))
     for x in eb:
         t, st = 0.0, []
         for f_, d_ in x["seq"]:
-            st.append([round(t, 4)] + bild(f_))
+            st.append([round(t, 4)] + masse[f_])
             t += max(0.02, d_)
         if x["stufen"] and x.get("ende") and x["ende"] != x["seq"][-1][0]:
-            st.append([round(t, 4)] + bild(x["ende"]))
+            st.append([round(t, 4)] + masse[x["ende"]])
         out.append({"a": round(x["a"], 4), "b": round(x["b"], 4), "x": x["x"], "y": x["y"], "st": st, "flash": x.get("flash"),
                     "jit": 1 if x.get("jit") else 0, "sway": 1 if x.get("sway") else 0, "offs": x.get("offs") or []})
     r = {"key": key, "eb": out, "boosted": info.get("boosted", 0), "seed": seed}

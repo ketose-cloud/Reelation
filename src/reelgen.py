@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.65"
+VERSION = "2.66"
 
 
 CHANGELOG = [
+    ("2.66", ["Text ändern hängt nicht mehr: Kopierer mit Tippen steht viel schneller im Video, und änderst du nur eine Zeile, wird auch nur die neu gerechnet",
+              "Solange der Text gesetzt wird, steht es mit Prozent groß im Bild. Du kannst jederzeit weiterklicken, der neueste Klick zählt",
+              "Behoben: Senden, während der neue Text noch gesetzt wurde, schickte den alten",
+              "Behoben: Nach einem abgebrochenen oder abgelehnten Bau blieb „Wird gebaut …“ stehen und „Text ins Video“ tat nichts"]),
     ("2.65", ["Reingezogene Clips werden verschoben statt kopiert: Das Video liegt danach nur noch in Reel-Clips, nicht mehr zusätzlich in Downloads",
               "Von Speicherkarten und externen Platten wird weiter kopiert, dort bleibt dein Original",
               "Behoben: Von mehreren reingezogenen Clips fehlte manchmal einer in der Reihe"]),
@@ -9763,6 +9767,50 @@ def _ink_bands(m, thr=0.1):
     return bands
 
 
+class TextAbbruch(Exception):
+    """Der Text wird gerade neu verlangt (oder ein Video wird gebaut) – das angefangene Setzen hört auf (v2.66)."""
+
+
+def nebenher(arbeit, stand=None):
+    """v2.66: Bilder nebeneinander rechnen (NumPy und Pillow geben dabei den Weg frei). arbeit = [Funktion], Ergebnisse in derselben Reihenfolge.
+    stand(fertig) nach jedem Bild – wirft es, wird der Rest nicht mehr angefangen."""
+    from concurrent.futures import ThreadPoolExecutor
+    if not arbeit:
+        return []
+    pool = ThreadPoolExecutor(max(2, min(6, (os.cpu_count() or 4) - 1)))
+    try:
+        out = []
+        for f in [pool.submit(a) for a in arbeit]:
+            out.append(f.result())
+            if stand:
+                stand(1)
+        return out
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+_KORN = {}
+_KORN_LOCK = threading.Lock()
+
+
+def _korn(seed, h, w, size, blur):
+    """Rauschen des Kopierers: für alle Tipp-Stufen einer Zeile gleich, deshalb nur einmal gerechnet (v2.66) – gleiche Bilder, weniger Arbeit."""
+    np = lazy_import("numpy", ["numpy"])
+    k = (seed, h, w, round(size, 3))
+    with _KORN_LOCK:
+        r = _KORN.get(k)
+    if r is None:
+        r_ = np.random.default_rng(seed)
+        lo = blur(r_.random((h, w)).astype(np.float32), max(1.0, size * 0.018))
+        lo = (lo - lo.mean()) / (lo.std() + 1e-6)
+        r = (lo, 0.82 + 0.18 * r_.random((h, w)), r_.random((h, w)) > 0.015, r_.random((h, w)) > 0.992)
+        with _KORN_LOCK:
+            while len(_KORN) > 4:
+                _KORN.pop(next(iter(_KORN)))
+            _KORN[k] = r
+    return r
+
+
 def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0):
     """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
     np = lazy_import("numpy", ["numpy"])
@@ -9817,9 +9865,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         # v2.38 – „Kopierer muss noch geiler werden“: körnige Kanten wie eine schlechte Kopie (Schwelle mit Rauschen), Tonerspritzer
         # rund um die Buchstaben, leicht versetzter Geisterabdruck. boil = Bildnummer beim „Kochen“: nur das Rauschen ändert sich,
         # die Schlieren bleiben stehen (sonst zappelt alles).
-        r_ = np.random.default_rng(rnd.randrange(1 << 30) + 7919 * boil)
-        lo = blur(r_.random(m.shape).astype(np.float32), max(1.0, size * 0.018))
-        lo = (lo - lo.mean()) / (lo.std() + 1e-6)
+        lo, korn, loch, spritz = _korn(rnd.randrange(1 << 30) + 7919 * boil, h, w, size, blur)
         m = np.clip((blur(m, max(1.0, size * 0.02)) + 0.09 * lo - 0.5) * 9 + 0.5, 0, 1)
         core = blur(m, max(1.0, size * 0.012))
         k = max(3, int(size * 0.1))
@@ -9835,10 +9881,10 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
             band = np.roll(a[y0:y0 + hh], sh, axis=1)
             a[y0:y0 + hh] = np.maximum(a[y0:y0 + hh] * 0.5, band * rnd.uniform(0.4, 0.85))
         a = blur(a, max(0.8, size * 0.006))
-        a = a * (0.82 + 0.18 * r_.random(a.shape)) * (r_.random(a.shape) > 0.015)   # Tonerkorn
+        a = a * korn * loch                              # Tonerkorn
         a = np.clip((a - 0.08) * 1.25, 0, 1)
         ring = np.clip(dil(m, size * 0.22) - m, 0, 1)
-        dots = (r_.random(m.shape) > 0.992).astype(np.float32) * ring
+        dots = spritz.astype(np.float32) * ring
         a = np.maximum(a, blur(dots, max(0.6, size * 0.006)) * 1.6)            # Tonerspritzer
         gx, gy = int(size * 0.035), int(size * 0.02)
         ghost = np.roll(np.roll(a, gx, axis=1), gy, axis=0) * 0.28                 # Geisterabdruck (verrutscht)
@@ -9966,52 +10012,87 @@ def cap_seed(text):
     return zlib.crc32(text.encode("utf-8", "ignore")) / 2.0 ** 32
 
 
-def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
-    """Fertiges RGBA-Bild (beschnitten) + Platz im Video (x0, y0). Gleicher Rahmen für alle reveal-Stufen."""
+_CAPBILD = {}                                            # v2.66: fertige Zeilen-Bilder (als PNG), ältestes zuerst
+_CAPBILD_LOCK = threading.Lock()
+CAPBILD_MAX = 160 << 20                                  # so viele Bytes höchstens – etwa drei ganze Texte in Videogröße
+
+
+def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
+    """Das Bild einer Stufe, noch ohne Platz im Video: (PNG, Breite, Höhe, Maße). Einmal gerechnet bleibt es im Speicher (v2.66) – Bericht 25.12.
+    22:05: „Text ins Video“ rechnete mit Kopierer + Tippen 174 Bilder neu, 22 s, beim Einbrennen gleich nochmal, auch wenn nur ein Wort anders war."""
     np = lazy_import("numpy", ["numpy"])
+    import io
     from PIL import Image
     look = style.get("look")
-    zoom = reveal[1] if reveal and reveal[0] == "s" else None
-    key = repr((text, W, H, sorted((k, repr(v)) for k, v in style.items() if k in ("look", "size", "upper"))))
-    if key not in _CAPVOLL:                              # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
-        while len(_CAPVOLL) > 2:
-            _CAPVOLL.pop(next(iter(_CAPVOLL), None), None)
-        _CAPVOLL[key] = cap_masks(text, style, W, H)
-    full, meta = _CAPVOLL.get(key) or cap_masks(text, style, W, H)
-    size = meta["main"]
-    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     acc = str(style.get("acc") or "rot")
     if acc == "wechsel":
         acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
-    rgba = cap_fx(masks, look, size, color, boost, random.Random(rnd.random()), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT),
-                  int(style.get("_boil") or 0))
+    boil = int(style.get("_boil") or 0)
+    wie = repr((text, W, H, look, style.get("size"), bool(style.get("upper"))))
+    key = (wie, color, zufall, round(float(boost), 6), reveal, acc if look == "mix" else "", boil)
+    with _CAPBILD_LOCK:
+        r = _CAPBILD.pop(key, None)
+        if r:
+            _CAPBILD[key] = r                            # zuletzt gebraucht = ans Ende
+            return r
+    zoom = reveal[1] if reveal and reveal[0] == "s" else None
+    voll = _CAPVOLL.get(wie)
+    if voll is None:                                     # der volle Satz ist für alle Stufen einer Zeile gleich → nur einmal rechnen
+        voll = cap_masks(text, style, W, H)
+        while len(_CAPVOLL) > 7:
+            try:
+                _CAPVOLL.pop(next(iter(_CAPVOLL)), None)
+            except (StopIteration, RuntimeError):        # ein anderer Auftrag räumt gerade auch
+                break
+        _CAPVOLL[wie] = voll
+    full, meta = voll
+    size = meta["main"]
+    masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil)
     ink = np.maximum.reduce([a for a in full.values()])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
         ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
+    xa, xb, ya, yb = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), "RGBA")
     if zoom:                                            # Pop: um die Mitte der Schrift skaliert, Rahmen bleibt gleich
-        cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+        cx, cy = (xa + xb) / 2, (ya + yb) / 2
         zw, zh = max(1, int(img.width * zoom)), max(1, int(img.height * zoom))
         z = img.resize((zw, zh), Image.BICUBIC)
         img2 = Image.new("RGBA", img.size, (0, 0, 0, 0))
         img2.paste(z, (int(cx - cx * zoom), int(cy - cy * zoom)))
         img = img2
     m = int(size * CAP_PROF[look].get("pad", 0.7)) + 4   # Rand fürs Leuchten/Schatten (Kasten braucht mehr)
-    x_a, x_b = max(0, xs.min() - m), min(img.width, xs.max() + m + 1)
-    y_a, y_b = max(0, ys.min() - m), min(img.height, ys.max() + m + 1)
+    x_a, x_b = max(0, xa - m), min(img.width, xb + m + 1)
+    y_a, y_b = max(0, ya - m), min(img.height, yb + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
-    cxi = (xs.min() + xs.max()) / 2 - x_a               # Mitte der echten Schrift
-    P = CAP_PROF[look]
+    cxi = (xa + xb) / 2 - x_a                            # Mitte der echten Schrift
     if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
         al = np.asarray(img)[..., 3]
-        xa = np.nonzero(al.max(axis=0) > 128)[0]
-        if len(xa):
-            cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
+        xw = np.nonzero(al.max(axis=0) > 128)[0]
+        if len(xw):
+            cxi = float(0.5 * cxi + 0.5 * (xw.min() + xw.max()) / 2)
+    bio = io.BytesIO()
+    img.save(bio, "PNG", compress_level=1)
+    r = (bio.getvalue(), img.width, img.height,
+         {"xa": xa, "ya": ya, "yb": yb, "x_a": x_a, "y_a": y_a, "cxi": cxi, "m": m, "meta": meta})
+    with _CAPBILD_LOCK:
+        _CAPBILD[key] = r
+        summe = sum(len(x[0]) for x in _CAPBILD.values())
+        while summe > CAPBILD_MAX and len(_CAPBILD) > 1:
+            summe -= len(_CAPBILD.pop(next(iter(_CAPBILD)))[0])
+    return r
+
+
+def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
+    """Fertiges Bild (beschnitten, PNG) + Kasten im Video (x0, y0, b, h). Gleicher Rahmen für alle reveal-Stufen."""
+    png, bw, bh, q = _cap_bild(text, style, W, H, color, rnd.random(), boost, reveal)
+    look, meta, y_a, cxi = style.get("look"), q["meta"], q["y_a"], q["cxi"]
+    P = CAP_PROF[look]
     cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
-        x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
+        x0 = int(round(W / 2 - meta["tref"] / 2 - (q["xa"] - q["x_a"])))
     rows = meta.get("rows") or []
     # v2.33 – „Untertitel in der Höhe verschieben, weil er in einem blöden Bereich gelandet ist“: yoff = Anteil der Bildhöhe
     # (− = höher, + = tiefer), gilt für jeden Stil relativ zu seiner Position; Hochformat bleibt in der sicheren Zone
@@ -10025,26 +10106,32 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
         y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
-        y0 = max(0, min(y0, H - img.height))           # nach unten geschoben: nie aus dem Bild
+        y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:
         # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere
         # wuchs nach unten. Jetzt steht die Mitte des ganzen Blocks dort. Aus der Schrift gerechnet (nicht aus der Tinte), damit Texte mit
         # gleich vielen Zeilen gleich stehen; bei Bogen, Schräge und Schreibschrift zählt die echte Tinte.
-        mid = (ys.min() + ys.max()) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
-        y0 = safe_y(int(round(H * cyp - (mid - y_a))), img.height, W, H, m)
-    if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
+        mid = (q["ya"] + q["yb"]) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
+        y0 = safe_y(int(round(H * cyp - (mid - y_a))), bh, W, H, q["m"])
+    if x0 < 0 or y0 < 0 or x0 + bw > W or y0 + bh > H:   # nichts über den Bildrand hinaus
+        import io
+        from PIL import Image
         l_, t_ = max(0, -x0), max(0, -y0)
-        img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
+        img = Image.open(io.BytesIO(png)).crop((l_, t_, min(bw, W - x0), min(bh, H - y0)))
+        bio = io.BytesIO()
+        img.save(bio, "PNG", compress_level=1)
+        png, bw, bh = bio.getvalue(), img.width, img.height
         x0, y0 = x0 + l_, y0 + t_
-    return img, x0, y0
+    return png, (x0, y0, bw, bh)
 
 
 def caption_png2(text, style, W, H, color, rnd, out, boost=0.0, reveal=None):
     """Text-Profile ab v2.15/v2.26 (siehe CAP_PROF). Speichert NUR den Kasten (nicht das ganze Bild) –
     burn_captions legt ihn an (x, y). Gibt (Pfad, Kasten x, y, b, h) zurück."""
-    img, x0, y0 = cap_image(text, style, W, H, color, rnd, boost, reveal)
-    img.save(out, optimize=False, compress_level=1)
-    return out, (x0, y0, img.width, img.height)
+    png, box = cap_image(text, style, W, H, color, rnd, boost, reveal)
+    with open(out, "wb") as fh:
+        fh.write(png)
+    return out, box
 
 
 _CAPPREV = {}
@@ -10099,23 +10186,23 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
-    out = []
-    schon = {}
-    for jb, (t0, rv) in enumerate(plan):
-        if not boil and rv in schon:                     # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild
-            out.append(dict(schon[rv], at=round(t0, 3)))
-            continue
-        img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
-        w1, h1 = img.size
-        if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
-            x0 = out[0]["x"] * W1
+
+    def stufe(jb, rv):
+        png, (x0, y0, w1, h1) = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
         if W < W1:
-            img = img.resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
-        bio = io.BytesIO()
-        img.save(bio, "PNG", compress_level=1)
-        out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
-                    "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
-        schon[rv] = out[-1]
+            img = Image.open(io.BytesIO(png)).resize((max(1, round(w1 * W / W1)), max(1, round(h1 * W / W1))), Image.BOX)
+            bio = io.BytesIO()
+            img.save(bio, "PNG", compress_level=1)
+            png = bio.getvalue()
+        return {"img": "data:image/png;base64," + base64.b64encode(png).decode(), "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1}
+    # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild; beim Kochen ist jede Stufe eine eigene Variante
+    wer = [jb if boil else rv for jb, (_, rv) in enumerate(plan)]
+    neu = {w_: (jb, plan[jb][1]) for jb, w_ in reversed(list(enumerate(wer)))}
+    fertig = dict(zip(neu, nebenher([lambda a_=a_: stufe(*a_) for a_ in neu.values()])))
+    out = [dict(fertig[w_], at=round(t0, 3)) for w_, (t0, _) in zip(wer, plan)]
+    if boil:                                             # alle Varianten stehen wie die erste (so macht es auch das Video)
+        for x_ in out:
+            x_["x"] = out[0]["x"]
     r = {"steps": out}
     if boil:
         r["loop"] = boil[0] * boil[1]
@@ -10530,13 +10617,13 @@ def fill_steps(page):
     return out
 
 
-def fill_ebenen(caps, style, W, H, seed, work, bg_von):
+def fill_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Vollschreiben als Bild-Ebenen (siehe text_ebenen)."""
     pages = fill_pages(caps, W, H, style)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
     col0 = caption_colors(1, style, random.Random(seed))[0][0]
     bg = bg_von() if mode == "auto" or col0 == "auto" else None
-    eb, boosted = [], []
+    eb, boosted, arbeit = [], [], []
     for k, p in enumerate(pages, start=1):
         alle = len(p["words"])
         rs = random.Random(seed * 100 + k)
@@ -10556,9 +10643,14 @@ def fill_ebenen(caps, style, W, H, seed, work, bg_von):
         steps, seq = fill_steps(p), []
         for j, (t0, n) in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%03d.png" % (k, j))
-            fill_image(p, n, W, H, col, bst, rs).save(f_, compress_level=1)
+            arbeit.append(lambda p=p, n=n, col=col, bst=bst, f_=f_: fill_image(p, n, W, H, col, bst).save(f_, compress_level=1))
             seq.append((f_, (steps[j + 1][0] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": p["a"], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
+        if stand:
+            stand(0)
+    if stand:
+        stand(0, len(arbeit))
+    nebenher(arbeit, stand)
     return eb, {"lines": len(caps), "pages": len(pages), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
@@ -10939,14 +11031,14 @@ def streu_steps(page):
     return out
 
 
-def streu_ebenen(caps, style, W, H, seed, work, bg_von):
+def streu_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Collage als Bild-Ebenen (siehe text_ebenen)."""
     pages = streu_pages(caps, W, H, style)
     col0 = streu_color(style)
     bst = 0.9 if style.get("contrast") == "stark" else 0.0
     auto = (style.get("color") or "auto") == "auto" and style.get("contrast") != "aus"
     bg = bg_von() if auto and pages else None
-    eb, nimg, lit = [], 0, 0
+    eb, nimg, lit, arbeit = [], 0, 0, []
     for k, p in enumerate(pages, start=1):
         steps = streu_steps(p)
         if not steps:
@@ -10961,10 +11053,13 @@ def streu_ebenen(caps, style, W, H, seed, work, bg_von):
         seq = []
         for j, t0 in enumerate(steps):
             f_ = os.path.join(work, "p%03d_%04d.png" % (k, j))
-            streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1)
+            arbeit.append(lambda p=p, t0=t0, col=col, hk=hk, f_=f_: streu_frame(p["chunks"], t0, W, H, col, bst, hk).save(f_, compress_level=1))
             nimg += 1
             seq.append((f_, (steps[j + 1] - t0) if j + 1 < len(steps) else (p["b"] - t0 + 0.1)))
         eb.append({"a": steps[0], "b": p["b"], "seq": seq, "stufen": True, "x": 0, "y": 0})
+    if stand:
+        stand(0, len(arbeit))
+    nebenher(arbeit, stand)
     anims = [a[0] for p in pages for c in p["chunks"] for a in c["an"] if a]
     logline("Collage: %d Seiten (%d heller wegen dunklem Bild), %d Bilder, Animationen: %s" % (len(pages), lit, nimg,
             ", ".join("%s %d" % (a, anims.count(a)) for a in STREU_ANIMS if anims.count(a))))
@@ -11050,6 +11145,16 @@ def bild_ohne_text(video):
 _SCHLIFF = threading.RLock()
 
 
+TEXT_STAND = {"nr": 0, "da": 0, "von": 0}                # v2.66: wie weit das Setzen ist (/api/textstand); nr zählt hoch = das davor hört auf
+
+_TEXT_SETZT = threading.Lock()
+
+
+def text_abbruch():
+    TEXT_STAND.update(nr=TEXT_STAND["nr"] + 1, da=0, von=0)
+    return TEXT_STAND["nr"]
+
+
 def text_live(video, captions=None, capstyle=None):
     """v2.56: dieselben Text-Ebenen wie beim Einbrennen – das Fenster legt sie sofort über das Bild ohne Text, eingebrannt wird danach."""
     base, meta = base_paths(video)
@@ -11059,8 +11164,16 @@ def text_live(video, captions=None, capstyle=None):
     m = load_json(meta, {})
     style = capstyle if capstyle is not None else m.get("capstyle") or {}
     W, H = video_size(base)
-    r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
-                   src=src)
+    nr = text_abbruch()
+
+    def stand(n, dazu=0):
+        if TEXT_STAND["nr"] != nr:
+            raise TextAbbruch()
+        TEXT_STAND["da"] += n
+        TEXT_STAND["von"] += dazu
+    with _TEXT_SETZT:                                    # der abgelöste Auftrag hört nach dem laufenden Bild auf, dann ist hier frei
+        r = motor_text({"w": W, "h": H, "seed": m.get("seed") or 1, "captions": captions if captions is not None else m.get("captions"), "style": style},
+                       src=src, stand=stand)
     return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
 
 
@@ -11232,9 +11345,10 @@ def caps_norm(caps):
     return out
 
 
-def text_ebenen(caps, style, W, H, seed, work, bg_von):
+def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     """Der ganze Text als Bild-Ebenen – dieselben für ffmpeg (burn_captions) und den neuen Bildmotor (v2.51).
     caps = [(Text, Start, Ende[, Wort-Anfänge[, Start 2. Zeile]])], bg_von() liefert das Bild darunter (bg_frames), nur wenn nötig.
+    stand(fertig, dazu) meldet den Fortschritt und darf mit TextAbbruch aufhören (v2.66).
     Ebene = {a, b: von/bis in s, seq: [(PNG, Dauer)], stufen: Bildfolge?, x, y, ende: letztes Bild, flash, jit, sway, offs}."""
     try:
         sh = max(-1.0, min(1.0, float(style.get("shift") or 0)))
@@ -11245,9 +11359,9 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     if str(style.get("look") or "").startswith("film"):  # Nachricht 14.12.: „wie es war, gar nicht schlecht“ → Regeln nur für Untertitel
         caps = caps_norm(caps)
     if style.get("look") == "fill":                     # v2.38 Vollschreiben: eigener Weg (Seiten statt Einzelzeilen)
-        return fill_ebenen(caps, style, W, H, seed, work, bg_von)
+        return fill_ebenen(caps, style, W, H, seed, work, bg_von, stand)
     if style.get("look") == "streu":                    # v2.44 Collage: verstreute Wörter, jedes 2.–3. animiert
-        return streu_ebenen(caps, style, W, H, seed, work, bg_von)
+        return streu_ebenen(caps, style, W, H, seed, work, bg_von, stand)
     rnd = random.Random(seed)
     cols = caption_colors(len(caps), style, rnd)
     mode = style.get("contrast") if style.get("contrast") in ("auto", "stark", "aus") else "auto"
@@ -11257,65 +11371,84 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
     autos = CAP_AUTO_LOOK.get(look, CAP_AUTO)
     auto_col = any(c == ["auto"] for c in cols)
     bg = bg_von() if mode == "auto" or auto_col else None
-    boosted, prev_auto = [], None
-    eb, k = [], 0
+    stand = stand or (lambda n, dazu=0: None)
+    # v2.66 in drei Runden, damit vieles nebeneinander geht: (1) jede Zeile in den möglichen Farben messen, (2) der Reihe nach entscheiden,
+    # (3) die endgültigen Bilder rechnen
+    zeilen = []
     for i, (t, s, e, ws, row2) in enumerate(caps):
         seq = cols[i]
         parts = [(s, e)] if len(seq) == 1 else [(s, s + (e - s) * 0.5), (s + (e - s) * 0.5, e)]
         for (a, b), col in zip(parts, seq):
-            k += 1
             flash = col == "flash"
             c_ = (CAP_FLASH_NEON if look in ("neon", "glow") else CAP_FLASH_BASE) if flash else col
-            rs = cap_seed(t)
-            out_ = os.path.join(work, "c%03d.png" % k)
-            if col == "auto":                          # beide Farben probieren, die lesbarere nehmen; knapp → wie davor
-                if len(autos) == 1:
-                    c_ = autos[0]
-                else:
-                    score = {}
-                    for c2 in autos:
-                        png, box = caption_png(t, style, W, H, c2, random.Random(rs), out_)
-                        score[c2] = legibility_boost(bg, png, box, a, b, c2, look, W, H)
-                    c_ = min(autos, key=lambda c2: score[c2])
-                    if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
-                        c_ = prev_auto
-                    prev_auto = c_
-            png, box = caption_png(t, style, W, H, c_, random.Random(rs), out_)
-            bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else legibility_boost(bg, png, box, a, b, c_, look, W, H)
-            if flash and mode == "auto":
-                bst = max(bst, 0.3)                    # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
-            if bst > 0.05:
-                png, box = caption_png(t, style, W, H, c_, random.Random(rs), png, boost=bst)
-                boosted.append(bst)
+            farben = list(autos) if col == "auto" else [c_]
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
                 if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
-            boil = CAP_BOIL.get(look) if len(plan) == 1 and len(parts) == 1 else None
-            x = {"a": a, "b": b, "x": box[0] if prof else 0, "y": box[1] if prof else 0,   # Profile: nur der Kasten, an seinen Platz
-                 "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
-                 "flash": i * 3 if flash else None}
-            if boil:                                   # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
-                n_v, stp = boil
-                files = [png] + [caption_png(t, dict(style, _boil=j), W, H, c_, random.Random(rs),
-                                             os.path.join(work, "c%03d_b%d.png" % (k, j)), bst)[0] for j in range(1, n_v)]
-                n_ = 0
-                x["seq"], x["stufen"], tt = [], True, 0.0
-                while tt < b - a + 0.1:
-                    x["seq"].append((files[n_ % n_v], stp))
-                    tt += stp
-                    n_ += 1
-                x["ende"] = files[(n_ - 1) % n_v]
-            elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
-                x["seq"], x["stufen"] = [], True
-                schon = {}
-                for j, (t0, rv) in enumerate(plan):
-                    f_ = png if rv is None else schon.get(rv) or caption_png(t, style, W, H, c_, random.Random(rs),
-                                                                             os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
-                    schon[rv] = f_
-                    x["seq"].append((f_, (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
-            else:
-                x["seq"] = [(png, b - a + 0.1)]
-            x["offs"] = flicker_offs(a, b, random.Random(rs)) if anim == "flacker" else []
-            eb.append(x)
+            zeilen.append({"t": t, "s": s, "a": a, "b": b, "i": i, "flash": flash, "farben": farben, "plan": plan, "eine": len(parts) == 1})
+
+    def messen(z, k, n, c2):
+        f_ = os.path.join(work, "m%03d_%d.png" % (k, n))
+        png, box = caption_png(z["t"], style, W, H, c2, random.Random(cap_seed(z["t"])), f_)
+        r = legibility_boost(bg, png, box, z["a"], z["b"], c2, look, W, H)
+        os.remove(png)
+        return r
+    probe = [(z, k, n, c2) for k, z in enumerate(zeilen, start=1) if mode == "auto" or len(z["farben"]) > 1 for n, c2 in enumerate(z["farben"])]
+    stand(0, len(probe) + sum(CAP_BOIL[look][0] if look in CAP_BOIL and len(z["plan"]) == 1 and z["eine"] else len({None} | {rv for _, rv in z["plan"]})
+                              for z in zeilen))
+    werte = {(p[1], p[3]): r for p, r in zip(probe, nebenher([lambda p=p: messen(*p) for p in probe], stand))}
+    boosted, prev_auto = [], None
+    eb, arbeit, kasten = [], [], []
+
+    def bild(z, c_, bst, name, rv=None, boil_=None):     # Auftrag merken, Pfad gibt es schon
+        f_ = os.path.join(work, name)
+        arbeit.append(lambda: caption_png(z["t"], style if boil_ is None else dict(style, _boil=boil_), W, H, c_,
+                                          random.Random(cap_seed(z["t"])), f_, bst, rv)[1])
+        return f_
+    for k, z in enumerate(zeilen, start=1):
+        a, b, farben, plan = z["a"], z["b"], z["farben"], z["plan"]
+        c_ = farben[0]
+        if len(farben) > 1:                              # beide Farben probiert, die lesbarere nehmen; knapp → wie davor
+            score = {c2: werte[(k, c2)] for c2 in farben}
+            c_ = min(farben, key=lambda c2: score[c2])
+            if prev_auto in score and prev_auto != c_ and score[prev_auto] - score[c_] < 0.15:
+                c_ = prev_auto
+            prev_auto = c_
+        bst = 0.9 if mode == "stark" else 0.0 if mode == "aus" else werte[(k, c_)]
+        if z["flash"] and mode == "auto":
+            bst = max(bst, 0.3)                          # Flash wechselt die Farbe – nicht jede ist auf jedem Bild gleich gut
+        if bst > 0.05:
+            boosted.append(bst)
+        haupt = bst if bst > 0.05 else 0.0
+        kasten.append(len(arbeit))
+        png = bild(z, c_, haupt, "c%03d.png" % k)
+        boil = CAP_BOIL.get(look) if len(plan) == 1 and z["eine"] else None
+        x = {"a": a, "b": b, "x": 0, "y": 0, "jit": look == "vhs", "sway": look == "gotik", "stufen": False, "ende": png,
+             "flash": z["i"] * 3 if z["flash"] else None}
+        if boil:                                         # v2.38 Kopierer/Gotik „kochen“: 3 Varianten im Wechsel (nur das Rauschen ändert sich)
+            n_v, stp = boil
+            files = [png] + [bild(z, c_, bst, "c%03d_b%d.png" % (k, j), None, j) for j in range(1, n_v)]
+            n_ = 0
+            x["seq"], x["stufen"], tt = [], True, 0.0
+            while tt < b - a + 0.1:
+                x["seq"].append((files[n_ % n_v], stp))
+                tt += stp
+                n_ += 1
+            x["ende"] = files[(n_ - 1) % n_v]
+        elif len(plan) > 1 and a == z["s"]:              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+            x["seq"], x["stufen"] = [], True
+            schon = {None: png}
+            for j, (t0, rv) in enumerate(plan):
+                if rv not in schon:
+                    schon[rv] = bild(z, c_, bst, "c%03d_%02d.png" % (k, j), rv)
+                x["seq"].append((schon[rv], (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
+        else:
+            x["seq"] = [(png, b - a + 0.1)]
+        x["offs"] = flicker_offs(a, b, random.Random(cap_seed(z["t"]))) if anim == "flacker" else []
+        eb.append(x)
+    kaesten = nebenher(arbeit, stand)
+    if prof:                                             # Profile: nur der Kasten, an seinen Platz
+        for x, n in zip(eb, kasten):
+            x["x"], x["y"] = kaesten[n][:2]
     return eb, {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
@@ -13213,7 +13346,7 @@ def motor_putzen(art, bleiben=3):
         shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
 
 
-def motor_text(b, src=None):
+def motor_text(b, src=None, stand=None):
     """Der ganze Text als Bild-Ebenen fürs Fenster. bg = kleine Bilder aus der Vorschau (54 px breit, 3/s) für den Lesbarkeits-Test."""
     from PIL import Image
     W, H, seed = int(b["w"]), int(b["h"]), int(b.get("seed") or 1)
@@ -13228,28 +13361,27 @@ def motor_text(b, src=None):
     os.makedirs(d, exist_ok=True)
     t0, eb, info = time.time(), [], {}
     if caps:
-        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None)
-    masse, out = {}, []
+        eb, info = text_ebenen(caps, style, W, H, seed, d, lambda: bg_frames(src, W, H) if src else bg_aus(roh, bw, bh, 3) if roh else None, stand)
+    out = []
 
     def bild(p):                                            # auf die Tinte zuschneiden: weniger Speicher auf dem Grafikchip
-        n = os.path.basename(p)
-        if n not in masse:
-            im = Image.open(p)
-            bb = im.getchannel("A").getbbox() if im.mode == "RGBA" else (0, 0) + im.size
-            bb = bb or (0, 0, 2, 2)
-            if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.9 * im.size[0] * im.size[1]:
-                im.crop(bb).save(p, compress_level=1)
-            else:
-                bb = (0, 0) + im.size
-            masse[n] = ["/motor/t_%s/%s" % (key, n), bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]]
-        return masse[n]
+        im = Image.open(p)
+        bb = im.getchannel("A").getbbox() if im.mode == "RGBA" else (0, 0) + im.size
+        bb = bb or (0, 0, 2, 2)
+        if (bb[2] - bb[0]) * (bb[3] - bb[1]) < 0.9 * im.size[0] * im.size[1]:
+            im.crop(bb).save(p, compress_level=1)
+        else:
+            bb = (0, 0) + im.size
+        return ["/motor/t_%s/%s" % (key, os.path.basename(p)), bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]]
+    alle = list(dict.fromkeys(p for x in eb for p in [f_ for f_, _ in x["seq"]] + ([x["ende"]] if x.get("ende") else [])))
+    masse = dict(zip(alle, nebenher([lambda p=p: bild(p) for p in alle], stand and (lambda n: stand(0)))))
     for x in eb:
         t, st = 0.0, []
         for f_, d_ in x["seq"]:
-            st.append([round(t, 4)] + bild(f_))
+            st.append([round(t, 4)] + masse[f_])
             t += max(0.02, d_)
         if x["stufen"] and x.get("ende") and x["ende"] != x["seq"][-1][0]:
-            st.append([round(t, 4)] + bild(x["ende"]))
+            st.append([round(t, 4)] + masse[x["ende"]])
         out.append({"a": round(x["a"], 4), "b": round(x["b"], 4), "x": x["x"], "y": x["y"], "st": st, "flash": x.get("flash"),
                     "jit": 1 if x.get("jit") else 0, "sway": 1 if x.get("sway") else 0, "offs": x.get("offs") or []})
     r = {"key": key, "eb": out, "boosted": info.get("boosted", 0), "seed": seed}
@@ -14635,6 +14767,8 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 .stage #vb video,.stage #vb canvas,.stage #vb img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;display:block}
 #erOv,#erOv video{position:absolute;inset:0}.stage #vb canvas{pointer-events:none}.stage #vb #erSl{object-fit:cover}
 #lkPrev{z-index:5}
+#erWart{position:absolute;z-index:4;left:50%;top:50%;translate:-50% -50%;padding:12px 18px;border-radius:12px;background:rgba(8,10,18,.82);color:#fff;font:600 15px/1.2 system-ui,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none}
+.stage #vb.setzt video{opacity:.45}
 #spiel{display:flex;align-items:center;gap:10px;margin-top:12px}#spiel[hidden]{display:none}
 #spiel>button{width:44px;min-height:44px;padding:0;margin:0;flex:none;display:flex;align-items:center;justify-content:center;border-radius:10px}
 #spiel svg{width:18px;height:18px;fill:currentColor}#erPlay .pa,#erPlay.spielt .pl{display:none}#erPlay.spielt .pa{display:block}
@@ -14935,12 +15069,14 @@ async function recent(){const r=await api('/api/videos');$('recent').innerHTML='
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
 // v2.42 – „mittendrin abgebrochen … trotzdem kam das alte Video“: Zurück (oder ✕) während es baut = wirklich abbrechen
 let jobRun=false,jobFrom='';
-function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;lbJobEnde();ev('cancel',{motor:1});return}if(!jobRun||!cur)return;const id=cur;jobRun=false;lbJobEnde();cur=null;api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
+function jobCancel(){if(jobRun&&MM.ex){MM.ex=null;jobRun=false;lbJobEnde();ev('cancel',{motor:1});return}if(!jobRun)return;const id=cur;jobRun=false;lbJobEnde();cur=null;if(id)api('/api/cancel',{id}).catch(()=>{});ev('cancel',{id});$('go').disabled=false;$('build').disabled=!sel.size}
 function jobGo(id,alt){lastFor=alt?vidFor[last]||'':song?regKey():'';if(!jobRun){api('/api/cancel',{id}).catch(()=>{});return}cur=id;poll()}   // schon abgebrochen, bevor die Antwort kam
-function busyUI(msg){jobFrom=STEP;goStep('result');jobRun=true;ER=null;$('spiel').hidden=true;$('erMsg').textContent='';$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
+function busyUI(msg){jobFrom=STEP;jobRun=true;goStep('result');ER=null;$('spiel').hidden=true;$('erMsg').textContent='';$('post').hidden=true;$('stage').innerHTML='<div class="empty"><span></span><button type="button" class="chip jobX">✕ Abbrechen</button></div>';$('stage').querySelector('span').textContent=msg||'Wird gebaut …';
  $('stage').querySelector('.jobX').onclick=()=>{if(jobFrom==='result'){jobCancel();if(last)show(last);return}goStep(jobFrom||steps()[steps().length-2][0])};$('vbox').innerHTML=''}
+// v2.66: der Auftrag kam gar nicht zustande – sagen warum, statt für immer „Wird gebaut …“ zu zeigen
+function jobNein(t){jobRun=false;cur=null;lbJobEnde();$('go').disabled=false;$('build').disabled=!sel.size;$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=t;const e=$('stage').querySelector('.empty');if(STEP==='result'&&e)e.textContent=t}
 async function go(){$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
- const r=await api('/api/generate',opts());if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;$('go').disabled=false;return}jobGo(r.id)}
+ const r=await api('/api/generate',opts());if(r.error)return jobNein(r.error);jobGo(r.id)}
 async function poll(){if(!cur)return;const id=cur,s=await api('/api/status?id='+id);if(id!==cur)return;$('barI').style.width=s.progress+'%';$('log').textContent=s.log.join('\n');$('log').scrollTop=1e9;
  if(s.state==='running'){setTimeout(poll,600);return}jobRun=false;$('go').disabled=false;$('build').disabled=!sel.size;if(s.state==='cancelled'){lbJobEnde();return}
  if(s.state==='error'){lbJobEnde();$('stage').innerHTML='<div class="empty">Hat nicht geklappt.</div>';const e=document.createElement('div');e.className='err';e.textContent=s.error;$('log').appendChild(e);if(/Schlüssel/.test(s.error))openSheet('settings');return}
@@ -15158,7 +15294,7 @@ function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').inner
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 $('mSel').onclick=()=>{if(modalClip)toggle(modalClip)};document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 async function buildSel(nv){if(TAB==='text'&&song){if(regKey()!==capsFor)await memLoad();$('build').disabled=true;await timingReady();$('build').disabled=false}memSave(true);const o=opts();if(TAB==='text'&&!o.captions&&!confirm('Noch kein Text da. Trotzdem ohne Text bauen?'))return;o.selected=[...sel.values()];$('build').disabled=true;$('go').disabled=true;$('log').textContent='';$('barI').style.width='0';busyUI();
- const r=await api('/api/generate',o);if(r.error){$('log').textContent=r.error;$('build').disabled=false;$('go').disabled=false;return}lastMode='sel';lastNv=nv;jobGo(r.id)}
+ const r=await api('/api/generate',o);if(r.error)return jobNein(r.error);lastMode='sel';lastNv=nv;jobGo(r.id)}
 $('find').onclick=find;$('terms').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();findNow()}});$('build').onclick=()=>buildSel(1);
 // v2.17 – Bericht 20:38: „aus Versehen im falschen Tab gerendert … du siehst nicht mehr, ob Hochformat oder Querformat“
 const fmtName=()=>TAB==='mini'?'Mini '+({'54':'5:4','45':'4:5','169':'16:9','239':'2,39:1','11':'1:1','916':'9:16'}[REC.fmt]||'frei'):TAB==='text'?'Video '+vfName():'Squash 16:9';
@@ -15263,10 +15399,19 @@ async function erLive(neu){const me=ER;if(!me)return false;await me.info;if(!me.
  me.eb=r.eb;$('erT').dataset.s='';return true}
 // ---- Text ändern: sofort zu sehen, eingebrannt wird im Hintergrund; Senden wartet darauf
 let erBrenn=null;
-async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=>{if(box)box.textContent=t};m('Setzt den Text …');const a=await erLive(neu);if(a===null)return'';
- if(ER!==me)return'';me.schmutz=Object.assign({},me.schmutz,neu);
- if(a){m('');clearTimeout(me.bt);me.bt=setTimeout(()=>erBrennen(me),1200);return''}
- const e=await erBrennen(me);if(e){m(e);return e}m('');if(ER===me){const t=me.v.currentTime,p=me.v.paused;me.v.src=erUrl(me.f);me.v.addEventListener('loadedmetadata',()=>{me.v.currentTime=t;if(!p)me.v.play().catch(()=>{})},{once:true})}return''}
+// v2.66 – Bericht 25.12. 22:05: „dann ging gar nichts mehr“: Das alte Video lief weiter, unten stand nur klein „Setzt den Text …“, 22 s lang. Jetzt steht es im Bild, mit Stand
+function erWart(me){const b=$('vb');if(!b)return()=>{};let w=$('erWart');if(!w){w=document.createElement('div');w.id='erWart';w.setAttribute('role','status');b.append(w)}
+ const nr=w.dataset.nr=(+w.dataset.nr||0)+1+'';w.textContent='Setzt den Text …';b.classList.add('setzt');
+ (async()=>{while(w.isConnected&&w.dataset.nr===nr){await new Promise(q=>setTimeout(q,300));let s;try{s=await api('/api/textstand')}catch(x){continue}
+  if(w.isConnected&&w.dataset.nr===nr)w.textContent=s.von?'Setzt den Text … '+Math.min(99,Math.round(100*s.da/s.von))+' %':'Setzt den Text …'}})();
+ return()=>{if(w.dataset.nr===nr){w.remove();b.classList.remove('setzt')}}}
+async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=>{if(box)box.textContent=t};m('');
+ // v2.66: gemerkt, bevor gerechnet wird – Senden wartet dann darauf (vorher ging in der Zeit der alte Text raus), und nichts geht verloren, wenn etwas dazwischenkommt
+ me.schmutz=Object.assign({},me.schmutz,neu);clearTimeout(me.bt);const weg=erWart(me);let a;try{a=await erLive(neu)}catch(x){a=false}
+ const spaeter=()=>{clearTimeout(me.bt);me.bt=setTimeout(()=>erBrennen(me),1200)};
+ if(a===null||ER!==me){weg();if(!jobRun)spaeter();return''}
+ if(a){weg();spaeter();return''}
+ const e=await erBrennen(me);weg();if(e){m(e);return e}if(ER===me){const t=me.v.currentTime,p=me.v.paused;me.v.src=erUrl(me.f);me.v.addEventListener('loadedmetadata',()=>{me.v.currentTime=t;if(!p)me.v.play().catch(()=>{})},{once:true})}return''}
 function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.schmutz)return Promise.resolve('');
  return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
   me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
@@ -15841,7 +15986,7 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
   at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
- if(r.error){$('log').innerHTML='<span class="err"></span>';$('log').firstChild.textContent=r.error;return}
+ if(r.error)return jobNein(r.error);
  ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
@@ -16006,7 +16151,8 @@ const STEPS=[['format','Format'],['rec','Aufnahme'],['song','Song'],['text','Tex
 // v2.30 – „die Stelle von mir selbst will ich wählen“: Song + Text zuerst, dann im Video die Stelle (Fenster = Länge der Song-Stelle)
 const MINI_STEPS=[['format','Format'],['song','Song'],['text','Text'],['rec','Bild'],['result','Video']];
 function steps(){return TAB==='mini'?MINI_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
-function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
+ if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
@@ -16025,7 +16171,7 @@ let lastFor='',vidFor={};
 function navRes(){const on=STEP==='result'&&!!last&&!$('post').hidden;$('exportBtn').hidden=$('newVid').hidden=!on}
 new MutationObserver(()=>navRes()).observe($('post'),{attributes:true,attributeFilter:['hidden']});
 function navTxtUI(){navRes();const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
-$('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
+$('navTxt').onclick=()=>{goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
 new MutationObserver(navBuild).observe($('build'),{attributes:true,childList:true,characterData:true,subtree:true});
@@ -16660,8 +16806,8 @@ let regSeen='',regAt=0;
 setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
-$('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text …';await timingReady();memSave(true);const c=capsOut();
- const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
+let recapNr=0;$('recap').onclick=async()=>{if(!last||!ER)return;const nr=++recapNr,me=ER,b=$('recap');b.textContent='Setzt Text …';const fertig=()=>{if(nr===recapNr)b.textContent='Text-Änderungen übernehmen'};   // v2.66: nie gesperrt, der neueste Klick zählt
+ const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();
@@ -17275,6 +17421,8 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b)
         elif u.path == "/api/config":
             self.send_json(load_json(CFG, {}))
+        elif u.path == "/api/textstand":
+            self.send_json(TEXT_STAND)
         elif u.path == "/api/status":
             j = JOBS.get(urllib.parse.parse_qs(u.query).get("id", [""])[0])
             if not j:
@@ -17929,6 +18077,7 @@ class H(BaseHTTPRequestHandler):
                 logline("ABGEBROCHEN: Job %s" % j.id)
             self.send_json({"ok": True})
         elif u.path == "/api/generate":
+            text_abbruch()                               # v2.66: das neue Video bringt den Text mit – nicht noch nebenher setzen
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
@@ -18182,6 +18331,8 @@ class H(BaseHTTPRequestHandler):
             f = os.path.join(OUT, os.path.basename(str(b.get("file") or "")))
             try:
                 r = text_live(f, b.get("captions"), b.get("capstyle"))
+            except TextAbbruch:
+                r = {"live": False, "abbruch": 1}
             except Exception as e:
                 logline("TEXT LIVE FEHLER: %r" % e)
                 r = {"live": False}

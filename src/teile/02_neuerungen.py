@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.66", ["Text ändern hängt nicht mehr: Kopierer mit Tippen steht viel schneller im Video, und änderst du nur eine Zeile, wird auch nur die neu gerechnet",
+              "Solange der Text gesetzt wird, steht es mit Prozent groß im Bild. Du kannst jederzeit weiterklicken, der neueste Klick zählt",
+              "Behoben: Senden, während der neue Text noch gesetzt wurde, schickte den alten",
+              "Behoben: Nach einem abgebrochenen oder abgelehnten Bau blieb „Wird gebaut …“ stehen und „Text ins Video“ tat nichts"]),
     ("2.65", ["Reingezogene Clips werden verschoben statt kopiert: Das Video liegt danach nur noch in Reel-Clips, nicht mehr zusätzlich in Downloads",
               "Von Speicherkarten und externen Platten wird weiter kopiert, dort bleibt dein Original",
               "Behoben: Von mehreren reingezogenen Clips fehlte manchmal einer in der Reihe"]),

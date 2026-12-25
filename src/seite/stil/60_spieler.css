@@ -3,6 +3,8 @@
 .stage #vb video,.stage #vb canvas,.stage #vb img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;display:block}
 #erOv,#erOv video{position:absolute;inset:0}.stage #vb canvas{pointer-events:none}.stage #vb #erSl{object-fit:cover}
 #lkPrev{z-index:5}
+#erWart{position:absolute;z-index:4;left:50%;top:50%;translate:-50% -50%;padding:12px 18px;border-radius:12px;background:rgba(8,10,18,.82);color:#fff;font:600 15px/1.2 system-ui,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none}
+.stage #vb.setzt video{opacity:.45}
 #spiel{display:flex;align-items:center;gap:10px;margin-top:12px}#spiel[hidden]{display:none}
 #spiel>button{width:44px;min-height:44px;padding:0;margin:0;flex:none;display:flex;align-items:center;justify-content:center;border-radius:10px}
 #spiel svg{width:18px;height:18px;fill:currentColor}#erPlay .pa,#erPlay.spielt .pl{display:none}#erPlay.spielt .pa{display:block}
