@@ -1,9 +1,9 @@
-# Stand 25.12.2026 – v2.62
+# Stand 25.12.2026 – v2.63
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.62 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.63 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,9 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Drei Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.63
+- Fenster öffnet immer bildschirmfüllend (zwischen Menüleiste und Dock). Auf dem Mac noch nicht bestätigt.
 
 ## Neu in v2.62
 - Logo lädt sich in zufälligem Abstand (14–90 s) auf, Licht zieht durch; beim Bauen = Fortschritt, bei „fertig“ und „gesendet“ entlädt es sich.

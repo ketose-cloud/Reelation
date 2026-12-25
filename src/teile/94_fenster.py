@@ -79,6 +79,22 @@ def open_browser_window(url):
     webbrowser.open(url)
 
 
+def fenster_voll():
+    """Fenstermaße für einen vollen Bildschirm (v2.63): alles zwischen Menüleiste und Dock, wie nach einem Doppelklick auf
+    die Titelleiste. {} = unbekannt. Nicht maximized=True von pywebview: Das rechnet das Dock nicht mit."""
+    try:
+        from AppKit import NSScreen
+        s = NSScreen.mainScreen()
+        g, v = s.frame(), s.visibleFrame()               # Mac-Koordinaten: Nullpunkt unten links
+        if v.size.width < 600 or v.size.height < 400:
+            return {}
+        return {"width": int(v.size.width), "height": int(v.size.height), "x": int(v.origin.x - g.origin.x),
+                "y": int(g.origin.y + g.size.height - v.origin.y - v.size.height)}
+    except Exception as e:  # noqa
+        logline("Fenstergröße: %r" % e)
+        return {}
+
+
 def run_window(url, own_server):
     """Eigenes Fenster (läuft im Haupt-Thread). Fenster zu = Programm aus. False, wenn es nicht geht."""
     try:
@@ -90,8 +106,10 @@ def run_window(url, own_server):
     except Exception:
         pass
     try:
-        win = webview.create_window("Reelation", url, width=1440, height=920, min_size=(1000, 680),
-                                    background_color="#0b0d14", text_select=True)
+        mass = fenster_voll()
+        logline("Fenster: %s" % (mass or "Standardgröße"))
+        win = webview.create_window("Reelation", url, min_size=(1000, 680), background_color="#0b0d14", text_select=True,
+                                    **(mass or {"width": 1440, "height": 920}))
         if own_server:
             # v2.0: Fenster zu = Prozess sofort weg. Vorher lief Python fensterlos weiter (Cocoa beendet die App nicht
             # mit dem letzten Fenster) → macOS hat beim nächsten Öffnen nur den unsichtbaren Prozess aktiviert.

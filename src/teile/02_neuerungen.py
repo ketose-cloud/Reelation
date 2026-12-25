@@ -1,4 +1,5 @@
 CHANGELOG = [
+    ("2.63", ["Die App öffnet sich immer bildschirmfüllend – kein Doppelklick auf die Titelleiste mehr"]),
     ("2.62", ["Das Logo lebt: Es lädt sich ab und zu auf und ein Licht zieht durch – nie im gleichen Abstand",
               "Beim Bauen füllt sich das Logo mit dem Fortschritt und entlädt sich, wenn dein Video fertig ist",
               "Alles bewegt sich weicher: Schritte, Knöpfe, Startseite, Fenster. Ausschalten: Einstellungen → Animationen",
