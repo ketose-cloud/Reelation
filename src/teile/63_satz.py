@@ -149,6 +149,35 @@ def cap_per(P, W, H):
     return (p0 + int(round(2.4 * k)), int(round(p1 * (1 + 0.35 * k))))
 
 
+def solo_lines(words, maxz=99):
+    """v2.67 Untereinander: ein Wort je Zeile. Alleinstehende Zeichen („–“) bleiben beim Wort davor. Passen mehr als maxz Zeilen nicht
+    ins Bild (Querformat), rücken die kürzesten Nachbarn zusammen – die Reihenfolge bleibt, also auch „Wort für Wort“."""
+    ls = []
+    for w in words:
+        if ls and not norm_word(w):
+            ls[-1].append(w)
+        else:
+            ls.append([w])
+    while len(ls) > max(1, maxz):
+        k = min(range(len(ls) - 1), key=lambda i: len(" ".join(ls[i] + ls[i + 1])))
+        ls[k:k + 2] = [ls[k] + ls[k + 1]]
+    return ls
+
+
+def solo_satz(text, P, upr, cap, T, wsf, W, H):
+    """Zeilen und Schriftgröße für die Säule: feste Größe, erst ab zu vielen Wörtern kleiner (bis 72 %), danach Wörter zusammenrücken."""
+    words = [w for l, _ in cap_lines(text, "turm", upr) for w in l]
+    hoch = H * (0.72 if W < 0.7 * H else 0.84)
+    top, dsc = _cap_vref(font_load(P["font"], 200), False)
+    zh = (top + dsc) / 200.0 + P["gap"]                 # Zeilenabstand je Pixel Schriftgröße
+    n = len(solo_lines(words))
+    s = min(cap, max(0.72 * cap, hoch / (zh * n)))
+    ls = solo_lines(words, int(hoch / (zh * s) + 1e-6))
+    f = font_load(P["font"], 200)
+    breit = max(sum(f.getlength(w) for w in l) + f.getlength(" ") * wsf * (len(l) - 1) for l in ls)
+    return [(l, 0) for l in ls], min(s, 200 * T / max(1.0, breit))
+
+
 def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
     fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
@@ -170,6 +199,8 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         if len(out) > 1 and len(out[-1]) == 1 and len(out[-2]) >= 3:    # kein einsames Wort hinten, wenn's geht
             out[-1].insert(0, out[-2].pop())
         return out
+    if P.get("solo"):                                   # „/“ spielt hier keine Rolle, es steht sowieso jedes Wort allein
+        return [([cap_case(w, P["case"], upper) for w in l], 0) for l in solo_lines(words)]
     if P["align"] == "mix":
         if len(forced) > 1:
             ls = [(f.split(), k % 2) for k, f in enumerate(forced[:4])]
@@ -289,7 +320,10 @@ def cap_masks(text, style, W, H, reveal=None):
     sy = P.get("sy", 1.0)
     wsf = P.get("ws", 1.0)
     tref = None
-    if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
+    if P.get("solo"):
+        lines, s = solo_satz(text, P, upr, P["cap"] * min(W, H) * sz_f, min(P["maxw"] * W, fx1 - fx0), wsf, W, H)
+        keys, sizes = [P["font"]] * len(lines), [s] * len(lines)
+    elif P["align"] in ("stack", "mix"):                # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
         lines = cap_lines(text, look, upr, per=per)
         keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
         nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
@@ -328,7 +362,7 @@ def cap_masks(text, style, W, H, reveal=None):
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
     est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy * (1 + P.get("gap", 0.2)) for s in sizes)
-    if est > 0.4 * H:
+    if est > 0.4 * H and not P.get("solo"):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
     rend, cnt = [], (0, 0)
@@ -336,7 +370,7 @@ def cap_masks(text, style, W, H, reveal=None):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
-        up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr))
+        up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr)) and not P.get("solo")      # Säule: gleicher Abstand auch in Großbuchstaben
         rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up, " ".join(l) if i_ > 0 else "")])
         cnt = nxt
     BW = max(x[5].width for x in rend)

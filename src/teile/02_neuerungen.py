@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.67", ["Neuer Text-Stil „Untereinander“: jedes Wort in einer eigenen Zeile, klein geschrieben und blassgelb. Die Wörter kommen nacheinander dazu, während du sie sagst",
+              "Zwei deiner Zeilen ergeben dabei eine Säule. Lieber kürzer: „Zwei Zeilen zusammen“ ausschalten"]),
     ("2.66", ["Text ändern hängt nicht mehr: Kopierer mit Tippen steht viel schneller im Video, und änderst du nur eine Zeile, wird auch nur die neu gerechnet",
               "Solange der Text gesetzt wird, steht es mit Prozent groß im Bild. Du kannst jederzeit weiterklicken, der neueste Klick zählt",
               "Behoben: Senden, während der neue Text noch gesetzt wurde, schickte den alten",

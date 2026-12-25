@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.66"
+VERSION = "2.67"
 
 
 CHANGELOG = [
+    ("2.67", ["Neuer Text-Stil „Untereinander“: jedes Wort in einer eigenen Zeile, klein geschrieben und blassgelb. Die Wörter kommen nacheinander dazu, während du sie sagst",
+              "Zwei deiner Zeilen ergeben dabei eine Säule. Lieber kürzer: „Zwei Zeilen zusammen“ ausschalten"]),
     ("2.66", ["Text ändern hängt nicht mehr: Kopierer mit Tippen steht viel schneller im Video, und änderst du nur eine Zeile, wird auch nur die neu gerechnet",
               "Solange der Text gesetzt wird, steht es mit Prozent groß im Bild. Du kannst jederzeit weiterklicken, der neueste Klick zählt",
               "Behoben: Senden, während der neue Text noch gesetzt wurde, schickte den alten",
@@ -9084,6 +9086,8 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
     # v2.44 Collage (TikTok-Beispiele 19.12.): schmale Grotesk, gestreckt + eine breite für gedehnte Wörter („waaaater.“)
     "archivon": ("Archivo Narrow", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 560, "Width": 62}, 1.0),
+    # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
+    "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -9101,7 +9105,7 @@ CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
 CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "film", "filmgelb", "filmclean", "filmbox", "filmmono", "filmvhs")
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "turm", "film", "filmgelb", "filmclean", "filmbox", "filmmono", "filmvhs")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
 # v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
@@ -9127,6 +9131,8 @@ CAP_PROF = {
     # v2.54 – Beispielbild 25.12. („Maybe I should take a week …“, Magenta von einer ausgeleierten Kassette): „hätte ich sehr, sehr gerne als Untertitel“
     "filmvhs": {"font": "arimob", "case": "keep", "per": (10, 43), "maxw": 0.9, "cap": 0.052, "gap": 0.3, "minref": True, "align": "center", "fx": "tape", "maxl": 2, "pad": 1.1},
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
+    # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
+    "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
     "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
@@ -9136,7 +9142,7 @@ CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2), "filmvhs": (6, 0.1)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
-                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+                 "filmgelb": ("#f5d142",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",), "turm": ("#fdf7b8",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 # v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
 CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
@@ -9317,6 +9323,35 @@ def cap_per(P, W, H):
     return (p0 + int(round(2.4 * k)), int(round(p1 * (1 + 0.35 * k))))
 
 
+def solo_lines(words, maxz=99):
+    """v2.67 Untereinander: ein Wort je Zeile. Alleinstehende Zeichen („–“) bleiben beim Wort davor. Passen mehr als maxz Zeilen nicht
+    ins Bild (Querformat), rücken die kürzesten Nachbarn zusammen – die Reihenfolge bleibt, also auch „Wort für Wort“."""
+    ls = []
+    for w in words:
+        if ls and not norm_word(w):
+            ls[-1].append(w)
+        else:
+            ls.append([w])
+    while len(ls) > max(1, maxz):
+        k = min(range(len(ls) - 1), key=lambda i: len(" ".join(ls[i] + ls[i + 1])))
+        ls[k:k + 2] = [ls[k] + ls[k + 1]]
+    return ls
+
+
+def solo_satz(text, P, upr, cap, T, wsf, W, H):
+    """Zeilen und Schriftgröße für die Säule: feste Größe, erst ab zu vielen Wörtern kleiner (bis 72 %), danach Wörter zusammenrücken."""
+    words = [w for l, _ in cap_lines(text, "turm", upr) for w in l]
+    hoch = H * (0.72 if W < 0.7 * H else 0.84)
+    top, dsc = _cap_vref(font_load(P["font"], 200), False)
+    zh = (top + dsc) / 200.0 + P["gap"]                 # Zeilenabstand je Pixel Schriftgröße
+    n = len(solo_lines(words))
+    s = min(cap, max(0.72 * cap, hoch / (zh * n)))
+    ls = solo_lines(words, int(hoch / (zh * s) + 1e-6))
+    f = font_load(P["font"], 200)
+    breit = max(sum(f.getlength(w) for w in l) + f.getlength(" ") * wsf * (len(l) - 1) for l in ls)
+    return [(l, 0) for l in ls], min(s, 200 * T / max(1.0, breit))
+
+
 def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
     fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
@@ -9338,6 +9373,8 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         if len(out) > 1 and len(out[-1]) == 1 and len(out[-2]) >= 3:    # kein einsames Wort hinten, wenn's geht
             out[-1].insert(0, out[-2].pop())
         return out
+    if P.get("solo"):                                   # „/“ spielt hier keine Rolle, es steht sowieso jedes Wort allein
+        return [([cap_case(w, P["case"], upper) for w in l], 0) for l in solo_lines(words)]
     if P["align"] == "mix":
         if len(forced) > 1:
             ls = [(f.split(), k % 2) for k, f in enumerate(forced[:4])]
@@ -9457,7 +9494,10 @@ def cap_masks(text, style, W, H, reveal=None):
     sy = P.get("sy", 1.0)
     wsf = P.get("ws", 1.0)
     tref = None
-    if P["align"] in ("stack", "mix"):                  # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
+    if P.get("solo"):
+        lines, s = solo_satz(text, P, upr, P["cap"] * min(W, H) * sz_f, min(P["maxw"] * W, fx1 - fx0), wsf, W, H)
+        keys, sizes = [P["font"]] * len(lines), [s] * len(lines)
+    elif P["align"] in ("stack", "mix"):                # jede Zeile so groß, dass sie die Blockbreite füllt (Plakat-Stil)
         lines = cap_lines(text, look, upr, per=per)
         keys = [P["font2"] if r == 1 else P["font"] for _, r in lines]
         nat = [font_load(k, 200).getlength(" ".join(l)) for (l, _), k in zip(lines, keys)]
@@ -9496,7 +9536,7 @@ def cap_masks(text, style, W, H, reveal=None):
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
     est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy * (1 + P.get("gap", 0.2)) for s in sizes)
-    if est > 0.4 * H:
+    if est > 0.4 * H and not P.get("solo"):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
     rend, cnt = [], (0, 0)
@@ -9504,7 +9544,7 @@ def cap_masks(text, style, W, H, reveal=None):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
-        up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr))
+        up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr)) and not P.get("solo")      # Säule: gleicher Abstand auch in Großbuchstaben
         rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up, " ".join(l) if i_ > 0 else "")])
         cnt = nxt
     BW = max(x[5].width for x in rend)
@@ -9682,6 +9722,8 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     lines = cap_lines(text, style.get("look"), bool(style.get("upper")))
     words = [w for l, _ in lines for w in l]
     if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
+        if CAP_PROF[style.get("look")].get("solo"):     # Säule: die erste Zeile sind mehrere Wörter untereinander
+            return [(0.0, ("w", len(str(text).split("/")[0].split()))), (r2 - a, None)]
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
     if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
         out, n = [], len(words)
@@ -9910,6 +9952,12 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
             put(lines, hot)
     elif fx == "solid":                                  # Plakat: satt und sauber, nur ein Hauch Schatten
         shadow(m, 0.06, 0.35)
+        put(m, rgb)
+    elif fx == "flach":                                  # Untereinander: ganz flach wie im Beispiel, Schatten nur, wenn man es sonst nicht lesen kann
+        if boost > 0.05:
+            edge = (0, 0, 0) if not dark else (255, 255, 255)
+            put(np.clip(blur(m, size * 0.28) * 1.5, 0, 1) * 0.5 * boost, edge)
+            put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
     elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
         fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
@@ -14916,7 +14964,7 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 </div>
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
-<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmvhs">Kassette</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="digital">Digital</option></select>
+<div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmvhs">Kassette</option><option value="filmgelb">Kursiv gelb</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="turm">Untereinander</option><option value="digital">Digital</option></select>
 <label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
@@ -16568,7 +16616,7 @@ function flickOn(dt,i){if(dt<0)return true;if(dt<0.3)return !((dt>=0.067&&dt<0.1
  const k=Math.floor((dt-1)/1.4),h=Math.abs(Math.sin((k+1)*12.9898+i*78.233)*43758.5453)%1,at=1+k*1.4+h*0.9;return h<0.35||!(dt>=at&&dt<at+0.05)}
 // v2.26: Text-Profile (wie CAP_PROF). Die Vorschau kommt als Bild vom Server – derselbe Code wie beim Einbrennen,
 // damit sie nie anders aussieht als das Video (vorher eine CSS-Nachbildung → Bericht 11.12.: „solche Textfehler darf es nicht geben“).
-const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},filmvhs:{font:'arimob'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'},fill:{font:'arimosub'},streu:{font:'archivon'}};
+const NEW3={film:{font:'arimosub'},filmgelb:{font:'garamondi'},filmclean:{font:'manrope'},filmbox:{font:'arimosub'},filmmono:{font:'courier'},filmvhs:{font:'arimob'},soft:{font:'arimo'},marker:{font:'marker'},copy:{font:'anton'},crt:{font:'shoulders'},plakat:{font:'archivoc'},sticker:{font:'bagel'},gotik:{font:'grenze'},mix:{font:'archivoc'},digital:{font:'doto'},fill:{font:'arimosub'},streu:{font:'archivon'},turm:{font:'tiktok'}};
 const CPV=new Map();let cpvKey='';
 // v2.32 – kein Flackern in der Vorschau: alle Stufen-Bilder vorab dekodieren, gezeigt wird nur, was fertig ist (sonst bleibt das letzte stehen)
 function capPre(x,cb){if(!x||!x.steps)return x;Promise.all(x.steps.map(s=>{const im=new Image();im.src=s.img;s.ok=false;s.el=im;
@@ -16636,7 +16684,7 @@ const PRESETS3=[['Untertitel',{font:'arimosub',color:'auto',look:'film',upper:fa
  ['Kursiv gelb',{font:'garamondi',color:'auto',look:'filmgelb',upper:false,anim:'aus',pos:'untertitel'},'the light fades'],
  ['Clean',{font:'manrope',color:'auto',look:'filmclean',upper:false,anim:'aus',pos:'untertitel',pair:true},'His worry was / about tomorrow'],
  ['Kasten',{font:'arimosub',color:'auto',look:'filmbox',upper:false,anim:'aus',pos:'untertitel'},'auf dem Heimweg'],
- ['Schreibmaschine',{font:'courier',color:'auto',look:'filmmono',upper:false,anim:'aus',pos:'untertitel'},'die Muster'],['Kassette',{font:'arimob',color:'auto',look:'filmvhs',upper:false,anim:'aus',pos:'untertitel'},'take a week'],['Vollschreiben',{font:'arimosub',color:'auto',look:'fill',upper:false,anim:'wort'},'und manchmal frag ich mich'],['Collage',{font:'archivon',color:'auto',look:'streu',upper:false,anim:'wort'},'sie sagt jaja'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar']];   // v2.38: Sticker raus (Nutzer: „wack“) – alte Videos rendern weiter
+ ['Schreibmaschine',{font:'courier',color:'auto',look:'filmmono',upper:false,anim:'aus',pos:'untertitel'},'die Muster'],['Kassette',{font:'arimob',color:'auto',look:'filmvhs',upper:false,anim:'aus',pos:'untertitel'},'take a week'],['Vollschreiben',{font:'arimosub',color:'auto',look:'fill',upper:false,anim:'wort'},'und manchmal frag ich mich'],['Collage',{font:'archivon',color:'auto',look:'streu',upper:false,anim:'wort'},'sie sagt jaja'],['Untereinander',{font:'tiktok',color:'auto',look:'turm',upper:false,anim:'wort',pair:true},'the time will'],['Blocksatz',{font:'arimo',color:'auto',look:'soft',upper:false,anim:'wort'},'i need it'],['Plakat',{font:'archivoc',color:'auto',look:'plakat',upper:true,anim:'wort'},'Lucky / Lucky'],['Mix',{font:'archivoc',color:'auto',look:'mix',upper:true,anim:'pop'},'Girls / cry'],['Digital',{font:'doto',color:'auto',look:'digital',upper:true,anim:'tippen'},'2:41 PM'],['Kopierer',{font:'anton',color:'auto',look:'copy',upper:true,anim:'aus'},'Star'],['Gotik',{font:'grenze',color:'auto',look:'gotik',upper:false,anim:'aus'},'Sticky'],['Marker',{font:'marker',color:'auto',look:'marker',upper:false,anim:'pop'},'Lila'],['Röhre',{font:'shoulders',color:'auto',look:'crt',upper:true,anim:'flacker'},'Superstar']];   // v2.38: Sticker raus (Nutzer: „wack“) – alte Videos rendern weiter
 const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper:false,anim:'aus'}],['Clean gesperrt',{font:'inter',color:'weiss',look:'spaced',upper:true,anim:'aus'}],
  ['⚡ Flash',{font:'anton',color:'flash',look:'clean',upper:true,anim:'aus'}],['Neon-Röhre',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'aus'}],
  ['⚡ Neon flackernd',{font:'bebas',color:'neon',look:'neon',upper:true,anim:'flacker'}],['Neon Flash',{font:'anton',color:'flash',look:'neon',upper:true,anim:'flacker'}],
