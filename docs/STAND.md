@@ -17,12 +17,17 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
 
+## Neu in v2.72
+- Tech-Video von Grund auf neu („noch ziemlich trashig … super KI-generiert“): Messblatt, Wellen, Schrift, Rauch, Sand ersetzen alle sechs Stile aus v2.69/2.70.
+  Wellen und Schrift waren die Ideen, die ihm gefielen („die Umsetzung war noch sehr trashig“). Regeln dafür in `CLAUDE.md` unter v2.72.
+- Auf dem Mac ansehen: Wirkung, Tempo (Wellen, Rauch und Sand rechnen Zehntausende Punkte je Bild), eigener Clip in „Wellen“.
+
 ## Neu in v2.71
 - Datamosh (`54_mosh.py`): in Video + Text und Squash neben dem fertigen Video (Aus/Drop/Öfter/Immer), im Mini als Effekt je Stück (Beides/Schmelzen/Ziehen).
 - Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei seinen eigenen Aufnahmen.
 
 ## Neu in v2.70
-- Tech-Video, sechster Stil „Raum“ (`83_studio_raum.js`): Punktraum, Boden aus Sechzehntel-Kämmen, Staubkörper oder eigener Clip als Block-Wand. Der Nutzer wollte
+- (seit v2.72 ersetzt) Tech-Video, sechster Stil „Raum“ (`83_studio_raum.js`): Punktraum, Boden aus Sechzehntel-Kämmen, Staubkörper oder eigener Clip als Block-Wand. Der Nutzer wollte
   4 bis 5 Stile: Er soll sagen, welcher rausfliegt.
 
 ## Neu in v2.69

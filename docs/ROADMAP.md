@@ -677,6 +677,11 @@
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
 
+## v2.72 – Tech-Video neu gestaltet (2026-12-25)
+- [x] Fünf neue Stile (Messblatt, Wellen, Schrift, Rauch, Sand), neue Schriften, Paletten und Staub-Technik
+- [x] Eigener Clip als Linienbild in „Wellen“
+- [ ] Rückmeldung zu Wirkung und Tempo auf dem Mac
+
 ## v2.70 – Tech-Video: Stil „Raum“ (2026-12-25)
 - [x] Punktraum mit eigenem Clip als Wand aus Blöcken (nur ein Clip, läuft in Schleife)
 - [ ] Auf 4 bis 5 Stile kürzen, sobald der Nutzer gewählt hat

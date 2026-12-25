@@ -26,6 +26,8 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     # v2.44 Collage (TikTok-Beispiele 19.12.): schmale Grotesk, gestreckt + eine breite für gedehnte Wörter („waaaater.“)
     "archivon": ("Archivo Narrow", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 560, "Width": 62}, 1.0),
     "jbmono":  ("JetBrains Mono", "ofl/jetbrainsmono/JetBrainsMono[wght].ttf", 1.0, 0, 1.0),               # v2.68 Beschriftung im Tech-Video
+    "geist":   ("Geist", "ofl/geist/Geist[wght].ttf", 1.0, 500, 1.0),                                      # v2.72 Tech-Video
+    "geistmono": ("Geist Mono", "ofl/geistmono/GeistMono[wght].ttf", 1.0, 400, 1.0),
     # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
     "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),

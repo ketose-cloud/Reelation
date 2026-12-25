@@ -589,7 +589,7 @@ def studio_bauen(job):
 
 
 def studio_clip(cid):
-    """Eigenes Video für den Stil „Raum“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
+    """Eigenes Video für den Stil „Wellen“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
     p = own_path(str(cid or ""))
     if not p:
         return {"error": "Den Clip gibt es nicht mehr."}
