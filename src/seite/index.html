@@ -119,23 +119,21 @@
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
+<div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
 <label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
 <label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
-<button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
-<button id="exportBtn" class="pri">An Clip Transfer senden</button>
+<button id="recap" hidden style="width:100%;margin-top:12px">Text-Änderungen übernehmen</button>
 <button id="nextPart" hidden style="width:100%;margin-top:8px">Gleicher Song, nächste Stelle</button>
-<button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
 </aside></div></section>
 
-<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button></div>
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button><button id="newVid" hidden title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button><button id="exportBtn" class="pri" hidden>An Clip Transfer senden</button></div>
 
 <input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
 

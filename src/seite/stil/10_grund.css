@@ -114,7 +114,7 @@ details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}d
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
 .tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
 .tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
-#p-rec .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}

@@ -105,7 +105,7 @@ setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;co
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 $('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text …';await timingReady();memSave(true);const c=capsOut();
- const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
+ const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();

@@ -23,7 +23,14 @@ class MotorQuelle{
     warte=q[0].timestamp>this.zeit[n][0]+500&&!voll&&q.length<8;if(warte){await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
     const f=q.shift();if(f.timestamp<ziel-500){f.close();continue}
     n++;yield f}}
-  finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}}
+  finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}
+ // v2.56 Einzelbild beim Spulen: der Dekoder bleibt kurz offen – das nächste Bild (bis 24 weiter) kommt sofort, statt wieder ab dem letzten
+ // Schlüsselbild zu rechnen. Der Empfänger schließt das Bild.
+ async einzel(i){let L=this.lauf;this.lauf=null;clearTimeout(this.lt);
+  for(;;){const alt=L&&i>=L.n&&i<=L.n+24;if(!alt){if(L)L.it.return();L={it:this.bilder(i),n:i}}
+   let r;try{for(;;){r=await L.it.next();if(r.done||L.n++===i)break;r.value.close()}}catch(e){L.it.return();if(alt){L=null;continue}throw e}
+   if(alt&&(r.done||Math.abs(r.value.timestamp-this.zeit[i][0])>2000)){if(!r.done)r.value.close();L.it.return();L=null;continue}
+   if(r.done)return null;if(this.lauf)this.lauf.it.return();clearTimeout(this.lt);this.lauf=L;this.lt=setTimeout(()=>{const x=this.lauf;this.lauf=null;if(x)x.it.return()},4000);return r.value}}}
 
 const M_VS=`#version 300 es
 in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`,M_KOPF=`#version 300 es

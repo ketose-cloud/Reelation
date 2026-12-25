@@ -161,7 +161,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
         # v2.17: Schein jetzt in RGB – vorher landete er in den Farbebenen und das „Schwarzweiß“ war lila (G ≈ 17 unter R/B)
         "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
-               halation(W, H, 0.2, rgb=True), "noise=alls=22:allf=t", "vignette=PI/4"],
+               halation(W, H, 0.2, rgb=True), "noise=c0s=22:c0f=t", "vignette=PI/4"],
         # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
         "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
                      "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],

@@ -1,4 +1,4 @@
-HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
+HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
 WHISPER_MODELS = {}
 
 
@@ -364,6 +364,9 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
         raise
     except Exception as e:  # noqa
         logline("MODELL-TEST ging nicht: %s" % str(e)[-300:])
+    c = load_json(CFG, {})
+    c["modell_versucht"] = time.strftime("%Y-%m-%d %H:%M")     # auch ohne Ergebnis (kein Platz, kein Netz): erst mit neuen Korrekturen wieder
+    save_json(CFG, c)
     return out
 
 
@@ -388,7 +391,7 @@ def tune_due():
     wins = sep_windows()
     if len(wins) < 2:
         return None
-    if t.get("sig") == sep_windows_sig(wins):
+    if t.get("sig") == sep_windows_sig(wins) and c.get("modell_versucht"):      # v2.56: das große Modell einmal auch ohne neue Korrekturen
         return None                                      # nichts Neues korrigiert seit dem letzten Test
     try:
         last = time.mktime(time.strptime(t.get("date", ""), "%Y-%m-%d %H:%M"))

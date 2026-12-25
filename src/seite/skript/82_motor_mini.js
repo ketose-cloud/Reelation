@@ -77,7 +77,7 @@ function mmZeig(t,quelle){if(recOffen&&quelle==null)quelle=RECF.t;MM.wunsch={t,q
    const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
    mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;$('recMot').dataset.q=mmNr(P.src[n])+':'+P.src[n]%MG;
    const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
-async function mmBildHolen(S,i){const g=S.nr*MG+i;if(MM.bu.vidNr===g&&(recNurBild()||MM.rund===g))return;for await(const f of S.mm.q.bilder(i,i+1)){MM.bu.setVideo(f,g);mmRund(f,S);MM.rund=g;f.close()}}
+async function mmBildHolen(S,i){const g=S.nr*MG+i;if(MM.bu.vidNr===g&&(recNurBild()||MM.rund===g))return;const f=await S.mm.q.einzel(i);if(f){MM.bu.setVideo(f,g);mmRund(f,S);MM.rund=g;f.close()}}
 // ---- Text: der Server liefert alle Zeilen als fertige Bilder (derselbe Code wie beim Einbrennen)
 function mmCaps(){return capsEdl(capsOut()).filter(x=>x.s<MM.plan.L-.1).map(x=>x.e>MM.plan.L?Object.assign({},x,{e:+MM.plan.L.toFixed(2)}):x)}
 const mmTextSig=(P,c)=>JSON.stringify([P.sig,c,capStyle()]);

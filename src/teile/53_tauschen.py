@@ -89,7 +89,10 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     at = [round(p["start"], 2), round(max(L * p["speed"], 0.5), 2)]
     if (p.get("subj") or {}).get("at") != at:            # v2.15: Motiv suchen (steht danach im Rezept)
         p["subj"] = dict(subject_track(p["path"], p["start"], at[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at)
-    vf = seg_filter(W, H, L, p["speed"], p["c"].get("mixlook", "dream") if look == "mix" else look, chaos if not p.get("hook") else 0, rnd, rev,
+    # v2.56: Schwarzweiß, Spiegeln, Negativ, Farbdurchlauf je Einstellung nur noch bei „Hart“ (Salven + Chaos). „Normal“ streute sie auf fast
+    # jede zweite kurze Einstellung – das wirkte zufällig.
+    wild = chaos if chaos in (True, "on") and not p.get("hook") else 0
+    vf = seg_filter(W, H, L, p["speed"], p["c"].get("mixlook", "dream") if look == "mix" else look, wild, rnd, rev,
                     p["c"].get("crop"), (p.get("hookcam") or True) if p.get("hook") else False, edge, grades[i], ramps[i], pans[i],
                     subj=p.get("subj") or {}, tight=bool(p.get("tight")))
     return ["-ss", "%.2f" % p["start"], "-t", "%.2f" % (max(p["need"], ramp_need(L, p["speed"], ramps[i])) + 0.3), "-i", p["path"],

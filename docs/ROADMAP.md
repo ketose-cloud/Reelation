@@ -610,29 +610,26 @@
 - [ ] Auf dem Mac prüfen: Tempo mit 3+ Clips in 4K, Wechsel beim Abspielen
 
 ## Plan ab 25.12.2026 (aus drei Recherchen, Begründung und Quellen in `docs/RECHERCHE.md`)
-**1 – Sicherheitsnetz (zuerst, sieht man nicht)**
-- [ ] Tests ins Repo statt in Wegwerf-Ordner; `scripts/bauen.py` sagt, welche zu den geänderten Bereichen gehören
-- [ ] Update-Rückfall: vorige Version behalten und nach zwei fehlgeschlagenen Starts von selbst nehmen
-- [ ] `CLAUDE.md` von rund 17.000 auf rund 2.000 Wörter kürzen (Geschichte nach `docs/`); `bauen.py` meldet genannte Funktionen, die es nicht mehr gibt
-- [ ] Toter Code raus: `LOOKS`, `img_bg`, `plan_lengths`, `CAP_NEW`, `FILL_GAP`
+**1 – Sicherheitsnetz** – vom Nutzer gestrichen (25.12.2026). Nicht wieder vorschlagen.
 
 **2 – Schneller zum fertigen Video (merkst du jeden Tag)**
-- [ ] Eine Einstellung austauschen: 3–4 gleich lange Vorschläge direkt an der Stelle, der Rest bleibt; Inhalt im Stück verschieben (Slip)
-- [ ] „Weitermachen“ auf der Startseite (Song, Stelle, Schritt); „Gleicher Song, nächste Stelle“
-- [ ] Eine Textzeile in Schleife und langsamer hören; Erkennung startet schon im Song-Schritt
+- [x] Eine Einstellung austauschen: 3–4 gleich lange Vorschläge direkt an der Stelle, der Rest bleibt; Inhalt im Stück verschieben (Slip)
+- [x] „Weitermachen“ auf der Startseite (Song, Stelle, Schritt); „Gleicher Song, nächste Stelle“
+- [x] Eine Textzeile in Schleife und langsamer hören; Erkennung startet schon im Song-Schritt
 
 **3 – Text genauer**
-- [ ] Eigene Gesangsspur (Acapella) dazulegen → Erkennung und Timing laufen darauf (braucht: hast du die Spuren?)
-- [ ] Größeres Modell (large-v2, rund 3,1 GB) im Selbst-Test gegen das jetzige – nur übernehmen, wenn messbar besser (braucht: ok für den Download?)
-- [ ] Unsichere Wörter markieren
+- [x] Eigene Gesangsspur (Acapella) dazulegen → Erkennung und Timing laufen darauf
+- [x] Größeres Modell (large-v2, rund 3,1 GB) im Selbst-Test gegen das jetzige – nur übernehmen, wenn messbar besser
+- [x] Unsichere Wörter markieren
 
 **4 – „Video + Text“: Vorschau = Video auch dort**
-- [ ] Gemischte Lösung: ffmpeg baut das Bild wie bisher, der neue Motor zeigt den Text live darüber. Kein kompletter Umzug (hoher Aufwand, wenig Gewinn)
-- [ ] Motor härten: Bilder nach Zeitstempel sortieren, Decoder bei kleinen Sprüngen weiterbenutzen
+- [x] Gemischte Lösung: ffmpeg baut das Bild wie bisher, der neue Motor zeigt den Text live darüber. Kein kompletter Umzug (hoher Aufwand, wenig Gewinn)
+- [x] Motor härten: Bilder nach Zeitstempel sortieren, Decoder bei kleinen Sprüngen weiterbenutzen
 
 **5 – Kleine Versuche**
-- [ ] Anzeige „Mitlesen“ (ganze Zeile blass, aktuelles Wort voll); Wortgröße nach Lautstärke bei Collage/Vollschreiben
-- [ ] Szenenlänge nach Energie im Song
+- [x] Anzeige „Mitlesen“ (ganze Zeile blass, gesungene Wörter voll). Wortgröße nach Lautstärke weggelassen: Die Seiten hängen seit v2.54 bewusst nur am Text, sonst ändert jedes Verschieben die Anordnung
+- [x] Szenenlänge nach Energie im Song
 
 **Bewusst nicht:** Text automatisch von einer Sprach-KI „verbessern“ lassen, eigenes Modell trainieren, SAM2Matting (nicht frei nutzbar), Umzug auf Swift, Vecteezy/Storyblocks/Videvo/Mixkit.
-**Offen:** Coverr als Quelle – erlaubt mit einem sichtbaren Link in der App, gut für Stimmung, schwach bei Autos/Luxus.
+**Vom Nutzer abgelehnt:** Coverr.
+**Nach v2.56 auf dem Mac prüfen:** Text live über dem Bild beim Abspielen, Einstellung tauschen (Ton/Bild am Übergang), Erkennung vorab (merkt man den Lüfter?), „MODELL-TEST ERGEBNIS“ und „SONG-ENERGIE“ im Bericht, Gesangsspur mit echter Aufnahme.

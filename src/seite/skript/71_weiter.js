@@ -50,4 +50,6 @@ function capVid(on){let v=$('capPrevV');if(!on){if(v){v.pause();v.removeAttribut
  const u='/v/'+encodeURIComponent(last)+'?ohne=1&s='+((ER&&ER.f===last&&ER.stand)||0);if(v.dataset.u!==u){v.dataset.u=u;v.src=u}}
 function capVidZeit(t,lauf){const v=$('capPrevV');if(!v||!v.duration)return;t=Math.max(0,Math.min(v.duration-0.05,t));
  if(!lauf){if(!v.paused)v.pause();if(Math.abs(v.currentTime-t)>0.04)v.currentTime=t;return}
- if(v.playbackRate!==RATE)v.playbackRate=RATE;if(v.paused&&!v.dataset.w){v.currentTime=t;v.dataset.w=1;v.play().catch(()=>{}).finally(()=>{delete v.dataset.w})}else if(!v.seeking&&Math.abs(v.currentTime-t)>0.15)v.currentTime=t+0.03}
+ // kleine Abweichung (Anlaufen, Last): etwas schneller/langsamer laufen lassen statt springen – sonst hinkt es nach jedem Sprung wieder
+ const d=t-v.currentTime;if(v.paused&&!v.dataset.w){v.currentTime=t+.1;v.dataset.w=1;v.play().catch(()=>{}).finally(()=>{delete v.dataset.w})}
+ else if(!v.seeking&&Math.abs(d)>.8)v.currentTime=t+.1;const r=RATE*(Math.abs(d)<.03||Math.abs(d)>.8?1:1+Math.max(-.4,Math.min(.4,d*1.5)));if(Math.abs(v.playbackRate-r)>.02)v.playbackRate=r}

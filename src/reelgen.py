@@ -53,6 +53,19 @@ VERSION = "2.56"
 
 
 CHANGELOG = [
+    ("2.56", ["Einzelne Einstellung tauschen: im fertigen Video unten antippen, rechts eine andere Stelle nehmen – der Rest bleibt genau so",
+              "Inhalt verschieben: gleicher Clip, andere Stelle. Einfach im Streifen ziehen",
+              "Text-Stil wechseln geht sofort – der Text steht live über dem Bild, eingebrannt wird im Hintergrund",
+              "Gibt es schon ein Video, läuft es im Text-Schritt hinter dem Text mit",
+              "„Weitermachen“ auf der Startseite und „Gleicher Song, nächste Stelle“ im fertigen Video",
+              "Text-Schritt: Zeile in Schleife und langsamer hören, unsichere Wörter sind unterstrichen",
+              "Text erkennen startet von selbst, sobald deine Song-Stelle steht",
+              "Gesangsspur (Acapella) im Song-Schritt dazulegen: Text und Timing kommen dann von deiner Stimme ohne Beat",
+              "Er testet einmal im Hintergrund ein größeres Sprachmodell an deinen Korrekturen (lädt 3,1 GB) und behält es nur, wenn es besser ist",
+              "Neue Anzeige „Mitlesen“: Zeile steht blass da, jedes Wort leuchtet auf, wenn du es sagst",
+              "Szenen richten sich nach dem Song: ruhige Teile länger, laute kürzer",
+              "Schnitt „Normal“ ohne zufälliges Schwarzweiß, Spiegeln und Negativ – das gibt es nur noch bei „Hart“",
+              "„Senden“ ist im letzten Schritt immer zu sehen"]),
     ("2.55", ["Mini-Musikvideo mit mehreren Clips: beliebig viele Videos laden und hin- und herschneiden – auch Hoch- und Querformat gemischt",
               "Stellen raussuchen: Clip antippen, über die guten Stellen ziehen – sie sammeln sich unten, daraus baust du den Schnitt",
               "Läuft dein Song im Ton eines Clips mit, legt sich die Stelle von selbst passend (🎯). Sonst liegt alles da, wo du es hinlegst",
@@ -3238,7 +3251,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         # Schwarzweiß hart: tiefes Schwarz, helle Lichter, grobes Korn
         # v2.17: Schein jetzt in RGB – vorher landete er in den Farbebenen und das „Schwarzweiß“ war lila (G ≈ 17 unter R/B)
         "sw": ["hue=s=0", "curves=all='0/0 0.12/0.02 0.5/0.5 0.88/0.98 1/1'", "eq=contrast=1.22",
-               halation(W, H, 0.2, rgb=True), "noise=alls=22:allf=t", "vignette=PI/4"],
+               halation(W, H, 0.2, rgb=True), "noise=c0s=22:c0f=t", "vignette=PI/4"],
         # Infrarot (wie Aerochrome-Film): Grün wird pink-rot, Himmel bleibt blau, Haut gelblich
         "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
                      "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
@@ -7050,7 +7063,10 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     at = [round(p["start"], 2), round(max(L * p["speed"], 0.5), 2)]
     if (p.get("subj") or {}).get("at") != at:            # v2.15: Motiv suchen (steht danach im Rezept)
         p["subj"] = dict(subject_track(p["path"], p["start"], at[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at)
-    vf = seg_filter(W, H, L, p["speed"], p["c"].get("mixlook", "dream") if look == "mix" else look, chaos if not p.get("hook") else 0, rnd, rev,
+    # v2.56: Schwarzweiß, Spiegeln, Negativ, Farbdurchlauf je Einstellung nur noch bei „Hart“ (Salven + Chaos). „Normal“ streute sie auf fast
+    # jede zweite kurze Einstellung – das wirkte zufällig.
+    wild = chaos if chaos in (True, "on") and not p.get("hook") else 0
+    vf = seg_filter(W, H, L, p["speed"], p["c"].get("mixlook", "dream") if look == "mix" else look, wild, rnd, rev,
                     p["c"].get("crop"), (p.get("hookcam") or True) if p.get("hook") else False, edge, grades[i], ramps[i], pans[i],
                     subj=p.get("subj") or {}, tight=bool(p.get("tight")))
     return ["-ss", "%.2f" % p["start"], "-t", "%.2f" % (max(p["need"], ramp_need(L, p["speed"], ramps[i])) + 0.3), "-i", p["path"],
@@ -7275,7 +7291,7 @@ def tausch_anwenden(rec, liste):
     return neu
 
 
-HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier", re.I)
+HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
 WHISPER_MODELS = {}
 
 
@@ -7641,6 +7657,9 @@ def asr_tune(say=lambda m, *a: None, stop=lambda: False):
         raise
     except Exception as e:  # noqa
         logline("MODELL-TEST ging nicht: %s" % str(e)[-300:])
+    c = load_json(CFG, {})
+    c["modell_versucht"] = time.strftime("%Y-%m-%d %H:%M")     # auch ohne Ergebnis (kein Platz, kein Netz): erst mit neuen Korrekturen wieder
+    save_json(CFG, c)
     return out
 
 
@@ -7665,7 +7684,7 @@ def tune_due():
     wins = sep_windows()
     if len(wins) < 2:
         return None
-    if t.get("sig") == sep_windows_sig(wins):
+    if t.get("sig") == sep_windows_sig(wins) and c.get("modell_versucht"):      # v2.56: das große Modell einmal auch ohne neue Korrekturen
         return None                                      # nichts Neues korrigiert seit dem letzten Test
     try:
         last = time.mktime(time.strptime(t.get("date", ""), "%Y-%m-%d %H:%M"))
@@ -13703,7 +13722,7 @@ details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}d
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
 .tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
 .tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
-#p-rec .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
 .cols-clips{display:grid;grid-template-columns:340px 1fr;gap:18px;align-items:start}
@@ -14187,23 +14206,21 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="histBox" hidden><h3>↶ Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
+<div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
 <label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
 <label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
-<button id="recap" hidden style="width:100%;margin-top:12px">✏️ Text-Änderungen übernehmen</button>
-<button id="exportBtn" class="pri">An Clip Transfer senden</button>
+<button id="recap" hidden style="width:100%;margin-top:12px">Text-Änderungen übernehmen</button>
 <button id="nextPart" hidden style="width:100%;margin-top:8px">Gleicher Song, nächste Stelle</button>
-<button id="newVid" style="width:100%;margin-top:8px" title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button>
 <div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
 <h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
 <div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
 </aside></div></section>
 
-<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button></div>
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button><button id="newVid" hidden title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button><button id="exportBtn" class="pri" hidden>An Clip Transfer senden</button></div>
 
 <input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
 
@@ -15358,9 +15375,9 @@ const STEPS=[['format','Format'],['rec','Aufnahme'],['song','Song'],['text','Tex
 // v2.30 – „die Stelle von mir selbst will ich wählen“: Song + Text zuerst, dann im Video die Stelle (Fenster = Länge der Song-Stelle)
 const MINI_STEPS=[['format','Format'],['song','Song'],['text','Text'],['rec','Bild'],['result','Video']];
 function steps(){return TAB==='mini'?MINI_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
-function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(()=>memLoad(),50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
- if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='text'&&TAB==='mini')setTimeout(()=>{try{prevBox();prevShow(CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}},120);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
+ if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
  st.forEach(([k,l],j)=>{const b=document.createElement('button');b.type='button';b.className='st'+(j===i?' on':j<i?' done':'');b.innerHTML='<i>'+(j<i?'✓':j+1)+'</i>';b.append(k==='format'&&STEP!=='format'?fmtName():l);if(k==='format')b.title='Format wechseln';
   b.disabled=k==='result'&&!last&&!cur;b.onclick=()=>goStep(k);nav.appendChild(b)});
@@ -15373,7 +15390,10 @@ $('navBack').onclick=()=>{const st=steps(),i=st.findIndex(x=>x[0]===STEP);if(i>0
 // v2.52 – „mehrmals probiert“: Nach jeder Text-Korrektur wurde das ganze Video neu gebaut (andere Schnitte, Minuten). Gibt es schon ein Video zu
 // genau dieser Song-Stelle, setzt „Text ins Video“ nur den Text neu – Sekunden, gleiche Schnitte
 let lastFor='',vidFor={};
-function navTxtUI(){const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
+// v2.56: Senden und Neues Video sitzen im letzten Schritt da, wo sonst „Weiter“ ist – immer zu sehen, ohne Scrollen
+function navRes(){const on=STEP==='result'&&!!last&&!$('post').hidden;$('exportBtn').hidden=$('newVid').hidden=!on}
+new MutationObserver(()=>navRes()).observe($('post'),{attributes:true,attributeFilter:['hidden']});
+function navTxtUI(){navRes();const on=STEP==='text'&&TAB==='text'&&!!last&&!!song&&vidFor[last]===regKey();$('navTxt').hidden=!on;$('navNext').classList.toggle('pri',!on);capVid(on)}
 $('navTxt').onclick=()=>{if($('recap').disabled)return;goStep('result');$('recap').click()};
 // v2.33 – ein Hauptknopf je Schritt, immer unten rechts: in „Clips“ baut er das Video (vorher zwei gelbe Knöpfe: „bauen“ + „Weiter“)
 function navBuild(){if(STEP!=='clips')return;const b=$('build'),n=$('navNext');n.hidden=false;n.textContent=b.textContent;n.disabled=b.disabled}
@@ -15510,6 +15530,7 @@ function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.
  if(t)s+='Letzter Test ('+t.date+', '+t.n+' Ausschnitte, '+t.words+' Wörter): ohne Trennung '+t.err_off+' Wörter falsch, mit '+t.err_on+
   ' · Wartezeit '+t.t_off+' s → '+t.t_on+' s'+(t.dt_off!=null&&t.dt_on!=null?' · Zeilenanfang daneben Ø '+t.dt_off+' s → '+t.dt_on+' s':'')+'. '+(t.on?'→ lohnt sich, bleibt an.':'→ bringt bei dir zu wenig, bleibt aus.');
  else s+='Noch nicht getestet – passiert von selbst.';
+ const g=r.modell;if(g&&g.words)s+=' Großes Sprachmodell: '+g.err_on+' statt '+g.err_off+' Wörter falsch → '+(g.on?'wird benutzt.':'bleibt aus.');
  if(r.tune&&r.tune.state==='running')s+=' · Läuft gerade im Hintergrund: '+(r.tune.msg||'…');if(r.fail)s+=' · Test ging zuletzt nicht: '+r.fail;return s}
 async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
 $('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
@@ -16007,7 +16028,7 @@ setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;co
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 $('recap').onclick=async()=>{if(!last)return;$('recap').disabled=true;$('recap').textContent='Setzt Text …';await timingReady();memSave(true);const c=capsOut();
- const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='✏️ Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
+ const e=await erText({captions:c,capstyle:capStyle()},$('erMsg'));$('recap').disabled=false;$('recap').textContent='Text-Änderungen übernehmen';if(e)return;ev('recaption',{file:last,lines:c.length,style:capStyle()})};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
 init();
@@ -16063,7 +16084,9 @@ function capVid(on){let v=$('capPrevV');if(!on){if(v){v.pause();v.removeAttribut
  const u='/v/'+encodeURIComponent(last)+'?ohne=1&s='+((ER&&ER.f===last&&ER.stand)||0);if(v.dataset.u!==u){v.dataset.u=u;v.src=u}}
 function capVidZeit(t,lauf){const v=$('capPrevV');if(!v||!v.duration)return;t=Math.max(0,Math.min(v.duration-0.05,t));
  if(!lauf){if(!v.paused)v.pause();if(Math.abs(v.currentTime-t)>0.04)v.currentTime=t;return}
- if(v.playbackRate!==RATE)v.playbackRate=RATE;if(v.paused&&!v.dataset.w){v.currentTime=t;v.dataset.w=1;v.play().catch(()=>{}).finally(()=>{delete v.dataset.w})}else if(!v.seeking&&Math.abs(v.currentTime-t)>0.15)v.currentTime=t+0.03}
+ // kleine Abweichung (Anlaufen, Last): etwas schneller/langsamer laufen lassen statt springen – sonst hinkt es nach jedem Sprung wieder
+ const d=t-v.currentTime;if(v.paused&&!v.dataset.w){v.currentTime=t+.1;v.dataset.w=1;v.play().catch(()=>{}).finally(()=>{delete v.dataset.w})}
+ else if(!v.seeking&&Math.abs(d)>.8)v.currentTime=t+.1;const r=RATE*(Math.abs(d)<.03||Math.abs(d)>.8?1:1+Math.max(-.4,Math.min(.4,d*1.5)));if(Math.abs(v.playbackRate-r)>.02)v.playbackRate=r}
 /* ---------- Neuer Bildmotor (v2.50, Vorbereitung): Vorschau und Export aus derselben Rechnung ---------- */
 // Quelle = Video bildgenau lesen, Buehne = Bild + Effekt + Text auf dem Grafikchip, motorExport = dieselbe Bühne als Datei.
 const mWarte=ms=>new Promise(r=>setTimeout(r,ms));
@@ -16089,7 +16112,14 @@ class MotorQuelle{
     warte=q[0].timestamp>this.zeit[n][0]+500&&!voll&&q.length<8;if(warte){await new Promise(r=>{wach=r;setTimeout(r,6)});continue}
     const f=q.shift();if(f.timestamp<ziel-500){f.close();continue}
     n++;yield f}}
-  finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}}
+  finally{q.forEach(f=>f.close());try{if(dec.state!=='closed')dec.close()}catch(e){}}}
+ // v2.56 Einzelbild beim Spulen: der Dekoder bleibt kurz offen – das nächste Bild (bis 24 weiter) kommt sofort, statt wieder ab dem letzten
+ // Schlüsselbild zu rechnen. Der Empfänger schließt das Bild.
+ async einzel(i){let L=this.lauf;this.lauf=null;clearTimeout(this.lt);
+  for(;;){const alt=L&&i>=L.n&&i<=L.n+24;if(!alt){if(L)L.it.return();L={it:this.bilder(i),n:i}}
+   let r;try{for(;;){r=await L.it.next();if(r.done||L.n++===i)break;r.value.close()}}catch(e){L.it.return();if(alt){L=null;continue}throw e}
+   if(alt&&(r.done||Math.abs(r.value.timestamp-this.zeit[i][0])>2000)){if(!r.done)r.value.close();L.it.return();L=null;continue}
+   if(r.done)return null;if(this.lauf)this.lauf.it.return();clearTimeout(this.lt);this.lauf=L;this.lt=setTimeout(()=>{const x=this.lauf;this.lauf=null;if(x)x.it.return()},4000);return r.value}}}
 
 const M_VS=`#version 300 es
 in vec2 p;out vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`,M_KOPF=`#version 300 es
@@ -16429,7 +16459,7 @@ function mmZeig(t,quelle){if(recOffen&&quelle==null)quelle=RECF.t;MM.wunsch={t,q
    const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
    mmMale(P,n);MM.fehlt=!da;bu.texte(L);bu.zeig(bu.mit);if(!$('recBox').classList.contains('drag'))recVidTf(mmZoom(P,n));$('recMot').dataset.n=n;$('recMot').dataset.q=mmNr(P.src[n])+':'+P.src[n]%MG;
    const im=$('recFxImg');if(da)im.hidden=true;else if(MM.stillN!==n){im.hidden=true;MM.stillN=n;clearTimeout(fxT);fxT=setTimeout(()=>{if(mmAn()&&MM.fehlt)fxPrev(false)},250)}if(da)MM.stillN=-1}}catch(e){mmFehler(e,'Vorschau')}finally{MM.laeuft=false;if(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex)mmZeig(MM.wunsch.t,MM.wunsch.quelle)}})()}
-async function mmBildHolen(S,i){const g=S.nr*MG+i;if(MM.bu.vidNr===g&&(recNurBild()||MM.rund===g))return;for await(const f of S.mm.q.bilder(i,i+1)){MM.bu.setVideo(f,g);mmRund(f,S);MM.rund=g;f.close()}}
+async function mmBildHolen(S,i){const g=S.nr*MG+i;if(MM.bu.vidNr===g&&(recNurBild()||MM.rund===g))return;const f=await S.mm.q.einzel(i);if(f){MM.bu.setVideo(f,g);mmRund(f,S);MM.rund=g;f.close()}}
 // ---- Text: der Server liefert alle Zeilen als fertige Bilder (derselbe Code wie beim Einbrennen)
 function mmCaps(){return capsEdl(capsOut()).filter(x=>x.s<MM.plan.L-.1).map(x=>x.e>MM.plan.L?Object.assign({},x,{e:+MM.plan.L.toFixed(2)}):x)}
 const mmTextSig=(P,c)=>JSON.stringify([P.sig,c,capStyle()]);
