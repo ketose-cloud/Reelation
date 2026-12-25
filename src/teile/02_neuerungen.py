@@ -1,4 +1,10 @@
 CHANGELOG = [
+    ("2.53", [
+        "Text sitzt von selbst: Jede Zeile wird automatisch auf den Ton gelegt – in allen drei Modi, auch nach dem Verschieben und Tippen",
+        "Striche in der Zeitleiste zeigen jetzt genau, wo die Wörter kommen",
+        "Von dir gesetzte Zeilen bleiben stehen, nur die Wörter darin rücken auf die Stimme",
+        "Reelation ist jetzt eine richtige App: eigener Name und neues Symbol im Dock, deutsches Menü",
+    ]),
     ("2.52", ["Text kommt so, wie du ihn setzt: Ziehst du den Rand einer Zeile, bleiben die Wörter auf deiner Stimme (vorher rutschten sie mit)",
               "Kein Blitzen mehr: Bei fast jedem Zeilenwechsel fehlte der Text ein Bild lang",
               "Letztes Wort einer Zeile steht jetzt lang genug, um es zu lesen",

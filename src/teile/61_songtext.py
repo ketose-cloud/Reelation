@@ -103,6 +103,8 @@ def lyrics_region(sid, start, end):
             o_["w"] = [round(max(0.0, x - start), 3) for x in l["w"]]
         if l.get("m"):
             o_["m"] = 1
+        if l.get("a"):
+            o_["a"] = l["a"]
         lines.append(o_)
     cov = [[round(max(a, start) - start, 2), round(min(b, end) - start, 2)] for a, b in d["covered"] if b > start and a < end]
     frac = sum(b - a for a, b in cov) / max(0.1, end - start)
@@ -125,7 +127,7 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
             except (KeyError, TypeError, ValueError):
                 continue
             if t and e > s:
-                n_ = {"t": t, "s": round(s, 2), "e": round(e, 2), "u": 1 if edited else 0}
+                n_ = {"t": t, "s": round(s, 2), "e": round(e, 2), "u": 1 if edited or l.get("u") else 0}
                 try:                                      # v2.49: Wortzeiten mitspeichern – vorher war „Wort für Wort“ nach dem Wiederkommen nur geschätzt
                     if l.get("w"):
                         n_["w"] = [round(float(x) + start, 3) for x in l["w"]][:40]
@@ -133,6 +135,8 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
                     pass
                 if l.get("m"):
                     n_["m"] = 1
+                if l.get("a") in (1, 2):                  # v2.53: Wörter liegen auf der Stimme
+                    n_["a"] = l["a"]
                 new.append(n_)
 
         def inside(l):      # liegt eine alte Zeile überwiegend in diesem Ausschnitt?

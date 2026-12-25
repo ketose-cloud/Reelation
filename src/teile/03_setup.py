@@ -48,7 +48,7 @@ def ensure_deps():
             print("\nInstallation hat nicht geklappt. Schick mir die Meldung oben, dann helfe ich weiter.")
             sys.exit(1)
         os.environ["REELGEN_REEXEC"] = "1"
-        os.execv(sys.executable, [sys.executable] + sys.argv)
+        neu_exec(sys.argv)
     if not ff:
         try:
             import imageio_ffmpeg

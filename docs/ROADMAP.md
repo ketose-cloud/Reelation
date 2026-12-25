@@ -432,7 +432,7 @@
 
 ## v1.9 – auf dem Mac prüfen
 - [ ] Fenster-Modus: Song per Datei-Auswahl und per Drag & Drop laden, Audio abspielen, `confirm()`-Dialoge, Links nach außen
-- [ ] Dock-Symbol/Name: zeigt es „Reel-Generator“ oder „Python“?
+- [x] Dock-Symbol/Name: zeigte „Python“ → v2.53
 - [ ] Ursache „geht nicht auf“ bestätigen (app.log): alte Version lief noch? Gatekeeper nach neuem ZIP?
 
 ## v1.8 – auf dem Mac prüfen
@@ -577,7 +577,7 @@
 - [x] Schritt 3 (v2.51): Mini-Schnittplatz auf den neuen Motor (Vorschau = Export). Text als fertige Bilder vom Server, Personen-Maske einmal rechnen und als
       Maske mitgeben, Effekte einzeln als Shader; alter Weg bleibt, bis jeder Effekt mindestens so gut aussieht (Leuchten/Wärmebild nicht verändern)
 - [ ] Schritt 4: Squash und Video + Text nachziehen (Looks, Übergänge)
-- [ ] Schritt 5: Menüleiste, Dock, Installation ohne extra Python
+- [ ] Schritt 5: volle Menüleiste, Installation ohne extra Python (Dock, Name, Symbol: v2.53)
 - [x] Export des neuen Motors: Farbbereich „begrenzt“ (eigene YUV-Umrechnung, einmal je Rechner geprüft, sonst „voll“)
 - [ ] **v2.51 auf dem Mac prüfen** (WebKit, hier nicht testbar): Bericht → „Neuer Bildmotor im Einsatz“ – Tempo, Rückfälle, `gemalt/weg/leer` beim Abspielen, `farben`
 - [ ] Danach: alten Weg im Mini entfernen (zwei `<video>`, `/api/fxprev`), wenn er eine Weile nicht mehr gebraucht wurde
@@ -586,5 +586,13 @@
 - [x] Zeilen-Rand ziehen lässt die Wörter auf der Stimme; kein Bild ohne Text beim Zeilenwechsel; letztes Wort lang genug
 - [x] Wörter nach Pausen nicht mehr zu früh, Wiederholungs-Schleifen raus, Dazulernen der Zeit neu, „Text ins Video“
 - [ ] An echtem Rap messen (Song-Ausschnitt vom Nutzer) – Zeiten und ob ein größeres Erkennungs-Modell weniger Wörter falsch hat
-- [ ] `TON-VERSATZ` im nächsten Bericht ansehen: meldet WebKit die Verzögerung zu hoch, setzt man Zeilen in der Vorschau zu früh
+- [x] `TON-VERSATZ` (Bericht 25.12.): 0,016 s + 0,003 s Puffer → unauffällig, daran liegt es nicht
 - [ ] Mini auf dem neuen Bildmotor: Rückmeldung vom Mac steht noch aus; danach Squash und Video + Text umstellen
+
+## v2.53 – erledigt (2026-12-25), aus dem Bericht vom 25.12. 00:39
+- [x] Zeilen legen sich in allen Modi von selbst auf den Ton (Öffnen, Ziehen, Tippen, vor jedem Bauen); Striche nur, wo die Wörter wirklich kommen
+- [x] Von Hand gesetzte Zeilen bleiben stehen, Wörter darin werden gesammelt in einem Durchgang gelegt
+- [x] Pausen mit lauter Musik zählen nicht mehr als gezogenes Wort
+- [x] App-Hülle: läuft als „Reelation“ statt „Python“, neues Symbol, deutsches Menü, Rückfall auf den alten Start
+- [ ] **Auf dem Mac prüfen:** Bericht → „START v… (App als Reelation)“ oder „App-Hülle: …“; Dock, Rechte-Fragen (Downloads, iCloud), Einstellungen übernommen?
+- [ ] Trefferquote des Timings an echtem Rap (bisher nur künstliche Stimme + 11 Anfänge aus dem Bericht)

@@ -65,7 +65,7 @@ function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recSta
  const out=[];for(const o of cs){const mid=(o.s+o.e)/2,m=map(mid);if(m==null)continue;const d=m-mid,f=x=>+(x+d).toFixed(2);
   out.push(Object.assign({},o,{s:Math.max(0,f(o.s)),e:f(o.e)},o.w?{w:o.w.map(x=>typeof x==='number'?f(x):Object.assign({},x,{s:f(+x.s)},x.e!=null?{e:f(+x.e)}:{}))}:{},o.r2!=null?{r2:f(o.r2)}:{}))}
  return out.sort((a,b)=>a.s-b.s)}
-async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(regKey()!==capsFor)await memLoad();memSave(true);if(!RECE.length)recDefault();
+async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(regKey()!==capsFor)await memLoad();$('navNext').disabled=true;await timingReady();$('navNext').disabled=false;memSave(true);if(!RECE.length)recDefault();
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);

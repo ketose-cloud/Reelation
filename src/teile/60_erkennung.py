@@ -600,7 +600,8 @@ def onset_fix(words, voice_at=None):
     """v2.52 – „obwohl ich versucht habe, das richtig schön da drauf zu setzen, wo ich rede“: Die Ausrichtung trifft Wort-ENDEN gut (Ø 0,06 s),
     klebt aber jede Pause vorne an das nächste Wort (Ø 0,76 s zu früh nach Pausen; tidy_words kürzte dann auch noch das richtige Ende).
     Deshalb: ist ein Wort viel länger, als du es in diesem Song sonst sprichst, zählt sein Ende zurück. Gezogene Wörter bleiben lang –
-    voice_at(a, b) = Stimm-Wahrscheinlichkeit dazwischen. Gemessen an 11 Stücken mit bekannten Zeiten: Ø 0,20 → 0,06 s, nach Pausen 0,76 → 0,12 s."""
+    voice_at(a, b) = Stimm-Wahrscheinlichkeit dazwischen. v2.53: Bericht 25.12. – bei „du bist ein“ hielt er 0,7 s Musik für ein gezogenes „du“; an
+    den 11 Anfängen, die du selbst gesetzt hast, Ø 0,17 → 0,1 s. Gemessen an 11 Stücken mit bekannten Zeiten: Ø 0,20 → 0,06 s, nach Pausen 0,76 → 0,12 s."""
     ln = [max(1, len(norm_word(w["w"]))) + 2.0 for w in words]
     q = sorted((w["e"] - w["s"]) / n for w, n in zip(words, ln) if w["e"] - w["s"] > 0.07)
     if not q:
@@ -614,8 +615,10 @@ def onset_fix(words, voice_at=None):
             p = voice_at(w["s"] + 0.06, back) if voice_at else None
             if p is not None and len(p) >= 3:
                 still = [i for i, v in enumerate(p) if v < 0.35]
-                if sum(v > 0.5 for v in p) > 0.7 * len(p):
-                    back = s                             # durchgehend Stimme → gezogenes Wort
+                if getattr(voice_at, "voll", False):     # v2.53: Musik zählt überall als Stimme → sagt nichts aus
+                    back = (s + back) / 2 if w["e"] - w["s"] < 2 * u else back
+                elif sum(v > 0.5 for v in p) > 0.7 * len(p):
+                    back = (s + back) / 2                # gezogenes Wort oder Pause mit Musik/Ad-lib – die Mitte liegt nie weit daneben
                 elif still and still[-1] + 1 < len(p):   # Stimme setzt schon früher wieder ein
                     back = max(s, min(back, w["s"] + 0.06 + (still[-1] + 1) * 0.032))
             s = max(s, back)
@@ -629,9 +632,14 @@ def voice_curve(audio, lead=0.3):
         from faster_whisper.vad import get_vad_model
         import numpy as np
         p = np.asarray(get_vad_model()(np.pad(audio, (0, -len(audio) % 512)))).reshape(-1)
-        if not 0.04 < float((p > 0.5).mean()) < 0.93:
+        voll = float((p > 0.5).mean())
+        if not 0.04 < voll < 0.93:
             return None
-        return lambda a, b: [float(v) for v in p[max(0, int((a + lead) / 0.032)):max(0, int((b + lead) / 0.032))]]
+
+        def kurve(a, b):
+            return [float(v) for v in p[max(0, int((a + lead) / 0.032)):max(0, int((b + lead) / 0.032))]]
+        kurve.voll = voll > 0.8
+        return kurve
     except Exception as e:  # noqa
         logline("Stimm-Kurve: %r" % e)
         return None
@@ -666,12 +674,13 @@ def drop_loops(words):
 
 
 def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
-    """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nicht extra das Modell laden."""
+    """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nur, wenn das Sprachmodell
+    schon auf dem Mac liegt (kein Download von selbst). m = Anfang und Ende stehen fest, nur die Wörter darin suchen ihren Platz."""
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
     if not os.path.isfile(path):
         raise UserError("Song nicht gefunden.")
     name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS else next(iter(WHISPER_MODELS))
-    if only_loaded and name not in WHISPER_MODELS:
+    if only_loaded and not whisper_da(name):
         return None
     t0 = time.time()
     fw = lazy_import("faster_whisper", ["faster-whisper"])
@@ -685,7 +694,8 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     if not words:
         return []
     audio = asr_audio(path, start, end)
-    words = onset_fix(align_words(get_whisper(fw, name, lambda *a: None), audio, words, length, lang), voice_curve(audio))
+    model = get_whisper(fw, name, lambda *a: None)
+    words = onset_fix(align_words(model, audio, words, length, lang), voice_curve(audio))
     sh = timing_shift()
     if sh:
         words = shift_words(words, sh, length)
@@ -702,9 +712,61 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
     for n in cnt:
         out.append([{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3), "p": w.get("p", 0)} for w in words[k:k + n]])
         k += n
-    logline("TIMING NEU: %d Zeilen, %d Wörter in %.1f s – %s" % (len(lines), len(words), time.time() - t0,
-            " ".join("%s@%.2f" % (w["w"], w["s"]) for w in words)[:900]))
+    # v2.53: selbst gesetzte Zeile, aber der Ton legt die Wörter woanders hin → nur innerhalb der Zeile suchen
+    nah = [i for i, (l, g) in enumerate(zip(lines, out)) if l.get("m") and g
+           and (g[0]["s"] < float(l.get("s") or 0) - 0.3 or g[-1]["s"] > float(l.get("e") or 0) - 0.02
+                or sum(w.get("p", 0) for w in g) < 0.15 * len(g) or g[-1]["s"] - g[0]["s"] < 0.05 * (len(g) - 1))]
+    if nah:
+        got = align_inside(model, audio, [(out[i], float(lines[i]["s"]), float(lines[i]["e"])) for i in nah], lang)
+        for i, g in zip(nah, got):
+            out[i] = g
+    logline("TIMING NEU%s: %d Zeilen, %d Wörter in %.1f s – %s" % (" (von selbst%s)" % (", %d Zeilen in sich" % len(nah) if nah else "") if only_loaded else "", len(lines), len(words), time.time() - t0,
+            " ".join("%s@%.2f" % (w["w"], w["s"]) for g in out for w in g)[:900]))
     return out
+
+
+def whisper_da(name):
+    """Liegt das Sprachmodell schon auf dem Mac (geladen oder im Speicher)?"""
+    if name in WHISPER_MODELS:
+        return True
+    try:
+        from faster_whisper.utils import download_model
+        return bool(download_model(name, local_files_only=True))
+    except Exception:
+        return False
+
+
+def align_inside(model, audio, items, lang=None):
+    """Wörter nur innerhalb ihrer Zeile suchen (Zeilen, die du selbst gesetzt hast): items = [(Wörter, von, bis)]. Die Stücke werden mit Pausen
+    dazwischen hintereinander gelegt → ein einziger Durchgang statt einer je Zeile. Unsicher → gleichmäßig nach Wortlänge verteilt."""
+    import numpy as np
+    sr, gap, x, res, todo = 16000, 0.5, 0.0, [], []
+    for words, s, e in items:
+        ln = [len(w["w"]) + 2.0 for w in words]
+        t, k, even = s, (e - s) / sum(ln), []
+        for w, n in zip(words, ln):
+            even.append({"w": w["w"], "s": round(t, 3), "e": round(t + n * k, 3), "p": w.get("p", 0)})
+            t += n * k
+        a, b = max(-0.3, s - 0.1), e + 0.1                # audio beginnt 0,3 s vor dem Ausschnitt
+        todo.append((even, s, e, x - a, audio[int((a + 0.3) * sr):int((b + 0.3) * sr)]))
+        x += b - a + gap
+        res.append(even)
+    try:
+        lead, pause = np.zeros(int(0.3 * sr), dtype=np.float32), np.zeros(int(gap * sr), dtype=np.float32)
+        sub = np.concatenate([lead] + [y for q in todo for y in (q[4].astype(np.float32), pause)])
+        words = [dict(w, s=w["s"] + d, e=w["e"] + d) for even, s, e, d, _ in todo for w in even]
+        got, k = onset_fix(align_words(model, sub, words, x, lang)), 0
+        for i, (even, s, e, d, _) in enumerate(todo):
+            g = [dict(w, s=w["s"] - d, e=w["e"] - d) for w in got[k:k + len(even)]]
+            k += len(even)
+            st = [w["s"] for w in g]
+            if sum(w.get("p", 0) for w in g) / len(g) < 0.15 or any(not s - 0.2 <= y <= e - 0.03 for y in st) \
+                    or len(st) > 1 and st[-1] - st[0] < 0.06 * (len(st) - 1):
+                continue
+            res[i] = [{"w": w["w"], "s": round(max(s, w["s"]), 3), "e": round(min(e, w["e"]), 3), "p": w.get("p", 0)} for w in g]
+    except Exception as q:  # noqa
+        logline("Zeilen in sich legen: %r" % q)
+    return [[dict(w, p=max(0.2, w.get("p", 0))) for w in g] for g in res]
 
 
 def transcribe(job):

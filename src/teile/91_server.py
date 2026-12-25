@@ -47,6 +47,8 @@ class H(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
+        if self.headers.get("X-RG-Token"):                  # die Oberfläche ist da (nicht nur die Versions-Abfrage beim Start)
+            huelle_ok()
         u = urllib.parse.urlparse(self.path)
         if not self.guard(u.path in ("/api/config", "/api/insights", "/api/lyrics", "/api/stats")):
             return

@@ -12,21 +12,21 @@ function capsUI(){const box=$('caps');box.innerHTML='';tlSel=-1;capNowI=-1;capFo
  const focusRow=(i,pos)=>{const el=$('caps').querySelectorAll('input[type=text]')[i];if(el){el.focus({preventScroll:true});capFollow(i,1);if(pos!=null)el.setSelectionRange(pos,pos)}};
  CAPS.forEach((c,i)=>{const r=document.createElement('div');r.className='cap';r.dataset.i=i;
   const pl=document.createElement('button');pl.textContent='▶';pl.title='Ab dieser Zeile abspielen (läuft bis zum Ende durch)';pl.setAttribute('aria-label','Zeile '+(i+1)+' anhören');pl.onclick=()=>playCaps(c.s);
-  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;c.m=1;prevShow();tlDraw();memSoon(true)};
-  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;c.m=1;tlDraw();memSoon(true)};
+  const s=document.createElement('input');s.type='number';s.step='0.05';s.value=c.s;s.title='Start (s)';s.onchange=()=>{UNDO.text.lab='Zeit';c.s=+s.value;c.m=1;retimeSoon(c);prevShow();tlDraw();memSoon(true)};
+  const e=document.createElement('input');e.type='number';e.step='0.05';e.value=c.e;e.title='Ende (s)';e.onchange=()=>{UNDO.text.lab='Zeit';c.e=+e.value;c.m=1;retimeSoon(c);tlDraw();memSoon(true)};
   const t=document.createElement('input');t.type='text';noFix(t);t.value=c.t;t.setAttribute('aria-label','Textzeile '+(i+1));let before=c.t,w0=c.w;
-  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
+  t.oninput=()=>{if(Date.now()-(t._ut||0)>1200)uSync('text','Text in Zeile '+(i+1));t._ut=Date.now();c.t=t.value;UNDO.text.lab='Text in Zeile '+(i+1);uBtns();c.w=capReW(w0,c.t,c.s,c.e);if(c.k0)c.k=1;retimeSoon(c);prevShow(c)};t.onfocus=()=>{before=c.t;w0=c.w;prevShow(c)};
   t.onchange=()=>{if(c.t!==before){uPush({k:'set',el:'Textzeile '+(i+1),v:before+' → '+c.t,where:'Text erkennen'});before=c.t;memSoon(true)}};
   t.onkeydown=ev2=>{if(ev2.altKey&&!ev2.metaKey&&!ev2.ctrlKey&&(ev2.key==='ArrowUp'||ev2.key==='ArrowDown')){ev2.preventDefault();capWordMove(i,ev2.key==='ArrowUp'?-1:1,focusRow);return}
    if(ev2.key==='Backspace'&&i>0&&t.selectionStart===0&&t.selectionEnd===0){ev2.preventDefault();uSync('text','Text in Zeile '+(i+1));const p=CAPS[i-1],pl=p.t.length;
     uPush({k:'set',el:'Zeilen verbunden',v:p.t+' + '+c.t,where:'Text erkennen'});
-    p.t=(p.t+' '+c.t).trim();p.w=p.w&&c.w?p.w.concat(c.w):undefined;p.e=c.e;p.m=p.m&&c.m?1:undefined;CAPS.splice(i,1);capsUI();focusRow(i-1,pl);memSoon(true);return}
+    p.t=(p.t+' '+c.t).trim();p.w=p.w&&c.w?p.w.concat(c.w):undefined;p.e=c.e;p.m=p.m&&c.m?1:undefined;p.a=p.a&&c.a;CAPS.splice(i,1);capsUI();focusRow(i-1,pl);memSoon(true);return}
    if(ev2.key!=='Enter')return;ev2.preventDefault();const pos=t.selectionStart;
    const a=c.t.slice(0,pos).trim(),b=c.t.slice(pos).trim();if(!a||!b)return;uSync('text','Text in Zeile '+(i+1));
    const na=a.replace(/\//g,' ').split(/\s+/).filter(Boolean).length;let mid,wa,wb;
    if(c.w&&na<c.w.length){mid=c.w[na].s;wa=c.w.slice(0,na);wb=c.w.slice(na)}else mid=c.s+(c.e-c.s)*a.length/(a.length+b.length);
    mid=+mid.toFixed(2);uPush({k:'set',el:'Zeile geteilt',v:a+' | '+b,where:'Text erkennen'});
-   CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb,m:c.m});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
+   CAPS.splice(i+1,0,{t:b,s:mid,e:c.e,w:wb,m:c.m,a:c.a,k:c.k,k0:c.k0});c.t=a;c.w=wa;c.e=+Math.max(c.s+0.1,mid-0.02).toFixed(2);capsUI();focusRow(i+1,0);memSoon(true)};
   const x=document.createElement('button');x.textContent='×';x.title='Zeile löschen';x.setAttribute('aria-label','Zeile '+(i+1)+' löschen');x.onclick=()=>{uPush({k:'set',el:'Zeile gelöscht',v:c.t,where:'Text erkennen'});CAPS.splice(i,1);capsUI();memSoon(true)};
   const tm=document.createElement('div');tm.className='tm';tm.append(s,e);
   // v2.49 – „meistens ist das letzte Wort oder das erste vom nächsten Vers zu früh oder zu spät“: ein Griff statt teilen + verbinden

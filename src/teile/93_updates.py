@@ -18,7 +18,7 @@ def self_update():
     if best:
         shutil.copyfile(best, dst)
         logline("UPDATE: v%s → v%s (%s)" % (VERSION, bestv, best))
-        os.execv(sys.executable, [sys.executable, dst] + sys.argv[1:])
+        neu_exec([dst] + sys.argv[1:])
     if me != dst and vtuple(VERSION) > vtuple(file_version(dst) or "0"):
         shutil.copyfile(me, dst)                     # Start aus der App heraus: Arbeitskopie aktuell halten
     app = installed_app()
@@ -33,12 +33,18 @@ def self_update():
                 subprocess.run(["touch", app], capture_output=True)
             except OSError as e:
                 logline("App nicht umbenennbar: %r" % e)
-    if app and vtuple(VERSION) > vtuple(bundle_version(app) or "0"):
+    huelle_rueckfall()
+    fehlt = sys.platform == "darwin" and app and os.environ.get("REELATION_HUELLE") == "fehlt" and not huelle_passt(app) \
+        and not os.path.exists(os.path.join(HOME, ".huelle_aus"))
+    if app and (vtuple(VERSION) > vtuple(bundle_version(app) or "0") or fehlt):
         try:                                         # alte App-Hülle (z. B. v1.5) auf den neuen Starter bringen
             write_app_bundle(app, sys.executable)
             logline("App-Hülle auf v%s aktualisiert" % VERSION)
         except OSError as e:
             logline("App-Hülle nicht aktualisierbar: %r" % e)
+    if sys.platform == "darwin" and app and os.environ.get("REELATION_HUELLE", "fehlt") == "fehlt" and huelle_passt(app) \
+            and not os.path.exists(os.path.join(HOME, ".huelle_aus")):
+        neu_ueber_app(app)
 
 
 # v2.5: Updates kommen von selbst – die App schaut auf GitHub (Branch main) nach einer neueren VERSION, lädt sie nach
@@ -120,4 +126,4 @@ def restart_now():
         self_update()                                    # findet pys/reelgen-x.y.py und ersetzt diesen Prozess
     f = os.path.join(HOME, "pys", "reelgen-%s.py" % UPDATE.get("version"))
     if os.path.isfile(f):
-        os.execv(sys.executable, [sys.executable, f] + sys.argv[1:])
+        neu_exec([f] + sys.argv[1:])

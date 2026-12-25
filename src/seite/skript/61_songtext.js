@@ -9,7 +9,7 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
-  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.m)c.m=1;else if(l.u)c.k=1;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');
+  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a)c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
   let m='';$('txGo').textContent='Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % schon da – Erkennen ergänzt den Rest.';

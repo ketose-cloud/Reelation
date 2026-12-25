@@ -97,19 +97,36 @@ def run_window(url, own_server):
         def icon():
             try:                                          # Dock-Symbol: unser Icon statt der Python-Rakete
                 from AppKit import NSApplication, NSImage
-                ic = os.path.join(bundle_arg() or "", "icon.icns")
+                ic = os.path.join(bundle_arg() or "", "Reelation.icns")
                 from PyObjCTools import AppHelper
-                if os.path.isfile(ic):
+                if os.path.isfile(ic) and not huelle_an():   # als Reelation nimmt der Dock Name und Symbol selbst aus dem App-Paket
                     AppHelper.callAfter(lambda: NSApplication.sharedApplication().setApplicationIconImage_(
                         NSImage.alloc().initWithContentsOfFile_(ic)))
                 def front():                              # normales Programm mit Dock + Menü, Fenster nach vorn
                     app = NSApplication.sharedApplication()
                     app.setActivationPolicy_(0)
                     app.activateIgnoringOtherApps_(True)
+                    try:
+                        m = app.mainMenu().itemAtIndex_(0).submenu()
+                        for i in range(m.numberOfItems()):
+                            it = m.itemAtIndex_(i)
+                            a = it.action() or ""
+                            neu = {"hide:": "Reelation ausblenden", "terminate:": "Reelation beenden",
+                                   "orderFrontStandardAboutPanel:": "Über Reelation"}.get(a.decode() if isinstance(a, bytes) else str(a))
+                            if neu:
+                                it.setTitle_(neu)
+                    except Exception as e:  # noqa
+                        logline("Menü: %r" % e)
                 AppHelper.callAfter(front)
             except Exception:
                 pass
-        webview.start(icon, private_mode=False, storage_path=store)
+        if huelle_an():
+            fenster_daten()
+        webview.start(icon, private_mode=False, storage_path=store, localization={
+            "cocoa.menu.about": "Über", "cocoa.menu.services": "Dienste", "cocoa.menu.view": "Darstellung", "cocoa.menu.edit": "Bearbeiten",
+            "cocoa.menu.hide": "Ausblenden:", "cocoa.menu.hideOthers": "Andere ausblenden", "cocoa.menu.showAll": "Alle einblenden",
+            "cocoa.menu.quit": "Beenden:", "cocoa.menu.fullscreen": "Vollbild", "cocoa.menu.cut": "Ausschneiden", "cocoa.menu.copy": "Kopieren",
+            "cocoa.menu.paste": "Einsetzen", "cocoa.menu.selectAll": "Alles auswählen"})
     except Exception as e:
         logline("Eigenes Fenster ging nicht (%r) → Browser" % e)
         return False

@@ -1,24 +1,31 @@
 // ---- v2.49 Timing neu: dein fertiger Text wird auf den Ton gelegt (Server: align_words). Von Hand gesetzte Zeilen (m) behalten Anfang und
 // Ende, nur ihre Wörter rücken. Von selbst, sobald du mit Tippen fertig bist – dann nur für die geänderten Zeilen.
-let rtT=0,rtBusy=false;const rtDirty=new Set();
-function retimeSoon(c){rtDirty.add(c);clearTimeout(rtT);rtT=setTimeout(()=>retime(true),2500)}
+// v2.53 – „diese Striche machen keinen Sinn … hat nach dem Drücken deutlich besser geklappt, das muss bei allen Modi so gut funktionieren“: jede Zeile
+// merkt sich in a, ob ihre Wörter auf der Stimme liegen (1 = ja, 2 = ging nicht/bewusst so gelassen, fehlt = noch nicht). Was noch fehlt – Text aus dem
+// Gedächtnis, getippt, verschoben – wird von selbst gelegt, spätestens bevor gebaut wird (timingReady). Gilt für alle Modi, weil alle dieselben Zeilen nehmen.
+let rtT=0,rtBusy=false,rtNo='';
+const rtOffen=()=>CAPS.filter(c=>!c.a&&c.t.trim()&&c.e>c.s);
+function retimeSoon(c,ms){if(c)delete c.a;clearTimeout(rtT);rtT=setTimeout(()=>retime(true),ms||2500)}
+async function timingReady(){const t0=Date.now();if(rtNo===regKey()||!song||!(rtBusy||rtOffen().length))return;uToast('Lege den Text noch auf den Ton …');
+ while(Date.now()-t0<25000&&rtNo!==regKey()){if(rtBusy)await new Promise(r=>setTimeout(r,150));else if(rtOffen().length)await retime(true);else return}}
 async function retime(auto){clearTimeout(rtT);if(!song||rtBusy||!CAPS.length){if(auto&&rtBusy)rtT=setTimeout(()=>retime(true),1500);return}
- if(auto){for(const c of[...rtDirty])if(!CAPS.includes(c))rtDirty.delete(c);if(!rtDirty.size)return;if(capSrc||tlDrag){rtT=setTimeout(()=>retime(true),1500);return}}
- const key=regKey(),L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),sig=L.map(c=>c.t+c.s+c.e).join('|'),todo=auto?new Set(rtDirty):null;rtBusy=true;const b=$('capRe');b.disabled=true;if(!auto)$('txMsg').textContent='Lege deinen Text auf den Ton …';
- let r;try{r=await api('/api/align',{song:{id:song.id,start:song.start,end:song.end},lines:L.map(c=>({t:c.t,s:c.s,e:c.e})),lang:$('lang').value,quiet:!!auto})}catch(e){r={error:String(e)}}
+ if(auto){if(rtNo===regKey()||!rtOffen().length)return;if(tlDrag){rtT=setTimeout(()=>retime(true),1500);return}}
+ const key=regKey(),L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),sig=L.map(c=>c.t+c.s+c.e).join('|'),todo=auto?new Set(rtOffen()):null,fix=c=>c.m||auto&&c.k,old=$('txMsg').textContent;rtBusy=true;const b=$('capRe');b.disabled=true;$('txMsg').textContent='⏱ Lege deinen Text auf den Ton …';
+ let r;try{r=await api('/api/align',{song:{id:song.id,start:song.start,end:song.end},lines:L.map(c=>({t:c.t,s:c.s,e:c.e,m:fix(c)&&(!todo||todo.has(c))?1:0})),lang:$('lang').value,quiet:!!auto})}catch(e){r={error:String(e)}}
  rtBusy=false;b.disabled=false;if(regKey()!==key)return;
- if(r.error||!r.lines){if(!auto)$('txMsg').textContent=r.error||'Ging nicht.';rtDirty.clear();return}
- if(L.map(c=>c.t+c.s+c.e).join('|')!==sig||L.some(c=>!CAPS.includes(c))){if(auto)rtT=setTimeout(()=>retime(true),2500);else $('txMsg').textContent='Text hat sich geändert – nochmal drücken.';return}
+ if(r.error||!r.lines){$('txMsg').textContent=auto?old:r.error||'Ging nicht.';if(auto)rtNo=key;return}rtNo='';   // ohne Sprachmodell auf dem Mac: nicht von selbst 1,6 GB laden
+ if(L.map(c=>c.t+c.s+c.e).join('|')!==sig||L.some(c=>!CAPS.includes(c))||tlDrag){if(auto){$('txMsg').textContent=old;rtT=setTimeout(()=>retime(true),2500)}else $('txMsg').textContent='Text hat sich geändert – nochmal drücken.';return}
  uSync('text');let n=0;const use=c=>!todo||todo.has(c);
- L.forEach((c,i)=>{const w=r.lines[i];if(!w||!w.length||!use(c)||w.length!==capToks(c.t).length)return;const p=w.reduce((q,x)=>q+x.p,0)/w.length,sp=w[w.length-1].e-w[0].s,M=c.m||auto&&c.k;
+ L.forEach((c,i)=>{const w=r.lines[i];if(use(c))c.a=2;if(!w||!w.length||!use(c)||w.length!==capToks(c.t).length)return;const p=w.reduce((q,x)=>q+x.p,0)/w.length,sp=w[w.length-1].e-w[0].s,M=fix(c),w1=c.w;
   // passt der Text hier nicht zum Ton (nichts erkannt, alles auf einem Haufen, weit weg, Reihenfolge kaputt) → Finger weg
-  if(p<0.15||sp<0.09*w.length||Math.abs(w[0].s-c.s)>(p>0.5?2.5:1.2)||!M&&(i&&w[0].s<L[i-1].s+0.1||L[i+1]&&w[0].s>(use(L[i+1])&&r.lines[i+1]&&r.lines[i+1].length?Math.max(r.lines[i+1][0].s,L[i+1].s):L[i+1].s)))return;
-  if(!M){const s0=c.s;c.s=+(+w[0].s).toFixed(2);c.ne=1;if(Math.abs(c.s-s0)>0.04)n++}
-  c.w=w.map(x=>({w:x.w,s:M?Math.max(c.s,Math.min(c.e-0.05,x.s)):x.s,e:M?Math.min(c.e,Math.max(c.s,x.e)):x.e}));if(M)c.w[0].s=c.s});
+  if(!M&&(p<0.15||sp<0.09*w.length||Math.abs(w[0].s-c.s)>(p>0.5?2.5:1.2)||i&&w[0].s<L[i-1].s+0.1||L[i+1]&&w[0].s>(use(L[i+1])&&r.lines[i+1]&&r.lines[i+1].length?Math.max(r.lines[i+1][0].s,L[i+1].s):L[i+1].s)))return;
+  if(!M){const s0=c.s;c.s=+(+w[0].s).toFixed(2);c.ne=1;if(Math.abs(c.s-s0)>0.04){n++;c.nn=1}}
+  c.w=w.map(x=>({w:x.w,s:M?Math.max(c.s,Math.min(c.e-0.05,x.s)):x.s,e:M?Math.min(c.e,Math.max(c.s,x.e)):x.e}));if(M)c.w[0].s=c.s;c.a=1;if(!c.nn&&(!w1||w1.length!==c.w.length||w1.some((x,k)=>Math.abs(x.s-c.w[k].s)>0.08)))n++;delete c.nn});
  CAPS.sort((a,b)=>a.s-b.s);CAPS.forEach((c,i)=>{const nx=CAPS[i+1],lim=nx?nx.s-0.03:song.end-song.start;if(c.ne){const le=c.w[c.w.length-1].e;c.e=+Math.max(c.s+0.15,Math.min(le+0.45,lim)).toFixed(2);delete c.ne}else if(nx&&c.e>nx.s)c.e=+Math.max(c.s+0.1,lim).toFixed(2)});
- rtDirty.clear();const a=document.activeElement,ri=a&&a.closest&&a.closest('#caps')?+a.closest('.cap').dataset.i:-1,cur=ri>=0?[a.selectionStart,a.selectionEnd]:null,sc=$('caps').scrollTop;if(ri>=0)a.dispatchEvent(new Event('change'));   // Korrektur erst ins Lern-Log
+ const a=document.activeElement,ri=a&&a.closest&&a.closest('#caps')?+a.closest('.cap').dataset.i:-1,cur=ri>=0?[a.selectionStart,a.selectionEnd]:null,sc=$('caps').scrollTop;if(ri>=0)a.dispatchEvent(new Event('change'));   // Korrektur erst ins Lern-Log
  UNDO.text.lab='Timing neu';capsUI();$('caps').scrollTop=sc;if(ri>=0){const el=$('caps').querySelectorAll('input[type=text]')[ri];if(el){el.focus({preventScroll:true});try{el.setSelectionRange(cur[0],cur[1])}catch(e){}}}
- memSoon(true);if(!auto||n)$('txMsg').textContent=n?'⏱ '+n+(n===1?' Zeile':' Zeilen')+' neu getimt – ⌘Z macht es rückgängig':'⏱ Passt schon – nichts verschoben';ev('retime',{auto:!!auto,n})}
+ memSoon(!auto||CAPS_EDITED);$('txMsg').textContent=n?'⏱ '+n+(n===1?' Zeile':' Zeilen')+' auf den Ton gelegt – ⌘Z macht es rückgängig':auto?old:'⏱ Passt schon – nichts verschoben';if(capSrc)capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>capNow)));
+ if(STEP==='rec'&&typeof recDraw==='function'){recDraw();if(!recProbe)recShowTl(recT)}ev('retime',{auto:!!auto,n})}
 $('capRe').onclick=()=>retime(false);
 const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#ff00d4','#00f0ff','#39ff14','#ffe600','#ff2a2a','#8a2bff','#ff7a00'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
 function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
