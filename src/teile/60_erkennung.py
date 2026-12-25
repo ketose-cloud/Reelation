@@ -457,6 +457,8 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None, spur=True):
             separate_vocals(path, a0, dur, wav, say)
             say("Stimme vom Beat getrennt (%.0f s)" % (time.time() - t0), 40)
             done = True
+        except JobCancel:                                # nur verdrängt/abgebrochen – kein Fehler
+            raise
         except Exception as e:
             logline("STIMM-TRENNUNG FEHLER: %s" % str(e)[-300:])
             say("Stimm-Trennung ging nicht – erkenne ohne")

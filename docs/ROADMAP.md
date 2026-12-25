@@ -633,3 +633,10 @@
 **Bewusst nicht:** Text automatisch von einer Sprach-KI „verbessern“ lassen, eigenes Modell trainieren, SAM2Matting (nicht frei nutzbar), Umzug auf Swift, Vecteezy/Storyblocks/Videvo/Mixkit.
 **Vom Nutzer abgelehnt:** Coverr.
 **Nach v2.56 auf dem Mac prüfen:** Text live über dem Bild beim Abspielen, Einstellung tauschen (Ton/Bild am Übergang), Erkennung vorab (merkt man den Lüfter?), „MODELL-TEST ERGEBNIS“ und „SONG-ENERGIE“ im Bericht, Gesangsspur mit echter Aufnahme.
+
+## v2.57 – erledigt (2026-12-25), aus dem Bericht vom 25.12. 05:10
+- [x] Tippen wie von Hand mit Vertippern, schneller bei schnellen Stellen; gleiche Vertipper in Vorschau und Video
+- [x] iPhone-HDR (HLG/PQ) mit eigener Farbtabelle, alte eigene Clips rechnen sich einmal neu
+- [x] „Quelle“-Link bei eigenen Clips weg; abgebrochene Stimm-Trennung steht nicht mehr als Fehler im Log
+- [ ] Auf dem Mac prüfen: Farben an einer echten iPhone-Aufnahme (Dolby Vision 8.4), Dauer bei 4K
+- [ ] Tippen auch in Vollschreiben?

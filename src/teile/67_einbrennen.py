@@ -333,9 +333,11 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
                 x["ende"] = files[(n_ - 1) % n_v]
             elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
                 x["seq"], x["stufen"] = [], True
+                schon = {}
                 for j, (t0, rv) in enumerate(plan):
-                    f_ = png if rv is None else caption_png(t, style, W, H, c_, random.Random(rs),
-                                                            os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    f_ = png if rv is None else schon.get(rv) or caption_png(t, style, W, H, c_, random.Random(rs),
+                                                                             os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    schon[rv] = f_
                     x["seq"].append((f_, (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
             else:
                 x["seq"] = [(png, b - a + 0.1)]

@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",
+              "Tippen kommt bei schnellen Stellen mit – die Wörter stehen, während du sie sagst",
+              "iPhone-Videos (HDR) haben wieder die richtigen Farben. Schon geladene werden von selbst neu gerechnet"]),
     ("2.56", ["Einzelne Einstellung tauschen: im fertigen Video unten antippen, rechts eine andere Stelle nehmen – der Rest bleibt genau so",
               "Inhalt verschieben: gleicher Clip, andere Stelle. Einfach im Streifen ziehen",
               "Text-Stil wechseln geht sofort – der Text steht live über dem Bild, eingebrannt wird im Hintergrund",

@@ -216,16 +216,17 @@ def _cap_vref(f, upper, text=""):
     return float(max(top, -f.getbbox("dhklb", anchor="ls")[1])), float(max(0, f.getbbox("gjpqy", anchor="ls")[3]))
 
 
-def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
+def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0), rand=0):
     """Eine Zeile als L-Maske, waagrecht eng beschnitten nach der VOLLEN Zeile (Teil-Einblendungen stehen gleich), senkrecht
     v2.31 der volle Schriftrahmen – gibt (Maske, Zähler, Grundlinie in der Maske) zurück.
-    reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen."""
+    reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen,
+    ("t", k, falsch, cursor) = getippt: k richtige Zeichen, dann die vertippten, dann der Strich (rand = Platz dafür am Zeilenende)."""
     from PIL import Image, ImageDraw
     asc, desc = f.getmetrics()
     widths = [f.getlength(w) for w in words]
     tw = sum(widths) + sum(gaps)
     m = int(f.size * 0.5)
-    im = Image.new("L", (int(tw) + 2 * m, asc + desc + 2 * m), 0)
+    im = Image.new("L", (int(tw) + 2 * m + int(rand), asc + desc + 2 * m), 0)
     part = Image.new("L", im.size, 0) if reveal else None
     d, dp = ImageDraw.Draw(im), ImageDraw.Draw(part) if reveal else None
     x, (wi, ci) = float(m), start
@@ -236,11 +237,21 @@ def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
                 dp.text((x, m), w, font=f, fill=255 if len(reveal) < 3 or wi < reveal[2] else 110)
             elif reveal[0] == "c" and ci < reveal[1]:
                 dp.text((x, m), w[:max(0, reveal[1] - ci)], font=f, fill=255)
+            elif reveal[0] == "t" and ci <= reveal[1]:
+                k = reveal[1] - ci
+                dp.text((x, m), w[:k], font=f, fill=255)
+                if k <= len(w) and (reveal[2] or reveal[3]):     # hier steht die Hand gerade
+                    xe = x + f.getlength(w[:k])
+                    dp.text((xe, m), reveal[2], font=f, fill=255)
+                    if reveal[3]:
+                        xe += f.getlength(reveal[2]) + f.size * 0.07
+                        hb = f.getbbox("H")
+                        dp.rectangle((xe, m + hb[1] - f.size * 0.01, xe + max(2, f.size * 0.055), m + asc + f.size * 0.03), fill=255)
         wi += 1
         ci += len(w) + 1
         x += ww + (gaps[j] if j < len(gaps) else 0)
     bb = im.getbbox() or (0, 0, 1, 1)
-    out = (part if reveal else im).crop((bb[0], 0, bb[2], im.height))
+    out = (part if reveal else im).crop((bb[0], 0, bb[2] + int(rand), im.height))
     if sy != 1.0:
         out = out.resize((out.width, max(1, int(round(out.height * sy)))), Image.LANCZOS)
     return out, (wi, ci), (m + asc) * sy
@@ -364,7 +375,9 @@ def cap_masks(text, style, W, H, reveal=None):
         if reveal and reveal[0] == "l":                 # v2.30 „2 Zeilen zusammen“: Zeile für Zeile, wie gerappt
             im = full if li < reveal[1] else Image.new("L", full.size, 0)
         else:
-            im = _cap_line_mask(l, f, gaps, sy, reveal, start)[0] if reveal else full
+            tippt = bool(reveal) and reveal[0] == "t"
+            rv = reveal[:3] + (0,) if tippt and r == 1 else reveal       # Schreibschrift läuft über den Strich – dort ohne
+            im = _cap_line_mask(l, f, gaps, sy, rv, start, s * 0.9 if tippt and r == 0 else 0)[0] if reveal else full
         if r == 1:                                      # Schreibschrift schräg drüber
             im = im.rotate(7, resample=Image.BICUBIC, expand=True)
             px -= (im.width - full.width) / 2

@@ -28,13 +28,13 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
 // er zählt für „Text ↔ Bild“, deshalb ✎ zum Ändern.
 // v2.21: Der Ordner Downloads › Reel-Clips IST die Sammlung – von Pexels direkt dort speichern, taucht hier von selbst auf
 // (alle 4 s nachsehen, solange die Clips offen sind). Was neu dazukommt, während die App offen ist, wird gleich ausgewählt.
-const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];
+const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];const ownKey=l=>l.map(c=>c.id+':'+c.term+':'+c.preview).join('|');
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
- const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=r.clips.map(c=>c.id+':'+c.term).join('|');
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
  const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
- if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));
+ if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
  const msg=$('ownMsg');
  if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
@@ -51,7 +51,7 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
-function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
+function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=ownKey(OWN);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
  ed.onclick=e=>{e.stopPropagation();const i=document.createElement('input');i.className='tagIn';i.value=c.term;i.onclick=x=>x.stopPropagation();
   let done=false;const save=async()=>{if(done)return;done=true;const t=i.value.trim();if(!t||t===c.term){i.remove();return}
@@ -59,7 +59,7 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
   i.onkeydown=x=>{x.stopPropagation();if(x.key==='Enter')save();if(x.key==='Escape'){done=true;i.remove()}};i.onblur=save;d.appendChild(i);i.focus();i.select()};
  const del=document.createElement('button');del.className='del';del.textContent='🗑';del.title='Aus deinen Clips entfernen';let t0=0;
  del.onclick=async e=>{e.stopPropagation();if(!del.classList.contains('warn')){del.classList.add('warn');del.textContent='Weg?';clearTimeout(t0);t0=setTimeout(()=>{del.classList.remove('warn');del.textContent='🗑'},3000);return}
-  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
+  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=ownKey(OWN);sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
  ed.ondblclick=del.ondblclick=e=>{e.stopPropagation();e.preventDefault()};   // v2.28: 2× tippen auf 🗑 = Doppelklick → öffnete groß
  d.append(ed,del)}
 async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
@@ -67,7 +67,7 @@ async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg'
  for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird hochgeladen und vorbereitet …';
   let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
   if(j.error){msg.textContent='⚠ '+j.error;continue}
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
+  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
  $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
  if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
@@ -109,7 +109,7 @@ function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdow
 function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip').forEach(e=>{e.querySelector('.num').textContent=ids.indexOf(e.dataset.id)+1})}
 let modalClip=null;
 function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b.innerHTML='';b.appendChild(mediaEl(c,true));
- $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
+ $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('mLink').hidden=!!c.own;$('modal').hidden=false;upd()}
 // v2.17 – Bericht 20:38: „nach so 'nem gefinishten Video einen Knopf, um von neu anzufangen … nicht löschen, frische Instanz“.
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
 function ergLeer(){ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';

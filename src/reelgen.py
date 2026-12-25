@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.56"
+VERSION = "2.57"
 
 
 CHANGELOG = [
+    ("2.57", ["Tippen wie von Hand: ungleicher Rhythmus, blinkender Strich, ab und zu verschrieben, gelöscht und verbessert",
+              "Tippen kommt bei schnellen Stellen mit – die Wörter stehen, während du sie sagst",
+              "iPhone-Videos (HDR) haben wieder die richtigen Farben. Schon geladene werden von selbst neu gerechnet"]),
     ("2.56", ["Einzelne Einstellung tauschen: im fertigen Video unten antippen, rechts eine andere Stelle nehmen – der Rest bleibt genau so",
               "Inhalt verschieben: gleicher Clip, andere Stelle. Einfach im Streifen ziehen",
               "Text-Stil wechseln geht sofort – der Text steht live über dem Bild, eingebrannt wird im Hintergrund",
@@ -2743,11 +2746,12 @@ def own_path(cid):
 
 def own_clip(e):
     """Listeneintrag → Clip, wie ihn die Oberfläche und build() kennen."""
-    u = "/own/" + urllib.parse.quote(e["file"])
+    v = "?v=%d" % e["farb"] if e.get("hdr") else ""      # neu gerechnet → das Fenster darf nicht das alte Bild aus dem Speicher nehmen
+    u = "/own/" + urllib.parse.quote(e["file"]) + v
     return {"id": e["id"], "dur": e["dur"], "var": [[e["w"], e["h"], u]], "term": e.get("term") or "eigener Clip",
             "src": e.get("src") or "Eigener Clip", "page": "Datei: " + (e.get("name") or e["file"]),
-            "thumb": "/own/" + urllib.parse.quote(e["thumb"]) if e.get("thumb") else "",
-            "preview": "/own/" + urllib.parse.quote(e["prev"]) if e.get("prev") else u, "own": True, "guess": bool(e.get("guess"))}
+            "thumb": "/own/" + urllib.parse.quote(e["thumb"]) + v if e.get("thumb") else "",
+            "preview": "/own/" + urllib.parse.quote(e["prev"]) + v if e.get("prev") else u, "own": True, "guess": bool(e.get("guess"))}
 
 
 def name_term(name):
@@ -2826,15 +2830,58 @@ def media_color(path):
     return {"codec": v.group(1), "pix": pix, "bits": bits, "hdr": hdr, "bt2020": "bt2020" in tags}
 
 
+HDR_VER = 2          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+
+
+def hdr_lut(art):
+    """v2.57 – Bericht 25.12. „kommt auf meine iPhone-Aufnahme nicht klar“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg
+    gleich. Vorher zscale+tonemap: Weiß lag bei 100 statt 203 Nits und jeder Farbkanal wurde einzeln gestaucht → Fassaden platt, Laub neon.
+    Jetzt nach BT.2408: normales Weiß = 203 Nits, darüber laufen die Lichter weich aus, der Farbton bleibt."""
+    path = os.path.join(LUT_DIR, "hdr_%s_v%d.cube" % (art, HDR_VER))
+    if os.path.isfile(path):
+        return path
+    np = lazy_import("numpy", ["numpy"])
+    n = 65
+    g = np.linspace(0, 1, n)
+    b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")     # .cube: Rot läuft am schnellsten
+    e = np.stack([r_, g_, b_], axis=-1).reshape(-1, 3)
+    if art == "hlg":
+        s = np.where(e <= 0.5, e * e / 3.0, (np.exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0)
+        y = np.maximum(s @ np.array([0.2627, 0.6780, 0.0593]), 1e-9)
+        nits = 1000.0 * s * (y ** 0.2)[:, None]          # Anzeige-Kennlinie für einen 1000-Nits-Schirm
+    else:
+        p_ = np.power(e, 1 / 78.84375)
+        nits = 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125)
+    c = np.minimum(nits, 4000.0) / 203.0
+    c = c @ np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T    # BT.2020 → Rec.709
+    y = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722]), 0)[:, None]
+    lo = np.minimum(c.min(axis=1, keepdims=True), 0)     # Farben außerhalb von Rec.709: Richtung Grau holen statt abschneiden
+    c = y + (c - y) * np.where(lo < 0, y / np.maximum(y - lo, 1e-9), 1.0)
+
+    def knie(x, k=0.7, top=1000.0 / 203.0):              # bis 70 % unverändert, darüber weich bis Weiß
+        t = np.clip((x - k) / (top - k), 0, 1)
+        m = (top - k) / (1 - k)
+        return np.where(x <= k, x, k + (1 - k) * t * m / (1 + t * (m - 1)))
+    mx = np.maximum(c.max(axis=1, keepdims=True), 1e-9)
+    ton = c * knie(mx) / mx                              # Farbton bleibt …
+    c = ton + (knie(c) - ton) * 0.35                     # … sehr helle Farben werden etwas blasser, wie auf Film
+    c = np.power(np.clip(c, 0, 1), 1 / 2.2)
+    os.makedirs(LUT_DIR, exist_ok=True)
+    tmp = path + ".part%d" % threading.get_ident()
+    with open(tmp, "w") as f:
+        f.write("LUT_3D_SIZE %d\n" % n)
+        f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in c) + "\n")
+    os.replace(tmp, path)
+    return path
+
+
 def sdr_chain(col):
-    """ffmpeg-Filter: HDR (HLG/PQ) → SDR Rec.709. Mit zscale echte Tonwert-Abbildung (HLG: mobius, PQ: hable), sonst Näherung."""
+    """ffmpeg-Filter: HDR (HLG/PQ) → SDR Rec.709 über hdr_lut()."""
     if not col.get("hdr"):
         return "colorspace=all=bt709:iall=bt2020:format=yuv420p" if col.get("bt2020") else ""
-    tin = "arib-std-b67" if col["hdr"] == "hlg" else "smpte2084"
-    if ff_has("filters", "zscale"):
-        return ("zscale=tin=%s:min=bt2020nc:pin=bt2020:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-                "tonemap=tonemap=%s:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p" % (tin, "mobius" if col["hdr"] == "hlg" else "hable"))
-    return "colorspace=all=bt709:iall=bt2020:itrc=bt2020-10:format=yuv420p"     # HLG ist SDR-verträglich – Farben grob umrechnen
+    return ("scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,lut3d=file=%s:interp=tetrahedral,"
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+            % ff_quote(hdr_lut(col["hdr"])))
 
 
 def h264_args(q="hq"):
@@ -2868,7 +2915,7 @@ def rec_prepare(src, dst, short=1440, audio=True, say=None):
         return src, ""
     k = min(1.0, float(short) / max(1, min(sw, sh)))
     W, H = int(sw * k) // 2 * 2, int(sh * k) // 2 * 2
-    vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos" % (W, H), "setsar=1", "format=yuv420p") if x)
+    vf = ",".join(x for x in ("scale=%d:%d:flags=lanczos" % (W, H), sdr_chain(col), "setsar=1", "format=yuv420p") if x)
     desc = "%s %d×%d%s%s → H.264 %d×%d" % (codec.upper() if codec != "prores" else "ProRes", sw, sh,
                                           " %d Bit" % col["bits"] if col.get("bits", 8) > 8 else "",
                                           " " + col["hdr"].upper() if col.get("hdr") else "", W, H)
@@ -2918,21 +2965,23 @@ def own_inbox():
     return d
 
 
-def own_import(tmp, name, src_file=None):
+def own_import(tmp, name, src_file=None, neu=None):
     """Datei vorbereiten: aufrecht drehen, höchstens 2560 px, H.264 ohne Ton, Vorschau + Standbild. Das Original (src_file im
-    Ordner Reel-Clips) bleibt unangetastet. → (Eintrag, schon_da) – gleicher Inhalt schon da → der alte Eintrag."""
+    Ordner Reel-Clips) bleibt unangetastet. → (Eintrag, schon_da) – gleicher Inhalt schon da → der alte Eintrag.
+    neu = alter Eintrag: denselben Clip neu vorbereiten (Begriff, Reihenfolge und Dateiname bleiben)."""
     os.makedirs(OWN, exist_ok=True)
     digest = file_sha1(tmp)
     with OWN_LOCK:
         old = next((x for x in own_list() if x.get("sha1") == digest), None)
-    if old and os.path.isfile(os.path.join(OWN, old["file"])):
+    if old and not neu and os.path.isfile(os.path.join(OWN, old["file"])):
         return old, True
     info = media_probe(tmp)
     if not info or info[2] < 0.5:
         raise UserError("„%s“ kann ich nicht als Video lesen." % name)
     w, h, dur, codec, rot = info
     cid = "own_" + digest[:12]
-    dst = os.path.join(OWN, cid + ".mp4")
+    ziel = os.path.join(OWN, cid + ".mp4")
+    dst = os.path.join(OWN, ".neu_" + cid + ".mp4")      # erst fertig rechnen, dann an seinen Platz
     if rot in (90, 270):
         w, h = h, w
     sc = min(1.0, 2560.0 / max(w, h))
@@ -2943,14 +2992,17 @@ def own_import(tmp, name, src_file=None):
                 and tmp.lower().endswith((".mp4", ".m4v", ".mov")):
             run_ff(["-i", tmp, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", dst])
         else:
-            vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H)) if x)
-            ff_h264(["-i", tmp, "-map", "0:v:0", "-vf", vf], ["-an", "-movflags", "+faststart", dst])
+            vf = ",".join(x for x in ("scale=%d:%d:flags=lanczos,setsar=1" % (W, H), sdr_chain(col), "format=yuv420p") if x)
+            ff_h264(["-i", tmp, "-map", "0:v:0", "-vf", vf], ["-an", "-movflags", "+faststart", "-color_primaries", "bt709", "-color_trc", "bt709",
+                                                              "-colorspace", "bt709", dst])
     except Exception:
         try:
             os.remove(dst)
         except OSError:
             pass
         raise
+    os.replace(dst, ziel)
+    dst = ziel
     info = media_probe(dst) or (W, H, dur, "h264", 0)
     W, H, dur = info[0], info[1], info[2]
     pv, th = cid + "_prev.mp4", cid + "_thumb.jpg"
@@ -2962,18 +3014,24 @@ def own_import(tmp, name, src_file=None):
         run_ff(["-ss", "%.2f" % (t0 + 0.5), "-i", dst, "-frames:v", "1", "-vf", "scale=%d:-2" % (pw * 2), "-q:v", "4", os.path.join(OWN, th)])
     except Exception as e:
         logline("Eigener Clip Vorschau: %s" % str(e)[-200:])
-    term, guess = name_term(name), False
+    term, guess = (neu.get("term"), bool(neu.get("guess"))) if neu else (name_term(name), False)
     if not term:
         term, guess = clip_guess(dst, dur), True
     src = "Pexels (selbst geladen)" if "pexels" in name.lower() else "Pixabay (selbst geladen)" if "pixabay" in name.lower() else "Eigener Clip"
     e = {"id": cid, "file": os.path.basename(dst), "prev": pv if os.path.isfile(os.path.join(OWN, pv)) else "",
          "thumb": th if os.path.isfile(os.path.join(OWN, th)) else "", "w": W, "h": H, "dur": round(dur, 2),
          "term": term or "eigener Clip", "guess": guess, "name": os.path.basename(name)[:120], "src": src, "sha1": digest,
-         "added": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(), "src_file": src_file}
+         "added": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(), "src_file": src_file, "hdr": col.get("hdr") or "",
+         "farb": HDR_VER}
     with OWN_LOCK:
-        lst = [x for x in own_list() if x["id"] != cid]
-        own_save([e] + lst)
-    logline("EIGENER CLIP: %s → %s (%dx%d, %.1f s, „%s“%s)" % (name, e["file"], W, H, dur, e["term"], ", Bild-KI geraten" if guess else ""))
+        lst = own_list()
+        if neu:
+            e.update({k: neu[k] for k in ("added", "t") if k in neu})
+            own_save([e if x["id"] == cid else x for x in lst])
+        else:
+            own_save([e] + [x for x in lst if x["id"] != cid])
+    logline("EIGENER CLIP%s: %s → %s (%dx%d, %.1f s, „%s“%s%s)" % (" neu gerechnet" if neu else "", name, e["file"], W, H, dur, e["term"],
+                                                                 ", Bild-KI geraten" if guess else "", ", HDR (%s) → normal" % e["hdr"].upper() if e["hdr"] else ""))
     return e, False
 
 
@@ -3069,6 +3127,25 @@ def own_scan(settle=3):
             OWN_BUSY.discard(f)
 
 
+def own_farben():
+    """v2.57: Clips, die mit einer alten HDR-Umrechnung vorbereitet wurden (iPhone), einmal neu rechnen – alles andere nur abhaken."""
+    d = own_inbox()
+    for e in own_list():
+        if e.get("farb") == HDR_VER or not e.get("src_file"):
+            continue
+        p = os.path.join(d, e["src_file"])
+        if not os.path.isfile(p):
+            continue
+        try:
+            if media_color(p).get("hdr"):
+                own_import(p, e.get("name") or e["src_file"], src_file=e["src_file"], neu=e)
+                continue
+        except Exception as ex:                          # klappt es nicht, bleibt die alte Fassung – nicht alle 3 s nochmal versuchen
+            logline("EIGENER CLIP neu rechnen ging nicht (%s): %s" % (e["src_file"], str(ex)[-200:]))
+        with OWN_LOCK:
+            own_save([dict(x, farb=HDR_VER) if x["id"] == e["id"] else x for x in own_list()])
+
+
 def own_unique(d, name):
     base, ext = os.path.splitext(os.path.basename(name) or "clip.mp4")
     nm, k = base + (ext or ".mp4"), 2
@@ -3083,6 +3160,7 @@ def own_watch():
         OWN_WAKE.clear()
         try:
             own_scan(1 if quick else 3)
+            own_farben()
         except Exception as e:
             logline("Ordner Reel-Clips: %r" % e)
         OWN_WAKE.wait(3)
@@ -7750,6 +7828,8 @@ def asr_audio(path, start, end, sep=False, say=lambda m, *a: None, spur=True):
             separate_vocals(path, a0, dur, wav, say)
             say("Stimme vom Beat getrennt (%.0f s)" % (time.time() - t0), 40)
             done = True
+        except JobCancel:                                # nur verdrängt/abgebrochen – kein Fehler
+            raise
         except Exception as e:
             logline("STIMM-TRENNUNG FEHLER: %s" % str(e)[-300:])
             say("Stimm-Trennung ging nicht – erkenne ohne")
@@ -8906,16 +8986,17 @@ def _cap_vref(f, upper, text=""):
     return float(max(top, -f.getbbox("dhklb", anchor="ls")[1])), float(max(0, f.getbbox("gjpqy", anchor="ls")[3]))
 
 
-def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
+def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0), rand=0):
     """Eine Zeile als L-Maske, waagrecht eng beschnitten nach der VOLLEN Zeile (Teil-Einblendungen stehen gleich), senkrecht
     v2.31 der volle Schriftrahmen – gibt (Maske, Zähler, Grundlinie in der Maske) zurück.
-    reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen."""
+    reveal: None = alles, ("w", k) = die ersten k Wörter (über alle Zeilen gezählt), ("c", k) = die ersten k Zeichen,
+    ("t", k, falsch, cursor) = getippt: k richtige Zeichen, dann die vertippten, dann der Strich (rand = Platz dafür am Zeilenende)."""
     from PIL import Image, ImageDraw
     asc, desc = f.getmetrics()
     widths = [f.getlength(w) for w in words]
     tw = sum(widths) + sum(gaps)
     m = int(f.size * 0.5)
-    im = Image.new("L", (int(tw) + 2 * m, asc + desc + 2 * m), 0)
+    im = Image.new("L", (int(tw) + 2 * m + int(rand), asc + desc + 2 * m), 0)
     part = Image.new("L", im.size, 0) if reveal else None
     d, dp = ImageDraw.Draw(im), ImageDraw.Draw(part) if reveal else None
     x, (wi, ci) = float(m), start
@@ -8926,11 +9007,21 @@ def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0)):
                 dp.text((x, m), w, font=f, fill=255 if len(reveal) < 3 or wi < reveal[2] else 110)
             elif reveal[0] == "c" and ci < reveal[1]:
                 dp.text((x, m), w[:max(0, reveal[1] - ci)], font=f, fill=255)
+            elif reveal[0] == "t" and ci <= reveal[1]:
+                k = reveal[1] - ci
+                dp.text((x, m), w[:k], font=f, fill=255)
+                if k <= len(w) and (reveal[2] or reveal[3]):     # hier steht die Hand gerade
+                    xe = x + f.getlength(w[:k])
+                    dp.text((xe, m), reveal[2], font=f, fill=255)
+                    if reveal[3]:
+                        xe += f.getlength(reveal[2]) + f.size * 0.07
+                        hb = f.getbbox("H")
+                        dp.rectangle((xe, m + hb[1] - f.size * 0.01, xe + max(2, f.size * 0.055), m + asc + f.size * 0.03), fill=255)
         wi += 1
         ci += len(w) + 1
         x += ww + (gaps[j] if j < len(gaps) else 0)
     bb = im.getbbox() or (0, 0, 1, 1)
-    out = (part if reveal else im).crop((bb[0], 0, bb[2], im.height))
+    out = (part if reveal else im).crop((bb[0], 0, bb[2] + int(rand), im.height))
     if sy != 1.0:
         out = out.resize((out.width, max(1, int(round(out.height * sy)))), Image.LANCZOS)
     return out, (wi, ci), (m + asc) * sy
@@ -9054,7 +9145,9 @@ def cap_masks(text, style, W, H, reveal=None):
         if reveal and reveal[0] == "l":                 # v2.30 „2 Zeilen zusammen“: Zeile für Zeile, wie gerappt
             im = full if li < reveal[1] else Image.new("L", full.size, 0)
         else:
-            im = _cap_line_mask(l, f, gaps, sy, reveal, start)[0] if reveal else full
+            tippt = bool(reveal) and reveal[0] == "t"
+            rv = reveal[:3] + (0,) if tippt and r == 1 else reveal       # Schreibschrift läuft über den Strich – dort ohne
+            im = _cap_line_mask(l, f, gaps, sy, rv, start, s * 0.9 if tippt and r == 0 else 0)[0] if reveal else full
         if r == 1:                                      # Schreibschrift schräg drüber
             im = im.rotate(7, resample=Image.BICUBIC, expand=True)
             px -= (im.width - full.width) / 2
@@ -9084,6 +9177,93 @@ def cap_masks(text, style, W, H, reveal=None):
     out_meta = {"main": main, "l0": M + pos[0][2] - t0 / 2.0, "lines": len(rend), "rows": rows,
                 "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
     return out, out_meta
+
+
+TIPP_NACHBAR = dict(zip("qwertzuiopüasdfghjklöäyxcvbnm", ("wa", "qes", "wrd", "etf", "rzg", "tuh", "zij", "uok", "ipl", "oüö", "pä", "qsy", "adwx",
+                                                          "sfec", "dgrv", "fhtb", "gjzn", "hkum", "jlio", "kö", "läp", "öü", "axs", "ycs", "xvd", "cbf",
+                                                          "vng", "bmh", "nk")))
+
+
+def tipp_plan(words, ts, dur, rnd):
+    """v2.57 – „mehr wie wenn jemand gerade in Echtzeit selber tippt, ein bisschen vor und zurück, auch mal verschreiben … bei schnellen
+    Passagen zu langsam“. words = gesetzte Wörter, ts = Einsätze ab Zeilenstart. Gibt [(Zeit, ("t", richtige Zeichen, falsche, Strich) oder None)].
+    Vorher begann jedes Wort erst mit seinem Einsatz und brauchte 0,05 s je Buchstabe → immer hinterher. Jetzt läuft die Hand etwas voraus: das
+    Wort ist fertig, während du es sagst; je schneller du rappst, desto mehr Buchstaben je Bild. Vertipper nur, wo Luft ist (höchstens einer
+    je Zeile, in langen zwei) – der Text ist dadurch nie später dran."""
+    n = len(words)
+    lue = [max(0.02, (ts[k + 1] if k + 1 < n else dur) - ts[k]) for k in range(n)]
+    ende = max(0.1, dur - min(0.3, 0.35 * dur))          # danach steht die Zeile fertig da
+    zu = [min(ende, ts[k] + min(0.24, 0.45 * lue[k])) for k in range(n)]                    # Wort k fertig
+    spaet = [min(ende, ts[k] + min(0.5, 0.62 * lue[k])) for k in range(n)]                  # so spät darf es mit Vertipper werden
+    for k in range(n - 2, -1, -1):
+        zu[k] = min(zu[k], zu[k + 1] - min(0.034, zu[k + 1] / (k + 2)))
+    ev, frei, off = [], 0.0, 0
+    offen = 2 if dur > 2.6 else 1
+    for k, w in enumerate(words):
+        natur = 0.055 * len(w)
+        fehler = None
+        if offen and len(w) >= 4 and w.isalpha() and rnd.random() < 0.6:
+            los = max(frei, ts[k] - 0.2)
+            luft = spaet[k] - los - 0.04 * len(w)
+            m = 2 if luft > 0.42 else 1 if luft > 0.31 else 0 if luft > 0.2 else -1       # so viele Buchstaben tippt er noch weiter, bevor er es merkt
+            i = rnd.randint(1, len(w) - 2)
+            m = min(m, len(w) - i - 1)
+            if m >= 0:
+                if m and w[i].lower() != w[i + 1].lower() and rnd.random() < 0.4:
+                    falsch = w[i + 1] + w[i] + w[i + 2:i + 1 + m]                          # Dreher („Hled“)
+                    if w[i].isupper() != w[i + 1].isupper():
+                        falsch = falsch.lower()
+                else:
+                    c = rnd.choice(TIPP_NACHBAR.get(w[i].lower(), "e"))                    # Taste daneben
+                    falsch = (c.upper() if w[i].isupper() else c) + w[i + 1:i + 1 + m]
+                fehler, offen = (i, falsch), offen - 1
+        if fehler:
+            i, falsch = fehler
+            fin = min(spaet[k], max(zu[k], los + 0.04 * len(w) + 0.2 + 0.1 * (len(falsch) - 1)))
+            takt = [("z", j) for j in range(1, i + 1)] + [("f", j) for j in range(1, len(falsch) + 1)] + [("p", 0)] + \
+                   [("f", j) for j in range(len(falsch) - 1, -1, -1)] + [("z", j) for j in range(i + 1, len(w) + 1)]
+        else:
+            fin = max(zu[k], frei + 0.001)
+            los = max(frei, min(ts[k], fin - 0.03), fin - natur) if k else 0.0
+            los = max(los, ts[k] - 0.15)
+            los = min(los, fin)
+            takt = [("z", j) for j in range(1, len(w) + 1)]
+        gew = []                                         # jede Taste anders lang: Wortanfang zögert, doppelte Buchstaben gehen schnell
+        for art, j in takt:
+            g = math.exp(rnd.gauss(0, 0.38))
+            if art == "z":
+                g *= 1.4 if j == 1 and k else 0.6 if j > 1 and w[j - 1].lower() == w[j - 2].lower() else 1.0
+            gew.append(2.6 if art == "p" else 0.75 if art == "f" and j < len(fehler[1]) and gew and takt[len(gew) - 1][0] in "pf"
+                       and takt[len(gew) - 1][1] != j - 1 else g)
+        summe, lauf = sum(gew), 0.0
+        steht = off
+        for (art, j), g in zip(takt, gew):
+            lauf += g
+            t = los + (fin - los) * lauf / summe
+            if art == "z":
+                steht = off + j
+                ev.append((t, ("t", steht, "", 1)))
+            elif art == "f":
+                ev.append((t, ("t", steht, fehler[1][:j], 1)))
+        frei = fin
+        off += len(w) + 1
+    out = [(0.0, ("t", 0, "", 1))]
+    for t, r in ev:                                      # auf Bilder legen: der letzte Stand je Bild zählt
+        t = round(max(0.0, t) * 30) / 30.0
+        if t - out[-1][0] < 0.02:
+            out[-1] = (out[-1][0], r)
+        else:
+            out.append((t, r))
+    if out[0][1][1] == 0 and len(out) > 1 and not out[0][1][2]:      # nie mit einer leeren Zeile anfangen
+        out[0] = (0.0, ("t", 1, "", 1))
+    t, an, voll = out[-1][0], False, out[-1][1]          # fertig: der Strich blinkt noch kurz, dann steht nur der Text
+    while t + 0.3 < min(dur - 0.12, out[-1][0] + 9) and len(out) and t < ev[-1][0] + 2.0:
+        t += 0.3
+        out.append((t, voll if an else None))
+        an = not an
+    if out[-1][1] is not None:
+        out.append((min(max(out[-1][0] + 0.034, dur - 0.1), out[-1][0] + 0.3), None))
+    return out
 
 
 def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
@@ -9146,31 +9326,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
             last = out[-1][0] if out else 0.0
             out.append((min(dur - 0.05, max(last + 0.067, steps[-1][0])), None))
         return out
-    if anim == "tippen" and ws and len(ws) == len(words) and len(words) > 1:
-        # v2.32 – „jeder Modus hat sein anderes Zeitding, dadurch ist alles versetzt“: Tippen läuft jetzt wie „Wort für Wort“
-        # nach deinen Wortzeiten – jedes Wort wird getippt, wenn du es sagst (Tempo je Buchstabe wie beim Schreiben, ≤ 0,05 s)
-        ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
-        ts[0] = 0.0
-        out, off = [], 0
-        for k, w in enumerate(words):
-            nxt = ts[k + 1] if k + 1 < len(ts) else dur
-            span = max(0.0, min(nxt - ts[k] - 0.02, 0.05 * len(w)))
-            for j in range(1, len(w) + 1):
-                t_ = ts[k] + span * (j - 1) / max(1, len(w))
-                cnt = off + j
-                if out and t_ - out[-1][0] < 0.033:         # schneller als ein Bild → zusammen
-                    out[-1] = (out[-1][0], ("c", cnt))
-                else:
-                    out.append((t_, ("c", cnt)))
-            off += len(w) + 1
-        out[-1] = (out[-1][0], None)
-        return out
     if anim == "tippen":
-        n = len(" ".join(words))
-        steps = max(2, min(12, n))
-        span = min(0.55 * dur, 0.04 * n)
-        out = [(span * k / steps, ("c", int(math.ceil(n * k / steps)))) for k in range(1, steps)]
-        return [(0.0, ("c", 1))] + [o for o in out if o[1][1] > 1] + [(span, None)]
+        if ws and len(ws) == len(words):
+            ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+        else:                                           # ohne Wort-Zeiten: nach Wortlänge verteilt
+            wt = [len(w) + 2 for w in words]
+            span = min(dur * 0.7, 0.09 * sum(wt))
+            ts = [span * sum(wt[:k]) / sum(wt) for k in range(len(wt))]
+        return tipp_plan(words, ts, dur, random.Random(cap_seed(text)))
     if anim == "pop":
         zs = (0.62, 0.86, 1.05, 1.08, 1.03)
         return [(k / 30.0, ("s", z)) for k, z in enumerate(zs)] + [(len(zs) / 30.0, None)]
@@ -9533,7 +9696,11 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
     out = []
+    schon = {}
     for jb, (t0, rv) in enumerate(plan):
+        if not boil and rv in schon:                     # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild
+            out.append(dict(schon[rv], at=round(t0, 3)))
+            continue
         img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
         w1, h1 = img.size
         if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
@@ -9544,6 +9711,7 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
         img.save(bio, "PNG", compress_level=1)
         out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
                     "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
+        schon[rv] = out[-1]
     r = {"steps": out}
     if boil:
         r["loop"] = boil[0] * boil[1]
@@ -10734,9 +10902,11 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von):
                 x["ende"] = files[(n_ - 1) % n_v]
             elif len(plan) > 1 and a == s:             # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
                 x["seq"], x["stufen"] = [], True
+                schon = {}
                 for j, (t0, rv) in enumerate(plan):
-                    f_ = png if rv is None else caption_png(t, style, W, H, c_, random.Random(rs),
-                                                            os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    f_ = png if rv is None else schon.get(rv) or caption_png(t, style, W, H, c_, random.Random(rs),
+                                                                             os.path.join(work, "c%03d_%02d.png" % (k, j)), bst, rv)[0]
+                    schon[rv] = f_
                     x["seq"].append((f_, (plan[j + 1][0] - t0) if j + 1 < len(plan) else (b - a - t0 + 0.1)))
             else:
                 x["seq"] = [(png, b - a + 0.1)]
@@ -14431,13 +14601,13 @@ function card(c,inTray){const d=document.createElement('div');d.className='clip'
 // er zählt für „Text ↔ Bild“, deshalb ✎ zum Ändern.
 // v2.21: Der Ordner Downloads › Reel-Clips IST die Sammlung – von Pexels direkt dort speichern, taucht hier von selbst auf
 // (alle 4 s nachsehen, solange die Clips offen sind). Was neu dazukommt, während die App offen ist, wird gleich ausgewählt.
-const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];
+const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSig='',ownSeen=null,ownBusy=[];const ownKey=l=>l.map(c=>c.id+':'+c.term+':'+c.preview).join('|');
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
- const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=r.clips.map(c=>c.id+':'+c.term).join('|');
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
  const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
- if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));
+ if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
  const msg=$('ownMsg');
  if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
@@ -14454,7 +14624,7 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
 function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
-function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
+function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=ownKey(OWN);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
  ed.onclick=e=>{e.stopPropagation();const i=document.createElement('input');i.className='tagIn';i.value=c.term;i.onclick=x=>x.stopPropagation();
   let done=false;const save=async()=>{if(done)return;done=true;const t=i.value.trim();if(!t||t===c.term){i.remove();return}
@@ -14462,7 +14632,7 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
   i.onkeydown=x=>{x.stopPropagation();if(x.key==='Enter')save();if(x.key==='Escape'){done=true;i.remove()}};i.onblur=save;d.appendChild(i);i.focus();i.select()};
  const del=document.createElement('button');del.className='del';del.textContent='🗑';del.title='Aus deinen Clips entfernen';let t0=0;
  del.onclick=async e=>{e.stopPropagation();if(!del.classList.contains('warn')){del.classList.add('warn');del.textContent='Weg?';clearTimeout(t0);t0=setTimeout(()=>{del.classList.remove('warn');del.textContent='🗑'},3000);return}
-  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
+  await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=ownKey(OWN);sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
  ed.ondblclick=del.ondblclick=e=>{e.stopPropagation();e.preventDefault()};   // v2.28: 2× tippen auf 🗑 = Doppelklick → öffnete groß
  d.append(ed,del)}
 async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
@@ -14470,7 +14640,7 @@ async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg'
  for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird hochgeladen und vorbereitet …';
   let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
   if(j.error){msg.textContent='⚠ '+j.error;continue}
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=OWN.map(x=>x.id+':'+x.term).join('|');if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
+  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
  $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
  if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
@@ -14512,7 +14682,7 @@ function trayDrag(d,c){d.style.touchAction='none';d.addEventListener('pointerdow
 function upd2(){const ids=[...sel.keys()];document.querySelectorAll('#tray .clip').forEach(e=>{e.querySelector('.num').textContent=ids.indexOf(e.dataset.id)+1})}
 let modalClip=null;
 function openModal(c){modalClip=c;ev('open',{clip:slim(c)});const b=$('mBody');b.innerHTML='';b.appendChild(mediaEl(c,true));
- $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('modal').hidden=false;upd()}
+ $('mInfo').textContent=c.src+' · '+Math.round(c.dur)+' s · „'+c.term+'“';$('mLink').href=c.page||'#';$('mLink').hidden=!!c.own;$('modal').hidden=false;upd()}
 // v2.17 – Bericht 20:38: „nach so 'nem gefinishten Video einen Knopf, um von neu anzufangen … nicht löschen, frische Instanz“.
 // Leert Auswahl, Suchen, Song-Auswahl, Textzeilen und die Video-Ansicht. Videos, Songs, Song-Gedächtnis und Einstellungen bleiben.
 function ergLeer(){ER=null;$('spiel').hidden=true;tsZu();freeIn($('stage'));freeIn($('sqGrid'));$('sqGrid').innerHTML='';$('sqBox').hidden=true;$('stage').innerHTML='<div class="empty">Noch kein Video.</div>';$('vbox').innerHTML='';$('post').hidden=true;$('log').textContent='';$('barI').style.width='0';

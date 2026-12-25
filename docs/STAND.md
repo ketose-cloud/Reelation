@@ -1,0 +1,31 @@
+# Stand 25.12.2026 – v2.57
+
+Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
+
+## Wo alles liegt
+- `main` = v2.57 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
+- Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
+
+## Was läuft
+- Drei Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte).
+- Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
+- Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.57
+- Tippen wie von Hand (ungleicher Rhythmus, Strich, Vertipper mit Korrektur), kommt bei schnellen Stellen mit.
+- iPhone-HDR mit richtigen Farben; schon geladene eigene Clips rechnen sich einmal von selbst neu.
+
+## Als Nächstes auf dem Mac ansehen
+1. iPhone-Clips nach dem Update: stimmen die Farben? (Log: „EIGENER CLIP neu gerechnet … HDR“). Bisher nur mit nachgebauter HLG-Datei geprüft.
+2. Tippen: zu viele oder zu wenige Vertipper? Stellschraube in `tipp_plan()` (`0.6` = Wahrscheinlichkeit je Wort).
+3. iPhone-Aufnahmen im Mini-Musikvideo, die vor v2.57 geladen wurden, neu laden (das Original wird dort nicht aufgehoben).
+4. Noch ohne Rückmeldung aus v2.56: Gesangsspur, Test des großen Sprachmodells („MODELL-TEST ERGEBNIS“ im Bericht).
+
+## Entschieden – nicht wieder vorschlagen
+Kein Sicherheitsnetz, kein Coverr, keine Clips mit Namensnennung (YouTube, Wikimedia CC-BY), kein Pexels-Sammeln, kein Scraping, kein Umzug auf Swift,
+kein AirDrop-Knopf (Videos zieht er selbst nach Reel-Clips). „Leuchten“ und „Wärmebild“ sind abgenommen und bleiben, wie sie sind.
+
+## Arbeitsweise
+Er schickt nach dem Ausprobieren den Bericht aus der App („Bericht für Claude“) – den zuerst lesen. Antworten auf Deutsch, kurz. Oberfläche: wenig Text, form follows function.
+Die Testskripte lagen nur im Arbeitsordner der alten Sitzung und sind nicht im Repo (sie enthalten private Texte).

@@ -34,11 +34,12 @@ def own_path(cid):
 
 def own_clip(e):
     """Listeneintrag → Clip, wie ihn die Oberfläche und build() kennen."""
-    u = "/own/" + urllib.parse.quote(e["file"])
+    v = "?v=%d" % e["farb"] if e.get("hdr") else ""      # neu gerechnet → das Fenster darf nicht das alte Bild aus dem Speicher nehmen
+    u = "/own/" + urllib.parse.quote(e["file"]) + v
     return {"id": e["id"], "dur": e["dur"], "var": [[e["w"], e["h"], u]], "term": e.get("term") or "eigener Clip",
             "src": e.get("src") or "Eigener Clip", "page": "Datei: " + (e.get("name") or e["file"]),
-            "thumb": "/own/" + urllib.parse.quote(e["thumb"]) if e.get("thumb") else "",
-            "preview": "/own/" + urllib.parse.quote(e["prev"]) if e.get("prev") else u, "own": True, "guess": bool(e.get("guess"))}
+            "thumb": "/own/" + urllib.parse.quote(e["thumb"]) + v if e.get("thumb") else "",
+            "preview": "/own/" + urllib.parse.quote(e["prev"]) + v if e.get("prev") else u, "own": True, "guess": bool(e.get("guess"))}
 
 
 def name_term(name):
@@ -117,15 +118,58 @@ def media_color(path):
     return {"codec": v.group(1), "pix": pix, "bits": bits, "hdr": hdr, "bt2020": "bt2020" in tags}
 
 
+HDR_VER = 2          # hochzählen, wenn sich die Umrechnung ändert → eigene HDR-Clips werden einmal neu vorbereitet
+
+
+def hdr_lut(art):
+    """v2.57 – Bericht 25.12. „kommt auf meine iPhone-Aufnahme nicht klar“: HLG/PQ → normales Video als Farbtabelle (.cube), auf jedem ffmpeg
+    gleich. Vorher zscale+tonemap: Weiß lag bei 100 statt 203 Nits und jeder Farbkanal wurde einzeln gestaucht → Fassaden platt, Laub neon.
+    Jetzt nach BT.2408: normales Weiß = 203 Nits, darüber laufen die Lichter weich aus, der Farbton bleibt."""
+    path = os.path.join(LUT_DIR, "hdr_%s_v%d.cube" % (art, HDR_VER))
+    if os.path.isfile(path):
+        return path
+    np = lazy_import("numpy", ["numpy"])
+    n = 65
+    g = np.linspace(0, 1, n)
+    b_, g_, r_ = np.meshgrid(g, g, g, indexing="ij")     # .cube: Rot läuft am schnellsten
+    e = np.stack([r_, g_, b_], axis=-1).reshape(-1, 3)
+    if art == "hlg":
+        s = np.where(e <= 0.5, e * e / 3.0, (np.exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12.0)
+        y = np.maximum(s @ np.array([0.2627, 0.6780, 0.0593]), 1e-9)
+        nits = 1000.0 * s * (y ** 0.2)[:, None]          # Anzeige-Kennlinie für einen 1000-Nits-Schirm
+    else:
+        p_ = np.power(e, 1 / 78.84375)
+        nits = 10000.0 * np.power(np.maximum(p_ - 0.8359375, 0) / (18.8515625 - 18.6875 * p_), 1 / 0.1593017578125)
+    c = np.minimum(nits, 4000.0) / 203.0
+    c = c @ np.array([[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]).T    # BT.2020 → Rec.709
+    y = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722]), 0)[:, None]
+    lo = np.minimum(c.min(axis=1, keepdims=True), 0)     # Farben außerhalb von Rec.709: Richtung Grau holen statt abschneiden
+    c = y + (c - y) * np.where(lo < 0, y / np.maximum(y - lo, 1e-9), 1.0)
+
+    def knie(x, k=0.7, top=1000.0 / 203.0):              # bis 70 % unverändert, darüber weich bis Weiß
+        t = np.clip((x - k) / (top - k), 0, 1)
+        m = (top - k) / (1 - k)
+        return np.where(x <= k, x, k + (1 - k) * t * m / (1 + t * (m - 1)))
+    mx = np.maximum(c.max(axis=1, keepdims=True), 1e-9)
+    ton = c * knie(mx) / mx                              # Farbton bleibt …
+    c = ton + (knie(c) - ton) * 0.35                     # … sehr helle Farben werden etwas blasser, wie auf Film
+    c = np.power(np.clip(c, 0, 1), 1 / 2.2)
+    os.makedirs(LUT_DIR, exist_ok=True)
+    tmp = path + ".part%d" % threading.get_ident()
+    with open(tmp, "w") as f:
+        f.write("LUT_3D_SIZE %d\n" % n)
+        f.write("\n".join("%.5f %.5f %.5f" % tuple(v) for v in c) + "\n")
+    os.replace(tmp, path)
+    return path
+
+
 def sdr_chain(col):
-    """ffmpeg-Filter: HDR (HLG/PQ) → SDR Rec.709. Mit zscale echte Tonwert-Abbildung (HLG: mobius, PQ: hable), sonst Näherung."""
+    """ffmpeg-Filter: HDR (HLG/PQ) → SDR Rec.709 über hdr_lut()."""
     if not col.get("hdr"):
         return "colorspace=all=bt709:iall=bt2020:format=yuv420p" if col.get("bt2020") else ""
-    tin = "arib-std-b67" if col["hdr"] == "hlg" else "smpte2084"
-    if ff_has("filters", "zscale"):
-        return ("zscale=tin=%s:min=bt2020nc:pin=bt2020:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
-                "tonemap=tonemap=%s:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p" % (tin, "mobius" if col["hdr"] == "hlg" else "hable"))
-    return "colorspace=all=bt709:iall=bt2020:itrc=bt2020-10:format=yuv420p"     # HLG ist SDR-verträglich – Farben grob umrechnen
+    return ("scale=in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,lut3d=file=%s:interp=tetrahedral,"
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+            % ff_quote(hdr_lut(col["hdr"])))
 
 
 def h264_args(q="hq"):
@@ -159,7 +203,7 @@ def rec_prepare(src, dst, short=1440, audio=True, say=None):
         return src, ""
     k = min(1.0, float(short) / max(1, min(sw, sh)))
     W, H = int(sw * k) // 2 * 2, int(sh * k) // 2 * 2
-    vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos" % (W, H), "setsar=1", "format=yuv420p") if x)
+    vf = ",".join(x for x in ("scale=%d:%d:flags=lanczos" % (W, H), sdr_chain(col), "setsar=1", "format=yuv420p") if x)
     desc = "%s %d×%d%s%s → H.264 %d×%d" % (codec.upper() if codec != "prores" else "ProRes", sw, sh,
                                           " %d Bit" % col["bits"] if col.get("bits", 8) > 8 else "",
                                           " " + col["hdr"].upper() if col.get("hdr") else "", W, H)
@@ -209,21 +253,23 @@ def own_inbox():
     return d
 
 
-def own_import(tmp, name, src_file=None):
+def own_import(tmp, name, src_file=None, neu=None):
     """Datei vorbereiten: aufrecht drehen, höchstens 2560 px, H.264 ohne Ton, Vorschau + Standbild. Das Original (src_file im
-    Ordner Reel-Clips) bleibt unangetastet. → (Eintrag, schon_da) – gleicher Inhalt schon da → der alte Eintrag."""
+    Ordner Reel-Clips) bleibt unangetastet. → (Eintrag, schon_da) – gleicher Inhalt schon da → der alte Eintrag.
+    neu = alter Eintrag: denselben Clip neu vorbereiten (Begriff, Reihenfolge und Dateiname bleiben)."""
     os.makedirs(OWN, exist_ok=True)
     digest = file_sha1(tmp)
     with OWN_LOCK:
         old = next((x for x in own_list() if x.get("sha1") == digest), None)
-    if old and os.path.isfile(os.path.join(OWN, old["file"])):
+    if old and not neu and os.path.isfile(os.path.join(OWN, old["file"])):
         return old, True
     info = media_probe(tmp)
     if not info or info[2] < 0.5:
         raise UserError("„%s“ kann ich nicht als Video lesen." % name)
     w, h, dur, codec, rot = info
     cid = "own_" + digest[:12]
-    dst = os.path.join(OWN, cid + ".mp4")
+    ziel = os.path.join(OWN, cid + ".mp4")
+    dst = os.path.join(OWN, ".neu_" + cid + ".mp4")      # erst fertig rechnen, dann an seinen Platz
     if rot in (90, 270):
         w, h = h, w
     sc = min(1.0, 2560.0 / max(w, h))
@@ -234,14 +280,17 @@ def own_import(tmp, name, src_file=None):
                 and tmp.lower().endswith((".mp4", ".m4v", ".mov")):
             run_ff(["-i", tmp, "-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", dst])
         else:
-            vf = ",".join(x for x in (sdr_chain(col), "scale=%d:%d:flags=lanczos,setsar=1,format=yuv420p" % (W, H)) if x)
-            ff_h264(["-i", tmp, "-map", "0:v:0", "-vf", vf], ["-an", "-movflags", "+faststart", dst])
+            vf = ",".join(x for x in ("scale=%d:%d:flags=lanczos,setsar=1" % (W, H), sdr_chain(col), "format=yuv420p") if x)
+            ff_h264(["-i", tmp, "-map", "0:v:0", "-vf", vf], ["-an", "-movflags", "+faststart", "-color_primaries", "bt709", "-color_trc", "bt709",
+                                                              "-colorspace", "bt709", dst])
     except Exception:
         try:
             os.remove(dst)
         except OSError:
             pass
         raise
+    os.replace(dst, ziel)
+    dst = ziel
     info = media_probe(dst) or (W, H, dur, "h264", 0)
     W, H, dur = info[0], info[1], info[2]
     pv, th = cid + "_prev.mp4", cid + "_thumb.jpg"
@@ -253,18 +302,24 @@ def own_import(tmp, name, src_file=None):
         run_ff(["-ss", "%.2f" % (t0 + 0.5), "-i", dst, "-frames:v", "1", "-vf", "scale=%d:-2" % (pw * 2), "-q:v", "4", os.path.join(OWN, th)])
     except Exception as e:
         logline("Eigener Clip Vorschau: %s" % str(e)[-200:])
-    term, guess = name_term(name), False
+    term, guess = (neu.get("term"), bool(neu.get("guess"))) if neu else (name_term(name), False)
     if not term:
         term, guess = clip_guess(dst, dur), True
     src = "Pexels (selbst geladen)" if "pexels" in name.lower() else "Pixabay (selbst geladen)" if "pixabay" in name.lower() else "Eigener Clip"
     e = {"id": cid, "file": os.path.basename(dst), "prev": pv if os.path.isfile(os.path.join(OWN, pv)) else "",
          "thumb": th if os.path.isfile(os.path.join(OWN, th)) else "", "w": W, "h": H, "dur": round(dur, 2),
          "term": term or "eigener Clip", "guess": guess, "name": os.path.basename(name)[:120], "src": src, "sha1": digest,
-         "added": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(), "src_file": src_file}
+         "added": time.strftime("%Y-%m-%d %H:%M"), "t": time.time(), "src_file": src_file, "hdr": col.get("hdr") or "",
+         "farb": HDR_VER}
     with OWN_LOCK:
-        lst = [x for x in own_list() if x["id"] != cid]
-        own_save([e] + lst)
-    logline("EIGENER CLIP: %s → %s (%dx%d, %.1f s, „%s“%s)" % (name, e["file"], W, H, dur, e["term"], ", Bild-KI geraten" if guess else ""))
+        lst = own_list()
+        if neu:
+            e.update({k: neu[k] for k in ("added", "t") if k in neu})
+            own_save([e if x["id"] == cid else x for x in lst])
+        else:
+            own_save([e] + [x for x in lst if x["id"] != cid])
+    logline("EIGENER CLIP%s: %s → %s (%dx%d, %.1f s, „%s“%s%s)" % (" neu gerechnet" if neu else "", name, e["file"], W, H, dur, e["term"],
+                                                                 ", Bild-KI geraten" if guess else "", ", HDR (%s) → normal" % e["hdr"].upper() if e["hdr"] else ""))
     return e, False
 
 
@@ -360,6 +415,25 @@ def own_scan(settle=3):
             OWN_BUSY.discard(f)
 
 
+def own_farben():
+    """v2.57: Clips, die mit einer alten HDR-Umrechnung vorbereitet wurden (iPhone), einmal neu rechnen – alles andere nur abhaken."""
+    d = own_inbox()
+    for e in own_list():
+        if e.get("farb") == HDR_VER or not e.get("src_file"):
+            continue
+        p = os.path.join(d, e["src_file"])
+        if not os.path.isfile(p):
+            continue
+        try:
+            if media_color(p).get("hdr"):
+                own_import(p, e.get("name") or e["src_file"], src_file=e["src_file"], neu=e)
+                continue
+        except Exception as ex:                          # klappt es nicht, bleibt die alte Fassung – nicht alle 3 s nochmal versuchen
+            logline("EIGENER CLIP neu rechnen ging nicht (%s): %s" % (e["src_file"], str(ex)[-200:]))
+        with OWN_LOCK:
+            own_save([dict(x, farb=HDR_VER) if x["id"] == e["id"] else x for x in own_list()])
+
+
 def own_unique(d, name):
     base, ext = os.path.splitext(os.path.basename(name) or "clip.mp4")
     nm, k = base + (ext or ".mp4"), 2
@@ -374,6 +448,7 @@ def own_watch():
         OWN_WAKE.clear()
         try:
             own_scan(1 if quick else 3)
+            own_farben()
         except Exception as e:
             logline("Ordner Reel-Clips: %r" % e)
         OWN_WAKE.wait(3)

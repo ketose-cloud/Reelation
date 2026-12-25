@@ -1,3 +1,90 @@
+TIPP_NACHBAR = dict(zip("qwertzuiopüasdfghjklöäyxcvbnm", ("wa", "qes", "wrd", "etf", "rzg", "tuh", "zij", "uok", "ipl", "oüö", "pä", "qsy", "adwx",
+                                                          "sfec", "dgrv", "fhtb", "gjzn", "hkum", "jlio", "kö", "läp", "öü", "axs", "ycs", "xvd", "cbf",
+                                                          "vng", "bmh", "nk")))
+
+
+def tipp_plan(words, ts, dur, rnd):
+    """v2.57 – „mehr wie wenn jemand gerade in Echtzeit selber tippt, ein bisschen vor und zurück, auch mal verschreiben … bei schnellen
+    Passagen zu langsam“. words = gesetzte Wörter, ts = Einsätze ab Zeilenstart. Gibt [(Zeit, ("t", richtige Zeichen, falsche, Strich) oder None)].
+    Vorher begann jedes Wort erst mit seinem Einsatz und brauchte 0,05 s je Buchstabe → immer hinterher. Jetzt läuft die Hand etwas voraus: das
+    Wort ist fertig, während du es sagst; je schneller du rappst, desto mehr Buchstaben je Bild. Vertipper nur, wo Luft ist (höchstens einer
+    je Zeile, in langen zwei) – der Text ist dadurch nie später dran."""
+    n = len(words)
+    lue = [max(0.02, (ts[k + 1] if k + 1 < n else dur) - ts[k]) for k in range(n)]
+    ende = max(0.1, dur - min(0.3, 0.35 * dur))          # danach steht die Zeile fertig da
+    zu = [min(ende, ts[k] + min(0.24, 0.45 * lue[k])) for k in range(n)]                    # Wort k fertig
+    spaet = [min(ende, ts[k] + min(0.5, 0.62 * lue[k])) for k in range(n)]                  # so spät darf es mit Vertipper werden
+    for k in range(n - 2, -1, -1):
+        zu[k] = min(zu[k], zu[k + 1] - min(0.034, zu[k + 1] / (k + 2)))
+    ev, frei, off = [], 0.0, 0
+    offen = 2 if dur > 2.6 else 1
+    for k, w in enumerate(words):
+        natur = 0.055 * len(w)
+        fehler = None
+        if offen and len(w) >= 4 and w.isalpha() and rnd.random() < 0.6:
+            los = max(frei, ts[k] - 0.2)
+            luft = spaet[k] - los - 0.04 * len(w)
+            m = 2 if luft > 0.42 else 1 if luft > 0.31 else 0 if luft > 0.2 else -1       # so viele Buchstaben tippt er noch weiter, bevor er es merkt
+            i = rnd.randint(1, len(w) - 2)
+            m = min(m, len(w) - i - 1)
+            if m >= 0:
+                if m and w[i].lower() != w[i + 1].lower() and rnd.random() < 0.4:
+                    falsch = w[i + 1] + w[i] + w[i + 2:i + 1 + m]                          # Dreher („Hled“)
+                    if w[i].isupper() != w[i + 1].isupper():
+                        falsch = falsch.lower()
+                else:
+                    c = rnd.choice(TIPP_NACHBAR.get(w[i].lower(), "e"))                    # Taste daneben
+                    falsch = (c.upper() if w[i].isupper() else c) + w[i + 1:i + 1 + m]
+                fehler, offen = (i, falsch), offen - 1
+        if fehler:
+            i, falsch = fehler
+            fin = min(spaet[k], max(zu[k], los + 0.04 * len(w) + 0.2 + 0.1 * (len(falsch) - 1)))
+            takt = [("z", j) for j in range(1, i + 1)] + [("f", j) for j in range(1, len(falsch) + 1)] + [("p", 0)] + \
+                   [("f", j) for j in range(len(falsch) - 1, -1, -1)] + [("z", j) for j in range(i + 1, len(w) + 1)]
+        else:
+            fin = max(zu[k], frei + 0.001)
+            los = max(frei, min(ts[k], fin - 0.03), fin - natur) if k else 0.0
+            los = max(los, ts[k] - 0.15)
+            los = min(los, fin)
+            takt = [("z", j) for j in range(1, len(w) + 1)]
+        gew = []                                         # jede Taste anders lang: Wortanfang zögert, doppelte Buchstaben gehen schnell
+        for art, j in takt:
+            g = math.exp(rnd.gauss(0, 0.38))
+            if art == "z":
+                g *= 1.4 if j == 1 and k else 0.6 if j > 1 and w[j - 1].lower() == w[j - 2].lower() else 1.0
+            gew.append(2.6 if art == "p" else 0.75 if art == "f" and j < len(fehler[1]) and gew and takt[len(gew) - 1][0] in "pf"
+                       and takt[len(gew) - 1][1] != j - 1 else g)
+        summe, lauf = sum(gew), 0.0
+        steht = off
+        for (art, j), g in zip(takt, gew):
+            lauf += g
+            t = los + (fin - los) * lauf / summe
+            if art == "z":
+                steht = off + j
+                ev.append((t, ("t", steht, "", 1)))
+            elif art == "f":
+                ev.append((t, ("t", steht, fehler[1][:j], 1)))
+        frei = fin
+        off += len(w) + 1
+    out = [(0.0, ("t", 0, "", 1))]
+    for t, r in ev:                                      # auf Bilder legen: der letzte Stand je Bild zählt
+        t = round(max(0.0, t) * 30) / 30.0
+        if t - out[-1][0] < 0.02:
+            out[-1] = (out[-1][0], r)
+        else:
+            out.append((t, r))
+    if out[0][1][1] == 0 and len(out) > 1 and not out[0][1][2]:      # nie mit einer leeren Zeile anfangen
+        out[0] = (0.0, ("t", 1, "", 1))
+    t, an, voll = out[-1][0], False, out[-1][1]          # fertig: der Strich blinkt noch kurz, dann steht nur der Text
+    while t + 0.3 < min(dur - 0.12, out[-1][0] + 9) and len(out) and t < ev[-1][0] + 2.0:
+        t += 0.3
+        out.append((t, voll if an else None))
+        an = not an
+    if out[-1][1] is not None:
+        out.append((min(max(out[-1][0] + 0.034, dur - 0.1), out[-1][0] + 0.3), None))
+    return out
+
+
 def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     """Wann welcher Teil sichtbar wird: [(Zeit ab Zeilenstart, reveal oder ("s", Zoom))]. Letzter Eintrag = ganz.
     r2 = Start der zweiten Zeile bei „2 Zeilen zusammen“ (v2.30)."""
@@ -58,31 +145,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
             last = out[-1][0] if out else 0.0
             out.append((min(dur - 0.05, max(last + 0.067, steps[-1][0])), None))
         return out
-    if anim == "tippen" and ws and len(ws) == len(words) and len(words) > 1:
-        # v2.32 – „jeder Modus hat sein anderes Zeitding, dadurch ist alles versetzt“: Tippen läuft jetzt wie „Wort für Wort“
-        # nach deinen Wortzeiten – jedes Wort wird getippt, wenn du es sagst (Tempo je Buchstabe wie beim Schreiben, ≤ 0,05 s)
-        ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
-        ts[0] = 0.0
-        out, off = [], 0
-        for k, w in enumerate(words):
-            nxt = ts[k + 1] if k + 1 < len(ts) else dur
-            span = max(0.0, min(nxt - ts[k] - 0.02, 0.05 * len(w)))
-            for j in range(1, len(w) + 1):
-                t_ = ts[k] + span * (j - 1) / max(1, len(w))
-                cnt = off + j
-                if out and t_ - out[-1][0] < 0.033:         # schneller als ein Bild → zusammen
-                    out[-1] = (out[-1][0], ("c", cnt))
-                else:
-                    out.append((t_, ("c", cnt)))
-            off += len(w) + 1
-        out[-1] = (out[-1][0], None)
-        return out
     if anim == "tippen":
-        n = len(" ".join(words))
-        steps = max(2, min(12, n))
-        span = min(0.55 * dur, 0.04 * n)
-        out = [(span * k / steps, ("c", int(math.ceil(n * k / steps)))) for k in range(1, steps)]
-        return [(0.0, ("c", 1))] + [o for o in out if o[1][1] > 1] + [(span, None)]
+        if ws and len(ws) == len(words):
+            ts = [max(0.0, min(dur - 0.1, float(t) - a)) for t in ws]
+        else:                                           # ohne Wort-Zeiten: nach Wortlänge verteilt
+            wt = [len(w) + 2 for w in words]
+            span = min(dur * 0.7, 0.09 * sum(wt))
+            ts = [span * sum(wt[:k]) / sum(wt) for k in range(len(wt))]
+        return tipp_plan(words, ts, dur, random.Random(cap_seed(text)))
     if anim == "pop":
         zs = (0.62, 0.86, 1.05, 1.08, 1.03)
         return [(k / 30.0, ("s", z)) for k, z in enumerate(zs)] + [(len(zs) / 30.0, None)]
@@ -445,7 +515,11 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
     out = []
+    schon = {}
     for jb, (t0, rv) in enumerate(plan):
+        if not boil and rv in schon:                     # Blinken/Zurücklöschen: gleiche Stufe = gleiches Bild
+            out.append(dict(schon[rv], at=round(t0, 3)))
+            continue
         img, x0, y0 = cap_image(text, dict(st, _boil=jb) if boil else st, W1, H1, col, random.Random(rs), bst, rv)
         w1, h1 = img.size
         if boil and out:                                 # alle Varianten stehen wie die erste (so macht es auch das Video)
@@ -456,6 +530,7 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
         img.save(bio, "PNG", compress_level=1)
         out.append({"at": round(t0, 3), "img": "data:image/png;base64," + base64.b64encode(bio.getvalue()).decode(),
                     "x": x0 / W1, "y": y0 / H1, "w": w1 / W1, "h": h1 / H1})
+        schon[rv] = out[-1]
     r = {"steps": out}
     if boil:
         r["loop"] = boil[0] * boil[1]
