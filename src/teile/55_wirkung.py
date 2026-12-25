@@ -104,9 +104,9 @@ class WirkFlaeche:
         F, F2 = _w_weich(s * R[..., None], 5) / g[..., None], _w_weich(s * R[..., None], 16) / g2[..., None]
         a = np.clip(g * 6, 0, 1)[..., None]
         F = F * a + F2 * (1 - a)                             # wie die Fläche an jeder Stelle aussähe
-        sig = .0035 + 5 * float((((s - F) ** 2).sum(-1) * R).sum() / R.sum())
+        sig = .002 + 4 * float((((s - F) ** 2).sum(-1) * R).sum() / R.sum())
         d = ((_w_weich(_fx_resize(img, W // 2, H // 2), 1.2) - _fx_resize(F, W // 2, H // 2)) ** 2).sum(-1)
-        nah = np.clip(_fx_resize(_w_weich(R, 14), W // 2, H // 2) * 6, 0, 1)
+        nah = np.clip(_fx_resize(_w_weich(R, 9), W // 2, H // 2) * 5, 0, 1)
         m = _w_weich(np.exp(-d / (2 * sig)) * nah, 1.5)
         return _fx_resize(np.clip((m - .3) / .4, 0, 1), W, H)
 

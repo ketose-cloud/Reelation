@@ -1,4 +1,10 @@
 CHANGELOG = [
+    ("2.72", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
+              "„Lichtpunkte“: das Bild besteht nur noch aus Punkten, die auf dich zufliegen und auf dem Schlag aufleuchten",
+              "„Zeichen“: das Bild wird aus Strichen gebaut, die hellen Stellen aus den Wörtern deines Songs. Jeden Takt läuft ein Lichtring durch",
+              "„Gravur“ (nur Mini): du wirst zum Kupferstich, der Rest bleibt normal",
+              "Bei „Video + Text“ und „Squash“ rechts neben dem fertigen Video unter „Effekt“: erst den Effekt wählen, dann Drop, Öfter oder Immer und eine Farbe. Datamosh steht jetzt auch dort",
+              "Neuer Untertitel „Kursiv fein“"]),
     ("2.71", ["Neu: Datamosh. Das Bild schmilzt in die nächste Szene oder zieht sich in Schlieren weiter, so wie bei einem kaputten Video. Es ist kein Filter: Reelation nimmt dem Video wirklich die Vollbilder weg",
               "„Video + Text“ und „Squash“: rechts neben dem fertigen Video unter „Datamosh“ auf Drop, Öfter oder Immer tippen. Schnitte, Look und Text bleiben, mit „Aus“ ist es wieder wie vorher",
               "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Beides, Schmelzen oder Ziehen"]),

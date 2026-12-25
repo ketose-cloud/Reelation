@@ -17,7 +17,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
     # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
     "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
-    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 500, 1.0),   # v2.72: feine Kursive
+    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 600, 1.0),   # v2.72: feine Kursive
     "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
     "arimob":  ("Arimo Bold", "ofl/arimo/Arimo[wght].ttf", 1.0, 660, 1.0),              # v2.54 Kassette
     "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),

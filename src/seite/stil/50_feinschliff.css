@@ -46,3 +46,4 @@
 /* v2.64: Auswahlfelder selbst gezeichnet – WebKit auf dem Mac ignoriert bei seinen eigenen die Höhe (22 statt 42 px, neben hohen Knöpfen) */
 select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239aa0b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
 @media(max-width:1300px){#p-text #wpc{padding:0 24px 0 10px!important;background-position:right 8px center;min-width:142px;max-width:160px}}
+#wirkBtns+.fxcols{margin:12px 0 2px}#moshBtns{margin-top:10px}

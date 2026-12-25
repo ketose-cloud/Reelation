@@ -49,10 +49,16 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.71"
+VERSION = "2.72"
 
 
 CHANGELOG = [
+    ("2.72", ["Neu: vier Effekte nach deinen Beispielen. „Riss“: der Himmel, eine Wand oder die Straße bricht im Takt in Linien auf, alles andere bleibt gefilmt",
+              "„Lichtpunkte“: das Bild besteht nur noch aus Punkten, die auf dich zufliegen und auf dem Schlag aufleuchten",
+              "„Zeichen“: das Bild wird aus Strichen gebaut, die hellen Stellen aus den Wörtern deines Songs. Jeden Takt läuft ein Lichtring durch",
+              "„Gravur“ (nur Mini): du wirst zum Kupferstich, der Rest bleibt normal",
+              "Bei „Video + Text“ und „Squash“ rechts neben dem fertigen Video unter „Effekt“: erst den Effekt wählen, dann Drop, Öfter oder Immer und eine Farbe. Datamosh steht jetzt auch dort",
+              "Neuer Untertitel „Kursiv fein“"]),
     ("2.71", ["Neu: Datamosh. Das Bild schmilzt in die nächste Szene oder zieht sich in Schlieren weiter, so wie bei einem kaputten Video. Es ist kein Filter: Reelation nimmt dem Video wirklich die Vollbilder weg",
               "„Video + Text“ und „Squash“: rechts neben dem fertigen Video unter „Datamosh“ auf Drop, Öfter oder Immer tippen. Schnitte, Look und Text bleiben, mit „Aus“ ist es wieder wie vorher",
               "Mini-Musikvideo: „Datamosh“ ist ein Effekt je Stück, mit Beides, Schmelzen oder Ziehen"]),
@@ -8201,9 +8207,9 @@ class WirkFlaeche:
         F, F2 = _w_weich(s * R[..., None], 5) / g[..., None], _w_weich(s * R[..., None], 16) / g2[..., None]
         a = np.clip(g * 6, 0, 1)[..., None]
         F = F * a + F2 * (1 - a)                             # wie die Fläche an jeder Stelle aussähe
-        sig = .0035 + 5 * float((((s - F) ** 2).sum(-1) * R).sum() / R.sum())
+        sig = .002 + 4 * float((((s - F) ** 2).sum(-1) * R).sum() / R.sum())
         d = ((_w_weich(_fx_resize(img, W // 2, H // 2), 1.2) - _fx_resize(F, W // 2, H // 2)) ** 2).sum(-1)
-        nah = np.clip(_fx_resize(_w_weich(R, 14), W // 2, H // 2) * 6, 0, 1)
+        nah = np.clip(_fx_resize(_w_weich(R, 9), W // 2, H // 2) * 5, 0, 1)
         m = _w_weich(np.exp(-d / (2 * sig)) * nah, 1.5)
         return _fx_resize(np.clip((m - .3) / .4, 0, 1), W, H)
 
@@ -9942,7 +9948,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "dafoe":   ("Mr Dafoe", "ofl/mrdafoe/MrDafoe-Regular.ttf", 1.0, 0, 1.0),                              # Pinsel-Schreibschrift
     # v2.27 Untertitel nach den Beispielbildern (Netflix-artig / gelbe Serifen-Kursive / clean)
     "arimosub": ("Arimo", "ofl/arimo/Arimo[wght].ttf", 1.0, 500, 1.0),
-    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 500, 1.0),   # v2.72: feine Kursive
+    "cormoranti": ("Cormorant Garamond Italic", "ofl/cormorantgaramond/CormorantGaramond-Italic[wght].ttf", 1.0, 600, 1.0),   # v2.72: feine Kursive
     "garamondi": ("EB Garamond Italic", "ofl/ebgaramond/EBGaramond-Italic[wght].ttf", 1.0, 500, 1.0),
     "arimob":  ("Arimo Bold", "ofl/arimo/Arimo[wght].ttf", 1.0, 660, 1.0),              # v2.54 Kassette
     "manrope": ("Manrope", "ofl/manrope/Manrope[wght].ttf", 1.0, 500, 1.0),
@@ -16305,6 +16311,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 /* v2.64: Auswahlfelder selbst gezeichnet – WebKit auf dem Mac ignoriert bei seinen eigenen die Höhe (22 statt 42 px, neben hohen Knöpfen) */
 select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239aa0b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
 @media(max-width:1300px){#p-text #wpc{padding:0 24px 0 10px!important;background-position:right 8px center;min-width:142px;max-width:160px}}
+#wirkBtns+.fxcols{margin:12px 0 2px}#moshBtns{margin-top:10px}
 /* ===== v2.56 Spieler im Ergebnis: Leiste mit den Einstellungen, tauschen, Text live ===== */
 .stage #vb{position:relative;flex:none;overflow:hidden}
 .stage #vb video,.stage #vb canvas,.stage #vb img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;display:block}
