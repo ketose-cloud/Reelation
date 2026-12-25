@@ -13,7 +13,7 @@ $('saveKeys').onclick=async()=>{await api('/api/config',{pixabay:$('kPix').value
 const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sqW=1920;
 function sqApply(h,w){sqH=h;sqW=w||1920;vbLayout();
  $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920));if(window.exportUI&&last)exportUI()}
-function sqSetup(f,v){$('sqBox').hidden=true;v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05;$('sqBox').hidden=!ok;if(!ok)return exportUI();
+function sqSetup(f,v){$('sqBox').hidden=true;v.addEventListener('loadedmetadata',()=>{const r=v.videoWidth/v.videoHeight;const ok=Math.abs(r-16/9)<0.05&&!/_tech_/.test(f);$('sqBox').hidden=!ok;if(!ok)return exportUI();
  const g=$('sqGrid');freeIn(g);g.innerHTML='';SQ.forEach(([n,h])=>{const d=document.createElement('div');d.className='sq';d.dataset.h=h;
   const m=document.createElement('video');m.src=v.src;m.muted=true;m.loop=true;m.playsInline=true;m.autoplay=true;m.style.aspectRatio='1920/'+h;d.appendChild(m);
   const s=document.createElement('span');s.textContent=n+' '+h;d.appendChild(s);d.onclick=()=>sqApply(h,1920);g.appendChild(d);m.play().catch(()=>{})});
@@ -38,7 +38,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};$('sqOff').onclick=()=>sqApply(0,1920);
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0);sqSetup(f,v);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});last=f;closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!(TAB==='text');$('nextPart').hidden=!song;exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+ $('recap').hidden=!(TAB==='text')||/_tech_/.test(f);$('post').classList.toggle('tech',/_tech_/.test(f));$('nextPart').hidden=!song;exportUI();loadLooks(f);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
  // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}

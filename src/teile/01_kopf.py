@@ -11,7 +11,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, unicodedata, html, ast, platform
+import bisect, collections, io, itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, unicodedata, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor

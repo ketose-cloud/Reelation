@@ -24,6 +24,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "doto":    ("Doto", "ofl/doto/Doto[ROND,wght].ttf", 1.0, {"Weight": 900, "Roundness": 100}, 1.0),   # Punktmatrix
     # v2.44 Collage (TikTok-Beispiele 19.12.): schmale Grotesk, gestreckt + eine breite für gedehnte Wörter („waaaater.“)
     "archivon": ("Archivo Narrow", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 560, "Width": 62}, 1.0),
+    "jbmono":  ("JetBrains Mono", "ofl/jetbrainsmono/JetBrainsMono[wght].ttf", 1.0, 0, 1.0),               # v2.68 Beschriftung im Tech-Video
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",

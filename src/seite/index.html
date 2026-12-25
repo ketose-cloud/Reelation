@@ -11,7 +11,8 @@
 <div class="tabs big" id="tabs">
 <button type="button" data-t="squash"><em class="fr"><i style="--w:236px;--h:50px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
 <button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:98px;--h:174px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
-<button type="button" data-t="mini"><em class="fr"><i style="--w:160px;--h:128px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span><span class="vfgap"></span></button></div></div></section>
+<button type="button" data-t="mini"><em class="fr"><i style="--w:160px;--h:128px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span><span class="vfgap"></span></button>
+<button type="button" data-t="studio"><em class="fr"><i style="--w:150px;--h:150px"><u class="tk" style="--x:8%;--y:14%;--b:26%"></u><u class="tk" style="--x:38%;--y:30%;--b:18%"></u><u class="tk" style="--x:60%;--y:22%;--b:30%"></u><u class="tk" style="--x:8%;--y:54%;--b:40%;--o:.45"></u><u class="tk" style="--x:52%;--y:54%;--b:40%;--o:.45"></u><u class="tk" style="--x:8%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:29%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:50%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:71%;--y:78%;--b:9%;--o:.7"></u></i></em><b>Tech-Video</b><span>Ableton oder FL Studio, animiert.</span><span class="vfgap"></span></button></div></div></section>
 
 <section class="pane" id="p-rec" hidden><div class="lay">
 <div class="card main"><div class="chead" id="recKopf"><h2>Deine Clips</h2><div class="recBar" id="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v" multiple hidden></div></div>
@@ -106,6 +107,23 @@
 <div class="btns"><button id="clear">Auswahl leeren</button><button id="go" class="link" style="width:auto;margin:0">oder automatisch wählen</button></div></aside>
 </div></section>
 
+<section class="pane" id="p-studio" hidden><div class="lay">
+<div class="card main"><div class="chead"><h2>Ansicht</h2><span class="hint" id="tvMsg"></span></div>
+<div id="tvStage"><canvas id="tvCv"></canvas><div class="recDrop" id="tvDrop" hidden><b>Projekt zum Song reinziehen</b><span>Ableton (.als) oder FL Studio (.flp)</span>
+<div class="btns"><label class="filebtn">Projekt wählen<input type="file" class="tvFile" accept=".als,.flp,.zip"></label></div><button type="button" class="link" id="tvOhneB" style="width:auto;margin:0">Ohne Projekt, nur Spektrum</button></div></div>
+<div id="tvPlayer" hidden><button type="button" id="tvPlay" aria-label="Abspielen" title="Abspielen (Leertaste)"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><canvas id="tvZl"></canvas><span id="tvUhr"></span></div></div>
+<aside class="card side"><h3>Projekt</h3><div id="tvLade"><label class="filebtn">Projekt wählen<input type="file" class="tvFile" accept=".als,.flp,.zip"></label></div>
+<div id="tvProj" hidden><div class="tvPr"><b id="tvPn"></b><button type="button" id="tvWeg" title="Projekt entfernen" aria-label="Projekt entfernen">✕</button><span id="tvPi"></span><span id="tvPs"></span></div>
+<details class="more" id="tvLage"><summary>Verschieben <small id="tvOff"></small></summary><div class="btns"><button type="button" data-d="-1T">− Takt</button><button type="button" data-d="-1S">− Schlag</button><button type="button" data-d="-0.01">− 10 ms</button><button type="button" data-d="1T">＋ Takt</button><button type="button" data-d="1S">＋ Schlag</button><button type="button" data-d="0.01">＋ 10 ms</button></div><button type="button" class="chip" data-d="auto" style="margin-top:8px">Automatisch</button></details>
+<details class="more"><summary>Spuren <small>was ist was</small></summary><div id="tvSp"></div></details></div>
+<h3>Ansicht</h3><div id="tvAns"></div>
+<h3>Text</h3><div class="seg seg2" id="tvText"><button type="button" data-v="1">An</button><button type="button" data-v="0">Aus</button></div><p class="hint" id="tvTh" hidden>Zu dieser Stelle gibt es noch keinen Text. <button type="button" class="link" id="tvThB" style="width:auto;margin:0;display:inline;padding:0;min-height:0">Text holen</button></p>
+<h3>Format</h3><div class="seg" id="tvFmt"></div>
+<h3>Farben</h3><div id="tvFarbe"></div><div class="seg seg2" id="tvBunt"><button type="button" data-v="0">Eine Farbe</button><button type="button" data-v="1">Je Instrument</button></div>
+<h3>Vibration</h3><div class="seg seg3" id="tvVib"><button type="button" data-v="0">Aus</button><button type="button" data-v="1">Leicht</button><button type="button" data-v="2">Stark</button></div>
+<div class="row"><div><label for="tvName">Name</label><input type="text" id="tvName" autocomplete="off" spellcheck="false"></div><div><label for="tvTitel">Titel</label><input type="text" id="tvTitel" autocomplete="off" spellcheck="false"></div></div>
+</aside></div></section>
+
 <section class="pane" id="p-result" hidden><div class="lay">
 <div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
 <div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erShots"><i id="erKopf"></i></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
@@ -120,8 +138,8 @@
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
-<h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
-<p class="hint" id="finMsg"></p>
+<div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
+<p class="hint" id="finMsg"></p></div>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
 <label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
 <label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">

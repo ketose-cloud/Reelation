@@ -101,11 +101,11 @@ function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice|
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
 let regSeen='',regAt=0;
-setInterval(()=>{if((TAB!=='text'&&TAB!=='mini')||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
+setInterval(()=>{if(TAB==='squash'||STEP!=='text'||!song)return;const k=regKey();if(k!==regSeen){regSeen=k;regAt=Date.now();return}
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 let recapNr=0;$('recap').onclick=async()=>{if(!last||!ER)return;const nr=++recapNr,me=ER,b=$('recap');b.textContent='Setzt Text …';const fertig=()=>{if(nr===recapNr)b.textContent='Text-Änderungen übernehmen'};   // v2.66: nie gesperrt, der neueste Klick zählt
  const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
 capsUI();
-{let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash'].includes(t)?t:'squash')}goStep('format');
+{let t='';try{t=localStorage.getItem('tab')||''}catch(e){}setTab(['text','mini','squash','studio'].includes(t)?t:'squash')}goStep('format');
 init();

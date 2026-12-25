@@ -7,7 +7,7 @@ function stand(){if(stBusy||STEP==='format'||!song&&!sel.size&&!last)return;
 setInterval(stand,3000);window.addEventListener('pagehide',stand);
 function standHolen(){try{return JSON.parse(localStorage.getItem('stand')||'null')}catch(e){return null}}
 function weiterUI(){const b=$('weiter'),s=standHolen(),frei=!song&&!sel.size&&!last;b.hidden=!(s&&frei);if(b.hidden)return;
- const st=(s.tab==='mini'?MINI_STEPS:STEPS).find(x=>x[0]===s.step),n=s.song?s.song.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34)+' · '+fmt(s.song.a)+'–'+fmt(s.song.b):s.sel.length?s.sel.length+(s.sel.length===1?' Clip':' Clips'):{squash:'Squash',text:'Video + Text',mini:'Mini-Musikvideo'}[s.tab];
+ const st=(s.tab==='mini'?MINI_STEPS:s.tab==='studio'?TECH_STEPS:STEPS).find(x=>x[0]===s.step),n=s.song?s.song.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34)+' · '+fmt(s.song.a)+'–'+fmt(s.song.b):s.sel.length?s.sel.length+(s.sel.length===1?' Clip':' Clips'):{squash:'Squash',text:'Video + Text',mini:'Mini-Musikvideo',studio:'Tech-Video'}[s.tab];
  b.lastElementChild.textContent=n+(st?' · '+st[1]:'')}
 $('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=true;const b=$('weiter');b.disabled=true;ev('weiter',{tab:s.tab,step:s.step});
  try{setTab(s.tab);if(s.vfmt&&VFMTS.some(x=>x[0]===s.vfmt)){VFMT=s.vfmt;vfUI()}$('terms').value=s.terms||'';
@@ -16,7 +16,7 @@ $('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=t
   (s.sel||[]).forEach(c=>{if(!String(c.id).startsWith('own_')||OWN.some(o=>o.id===c.id))sel.set(c.id,c)});if(sel.size)upd();
   if(s.tab==='mini'){let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}if(r&&r.id&&!RECS.length){if(!RECLIB.length)await recLib();await recHol(r)}}
   let step=s.step,da=false;if(s.last){const L=await api('/api/videos');const x=L.find(x=>x.f===s.last);if(x){da=true;if(s.vf)vidFor[s.last]=s.vf;if(x.sent)sentF.add(s.last);if(step==='result')show(s.last);else{last=s.last;$('recap').hidden=TAB!=='text'}}}
-  if(step==='result'&&!da)step=s.tab==='mini'?'rec':'clips';if(!ok&&step!=='result')step='song';if(STEP!=='result')goStep(step)}
+  if(step==='result'&&!da)step=s.tab==='mini'?'rec':s.tab==='studio'?'studio':'clips';if(!ok&&step!=='result')step='song';if(STEP!=='result')goStep(step)}
  catch(e){uToast('Ging nicht ganz: '+(e.message||e))}finally{stBusy=false;b.disabled=false;weiterUI()}};
 setTimeout(weiterUI,300);
 // Gleicher Song, nächste Stelle: gleiche Länge, direkt dahinter; Clips und Video weg, Format/Stil bleiben

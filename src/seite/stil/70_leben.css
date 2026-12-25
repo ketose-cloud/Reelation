@@ -22,7 +22,7 @@
 @keyframes lbHoch{from{opacity:0;transform:translateY(8px)}}
 .lb .pane{animation:lbDa .22s ease-out}
 .lb #p-song .card,.lb #p-clips .card{animation:lbHoch .28s var(--raus)}
-.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}
+.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}.lb.start .tabs.big button:nth-child(4){animation-delay:.21s}
 /* Startseite: das Symbol macht beim Drüberfahren einmal vor, was der Modus tut */
 @keyframes lbStauch{0%{scale:.62 2.5}100%{scale:1 1}}
 @keyframes lbZeile{from{scale:0 1;opacity:0}}

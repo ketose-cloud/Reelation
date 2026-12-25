@@ -4,6 +4,8 @@
 // Getippt, aber noch nicht bestätigt (Feld hat noch den Fokus) → ⌘Z holt den Stand vor dem Tippen. Anderer Song/Ausschnitt (key) = neuer Verlauf.
 var UNDO={},UCL=new Map();
 const UDOM={
+ studio:{key:()=>tvKey,snap:()=>song&&tvBereit()?JSON.stringify([TV.ansicht,TV.farbe,TV.bunt,TV.text,TV.vib,VFMT,tvNamen()]):null,
+  load:s=>{const a=JSON.parse(s);[TV.ansicht,TV.farbe,TV.bunt,TV.text,TV.vib,VFMT]=a;TVN[song.name]=a[6];document.activeElement.blur();vfUI();tvMerk();tvUI();tvBilder()}},
  text:{key:()=>capsFor||'',snap:()=>JSON.stringify(CAPS.map(c=>({t:c.t,s:c.s,e:c.e,w:c.w,m:c.m,k:c.k,a:c.a}))),
   load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS.forEach(c=>c.a=c.a||2);CAPS_EDITED=true;capsUI();
    memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);
@@ -18,7 +20,7 @@ const UDOM={
    recAt=RECE.length?RECE[0].a:0;recEdited=true;try{localStorage.setItem('rec',JSON.stringify(REC))}catch(e){}
    recSegs();cropAlle();recLayout();recKlips();recMerken();recT=Math.min(recT,recTotal());recDraw();prevBox();renderStepper();recMsg('');recShowTl(recT)}}};
 Object.keys(UDOM).forEach(d=>UNDO[d]={u:[],r:[],last:null,lx:null,key:null,lab:''});
-const uDom=()=>({text:'text',song:'song',clips:'clips',rec:'rec'})[STEP]||null;
+const uDom=()=>({text:'text',song:'song',clips:'clips',rec:'rec',studio:'studio'})[STEP]||null;
 function uFresh(d){const D=UNDO[d],k=UDOM[d].key();if(D.key!==k){D.key=k;D.u=[];D.r=[];D.last=null;D.lab=''}return D}
 function uSync(d,lab){const U=UDOM[d],D=uFresh(d),s=U.snap();if(s==null)return;
  if(D.last==null||s===D.last){if(D.last==null||U.extra)D.lx=U.extra?U.extra():null;D.last=s;D.lab='';uBtns();return}

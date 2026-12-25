@@ -61,12 +61,12 @@ function cpvPut(key,x,cb){while(CPV.size>400)CPV.delete(CPV.keys().next().value)
 // v2.40 – Bericht 17.12.: „Text hängt beim Abspielen, läuft nur hin und wieder mit“: jede Zeile holte ihr Bild erst, wenn sie dran war
 // (0,2–1 s Rechnen + Laden) → die Vorschau kam zu spät oder gar nicht. Jetzt werden die Bilder ab der aktuellen Zeile vorab geholt (2 parallel).
 let cpqGen=0,cpqT=0;
-function capPrefetch(from){const st=capStyle();if(!NEW3[st.look]||!CAPS.length)return;const gen=++cpqGen,pairs=st.pair?pairGroups(st):null,q=[],seen=new Set();
+function capPrefetch(from){if(TAB==='studio')return;const st=capStyle();if(!NEW3[st.look]||!CAPS.length)return;const gen=++cpqGen,pairs=st.pair?pairGroups(st):null,q=[],seen=new Set();
  const i0=Math.max(0,Math.min(CAPS.length-1,from||0));for(let k=0;k<CAPS.length;k++){const c=CAPS[(i0+k)%CAPS.length];if(!c||!(c.e>c.s)||!c.t.trim())continue;const [,b]=capBody(c,st,pairs),key=JSON.stringify(b);if(!seen.has(key)&&!CPV.has(key)){seen.add(key);q.push([key,b])}}
  const next=()=>{if(gen!==cpqGen)return;const it=q.shift();if(!it)return;const [key,b]=it;if(CPV.has(key)){next();return}CPV.set(key,'…');
   api('/api/capprev',b).then(x=>{if(!x||x.error)CPV.delete(key);else cpvPut(key,x)}).catch(()=>CPV.delete(key)).finally(next)};next();next()}
 function capPrefetchSoon(i){clearTimeout(cpqT);cpqT=setTimeout(()=>capPrefetch(i),500)}
-function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);capMark(i);
+function prevShow3(sp,c,i,st){sp.textContent='';prevBox();capFollow(i);capMark(i);if(TAB==='studio')return;
  const cb_=capBody(c,st);c=cb_[0];const body=cb_[1],key=JSON.stringify(body);if(cpvKey!==key&&!capSrc)capPrefetchSoon(i);cpvKey=key;
  const r=CPV.get(key);if(r&&r!=='…'){capPrevPaint(r,c,i,st);return}const im0=capPrevImg();if(im0.dataset.key!==key)im0.hidden=true;if(r==='…')return;
  CPV.set(key,'…');api('/api/capprev',body).then(x=>{if(!x||x.error){CPV.delete(key);return}cpvPut(key,x,()=>{if(cpvKey===key)capPrevPaint(x,c,i,st)})}).catch(()=>CPV.delete(key))}

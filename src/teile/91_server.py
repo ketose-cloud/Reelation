@@ -98,6 +98,13 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("AUSWERTUNG FEHLER: %r" % e)
                 self.send_json({"md": "Auswertung fehlgeschlagen: %s" % e, "conclusions": []})
+        elif u.path == "/api/studio/ton":                 # v2.68: Song-Stelle in Stereo für Spektrum, Vektor und Pegel
+            q = urllib.parse.parse_qs(u.query)
+            try:
+                self.send_roh(studio_ton((q.get("id") or [""])[0], float((q.get("a") or ["0"])[0]), float((q.get("b") or ["30"])[0])), "audio/wav")
+            except Exception as e:
+                logline("TECH Ton: %s" % str(e)[-300:])
+                self.send_error(404)
         elif u.path == "/api/lyrics":
             q = urllib.parse.parse_qs(u.query)
             sid = os.path.basename((q.get("id") or [""])[0])
@@ -457,6 +464,32 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("GESANGSSPUR FEHLER: %s" % str(e)[-300:])
                 r = {"error": "Die Datei ließ sich nicht lesen."}
+            finally:
+                if os.path.isfile(t_):
+                    os.remove(t_)
+            return self.send_json(r)
+        if u.path == "/api/studio/datei":                 # v2.68: Ableton- oder FL-Projekt zum Song
+            n, sid = int(self.headers.get("Content-Length") or 0), urllib.parse.unquote(self.headers.get("X-Song") or "")
+            raw = urllib.parse.unquote(self.headers.get("X-Filename") or "projekt.als")
+            if n <= 0 or n > 1024 ** 3:
+                return self.send_json({"error": "Datei zu groß oder leer."})
+            t_ = os.path.join(TMP, "projekt_%s" % uuid.uuid4().hex[:8])
+            try:
+                with open(t_, "wb") as f:
+                    left = n
+                    while left > 0:
+                        chunk = self.rfile.read(min(1 << 20, left))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        left -= len(chunk)
+                r = studio_setzen(sid, t_, raw, float(self.headers.get("X-Bpm") or 0))
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                import traceback
+                logline("TECH FEHLER Projekt: " + traceback.format_exc()[-900:])
+                r = {"error": "Das Projekt ließ sich nicht lesen: %s" % str(e)[:120]}
             finally:
                 if os.path.isfile(t_):
                     os.remove(t_)
@@ -884,6 +917,16 @@ class H(BaseHTTPRequestHandler):
             runs = mini_runs(rec, sp)
             hit = next(((s0 - off) for a, b, off in runs if a - 0.1 <= s0 - off and s1 - off <= b + 0.1), None)
             self.send_json({"at": round(hit, 3) if hit is not None else None, "runs": runs})
+        elif u.path == "/api/studio":                     # v2.68: Projekt zum Song holen oder von Hand ändern
+            self.send_json((studio_aendern(b) if len(b) > 1 else studio_stand(b.get("song"))) or {})
+        elif u.path == "/api/studio/bauen":
+            job_wait()
+            if any(j.state == "running" for j in JOBS.values()):
+                return self.send_json({"error": "Es läuft gerade schon etwas. Kurz warten."})
+            j = Job(b)
+            JOBS[j.id] = j
+            threading.Thread(target=run_studio, args=(j,), daemon=True).start()
+            self.send_json({"id": j.id})
         elif u.path == "/api/mini":                      # v2.27: Mini-Musikvideo aus deiner Aufnahme
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):
