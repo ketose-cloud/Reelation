@@ -645,4 +645,5 @@
 - [x] iPhone-HDR überbelichtet: Kurve an echten Clips neu bestimmt
 - [x] Gefilmte Zooms erkennen und ganz zeigen
 - [ ] Zoom auf den Drop oder einen starken Schlag legen
-- [ ] Zoom auch im Mini-Musikvideo berücksichtigen (dort gilt er noch als Bildschnitt)
+- [x] Zoom im Mini-Musikvideo: geprüft, bewusst NICHT eingebaut. Der Schnitt kommt dort immer aus der Timeline (`edl`), Zooms fallen also nie raus;
+  Bildschnitte helfen nur bei den Grenzen der Lippensync-Suche (`mini_runs`). Nutzer: dort laufen gegradete Panasonic-Aufnahmen, nichts anfassen
