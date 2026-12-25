@@ -12,7 +12,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, html, ast, platform
+import itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, unicodedata, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.64"
+VERSION = "2.65"
 
 
 CHANGELOG = [
+    ("2.65", ["Reingezogene Clips werden verschoben statt kopiert: Das Video liegt danach nur noch in Reel-Clips, nicht mehr zusätzlich in Downloads",
+              "Von Speicherkarten und externen Platten wird weiter kopiert, dort bleibt dein Original",
+              "Behoben: Von mehreren reingezogenen Clips fehlte manchmal einer in der Reihe"]),
     ("2.64", ["Text sitzt jetzt genau in der Mitte: Vorher stand nur die erste Zeile dort und alles Weitere rutschte nach unten",
               "Text bricht schöner um: lieber zwei volle Zeilen als eine Treppe aus drei kurzen. Die Schrift bleibt gleich groß",
               "Die Oberfläche nutzt im großen Fenster die ganze Breite",
@@ -3218,6 +3221,75 @@ def own_unique(d, name):
     while os.path.exists(os.path.join(d, nm)):
         nm, k = "%s %d%s" % (base, k, ext or ".mp4"), k + 1
     return nm
+
+
+def gezogen_an():
+    """v2.65: pywebview merkt sich die echten Pfade reingezogener Dateien nur, wenn jemand sie haben will."""
+    try:
+        from webview.dom import _dnd_state
+        _dnd_state["num_listeners"] += 1
+    except Exception as e:  # noqa – andere pywebview-Fassung: dann wird wie früher kopiert
+        logline("Reingezogene Clips: Pfade unbekannt (%r) – es wird kopiert" % e)
+
+
+def gezogen_pfad(name, size):
+    """Wo liegt die gerade ins Fenster gezogene Datei? Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage."""
+    try:
+        from webview.dom import _dnd_state
+        paths = _dnd_state["paths"]
+        nfc = lambda s: unicodedata.normalize("NFC", s)
+        for i in range(len(paths) - 1, -1, -1):          # die zuletzt gezogene zuerst
+            p = paths[i][1]
+            if nfc(os.path.basename(p)) == nfc(name) and os.path.isfile(p) and os.path.getsize(p) == size:
+                del paths[i]
+                return p
+        del paths[:-500]
+    except Exception as e:  # noqa
+        logline("Reingezogene Clips: %r" % e)
+    return None
+
+
+def own_ziehen(name, size):
+    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): das Original nach Reel-Clips verschieben.
+    → Antwort fürs Fenster; {"kopieren": True} = Pfad unbekannt, anderes Laufwerk oder kein Zugriff → das Fenster lädt hoch."""
+    p, d = gezogen_pfad(name, size), own_inbox()
+    if not p or os.path.islink(p) or os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
+        return {"kopieren": True}
+    von = os.path.dirname(p)
+    drin = os.path.realpath(von) == os.path.realpath(d)
+    if not drin and os.stat(p).st_dev != os.stat(d).st_dev:
+        return {"kopieren": True}                        # Speicherkarte, externe Platte: dort bleibt das Original
+    digest = file_sha1(p)
+    old = next((x for x in own_list() if x.get("sha1") == digest), None)
+    if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
+        return {"clip": own_clip(old), "dup": True}      # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
+    nm = os.path.basename(p) if drin else own_unique(d, os.path.basename(p))
+    if nm in OWN_BUSY:                                   # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
+        return {"laeuft": True}
+    ziel = os.path.join(d, nm)
+    OWN_BUSY.add(nm)
+    try:
+        if not drin:
+            try:
+                os.rename(p, ziel)
+            except OSError as e:
+                logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
+                return {"kopieren": True}
+            logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+        try:
+            e, dup = own_import(ziel, name, src_file=nm)
+        except Exception as ex:
+            if not drin and not os.path.exists(p):       # nicht lesbar → zurück, wo sie war
+                os.rename(ziel, p)
+            logline("EIGENER CLIP FEHLER %s: %s" % (name, str(ex)[-300:]))
+            return {"error": str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name}
+        if dup:
+            with OWN_LOCK:
+                own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
+    finally:
+        OWN_BUSY.discard(nm)
+    record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
+    return {"clip": own_clip(e), "dup": dup, "von": "" if drin else os.path.basename(von)}
 
 
 def own_watch():
@@ -14986,7 +15058,7 @@ const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
  const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
  const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
- if(sig!==ownSig){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
+ if(sig!==ownSig||(OWN.length&&pools[OWN_T]!==OWN)){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
  const msg=$('ownMsg');
  if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
@@ -15018,14 +15090,19 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
   await api('/api/own_del',{id:c.id});ev('own_del',{id:c.id,term:c.term});OWN=OWN.filter(x=>x.id!==c.id);ownSig=ownKey(OWN);sel.delete(c.id);ownPool();upd();$('ownMsg').textContent='Im Papierkorb – dort kannst du es zurücklegen.'};
  ed.ondblclick=del.ondblclick=e=>{e.stopPropagation();e.preventDefault()};   // v2.28: 2× tippen auf 🗑 = Doppelklick → öffnete groß
  d.append(ed,del)}
-async function ownAdd(files){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
- if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0;const added=[];$('ownBtn').classList.add('busy');
- for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird hochgeladen und vorbereitet …';
-  let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
-  if(j.error){msg.textContent='⚠ '+j.error;continue}
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c)}
- $('ownBtn').classList.remove('busy');$('fOwn').value='';pos[OWN_T]=0;ownPool();upd();
- if(added.length)msg.textContent='✓ '+added.length+(added.length>1?' Clips':' Clip')+' drin und ausgewählt'+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':'')}
+// v2.65 – „nicht kopiert, sondern reingezogen“: gezogene Dateien verschiebt der Server (er kennt den Pfad vom Fenster), sonst Upload.
+// Bericht 25.12. 21:56: „3 liegen drin, er zeigt nur 2“ – die Reihe wurde erst nach der LETZTEN Datei neu gezeichnet; jetzt nach jeder.
+async function ownAdd(files,gezogen){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
+ if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0,von=new Set(),da=0;const added=[],err=[];$('ownBtn').classList.add('busy');
+ for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
+  let j=null;if(gezogen)try{j=await api('/api/own_ziehen',{name:f.name,size:f.size})}catch(e){}
+  if(j&&j.laeuft)continue;
+  if(!j||j.kopieren||!(j.clip||j.error))try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
+  if(j.error){err.push(j.error);msg.textContent='⚠ '+j.error;continue}
+  if(j.von)von.add(j.von);if(j.dup)da++;
+  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c);pos[OWN_T]=0;ownPool();upd()}
+ $('ownBtn').classList.remove('busy');$('fOwn').value='';
+ if(added.length||err.length)msg.textContent=(err.length?'⚠ '+err.join(' ')+' ':'')+(!added.length?'':'✓ '+added.length+(added.length>1?' Clips':' Clip')+(von.size?' aus „'+[...von].join('“, „')+'“ verschoben':' drin')+' und ausgewählt'+(da?' · '+da+' schon da gewesen':'')+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':''))}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
 {let t0=0;$('ownAll').onclick=async()=>{const b=$('ownAll');if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='Wirklich alle '+OWN.length+' weg?';clearTimeout(t0);
   t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}
@@ -15807,7 +15884,7 @@ fxUI();
 window.addEventListener('dragover',e=>{e.preventDefault();if(($('sheet').hidden||$('sheetStats').hidden)&&[...(e.dataTransfer&&e.dataTransfer.items||[])].some(i=>i.kind==='file'&&/^video\//.test(i.type)))document.body.classList.add('dropping')});
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('dropping')});
 window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('dropping');if(!$('sheet').hidden&&!$('sheetStats').hidden)return;
- const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){const n=RECS.length;goStep('rec');loadRecs(vs).then(()=>recNeuDa(n));return}if(vs.length){ownAdd(vs);return}
+ const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){const n=RECS.length;goStep('rec');loadRecs(vs).then(()=>recNeuDa(n));return}if(vs.length){ownAdd(vs,true);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
 $('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
@@ -17504,9 +17581,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(dict(stats_view(), saved=n_))
         if u.path == "/api/own":                        # v2.20: eigenes Video hochladen
             n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > 6 * 1024 ** 3:
-                return self.send_json({"error": "Datei zu groß oder leer."})
             raw = os.path.basename(urllib.parse.unquote(self.headers.get("X-Filename") or "clip.mp4"))
+            if n <= 0 or n > 6 * 1024 ** 3:
+                logline("EIGENER CLIP abgelehnt: %s (%d Bytes)" % (raw, n))
+                return self.send_json({"error": "„%s“ ist zu groß oder leer." % raw})
             d = own_inbox()                              # v2.21: Original landet im Ordner Reel-Clips (versteckt, bis fertig)
             tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6] or ".mp4"))
             with open(tmp, "wb") as f:
@@ -17811,6 +17889,8 @@ class H(BaseHTTPRequestHandler):
                 own_save(lst)
             e = next((x for x in lst if x["id"] == cid), None)
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
+        if u.path == "/api/own_ziehen":                  # v2.65: reingezogenes Original verschieben statt kopieren
+            return self.send_json(own_ziehen(str(b.get("name") or ""), int(b.get("size") or 0)))
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“
@@ -18737,6 +18817,7 @@ def run_window(url, own_server):
                 os._exit(0)
             win.events.closing += closing
             win.events.closed += closed
+        gezogen_an()
         store = os.path.join(HOME, "fenster")
         os.makedirs(store, exist_ok=True)
         def icon():

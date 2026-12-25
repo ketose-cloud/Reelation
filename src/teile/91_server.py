@@ -369,9 +369,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json(dict(stats_view(), saved=n_))
         if u.path == "/api/own":                        # v2.20: eigenes Video hochladen
             n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0 or n > 6 * 1024 ** 3:
-                return self.send_json({"error": "Datei zu groß oder leer."})
             raw = os.path.basename(urllib.parse.unquote(self.headers.get("X-Filename") or "clip.mp4"))
+            if n <= 0 or n > 6 * 1024 ** 3:
+                logline("EIGENER CLIP abgelehnt: %s (%d Bytes)" % (raw, n))
+                return self.send_json({"error": "„%s“ ist zu groß oder leer." % raw})
             d = own_inbox()                              # v2.21: Original landet im Ordner Reel-Clips (versteckt, bis fertig)
             tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(raw)[1].lower()[:6] or ".mp4"))
             with open(tmp, "wb") as f:
@@ -676,6 +677,8 @@ class H(BaseHTTPRequestHandler):
                 own_save(lst)
             e = next((x for x in lst if x["id"] == cid), None)
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
+        if u.path == "/api/own_ziehen":                  # v2.65: reingezogenes Original verschieben statt kopieren
+            return self.send_json(own_ziehen(str(b.get("name") or ""), int(b.get("size") or 0)))
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“

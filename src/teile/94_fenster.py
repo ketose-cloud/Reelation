@@ -121,6 +121,7 @@ def run_window(url, own_server):
                 os._exit(0)
             win.events.closing += closing
             win.events.closed += closed
+        gezogen_an()
         store = os.path.join(HOME, "fenster")
         os.makedirs(store, exist_ok=True)
         def icon():

@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.65", ["Reingezogene Clips werden verschoben statt kopiert: Das Video liegt danach nur noch in Reel-Clips, nicht mehr zusätzlich in Downloads",
+              "Von Speicherkarten und externen Platten wird weiter kopiert, dort bleibt dein Original",
+              "Behoben: Von mehreren reingezogenen Clips fehlte manchmal einer in der Reihe"]),
     ("2.64", ["Text sitzt jetzt genau in der Mitte: Vorher stand nur die erste Zeile dort und alles Weitere rutschte nach unten",
               "Text bricht schöner um: lieber zwei volle Zeilen als eine Treppe aus drei kurzen. Die Schrift bleibt gleich groß",
               "Die Oberfläche nutzt im großen Fenster die ganze Breite",
