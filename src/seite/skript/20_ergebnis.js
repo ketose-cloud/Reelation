@@ -17,7 +17,7 @@ function txtUI(st){document.querySelectorAll('#txtChips button').forEach(b=>{con
  if(st&&$('capY')){$('capY').value=Math.round((+st.yoff||0)*1000)/10;capYUI()}}
 async function txtApply(n,b){const p=(PRESETS.find(x=>x[0]===n)||[])[1];if(!p||!last)return;lookPrevClose();capApply(p);capSave();
  txtUI(capStyle());const e=await erText({capstyle:capStyle()},$('txtMsg'));if(e)return;if(curInfo)curInfo.capstyle=capStyle();ev('recaption',{file:last,style:capStyle(),preset:n})}
-async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
+async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;$('moshBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?file='+encodeURIComponent(f))}catch(e){}
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
  if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}return}
  curInfo=r;const g=$('looks');g.innerHTML='';
@@ -30,12 +30,12 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
  const hc=$('histChips');hc.innerHTML='';(r.hist||[]).forEach(h=>{const b=document.createElement('button');b.type='button';
   b.textContent=h.t+' · '+h.look+(r.mode==='eins'?'':' · '+h.cut);b.title=h.n+' Schnitte';b.onclick=()=>{lookPrevClose();relook({restore:h.id})};hc.appendChild(b)});
  $('histBox').hidden=!(r.hist||[]).length;
- $('lookBox').hidden=false;$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
+ $('lookBox').hidden=false;$('moshBox').hidden=false;document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===(r.mosh||'aus')));$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi)}
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
- if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
+ if(ER){if((x.look||x.mosh)&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
-document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt Datamosh raus …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
+document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});document.querySelectorAll('#moshBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.m!==(curInfo.mosh||'aus'))relook({mosh:b.dataset.m})});$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;
 function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
  if(v!=='comment'){curRating=v;$('up').classList.toggle('on',v==='up');$('down').classList.toggle('on',v==='down')}

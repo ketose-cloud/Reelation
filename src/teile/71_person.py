@@ -7,7 +7,8 @@
 SEG_URL = "https://download.pytorch.org/models/deeplabv3_mobilenet_v3_large-fc3c493d.pth"
 _SEG = []
 SEG_LOCK = threading.Lock()
-FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen"}
+FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen",
+            "mosh": "Datamosh"}         # v2.71: keine Maske, siehe 54_mosh.py
 # v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
 FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
            "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],

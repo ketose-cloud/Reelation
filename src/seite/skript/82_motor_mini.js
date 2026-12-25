@@ -8,7 +8,7 @@ const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804
 function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;MM.aus=true;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
 async function mmLade(S){if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
  try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
-   S.mm={q,fps:r.fps,vrot:r.ix.rot,sw:r.ix.rot%180?r.ix.h:r.ix.w,sh:r.ix.rot%180?r.ix.w:r.ix.h}}
+   S.mm={q,fps:r.fps,fpsT:r.fpsT,vrot:r.ix.rot,sw:r.ix.rot%180?r.ix.h:r.ix.w,sh:r.ix.rot%180?r.ix.w:r.ix.h}}
   if(RECS.includes(S))mmStart()}catch(e){if(RECS.includes(S))mmFehler(e,'Laden')}}
 // läuft nur, wenn der Motor ALLE geladenen Clips lesen kann – sonst zeigt die Vorschau (wie bis v2.50) die Videos selbst
 function mmStart(){const an=mmGewollt()&&!MM.aus&&RECS.length>0&&RECS.every(x=>x.mm);if(an&&MM.an){MM.plan=null;if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT);return}if(an===MM.an)return;MM.an=an;MM.plan=null;MM.sig='';$('recBox').classList.toggle('mot',an);if(an)recLayout();if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
@@ -17,13 +17,24 @@ function mmRahmen(S){const c=S.crop||{x:0,y:0,w:1,h:1},{sw,sh}=S.mm,k=v=>Math.ma
 function mmGroesse(r){if(MM_GR[REC.fmt])return MM_GR[REC.fmt];const a=r[0]/r[1];let[w,h]=a>=1?[1080*a,1080]:[1080,1080/a];const k=Math.min(1,1920/Math.max(w,h)),e=v=>Math.floor(Math.trunc(v)/2)*2;return[e(w*k),e(h*k)]}
 // Der Bauplan: für jedes fertige Bild steht fest, welches Bild der Aufnahme es zeigt und welcher Effekt gilt (wie mini_frames/fx_plan)
 const mmClip=S=>({S,rahmen:mmRahmen(S),neigung:S.crop&&S.crop.r||0,sw:S.mm.sw,sh:S.mm.sh,vrot:S.mm.vrot});
+// v2.71 – Datamosh: der Server lässt das Stück zerfließen und legt es als kleine Videodatei ab; hier ist sie eine Aufnahme wie jede andere (eigene Clip-Nummer).
+const MO={da:new Map(),nr:0,t:0};
+function mmMoshTeile(F,fps,N,W,H){const o=[];F.forEach((x,k)=>{const ob=recObj(x);if(!ob.fx||ob.fx.m!=='mosh')return;const f0=Math.round(x.t0*fps),n=Math.min(N,Math.round(x.t1*fps))-f0;if(n<1)return;const S=srcOf(ob),p=F[k-1],r4=v=>+Math.max(0,v).toFixed(4);let vor=null;
+  if(p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:srcOf(recObj(p)).crop,a:r4(p.a-p.t0+(f0-1)/fps)}}
+  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'schmelzen',vor};o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
+async function mmMoshHol(P,neu){const r=await api('/api/motor/mosh',{w:P.W,h:P.H,fpsT:RECS[0].mm.fpsT,teile:P.mosh.map(x=>x.t),neu:neu?1:0});if(r.error)throw Error(r.error);
+ r.teile.forEach((x,j)=>{const k=P.mosh[j].key;if(!x.ix||MO.da.has(k))return;MO.da.set(k,{id:x.datei,nr:1000+MO.nr++%1000,crop:null,mm:{q:new MotorQuelle('/motor/'+x.datei,x.ix),fps:P.fps,vrot:0,sw:P.W,sh:P.H}});while(MO.da.size>70)MO.da.delete(MO.da.keys().next().value)});
+ return{da:P.mosh.filter(x=>MO.da.has(x.key)).length,von:P.mosh.length,fehler:r.fehler}}
+function mmMoshWach(P){clearTimeout(MO.t);if(P.mosh.every(x=>MO.da.has(x.key)))return;const f=async neu=>{if(!mmAn()||MM.plan!==P||MM.ex)return;let r;try{r=await mmMoshHol(P,neu)}catch(e){recMsg('Datamosh: '+e.message);return}if(MM.plan!==P||MM.ex)return;
+  if(r.fehler){recMsg('Datamosh ging nicht: '+r.fehler);return}if(r.da<r.von){recMsg('Datamosh rechnet … '+r.da+' von '+r.von);MO.t=setTimeout(f,500);return}recMsg('');if(!recProbe)mmZeig(recT);else if(recProbe.neu)recProbe.neu()};MO.t=setTimeout(()=>f(true),300)}
 function mmPlan(){const F=recFlat(),T=recTotal(),qs=new Map(),[W,H]=mmGroesse(mmRahmen(RECS[0]));F.forEach(x=>{const S=srcOf(recObj(x));if(!qs.has(S.nr))qs.set(S.nr,mmClip(S))});
- const sig=JSON.stringify([F.map(x=>[srcOf(recObj(x)).nr,x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),[...qs].map(([k,q])=>[k,q.S.id,q.rahmen,q.neigung]),W,H,REC.grade,REC.move]);
+ const mosh=mmMoshTeile(F,RECS[0].mm.fps,Math.max(1,Math.round(T*RECS[0].mm.fps)),W,H),sig=JSON.stringify([mosh.map(x=>MO.da.has(x.key)?1:0),F.map(x=>[srcOf(recObj(x)).nr,x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),[...qs].map(([k,q])=>[k,q.S.id,q.rahmen,q.neigung]),W,H,REC.grade,REC.move]);
  if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps=RECS[0].mm.fps,N=Math.max(1,Math.round(T*fps)),src=new Int32Array(N),st=[];let i=0;
- F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0),S=srcOf(recObj(x)),Z=S.mm.q.zeit,g0=S.nr*MG;if(i>=Z.length)i=0;
-  for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=g0+i}
-  st.push({f0,f1,fx:recObj(x).fx||null,cont:!!p&&srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
- const win=mfPlan(st,fps),P=MM.plan={sig,N,fps,src,st,win,W,H,qs,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
+ F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0),S=srcOf(recObj(x)),Z=S.mm.q.zeit,g0=S.nr*MG,mo=mosh.find(y=>y.k===k),D=mo&&MO.da.get(mo.key);if(i>=Z.length)i=0;
+  if(D){qs.set(D.nr,{S:D,rahmen:[W,H,0,0],neigung:0,sw:W,sh:H,vrot:0});for(let n=f0;n<f1;n++)src[n]=D.nr*MG+Math.min(n-f0,D.mm.q.zeit.length-1)}
+  else for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=g0+i}
+  st.push({f0,f1,mosh:!!mo,fx:mo?null:recObj(x).fx||null,cont:!!p&&srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
+ const win=mfPlan(st,fps).filter(w=>!st.some(x=>x.mosh&&w.von<x.f1&&w.bis>x.f0)),P=MM.plan={sig,mosh,N,fps,src,st,win,W,H,qs,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
  const echt=new Set(st.filter(x=>!x.cont).map(x=>x.f0));let s=-1;for(let n=0;n<N;n++){const h=mmWie(P,n);if(!h.fa&&!h.fb){s=-1;continue}if(s<0||echt.has(n)){s=n;P.runs.push([])}P.start[n]=s;const R=P.runs[P.runs.length-1];if(R[R.length-1]!==src[n])R.push(src[n])}
  return P}
 function mmWie(P,n){const w=P.win.find(x=>n>=x.von&&n<x.bis);if(w)return{fa:w.fa,fb:w.fb,art:w.art,p:(n-w.von+1)/(w.bis-w.von+1)};const s=P.st.find(x=>n>=x.f0&&n<x.f1)||P.st[P.st.length-1];return{fa:s.fx,fb:s.fx,art:'',p:1}}
@@ -71,7 +82,7 @@ function mmRund(f,S){if(recNurBild()||S!==RECF)return;const c=$('recAll'),b=$('r
  if(r){x.translate(w/2,h/2);x.rotate(r*Math.PI/180);const[a,d]=r%180?[h,w]:[w,h];x.drawImage(f,-a/2,-d/2,a,d)}else x.drawImage(f,0,0,w,h)}
 // ---- Standbild an der Timeline-Stelle t: genau das fertige Bild. Beim schnellen Ziehen zählt immer nur die letzte Stelle.
 function mmZeig(t,quelle){if(recOffen&&quelle==null)quelle=RECF.t;MM.wunsch={t,quelle};if(MM.laeuft)return;MM.laeuft=true;(async()=>{try{while(MM.wunsch&&mmAn()&&!recProbe&&!MM.ex){const w=MM.wunsch;MM.wunsch=null;if(!RECE.length||!song||!RECC||RECS.some(x=>!x.mm))break;let P=mmPlan(),n=Math.max(0,Math.min(P.N-1,Math.floor(w.t*P.fps+.02)));
-   const bu=mmBuehne(P);await mmFrist(mmBereit(bu),15000,'Farbtabelle');if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmTextWach()}
+   const bu=mmBuehne(P);await mmFrist(mmBereit(bu),15000,'Farbtabelle');if(MM.bu!==bu)continue;if(P!==MM.letzter){MM.letzter=P;mmMaskenWach(P);mmMoshWach(P);mmTextWach()}
    if(w.quelle!=null){const S=RECF,Z=S.mm.q.zeit,q=mmClip(S);let i=Z.findIndex(z=>z[0]>w.quelle*1e6+500);i=Math.max(0,(i<0?Z.length:i)-1);await mmFrist(mmBildHolen(S,i),12000,'Video lesen');if(MM.bu!==bu)continue;bu.male(Object.assign({zoom:1,kino:P.kino,how:null,k:0},q));recVidTf(1);bu.zeig(bu.ohne);$('recMot').dataset.q=S.nr+':'+i;continue}
    await mmFrist(mmBildHolen(P.qs.get(mmNr(P.src[n])).S,P.src[n]%MG),12000,'Video lesen');const da=await mmMasken(P,n);if(MM.wunsch&&MM.wunsch.quelle==null&&Math.abs(MM.wunsch.t-w.t)<1e-6)MM.wunsch=null;if(recProbe||MM.ex||MM.plan!==P||MM.bu!==bu)continue;
    const L=await mmTextAn(n/P.fps);if(recProbe||MM.ex||MM.bu!==bu||MM.plan!==P)continue;if(bu.vidNr!==P.src[n]){MM.wunsch=MM.wunsch||w;continue}
@@ -104,7 +115,7 @@ async function mmTextAn(t){MM.mitText=mmTextDa();if(!MM.mitText)return[];$('recC
 async function mmProbe(me,p0,ton,bis=1e9){let P=mmPlan(),q=[],ende=false,wach=null,letzt=-1,mitText=mmTextDa(),capL=null,cst=null,gen=0;const bu=mmBuehne(P),st={gemalt:0,weg:0,leer:0,ohne:0,neu:0};me.mm=true;
  const leer=()=>{q.forEach(x=>x.f&&x.f.close());q=[]};me.zu=()=>{gen++;leer();if(wach)wach()};
  const text=()=>{mitText=mmTextDa();if(mitText){$('recCap').hidden=true;capL=null}else if(!capL){capL=recCaps(cst=capStyle())}};
- const nachschub=n0=>{const g=++gen,pl=P,da=()=>recProbe===me&&g===gen;ende=false;MM.letzter=MM.letzter===pl?pl:(mmMaskenWach(pl),pl);
+ const nachschub=n0=>{const g=++gen,pl=P,da=()=>recProbe===me&&g===gen;ende=false;MM.letzter=MM.letzter===pl?pl:(mmMaskenWach(pl),mmMoshWach(pl),pl);
   (async()=>{for await(const x of mmFluss(pl,n0)){if(!da()){if(x.f)x.f.close();return}await mmMasken(pl,x.n);if(mitText)mmTextLade(x.n/pl.fps,1.2);if(!da()){if(x.f)x.f.close();return}q.push(x);while(q.length>=8&&da())await new Promise(r=>{wach=r;setTimeout(r,60)})}if(da())ende=true})().catch(e=>{if(da()){recStop();mmFehler(e,'Abspielen')}})};
  const n0=Math.min(P.N-1,Math.floor(p0*P.fps+.02));text();$('recFxImg').hidden=true;nachschub(n0);
  await mmBereit(bu);const w0=performance.now();while(q.length<5&&!ende&&recProbe===me&&performance.now()-w0<4000)await mWarte(8);if(recProbe!==me)return;if(mitText)await Promise.race([Promise.all(mmAktiv(n0/P.fps).map(x=>mmBild(mmStufe(x,n0/P.fps)[1]))),mWarte(800)]);if(recProbe!==me)return;
@@ -140,7 +151,9 @@ async function mmFarbWeg(){const k='motorFarbe',v='1 '+navigator.userAgent;try{c
 // gibt {ohne, mit, n, seed, voll, info} für /api/mini zurück; null = abgebrochen
 async function mmExport(say){const me=MM.ex={z:performance.now()},w=setInterval(()=>{if(performance.now()-me.z>30000)me.fest(Error('Export bleibt stehen'))},1000);try{return await Promise.race([mmExportLauf(me,(t,p)=>{me.z=performance.now();say(t,p)}),new Promise((_,x)=>me.fest=x)])}finally{clearInterval(w);if(MM.ex===me)MM.ex=null}}
 async function mmExportLauf(me,say){let e1=null,e2=null;const stopp=()=>MM.ex!==me;clearTimeout(mmMkT);clearTimeout(mmTxT);
- try{while(MM.laeuft)await mWarte(10);const P=mmPlan(),t0=performance.now(),info={bilder:P.N,groesse:P.W+'×'+P.H,fps:+P.fps.toFixed(3)};let bu=mmBuehne(P);await mmBereit(bu);
+ try{while(MM.laeuft)await mWarte(10);let P=mmPlan();const t0=performance.now();clearTimeout(MO.t);
+  for(let k=0;P.mosh.some(x=>!MO.da.has(x.key));k++){const r=await mmMoshHol(P,!k);if(stopp())return null;if(r.fehler)throw Error('Datamosh: '+r.fehler);if(r.da>=r.von)break;say('Datamosh rechnet … '+r.da+' von '+r.von,2);await mWarte(400)}
+  P=mmPlan();const info={bilder:P.N,groesse:P.W+'×'+P.H,fps:+P.fps.toFixed(3)};let bu=mmBuehne(P);await mmBereit(bu);
   if(P.runs.length)for(;;){const r=await mmMaskenAuftrag(P);if(stopp())return null;if(r.fehler)throw Error('Masken: '+r.fehler);if(r.da>=r.von)break;say('Findet dich im Bild … '+r.da+' von '+r.von+' Bildern',2+48*r.da/r.von);await mWarte(500)}
   info.maskenS=+((performance.now()-t0)/1000).toFixed(1);const b0=P.runs.length?50:4,t1=performance.now();
   if(mmCaps().length){say('Setzt den Text …',b0);if(!await mmTextBau(P,stopp,p=>say('Setzt den Text …',b0+12*p)))return null}info.textS=+((performance.now()-t1)/1000).toFixed(1);

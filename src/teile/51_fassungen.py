@@ -27,7 +27,8 @@ def hist_path(name):
 
 def hist_sig(rec):
     t = (rec.get("o") or {}).get("_tausch")              # v2.56: getauschte Einstellungen sind eine eigene Fassung
-    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else [])
+    m = (rec.get("o") or {}).get("mosh")                 # v2.71: Datamosh auch
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else []) + (["mosh " + m] if m else [])
 
 
 def hist_id(rec):
@@ -117,7 +118,7 @@ def hist_list(name):
         r = e.get("rec") or {}
         if cur and hist_sig(r) == hist_sig(cur):
             continue
-        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")),
+        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")) + (" · Datamosh" if (r.get("o") or {}).get("mosh") else ""),
                     "cut": CUT_NAMES.get(r.get("cut") or "normal", r.get("cut")), "t": time.strftime("%H:%M", time.localtime(e.get("t") or 0)),
                     "n": len(r.get("picks") or [])})
     return out
@@ -160,8 +161,13 @@ def relook(job):
         o_keep = rec["o"]
         rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
                               **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
-        if not want:
+        if want:
+            rec["o"]["mosh"] = (er.get("o") or {}).get("mosh")
+        else:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
+    if mosh is not None:
+        rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
     tausch = job.opts.get("tausch") or []
     if tausch:
         if not _tausch_rez(name):
@@ -214,6 +220,8 @@ def relook(job):
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     elif tausch:
         job.say("%d %s getauscht – der Rest bleibt" % (len(tausch), "Einstellung" if len(tausch) == 1 else "Einstellungen"), 5)
+    elif mosh is not None and not want and not ent and not first and look == old["look"]:
+        job.say("Datamosh %s (gleiche Schnitte)" % MOSH_STUFEN.get(mosh, "aus"), 5)
     elif first:
         job.say("Erste Fassung zurück (aus dem Protokoll nachgebaut): %s · %s" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
     elif want:
@@ -283,7 +291,7 @@ def look_previews(name):
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"),
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus",
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],

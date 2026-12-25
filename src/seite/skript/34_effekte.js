@@ -1,29 +1,30 @@
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
-const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen'};
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh'};
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
  echo:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['bunt','linear-gradient(90deg,#33f2ff,#3f6cff,#d940f2,#ff5a40)'],['blau','#408cff'],['rot','#ff4033'],['weiss','#fff2e0'],['gruen','#4dff80']],
- strahlen:[['lila','#ad5cff'],['blau','#5299ff'],['gold','#ffbd4d'],['rot','#ff4733'],['weiss','#fff2e0']]};
-const FXCN={blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
+ strahlen:[['lila','#ad5cff'],['blau','#5299ff'],['gold','#ffbd4d'],['rot','#ff4733'],['weiss','#fff2e0']],
+ mosh:[['schmelzen'],['ziehen'],['beides']]};   // v2.71: statt Farben die Art
+const FXCN={schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
 function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
  $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
- const cb=$('recFxCol');cb.hidden=!f;cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
-  b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
- $('recFxTr').hidden=!f;if(f)$('recFxHard').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===fxTr(f)));
+ const cb=$('recFxCol'),mo=!!f&&f.m==='mosh';cb.hidden=!f;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
+  if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen'}[k]}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
+ $('recFxTr').hidden=!f||mo;if(f)$('recFxHard').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===fxTr(f)));
  $('recFxAll').hidden=!f||!recSel||N<2;if(f&&!$('recFxImg').hidden)return;if(!f)$('recFxImg').hidden=true}
 function fxSet(ch){const T=fxTargets(),base=recFx()||{m:'leuchten'};T.forEach(x=>{if(ch.m==='aus'){delete x.fx;return}x.fx=Object.assign({},x.fx||base,ch);if(ch.m&&x.fx.m!==base.m)delete x.fx.c;if(ch.m)x.fx.m=ch.m});
- const lab=ch.m==='aus'?'Effekt aus':ch.m?'Effekt '+FXN[ch.m]:ch.c?'Effekt-Farbe':'Effekt-Übergang';
+ const lab=ch.m==='aus'?'Effekt aus':ch.m?'Effekt '+FXN[ch.m]:ch.c?(FXC.mosh.some(x=>x[0]===ch.c)?'Datamosh-Art':'Effekt-Farbe'):'Effekt-Übergang';
  uPush({k:'set',el:'Mini '+lab,v:(ch.m||ch.c||ch.u)+' → '+(recSel?'Stück '+(recSel.ln===2?'V2.':'')+(recSel.i+1):'alle'),where:'Bild'});uSync('rec',lab);recTlDraw();fxUI();fxZeig(ch.u&&ch.u!=='hart')}
 // Mit dem neuen Bildmotor (v2.51) steht der Effekt sofort im Bild, ein Übergang spielt sich kurz vor
 function fxZeig(tr){if(!mmAn()){fxPrev(tr);return}const x=recObj(recSel),m=recMap(recT);if(x&&(m.ln!==recSel.ln||m.i!==recSel.i))recT=Math.min(recTotal(),recPos(recSel)+.3*recLen(x));recPhDraw();if(tr&&mmVorspiel(x?recSel:m))return;recShowTl(recT);if(tr)fxPrev(true)}
 let fxSeq=0,fxT=0;
-async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe||recOffen){im.hidden=true;return}const n=++fxSeq;
+async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe||recOffen){im.hidden=true;return}const n=++fxSeq;if(f.m==='mosh'){im.hidden=true;if(!mmAn())$('recMsg').textContent='Datamosh siehst du im fertigen Video';return}
  const mm=recMap(recT),x=recObj(recSel),S=srcOf(x&&(tr||mm.ln!==recSel.ln||mm.i!==recSel.i)?x:recObj(mm)),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
  const mm_=mmAn(),t0=recT;if(!mm_)$('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
  try{r=await api('/api/fxprev',{rec:S.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:S.crop,tr:tr?fxTr(f):null})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;

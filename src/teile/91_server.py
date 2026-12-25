@@ -583,7 +583,7 @@ class H(BaseHTTPRequestHandler):
             rec = os.path.join(SONGS, sid)
             mode = b.get("mode")
             pr = media_probe(rec) if os.path.isfile(rec) else None
-            if not pr or mode not in FX_MODES:
+            if not pr or mode not in FX_MODES or mode == "mosh":
                 return self.send_json({"error": "Video nicht gefunden."})
             sw, sh, dur, _, rot = pr
             if rot in (90, 270):
@@ -852,14 +852,14 @@ class H(BaseHTTPRequestHandler):
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
             tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
-            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
-                          "restore": b.get("restore") or None, "tausch": tausch or None,
+                          "restore": b.get("restore") or None, "tausch": tausch or None, "mosh": b.get("mosh"),
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
@@ -961,9 +961,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 logline("MOTOR-TEST FEHLER: %s" % str(e)[-600:])
                 self.send_json({"error": "Kein Testvideo gefunden."})
-        elif u.path in ("/api/motor/aufnahme", "/api/motor/maske", "/api/motor/text"):   # v2.51: Mini auf dem neuen Motor
+        elif u.path in ("/api/motor/aufnahme", "/api/motor/maske", "/api/motor/text", "/api/motor/mosh"):   # v2.51: Mini auf dem neuen Motor
             try:
-                if u.path.endswith("maske"):
+                if u.path.endswith("mosh"):
+                    self.send_json(mosh_mini(b))
+                elif u.path.endswith("maske"):
                     r_ = maske_auftrag(b)
                     if b.get("neu"):
                         motor_putzen("m_", max(6, 2 + len(b.get("teile") or [])))

@@ -415,13 +415,17 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         job.say("  Akzente auf dem Beat: %s%s" % (", ".join("%d× %s" % (v, k) for k, v in cnt.items()), tag))
     if dry:
         return
+    stellen = mosh_stellen(picks, grid, drop, o.get("mosh"))   # v2.71: Datamosh
+    if stellen:
+        job.say("  Datamosh %s: %s%s" % (MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s" % (a / 30.0, b / 30.0) for a, b, _, _ in stellen), tag))
+    fahrt = mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
     p0, pw = 50 + 45.0 * vi / nv, 45.0 / nv
     for i, p in enumerate(picks):
         job.say("Schnitt %d/%d (%s)%s" % (i + 1, len(picks), p["c"]["term"], tag), p0 + pw * i / len(picks))
         if eigen:                                        # v2.56: je Einstellung eigener Zufall, fertige Stücke werden wiederverwendet
-            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (trans, acc, ramps, pans, grades)))
+            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (fahrt, acc, ramps, pans, grades)))
             segs.append(out)
             job.credits.append("%s · %s" % (p["c"]["src"], p["c"]["page"]))
             continue
@@ -432,10 +436,10 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         if p.get("hook") or p.get("tight") is not None or ramps[i] or (match and max(abs(v) for v in ((p.get("mot") or {}).get("a") or (0, 0)) + ((p.get("mot") or {}).get("e") or (0, 0))) >= 0.04):
             rev = False                                  # rückwärts würde die Bewegungsrichtung umdrehen
         edge = {}
-        if trans[i]:
-            edge["in"] = (trans[i][0], trans[i][2], trans[i][3])
-        if i + 1 < len(picks) and trans[i + 1]:
-            edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
+        if fahrt[i]:
+            edge["in"] = (fahrt[i][0], fahrt[i][2], fahrt[i][3])
+        if i + 1 < len(picks) and fahrt[i + 1]:
+            edge["out"] = (fahrt[i + 1][0], fahrt[i + 1][1], fahrt[i + 1][3])
         at_ = [round(start, 2), round(max(segL * p["speed"], 0.5), 2)]
         if (p.get("subj") or {}).get("at") != at_:      # v2.15: Motiv suchen (steht danach im Rezept)
             p["subj"] = dict(subject_track(p["path"], start, at_[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at_)
@@ -472,7 +476,10 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if padf:
         fc.append("%s%s[xp]" % (cur, padf))
         cur = "[xp]"
-    if fc:
+    if stellen:                                          # zerfließen lassen und die Akzente im selben Durchgang; Song und Text kommen danach
+        run_ff(args + ["-c", "copy", roh])
+        mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=lambda m, p=None: job.say(m + tag, p0 + pw))
+    elif fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
                        "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])
     else:

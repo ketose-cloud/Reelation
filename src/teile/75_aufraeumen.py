@@ -83,7 +83,7 @@ def cleanup_files(say=None):
     res["freed"] += stuecke_putzen()
     for f in os.listdir(motor_dir()):                   # v2.51: Masken und Text-Bilder des Motors (werden bei Bedarf neu gerechnet)
         p = os.path.join(motor_dir(), f)
-        if f.startswith(("m_", "t_", "roh_")) and _old(p, KEEP_DAYS, now):
+        if f.startswith(("m_", "t_", "roh_", "mosh_")) and _old(p, KEEP_DAYS, now):
             shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
     for f in (os.listdir(CLIPS) if os.path.isdir(CLIPS) else []):
         p = os.path.join(CLIPS, f)
