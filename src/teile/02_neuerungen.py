@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.64", ["Text sitzt jetzt genau in der Mitte: Vorher stand nur die erste Zeile dort und alles Weitere rutschte nach unten",
+              "Text bricht schöner um: lieber zwei volle Zeilen als eine Treppe aus drei kurzen. Die Schrift bleibt gleich groß",
+              "Die Oberfläche nutzt im großen Fenster die ganze Breite",
+              "Auswahlfelder sind so hoch wie die Knöpfe daneben"]),
     ("2.63", ["Die App öffnet sich immer bildschirmfüllend – kein Doppelklick auf die Titelleiste mehr"]),
     ("2.62", ["Das Logo lebt: Es lädt sich ab und zu auf und ein Licht zieht durch – nie im gleichen Abstand",
               "Beim Bauen füllt sich das Logo mit dem Fortschritt und entlädt sich, wenn dein Video fertig ist",

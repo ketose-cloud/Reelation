@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.63"
+VERSION = "2.64"
 
 
 CHANGELOG = [
+    ("2.64", ["Text sitzt jetzt genau in der Mitte: Vorher stand nur die erste Zeile dort und alles Weitere rutschte nach unten",
+              "Text bricht schöner um: lieber zwei volle Zeilen als eine Treppe aus drei kurzen. Die Schrift bleibt gleich groß",
+              "Die Oberfläche nutzt im großen Fenster die ganze Breite",
+              "Auswahlfelder sind so hoch wie die Knöpfe daneben"]),
     ("2.63", ["Die App öffnet sich immer bildschirmfüllend – kein Doppelklick auf die Titelleiste mehr"]),
     ("2.62", ["Das Logo lebt: Es lädt sich ab und zu auf und ein Licht zieht durch – nie im gleichen Abstand",
               "Beim Bauen füllt sich das Logo mit dem Fortschritt und entlädt sich, wenn dein Video fertig ist",
@@ -9116,6 +9120,7 @@ def safe_y(y0, bh, W, H, pad=0):
 # Gleichzeitig: Schrift-Profile nach den Beispielbildern (Röhre, Plakat, Sticker, Gotik, Mix, Digital) und
 # Anzeige-Muster (Wort für Wort, Tippen, Pop). Vorschau und Video kommen aus DEMSELBEN Code (/api/capprev).
 _FONT_CACHE = {}
+CAP_LUFT = 1.25    # v2.64: so viel breiter als üblich darf ein Block werden, wenn er dadurch eine Zeile weniger braucht
 
 
 def font_load(key, sz):
@@ -9268,7 +9273,7 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
-        f, wsf, T = fit
+        f, wsf, T, breit = fit if len(fit) == 4 else tuple(fit) + (fit[2],)
         cw = [cap_case(w, case, upper) if case != "title" else w for w in words]
         sp = f.getlength(" ") * wsf
         segs, k = ([f_.split() for f_ in forced[:4]] if len(forced) > 1 else [words]), 0
@@ -9276,7 +9281,15 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         for seg in segs:
             sw = cw[k:k + len(seg)]
             k += len(seg)
-            ls += cap_wrap(sw, [f.getlength(w) for w in sw], sp, T, per[0] if not P.get("maxl") and len(segs) == 1 else 99)
+            wl = [f.getlength(w) for w in sw]
+            p0 = per[0] if not P.get("maxl") and len(segs) == 1 else 99
+            z = cap_wrap(sw, wl, sp, T, p0)
+            # v2.64 – „KANNST / GAR NICHT / GLAUBEN ABER“ im Querformat: Spart etwas mehr Breite eine ganze Zeile, dann so (gleiche Schriftgröße)
+            if breit > T and len(z) > 1:
+                z2 = cap_wrap(sw, wl, sp, breit, p0 + 1)
+                if len(z2) < len(z) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
+                    z = z2
+            ls += z
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
@@ -9352,7 +9365,7 @@ def cap_masks(text, style, W, H, reveal=None):
     (1) EINE Schriftgröße je Stil (wie ein Grafiker: feste Größe, Umbruch nach Breite) statt „jede Zeile füllt die Breite“
     – nur wenn's sonst nicht passt (lange Wörter, zu viele Zeilen), wird diese eine Zeile kleiner.
     (2) Zeilen stehen auf einem Grundlinien-Raster (Abstand aus der Schrift, nicht aus der Tinte – „ja“ und „Hoch“ gleich).
-    (3) meta: l0 = Mitte der Versalhöhe der ersten Zeile (Anker), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
+    (3) meta: mid = Mitte des ganzen Blocks (Versalhöhe Zeile 1 bis Grundlinie der letzten, v2.64), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     look = style.get("look")
@@ -9389,19 +9402,20 @@ def cap_masks(text, style, W, H, reveal=None):
         tref = min(T, f200.getlength(ref) * s / 200.0)
         maxl = P.get("maxl") or 4
         s0 = s
+        Tb = T if P.get("maxl") else min(CAP_LUFT * T, fx1 - fx0)     # so breit darf eine Zeile werden, wenn das eine Zeile spart
         for _ in range(10):
             f = font_load(key, s)
-            lines = cap_lines(text, look, upr, (f, wsf, T), per)
+            lines = cap_lines(text, look, upr, (f, wsf, T, Tb), per)
             sp = f.getlength(" ") * wsf
             wmax = max(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) for l, _ in lines)
-            if wmax > T * 1.001:                        # ein Wort allein ist zu breit → nur dann kleiner
-                s *= max(0.5, T / wmax)
+            if wmax > Tb * 1.001:                       # ein Wort allein ist zu breit → nur dann kleiner
+                s *= max(0.5, Tb / wmax)
                 continue
             if len(lines) > maxl and s > 0.72 * s0:
                 s *= 0.9
                 continue
             break
-        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T), per)
+        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T, Tb), per)
         keys = [key] * len(lines)
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
@@ -9492,7 +9506,7 @@ def cap_masks(text, style, W, H, reveal=None):
             a = b
         out[r] = a
     t0 = rend[0][8][0] * sy
-    out_meta = {"main": main, "l0": M + pos[0][2] - t0 / 2.0, "lines": len(rend), "rows": rows,
+    out_meta = {"main": main, "mid": M + (pos[0][2] - t0 + pos[-1][2]) / 2.0, "lines": len(rend), "rows": rows,
                 "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
     return out, out_meta
 
@@ -9922,7 +9936,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         xa = np.nonzero(al.max(axis=0) > 128)[0]
         if len(xa):
             cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
-    cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
         x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
@@ -9940,12 +9954,12 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         fh = rows[0][1] - rows[0][0]
         y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - img.height))           # nach unten geschoben: nie aus dem Bild
-    elif meta.get("l0") is not None:
-        # v2.30/v2.31 „Zeilen gehen hoch – das darf nicht springen“: die Mitte der Versalhöhe der ERSTEN Zeile steht immer an
-        # derselben Stelle (fest aus der Schrift, nicht aus der Tinte), weitere Zeilen wachsen nach unten
-        y0 = safe_y(int(round(H * cyp - (meta["l0"] - y_a))), img.height, W, H, m)
     else:
-        y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
+        # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere
+        # wuchs nach unten. Jetzt steht die Mitte des ganzen Blocks dort. Aus der Schrift gerechnet (nicht aus der Tinte), damit Texte mit
+        # gleich vielen Zeilen gleich stehen; bei Bogen, Schräge und Schreibschrift zählt die echte Tinte.
+        mid = (ys.min() + ys.max()) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
+        y0 = safe_y(int(round(H * cyp - (mid - y_a))), img.height, W, H, m)
     if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
         l_, t_ = max(0, -x0), max(0, -y0)
         img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
@@ -14428,7 +14442,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .side .capYV,.side h3 .capYV{font-weight:600;color:var(--ink)}
 @media (min-width:981px) and (min-height:600px){
  html,body{height:100%;overflow:hidden}
- .wrap{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;padding:14px 28px 0;max-width:1440px}
+ .wrap{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;padding:14px 28px 0;max-width:1840px}
  .top{flex:none;margin-bottom:14px;padding-bottom:12px}
  .pane:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column}
  #textCard{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -14541,6 +14555,9 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 @media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
 /* v2.50 Motor-Test in den Einstellungen */
 #motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}
+/* v2.64: Auswahlfelder selbst gezeichnet – WebKit auf dem Mac ignoriert bei seinen eigenen die Höhe (22 statt 42 px, neben hohen Knöpfen) */
+select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%239aa0b8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
+@media(max-width:1300px){#p-text #wpc{padding:0 24px 0 10px!important;background-position:right 8px center;min-width:142px;max-width:160px}}
 /* ===== v2.56 Spieler im Ergebnis: Leiste mit den Einstellungen, tauschen, Text live ===== */
 .stage #vb{position:relative;flex:none;overflow:hidden}
 .stage #vb video,.stage #vb canvas,.stage #vb img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;display:block}

@@ -28,6 +28,7 @@ def safe_y(y0, bh, W, H, pad=0):
 # Gleichzeitig: Schrift-Profile nach den Beispielbildern (Röhre, Plakat, Sticker, Gotik, Mix, Digital) und
 # Anzeige-Muster (Wort für Wort, Tippen, Pop). Vorschau und Video kommen aus DEMSELBEN Code (/api/capprev).
 _FONT_CACHE = {}
+CAP_LUFT = 1.25    # v2.64: so viel breiter als üblich darf ein Block werden, wenn er dadurch eine Zeile weniger braucht
 
 
 def font_load(key, sz):
@@ -180,7 +181,7 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
-        f, wsf, T = fit
+        f, wsf, T, breit = fit if len(fit) == 4 else tuple(fit) + (fit[2],)
         cw = [cap_case(w, case, upper) if case != "title" else w for w in words]
         sp = f.getlength(" ") * wsf
         segs, k = ([f_.split() for f_ in forced[:4]] if len(forced) > 1 else [words]), 0
@@ -188,7 +189,15 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         for seg in segs:
             sw = cw[k:k + len(seg)]
             k += len(seg)
-            ls += cap_wrap(sw, [f.getlength(w) for w in sw], sp, T, per[0] if not P.get("maxl") and len(segs) == 1 else 99)
+            wl = [f.getlength(w) for w in sw]
+            p0 = per[0] if not P.get("maxl") and len(segs) == 1 else 99
+            z = cap_wrap(sw, wl, sp, T, p0)
+            # v2.64 – „KANNST / GAR NICHT / GLAUBEN ABER“ im Querformat: Spart etwas mehr Breite eine ganze Zeile, dann so (gleiche Schriftgröße)
+            if breit > T and len(z) > 1:
+                z2 = cap_wrap(sw, wl, sp, breit, p0 + 1)
+                if len(z2) < len(z) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
+                    z = z2
+            ls += z
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
@@ -264,7 +273,7 @@ def cap_masks(text, style, W, H, reveal=None):
     (1) EINE Schriftgröße je Stil (wie ein Grafiker: feste Größe, Umbruch nach Breite) statt „jede Zeile füllt die Breite“
     – nur wenn's sonst nicht passt (lange Wörter, zu viele Zeilen), wird diese eine Zeile kleiner.
     (2) Zeilen stehen auf einem Grundlinien-Raster (Abstand aus der Schrift, nicht aus der Tinte – „ja“ und „Hoch“ gleich).
-    (3) meta: l0 = Mitte der Versalhöhe der ersten Zeile (Anker), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
+    (3) meta: mid = Mitte des ganzen Blocks (Versalhöhe Zeile 1 bis Grundlinie der letzten, v2.64), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     look = style.get("look")
@@ -301,19 +310,20 @@ def cap_masks(text, style, W, H, reveal=None):
         tref = min(T, f200.getlength(ref) * s / 200.0)
         maxl = P.get("maxl") or 4
         s0 = s
+        Tb = T if P.get("maxl") else min(CAP_LUFT * T, fx1 - fx0)     # so breit darf eine Zeile werden, wenn das eine Zeile spart
         for _ in range(10):
             f = font_load(key, s)
-            lines = cap_lines(text, look, upr, (f, wsf, T), per)
+            lines = cap_lines(text, look, upr, (f, wsf, T, Tb), per)
             sp = f.getlength(" ") * wsf
             wmax = max(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) for l, _ in lines)
-            if wmax > T * 1.001:                        # ein Wort allein ist zu breit → nur dann kleiner
-                s *= max(0.5, T / wmax)
+            if wmax > Tb * 1.001:                       # ein Wort allein ist zu breit → nur dann kleiner
+                s *= max(0.5, Tb / wmax)
                 continue
             if len(lines) > maxl and s > 0.72 * s0:
                 s *= 0.9
                 continue
             break
-        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T), per)
+        lines = cap_lines(text, look, upr, (font_load(key, s), wsf, T, Tb), per)
         keys = [key] * len(lines)
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
@@ -404,6 +414,6 @@ def cap_masks(text, style, W, H, reveal=None):
             a = b
         out[r] = a
     t0 = rend[0][8][0] * sy
-    out_meta = {"main": main, "l0": M + pos[0][2] - t0 / 2.0, "lines": len(rend), "rows": rows,
+    out_meta = {"main": main, "mid": M + (pos[0][2] - t0 + pos[-1][2]) / 2.0, "lines": len(rend), "rows": rows,
                 "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
     return out, out_meta

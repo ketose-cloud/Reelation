@@ -423,7 +423,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         xa = np.nonzero(al.max(axis=0) > 128)[0]
         if len(xa):
             cxi = 0.5 * cxi + 0.5 * (xa.min() + xa.max()) / 2
-    cyp = {"mitte": 0.47, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.47)
+    cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
         x0 = int(round(W / 2 - meta["tref"] / 2 - (xs.min() - x_a)))
@@ -441,12 +441,12 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         fh = rows[0][1] - rows[0][0]
         y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - img.height))           # nach unten geschoben: nie aus dem Bild
-    elif meta.get("l0") is not None:
-        # v2.30/v2.31 „Zeilen gehen hoch – das darf nicht springen“: die Mitte der Versalhöhe der ERSTEN Zeile steht immer an
-        # derselben Stelle (fest aus der Schrift, nicht aus der Tinte), weitere Zeilen wachsen nach unten
-        y0 = safe_y(int(round(H * cyp - (meta["l0"] - y_a))), img.height, W, H, m)
     else:
-        y0 = safe_y(int(H * cyp - img.height / 2), img.height, W, H, m)
+        # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere
+        # wuchs nach unten. Jetzt steht die Mitte des ganzen Blocks dort. Aus der Schrift gerechnet (nicht aus der Tinte), damit Texte mit
+        # gleich vielen Zeilen gleich stehen; bei Bogen, Schräge und Schreibschrift zählt die echte Tinte.
+        mid = (ys.min() + ys.max()) / 2 if P.get("arch") or P.get("tilt") or P["align"] == "mix" else meta["mid"]
+        y0 = safe_y(int(round(H * cyp - (mid - y_a))), img.height, W, H, m)
     if x0 < 0 or y0 < 0 or x0 + img.width > W or y0 + img.height > H:   # nichts über den Bildrand hinaus
         l_, t_ = max(0, -x0), max(0, -y0)
         img = img.crop((l_, t_, min(img.width, W - x0), min(img.height, H - y0)))
