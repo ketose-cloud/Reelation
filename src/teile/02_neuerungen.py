@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.78", ["Behoben: Tech-Videos in 5:4 kamen schräg verzerrt und mit falschen Farben heraus. Jetzt sieht das fertige Video wieder aus wie die Vorschau. Betroffene Videos bitte einmal neu machen",
+              "Derselbe Fehler steckte im Mini-Musikvideo in 5:4. Dort prüft Reelation das fertige Bild und nimmt notfalls den langsameren alten Weg, das sollte jetzt nicht mehr nötig sein"]),
     ("2.77", ["Tech-Video: Alles steht jetzt im sicheren Bereich von Instagram und TikTok, nichts läuft mehr unter die Knöpfe oder an den Rand. Nur „Code“ füllt weiter das ganze Bild, Name und Text sitzen aber auch dort im Bereich",
               "Aufgeräumt nach dem goldenen Schnitt: ein Motiv, darunter dein Text, ganz klein Name und Titel. Tempo, Takte, Messwerte und Beschriftungen sind weg",
               "„Saiten“ ersetzt das Messblatt: Töne kommen von rechts, treffen den Steg und ihre Saite schwingt. „Ringe“ ersetzt den Rauch: dein Song wächst wie Jahresringe aus der Mitte",

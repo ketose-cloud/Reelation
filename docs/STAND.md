@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.77
+# Stand 26.12.2026 – v2.78
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.77 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.78 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.78
+- Export in 5:4 (1350 px) war auf dem Mac schräg verzerrt: Safari überliest `layout` beim `VideoFrame`. `mmDicht()` übergibt das Bild ohne Füllbytes, die Farbprobe prüft jetzt mit krummer Breite.
+- Der nächste Bericht sollte „MOTOR: Farb-Weg begrenzt“ und ein gerades 5:4-Video zeigen.
 
 ## Neu in v2.77
 - Tech-Video in die sichere Zone geholt und stark reduziert (Gabriel: „weniger ist mehr … goldener Schnitt … unter einer Sekunde“). Feld `m.Z`: hochkant 810 × 1310 von 1080 × 1920, oben 230, unten 380 frei.

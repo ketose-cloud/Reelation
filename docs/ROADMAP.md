@@ -683,6 +683,10 @@
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
 
+## v2.78 – Export in 5:4 nicht mehr verzerrt (2026-12-26)
+- [x] `VideoFrame` ohne Füllbytes (`mmDicht`), Farbprobe mit krummer Breite, keine Look-Vorschau für Tech-Videos
+- [ ] Auf dem Mac: Tech-Video und Mini in 5:4 ansehen
+
 ## v2.77 – Tech-Video: sichere Zone, goldener Schnitt (2026-12-26)
 - [x] Alle Stile außer „Code“ im sicheren Bereich, ein Motiv je Stil, Beschriftungen weg
 - [ ] Mit einem echten Post prüfen, ob Text und Name neben den Knöpfen frei stehen

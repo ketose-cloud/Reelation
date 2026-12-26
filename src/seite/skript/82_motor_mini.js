@@ -142,12 +142,15 @@ class MotorKodierer{
  async fertig(){await this.enc.flush();if(this.fehler)throw this.fehler;this.enc.close();if(this.um)throw Error('Bilder in falscher Reihenfolge');const r=await(await fetch('/api/motor/roh',{method:'POST',body:new Blob(this.teile)})).json();if(r.error)throw Error(r.error);return r.id}
  weg(){try{if(this.enc.state!=='closed')this.enc.close()}catch(e){}}}
 const mmZeiten=(i,fps)=>({timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
-function mmYuvBild(bu,z,i,fps){const{d,s}=bu.yuv(z),H=bu.h,c={primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false};return new VideoFrame(d,Object.assign({format:'I420',codedWidth:bu.w,codedHeight:H,layout:[{offset:0,stride:s},{offset:s*H,stride:s/2},{offset:s*H+s*H/4,stride:s/2}],colorSpace:c},mmZeiten(i,fps)))}
-// Einmal je Version prüfen: kommen die Farben so in der Datei an, wie Instagram & Co. sie erwarten (Rec. 709, begrenzter Bereich)?
-async function mmFarbWeg(){const k='motorFarbe',v='1 '+navigator.userAgent;try{const a=JSON.parse(localStorage.getItem(k)||'null');if(a&&a.v===v)return a.w}catch(e){}let w='voll';
- try{const W=320,H=160,F=[[200,30,30],[30,180,40],[40,60,210],[235,235,235],[16,16,16],[128,128,128],[220,170,130],[250,210,20]],cfg=await MotorKodierer.cfg(W,H,30),e=new MotorKodierer(W,H,30,cfg),d=new Uint8Array(W*H*1.5),soll=[];
-  F.forEach((c,i)=>{const[r,g,b]=c.map(x=>x/255),l=.2126*r+.7152*g+.0722*b,y=16+219*l,u=128+224*(b-l)/1.8556,x=128+224*(r-l)/1.5748,X=i%4*80,Y=i<4?0:80;soll.push([y,u,x]);for(let j=0;j<80;j++)d.fill(y+.5,(Y+j)*W+X,(Y+j)*W+X+80);for(let j=0;j<40;j++)for(const[o,z]of[[W*H,u],[W*H*1.25,x]])d.fill(z+.5,o+(Y/2+j)*W/2+X/2,o+(Y/2+j)*W/2+X/2+40)});
-  for(let i=0;i<8;i++)await e.rein(new VideoFrame(d,Object.assign({format:'I420',codedWidth:W,codedHeight:H,colorSpace:{primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false}},mmZeiten(i,30))),i);
+// v2.78: Safari überliest „layout“ (Zeilen mit Füllbytes) → das Bild wurde bei Breiten, die nicht durch 8 gehen (1350 = 5:4), schräg. Deshalb immer ohne Füllbytes übergeben.
+function mmDicht(d,s,w,h){const c=w/2;if(s===w)return d;const z=new Uint8Array(w*h*1.5);for(let y=0;y<h;y++)z.set(d.subarray(y*s,y*s+w),y*w);for(let y=0;y<h;y++)z.set(d.subarray(s*h+y*s/2,s*h+y*s/2+c),w*h+y*c);return z}
+function mmI420(d,s,w,h,i,fps){return new VideoFrame(mmDicht(d,s,w,h),Object.assign({format:'I420',codedWidth:w,codedHeight:h,colorSpace:{primaries:'bt709',transfer:'bt709',matrix:'bt709',fullRange:false}},mmZeiten(i,fps)))}
+function mmYuvBild(bu,z,i,fps){const{d,s}=bu.yuv(z);return mmI420(d,s,bu.w,bu.h,i,fps)}
+// Einmal je Version prüfen (mit einer krummen Breite und Füllbytes, wie bei 5:4): kommen die Farben so in der Datei an, wie Instagram & Co. sie erwarten (Rec. 709, begrenzter Bereich)?
+async function mmFarbWeg(){const k='motorFarbe',v='2 '+navigator.userAgent;try{const a=JSON.parse(localStorage.getItem(k)||'null');if(a&&a.v===v)return a.w}catch(e){}let w='voll';
+ try{const W=326,H=160,Z=328,F=[[200,30,30],[30,180,40],[40,60,210],[235,235,235],[16,16,16],[128,128,128],[220,170,130],[250,210,20]],cfg=await MotorKodierer.cfg(W,H,30),e=new MotorKodierer(W,H,30,cfg),d=new Uint8Array(Z*H*1.5),soll=[];
+  F.forEach((c,i)=>{const[r,g,b]=c.map(x=>x/255),l=.2126*r+.7152*g+.0722*b,y=16+219*l,u=128+224*(b-l)/1.8556,x=128+224*(r-l)/1.5748,X=i%4*80,Y=i<4?0:80;soll.push([y,u,x]);for(let j=0;j<80;j++)d.fill(y+.5,(Y+j)*Z+X,(Y+j)*Z+X+80);for(let j=0;j<40;j++)for(const[o,z]of[[Z*H,u],[Z*H*1.25,x]])d.fill(z+.5,o+(Y/2+j)*Z/2+X/2,o+(Y/2+j)*Z/2+X/2+40)});
+  for(let i=0;i<8;i++)await e.rein(mmI420(d,Z,W,H,i,30),i);
   const r=await api('/api/motor/farbe',{id:await e.fertig(),soll});if(r.ok)w='begrenzt';api('/api/motor/log',{m:'Farb-Weg '+w+', Abweichung '+r.ab}).catch(()=>{})}catch(e){api('/api/motor/log',{m:'Farb-Weg voll ('+(e.message||e)+')'}).catch(()=>{})}
  try{localStorage.setItem(k,JSON.stringify({v,w}))}catch(e){}return w}
 // gibt {ohne, mit, n, seed, voll, info} für /api/mini zurück; null = abgebrochen

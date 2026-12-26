@@ -256,7 +256,7 @@ def look_previews(name):
     """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
     bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
     rec = load_json(recipe_path(name), None)
-    if not rec:
+    if not rec or "W" not in rec:                            # v2.78: Tech-Videos haben ein Rezept ohne Schnitte und Looks
         return None
     W, H = rec["W"], rec["H"]
     w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2

@@ -258,9 +258,12 @@ def motor_farbe(rid, soll):
     p = os.path.join(motor_dir(), os.path.basename(rid))
     r = subprocess.run([FFMPEG, "-v", "error", "-f", "h264", "-i", p, "-f", "rawvideo", "-"], capture_output=True)
     os.remove(p)
-    n = 320 * 160 * 3 // 2
+    w, h = 326, 160                                          # krumme Breite: Safari verschob dort die Zeilen (v2.78)
+    n = w * h * 3 // 2
     a = np.frombuffer(r.stdout[4 * n:5 * n], np.uint8).astype(float)
-    Y, U, V = a[:51200].reshape(160, 320), a[51200:64000].reshape(80, 160), a[64000:].reshape(80, 160)
+    if len(a) != n:
+        return {"ok": False, "ab": 255.0}
+    Y, U, V = a[:w * h].reshape(h, w), a[w * h:w * h * 5 // 4].reshape(h // 2, w // 2), a[w * h * 5 // 4:].reshape(h // 2, w // 2)
     ab = 0.0
     for i, z in enumerate(soll):
         x, y = i % 4 * 40, i // 4 * 40
