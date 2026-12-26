@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.82", ["Tech-Video: Nichts hört mehr mitten im Bild auf. Saiten, Wellen, Ringe und Wolken laufen jetzt bis an den Bildrand oder weich aus, nur Name und Text bleiben im sicheren Bereich",
+              "„Saiten“: Jeder Ton ist vorn dick und läuft in seine Saite aus, statt als Balken abzubrechen. Die nächsten Wörter stehen schon blass da und leuchten auf, wenn sie gesungen werden"]),
     ("2.81", ["Tech-Video läuft jetzt ruhig: In „Saiten“ und „Wellen“ sprangen die Linien von Bild zu Bild so schnell, dass es wie Ruckeln aussah. Jetzt schwingen sie weich und gut sichtbar",
               "„Saiten“: Eine feine Linie zeigt, wo die Töne anschlagen, und jeder Ton sitzt genau auf seiner Saite. Die Lücke für deinen Text wandert weich zur nächsten Zeile, statt zuzuschnappen",
               "„Schrift“ füllt das Bild schon ab den ersten Wörtern, und nirgends zittern die Buchstaben mehr. „Ringe“ und „Wolken“ schwingen ebenfalls ruhiger"]),
