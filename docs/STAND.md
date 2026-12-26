@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.76
+# Stand 26.12.2026 – v2.77
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.76 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.77 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,11 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.77
+- Tech-Video in die sichere Zone geholt und stark reduziert (Gabriel: „weniger ist mehr … goldener Schnitt … unter einer Sekunde“). Feld `m.Z`: hochkant 810 × 1310 von 1080 × 1920, oben 230, unten 380 frei.
+- „Saiten“ (vorher Messblatt) und „Ringe“ (vorher Rauch) sind neu, die Schlüssel heißen weiter `blatt` und `koerper`. „Code“ darf das Bild füllen.
+- Auf dem Mac ansehen.
 
 ## Neu in v2.76
 - Tech-Video, sechster Stil „Code“ (`83_studio_code.js`): Leuchtturm-Szene aus Zeichen, Songtext als Eingabezeile, darunter der passende Code. Clip geht auch hier.

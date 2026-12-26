@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.77", ["Tech-Video: Alles steht jetzt im sicheren Bereich von Instagram und TikTok, nichts läuft mehr unter die Knöpfe oder an den Rand. Nur „Code“ füllt weiter das ganze Bild, Name und Text sitzen aber auch dort im Bereich",
+              "Aufgeräumt nach dem goldenen Schnitt: ein Motiv, darunter dein Text, ganz klein Name und Titel. Tempo, Takte, Messwerte und Beschriftungen sind weg",
+              "„Saiten“ ersetzt das Messblatt: Töne kommen von rechts, treffen den Steg und ihre Saite schwingt. „Ringe“ ersetzt den Rauch: dein Song wächst wie Jahresringe aus der Mitte",
+              "„Schrift“: das gesungene Wort steht groß unten, jedes frühere rückt hoch und wird kleiner. „Sand“ zeigt jetzt klare, gespiegelte Figuren"]),
     ("2.76", ["Tech-Video, neuer Stil „Code“: ein Leuchtturm nachts am Meer, nur aus Schriftzeichen, darunter läuft der Code dazu. Die Zeile, die gerade etwas auslöst, leuchtet auf und zeigt den Ton oder die Stärke",
               "Die Kick schickt Ringe übers Wasser, der Bass hebt die Wellen, die Snare lässt die Wolken aufleuchten. Töne, die zusammen klingen, werden ein Sternbild. Der Lichtkegel dreht sich mit dem Takt",
               "Dein Text wird dazwischen wie in ein Terminal getippt. Mit eigenem Clip steht oben dein Video aus Zeichen",

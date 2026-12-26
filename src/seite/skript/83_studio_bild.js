@@ -14,12 +14,12 @@ const ST_FARBEN={
  tinte:{n:'Tinte',f:['#0a1230','#e4eaf6','#7fb2ff','#f3b07c','#a48ff0']},
  glut:{n:'Glut',f:['#170504','#ffdcb4','#ee3f1c','#e79a3c','#7fa9b5']},
  wald:{n:'Wald',f:['#0f1f1a','#e2eadf','#a4d68c','#e0b765','#62b0aa']}};
-const ST_ANS={blatt:{n:'Messblatt',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Rauch',std:'weiss'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
+const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'weiss'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join(''),stRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),stRgba=(h,a)=>'rgba('+stRgb(h).join()+','+a+')';
 function stPalette(k,d){d=((d||0)%6+6)%6;const P=(ST_FARBEN[k]||ST_FARBEN.papier).f,um=d&1,z=d>>1,bg=um?P[1]:P[0],ink=um?P[0]:P[1],les=f=>{let g=f;for(let i=0;i<8&&stKon(g,bg)<2.6;i++)g=stMisch(g,ink,.16);return g},N=[2,3,4].map(i=>les(P[2+(i-2+z)%3])),F=[bg,ink,...N],g=p=>stMisch(bg,ink,p);
  return{F,bg,ink,akz:N[0],b:N[1],c:N[2],dunkel:stHell(bg)<.2,g,drums:ink,bass:N[1],akkorde:N[0],melodie:N[2],fx:N[2],stimme:N[2]}}
-const stKl=(x,a=0,b=1)=>x<a?a:x>b?b:x,stMix=(a,b,p)=>a+(b-a)*p,stRnd=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
+const ST_PHI=1.618034,stKl=(x,a=0,b=1)=>x<a?a:x>b?b:x,stMix=(a,b,p)=>a+(b-a)*p,stRnd=n=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x)};
 
 /* ---- Daten: Projekt + Song-Stelle → alles in Sekunden ab Ausschnitt-Anfang ---- */
 function stDaten(S,start,end,ton,peaks,sdur,an){
@@ -65,7 +65,16 @@ function stZeile(D,z){let r=D.fft.get(z);if(r)return r;r=new Float32Array(ST_B);
 class StMal{
  constructor(c,W,H,t,D,O){Object.assign(this,{c,W,H,t,D,O});this.P=stPalette(O.farbe,O.dreh);this.u=Math.min(W,H)/1080;this.vs=[0,.55,1][O.vib==null?2:O.vib];this.V=this.vs*this.u;this.hoch=W/H<.7;this.quer=W>H*1.05;
   // Satzspiegel wie bei den anderen Texten: seitlich Luft für die Knöpfe von Instagram und TikTok, oben und unten knapp
-  this.rx=W*(this.hoch?.085:this.quer?.05:.065);this.ro=H*(this.hoch?.06:.055);this.ru=H*(this.hoch?.075:.055);this.mitText=!!(O.text&&O.zeilen&&O.zeilen.length)}
+  this.rx=W*(this.hoch?.085:this.quer?.05:.065);this.ro=H*(this.hoch?.06:.055);this.ru=H*(this.hoch?.075:.055);this.mitText=!!(O.text&&O.zeilen&&O.zeilen.length);
+  // v2.77: Feld, in dem alles steht. Hochkant ist es ein goldenes Rechteck (1 : 1,618) zwischen den Knöpfen und Texten von Instagram und TikTok, in den anderen Formaten ein ruhiger Rand
+  const w=W*(this.hoch?.75:this.quer?.84:.8),h=this.hoch?Math.min(w*ST_PHI,H*.69):H*(this.quer?.78:.8);this.Z={x:(W-w)/2,y:this.hoch?H*.12:(H-h)/2,w,h}}
+ // Aufteilung im goldenen Schnitt: das Motiv bekommt den großen Teil, der Songtext den kleinen. quadrat = Motiv ist so breit wie hoch
+ teile(quadrat){const{Z,u,quer,mitText:T}=this,lb=58*u;let a,b;if(quer){const w=T?Z.w/ST_PHI:Z.w,q=Math.min(w,Z.h);a=quadrat?[T?Z.x+Z.w-q:Z.x+(Z.w-q)/2,Z.y+(Z.h-q)/2,q,q]:[Z.x+Z.w-w,Z.y,w,T?Z.h:Z.h-lb];b=[Z.x,Z.y,(quadrat?Z.w-q:Z.w-w)-56*u,Z.h-lb]}
+  else{const h=T?Z.h/ST_PHI:Z.h-lb,q=Math.min(Z.w,h);a=quadrat?[Z.x+(T?0:(Z.w-q)/2),T?Z.y:Z.y+(h-q)/2,q,q]:[Z.x,Z.y,Z.w,h];b=[Z.x,Z.y+h+44*u,Z.w,Z.h-h-44*u-lb]}return{m:a,t:b}}
+ // Songtext in seinem Teil und darunter, klein wie ein Schild im Museum, Name und Titel
+ schild(b){const{O,u,P,c,Z}=this,px=23*u,Y=Z.y+Z.h;if(this.mitText&&b)this.text(b[0],b[1],b[2],b[3],{max:this.quer?78:68,unten:this.quer,g:500});let t=O.titel||'';this.schrift(px,500);const n=O.name||'',w=n?c.measureText(n).width+px*.6:0;this.s(n,Z.x,Y,P.ink);this.schrift(px,400);while(t.length>2&&w+c.measureText(t).width>Z.w)t=t.slice(0,-1);this.s(t,Z.x+w,Y,P.g(.55))}
+ // Deckkraft, die zum Rand eines Rechtecks weich auf 0 läuft
+ saum(x,y,R,b){const d=Math.min(x-R[0],R[0]+R[2]-x,y-R[1],R[1]+R[3]-y)/b;return d<=0?0:d>=1?1:d*d*(3-2*d)}
  // Nachschwingen: gedämpfte Schwingung seit dem Anschlag (a = Sekunden danach), in Pixeln
  vib(a,f=13,d=.24){return a<0||a>d*6?0:Math.sin(2*Math.PI*f*a)*Math.exp(-a/d)*this.V}
  stoss(a,d=.13){return a<0||a>d*8?0:Math.exp(-a/d)}

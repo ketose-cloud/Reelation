@@ -683,6 +683,11 @@
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
 
+## v2.77 – Tech-Video: sichere Zone, goldener Schnitt (2026-12-26)
+- [x] Alle Stile außer „Code“ im sicheren Bereich, ein Motiv je Stil, Beschriftungen weg
+- [ ] Mit einem echten Post prüfen, ob Text und Name neben den Knöpfen frei stehen
+- [ ] Gabriel fragen: Soll einer der sechs Stile raus?
+
 ## v2.76 – Tech-Video: Stil „Code“ (2026-12-26)
 - [x] Szene aus Zeichen, laufender Code, Text als Eingabezeile, eigener Clip, alle Formate
 - [ ] Auf dem Mac ansehen: läuft die Vorschau flüssig, ist der Code auf dem Handy groß genug?

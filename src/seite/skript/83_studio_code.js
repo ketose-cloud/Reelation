@@ -119,12 +119,12 @@ function stCodeFeld(m,x,y,w,h,bild){const{c,D,t,u,P}=m,CO=bild?ST_CODE_C:ST_CODE
    const By=Y+zh*.69;c.globalAlpha=aus;m.mono(px);m.s(String(((n%ges)+ges)%ges+1).padStart(2,' '),x0+px*1.25,By,erst&&an>.2?P.akz:g(.32),'right');let X=x0+nr;m.mono(px,erst&&an>.25?600:400);const bw=c.measureText('0').width;for(const[q,k]of stTok(s)){m.s(q,X,By,erst&&an>.25&&k===0?P.ink:farb[k]);X+=q.length*bw}
    if(erst&&an>.08&&wert[a]){m.mono(px*.84,500);const wl=c.measureText(wert[a]).width,re=x+w-m.rx*(m.hoch?.6:.4);if(X+wl+30*u<re){c.globalAlpha=aus*stKl(an*1.6);m.s(wert[a],X+26*u,By,P.akz)}}c.globalAlpha=1}})}
 
-ST_STIL.code=m=>{const{c,t,W,H,u,P}=m,quer=W>H*1.5,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null;
+ST_STIL.code=m=>{const{c,t,W,H,u,P}=m,quer=W>H*1.5,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null;if(m.hoch)m.ro=m.Z.y;   // Name und Tempo unter die Leiste der Apps
  // Hoch: Szene, Eingabezeile, Code. Quer: Szene mit Eingabezeile links, Code rechts
  const sw=quer?Math.round(W*.62):W,th=m.mitText?H*(m.hoch?.115:quer?.17:.13):0,cy=quer?0:Math.round(H*(m.hoch?.62:.6)),sh=quer?H-th:cy-th+0,nx=Math.max(20,Math.round(sw/u/ST_CW)),ny=Math.max(16,Math.round(sh/u/ST_CH)),Z=bild?stClipZellen(m,nx,ny,bild):stLeuchtturm(m,nx,ny);
  Z.malen(c,0,0,sw,sh,P.dunkel?.42:.3,P.dunkel?1.5:2.3);
  // Kopf und Fußzeile liegen auf der Szene: dahinter wird sie dunkler
- const V=(y0,y1,a,b)=>{const G=c.createLinearGradient(0,y0,0,y1);G.addColorStop(0,stRgba(P.bg,a));G.addColorStop(1,stRgba(P.bg,b));c.fillStyle=G;c.fillRect(0,y0,sw,y1-y0)};if(bild){m.r(0,0,sw,m.ro,stRgba(P.bg,.88));V(m.ro,m.ro+110*u,.88,0)}else V(0,m.ro+80*u,.92,0);
+ const V=(y0,y1,a,b)=>{const G=c.createLinearGradient(0,y0,0,y1);G.addColorStop(0,stRgba(P.bg,a));G.addColorStop(1,stRgba(P.bg,b));c.fillStyle=G;c.fillRect(0,y0,sw,y1-y0)};if(bild){V(m.ro-110*u,m.ro+12*u,0,.86);V(m.ro+12*u,m.ro+140*u,.86,0)}else V(0,m.ro+80*u,.92,0);
  if(quer){const g=Object.assign(Object.create(Object.getPrototypeOf(m)),m,{W:sw+m.rx*.35});g.kopf()}else m.kopf();
  if(m.mitText){m.r(0,sh,sw,th,stMisch(P.bg,P.ink,P.dunkel?.035:.045));m.r(0,sh,sw,Math.max(1,1.4*u),P.g(.24));const z=m.zeile(),mx=(quer?58:64)*u,cur=(X,Y,p)=>{c.globalAlpha=(t*2.2%1)<.55||z?1:.25;m.r(X,Y-p*.78,p*.5,p*.96,P.akz);c.globalAlpha=1},x0=m.rx,ww=sw-2*m.rx;
   // Songtext wie in ein Terminal getippt: jedes Wort, wenn es gesungen wird, Buchstabe für Buchstabe
