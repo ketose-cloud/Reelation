@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.81", ["Tech-Video läuft jetzt ruhig: In „Saiten“ und „Wellen“ sprangen die Linien von Bild zu Bild so schnell, dass es wie Ruckeln aussah. Jetzt schwingen sie weich und gut sichtbar",
+              "„Saiten“: Eine feine Linie zeigt, wo die Töne anschlagen, und jeder Ton sitzt genau auf seiner Saite. Die Lücke für deinen Text wandert weich zur nächsten Zeile, statt zuzuschnappen",
+              "„Schrift“ füllt das Bild schon ab den ersten Wörtern, und nirgends zittern die Buchstaben mehr. „Ringe“ und „Wolken“ schwingen ebenfalls ruhiger"]),
     ("2.80", ["Tech-Video, neuer Stil „Wolken“: Töne warten rechts als Punkte. Trifft einer auf die Linie, blüht er als leuchtende Farbwolke mit feinem Kreis auf und zieht davon, und die Farben mischen sich",
               "Dein Text steht dabei Wort für Wort rechts an der Linie. Dazu die neue Farbpalette „Licht“",
               "Jedes fertige Tech-Video wird jetzt mit der Vorschau verglichen. Kommt das Bild verzerrt heraus, rechnet Reelation es von selbst auf einem anderen Weg neu",

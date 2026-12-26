@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.80"
+VERSION = "2.81"
 
 
 CHANGELOG = [
+    ("2.81", ["Tech-Video läuft jetzt ruhig: In „Saiten“ und „Wellen“ sprangen die Linien von Bild zu Bild so schnell, dass es wie Ruckeln aussah. Jetzt schwingen sie weich und gut sichtbar",
+              "„Saiten“: Eine feine Linie zeigt, wo die Töne anschlagen, und jeder Ton sitzt genau auf seiner Saite. Die Lücke für deinen Text wandert weich zur nächsten Zeile, statt zuzuschnappen",
+              "„Schrift“ füllt das Bild schon ab den ersten Wörtern, und nirgends zittern die Buchstaben mehr. „Ringe“ und „Wolken“ schwingen ebenfalls ruhiger"]),
     ("2.80", ["Tech-Video, neuer Stil „Wolken“: Töne warten rechts als Punkte. Trifft einer auf die Linie, blüht er als leuchtende Farbwolke mit feinem Kreis auf und zieht davon, und die Farben mischen sich",
               "Dein Text steht dabei Wort für Wort rechts an der Linie. Dazu die neue Farbpalette „Licht“",
               "Jedes fertige Tech-Video wird jetzt mit der Vorschau verglichen. Kommt das Bild verzerrt heraus, rechnet Reelation es von selbst auf einem anderen Weg neu",
@@ -19436,29 +19439,33 @@ ST_STIL.code=m=>{const{c,t,W,H,u,P}=m,quer=W>H*1.5,bild=m.O.clip&&m.O.clip.cv?m.
 
 /* ---- Saiten: ein Feld aus Saiten, eine je Halbton, tiefe dicker. Töne laufen von rechts zum Anschlag und bringen ihre Saite zum Schwingen.
    Jede Zeile drückt die Saiten an einer anderen Stelle auseinander und steht dazwischen. ---- */
-ST_STIL.blatt=m=>{const{c,D,t,u,P}=m,g=P.g,[x,y,w,h]=m.marke('links'),dr=!D.saiten.length,L=dr?['hat','snare','kick'].flatMap((k,i)=>(D.hits[k]||[]).map(n=>({...n,k:[22,13,4][i]}))):D.toene,lo=dr?0:D.lo,n=dr?28:D.hi-D.lo+1,dz=h/n,xa=x+w/ST_PHI,sek=(D.takt||2)*(m.quer?1:.75),ki=m.schlag('kick',.1),z=m.zeile();
- // Platz für die Zeile: wo sie steht, wechselt mit jeder Zeile
- let T=null,auf=0;if(z){const S=m.satzSerif(z.w.map(q=>q.x),w*.72,h*.34,(m.quer?150:138)*u);if(S){T=S;T.yc=y+h*[.382,.66,.5,.3,.618][z.i%5];T.hh=S.h/2+(m.quer?18:38)*u;T.yc=T.hh*5.2>h?y+h/2:stKl(T.yc,y+T.hh*2.6,y+h-T.hh*2.6);T.b=Math.max(...S.R.map(r=>{const q=r[r.length-1];return q.X+q.b}));auf=m.feder(t-z.s+.12,.07,1.3)*m.sanft((z.bis-t)/.14)}}
+ST_STIL.blatt=m=>{const{c,D,t,u,P}=m,g=P.g,[x,y,w,h]=m.marke('links'),dr=!D.saiten.length,L=dr?['hat','snare','kick'].flatMap((k,i)=>(D.hits[k]||[]).map(n=>({...n,k:[22,13,4][i]}))):D.toene,lo=dr?0:D.lo,n=dr?28:D.hi-D.lo+1,dz=h/n,xa=x+w/ST_PHI,sek=(D.takt||2)*(m.quer?1:.75),z=m.zeile();
+ // Platz für die Zeile: wo sie steht, wechselt mit jeder Zeile. Folgt eine Zeile gleich auf die andere, wandert die Lücke weich dorthin, statt zuzuschnappen und wieder aufzugehen
+ const platz=(Z,i)=>{const S=m.satzSerif(Z.w.map(q=>q.x),w*.72,h*.34,(m.quer?150:138)*u);if(!S)return null;const hh=S.h/2+(m.quer?18:38)*u,yc=y+h*[.382,.66,.5,.3,.618][i%5];return Object.assign(S,{hh,yc:hh*5.2>h?y+h/2:stKl(yc,y+hh*2.6,y+h-hh*2.6),b:Math.max(...S.R.map(r=>{const q=r[r.length-1];return q.X+q.b}))})};
+ let T=null,auf=0;if(z&&(T=platz(z,z.i))){const A=m.O.zeilen,v=A[z.i-1],n=A[z.i+1],an=z.s-.12,V=v&&Math.min(v.bis,an)>an-.02?platz(v,z.i-1):null;if(V){const p=m.sanft((t-an)/.34);for(const k of['hh','yc','b'])T[k]=stMix(V[k],T[k],p)}auf=(V?1:m.sanft((t-an)/.3))*(n&&z.bis>n.s-.14?1:m.sanft((z.bis-t)/.25))}
  const mx=x+w/2,qb=T?Math.pow(stKl(T.b/w,0,.8),3.4):0,bieg=X=>(1-Math.pow(Math.min(1,Math.abs(X-mx)/(w/2)),3.4))/(1-qb*.75),ruhe=(Y,X)=>{if(!T||auf<=0)return Y;const d=Y-T.yc,R=d<0?T.yc-y:y+h-T.yc,k=1-Math.abs(d)/R;return k<=0?Y:Y+(d<0?-1:1)*Math.min(T.hh*auf*bieg(X),R*.47)*k*k};
- for(let i=0;i<n;i++){const k=lo+i,Y=y+h-(i+.5)*dz,tief=1-i/n,dick=1+2.2*tief*tief;let e=0,a=0;for(const q of L){if(q.k!==k)continue;const b=t-q.t;if(b<0)break;if(b>q.l+2.4)continue;const v=m.huelle(q,.55)*q.v;if(v>e){e=v;a=b}}
-  const f=1+(i*5+2)%4,A=stKl(dz*1.5,20*u,60*u)*e*(.3+.7*m.vs)*(1+.12*Math.cos(2*Math.PI*6*a)*m.vs)+ki*1.6*m.V*tief,N=80,weg=o=>{for(let j=0;j<=N;j++){const p=j/N,X=x+p*w,yy=ruhe(Y,X)+A*o*Math.sin(Math.PI*f*p);j?c.lineTo(X,yy):c.moveTo(X,yy)}},zug=(o,al,b,fa)=>{c.globalAlpha=al;c.strokeStyle=fa;c.lineWidth=Math.max(.7,b*u);c.beginPath();weg(o);c.stroke()};
+ // v2.81: Eine Saite schwingt gut zweimal je Sekunde sichtbar hin und her. Schneller springt sie von Bild zu Bild, das sah aus wie ein Ruckler. lage(i, X) = wo die Saite gerade ist
+ const aus=[],lage=(i,X)=>{const s=aus[i],Y=y+h-(i+.5)*dz;return ruhe(Y,X)+(s?s.A*s.o*Math.sin(Math.PI*s.f*(X-x)/w):0)};
+ if(T&&auf>.02){c.save();c.beginPath();c.rect(x,y,w,T.yc-T.hh*auf-y);c.rect(x,T.yc+T.hh*auf,w,y+h-T.yc-T.hh*auf);c.clip()}m.r(xa-.75*u,y,1.5*u,h,g(.3));if(T&&auf>.02)c.restore();
+ for(let i=0;i<n;i++){const k=lo+i,Y=y+h-(i+.5)*dz,tief=1-i/n,dick=1+2.2*tief*tief;let e=0,a=0;for(const q of L){if(q.k!==k)continue;const b=t-q.t;if(b<0)break;if(b>q.l+2.4)continue;const v=m.huelle(q,.55)*q.v*(1-Math.exp(-b/.05));if(v>e){e=v;a=b}}
+  const f=1+(i*5+2)%4,A=stKl(dz*1.3,18*u,48*u)*e*(.3+.7*m.vs),N=80,weg=o=>{for(let j=0;j<=N;j++){const p=j/N,X=x+p*w,yy=ruhe(Y,X)+A*o*Math.sin(Math.PI*f*p);j?c.lineTo(X,yy):c.moveTo(X,yy)}},zug=(o,al,b,fa)=>{c.globalAlpha=al;c.strokeStyle=fa;c.lineWidth=Math.max(.7,b*u);c.beginPath();weg(o);c.stroke()};
   if(e<.03)zug(1,1,dick,g(.3+.25*tief));
-  else{const fa=stMisch(g(.5),P.akz,stKl(e*4));for(let j=0;j<9;j++)zug(Math.cos(Math.PI*j/8),.16+.34*stKl(e*1.4),1.1,fa);zug(Math.cos(2*Math.PI*9*a),1,dick+1.6,fa)}c.globalAlpha=1}
+  else{const fa=stMisch(g(.5),P.akz,stKl(e*4));for(let j=0;j<9;j++)zug(Math.cos(Math.PI*j/8),.16+.34*stKl(e*1.4),1.1,fa);const o=Math.sin(2*Math.PI*2.3*a)*(m.vs?1:0);aus[i]={A,o,f};zug(o,1,dick+1.6,fa)}c.globalAlpha=1}
  // ankommende Töne gleiten auf ihrer Saite bis zum Anschlag
- for(const q of L){const X=xa+(q.t-t)*(x+w-xa)/sek;if(X>x+w)continue;const X1=Math.min(x+w,xa+(q.t+Math.max(.06,q.l)-t)*(x+w-xa)/sek-4*u),X0=Math.max(xa,X);if(X1<=X0)continue;const i=q.k-lo;if(i<0||i>=n)continue;const Y=y+h-(i+.5)*dz,an=q.t<=t;c.strokeStyle=an?P.akz:P.ink;c.lineWidth=stKl(dz*.36,6*u,11*u);c.lineCap='round';c.globalAlpha=stKl((x+w-X0)/(50*u));c.beginPath();for(let j=0;j<=10;j++){const X=X0+(X1-X0)*j/10;j?c.lineTo(X,ruhe(Y,X)):c.moveTo(X,ruhe(Y,X))}c.stroke();c.globalAlpha=1;c.lineCap='butt'}
- if(T){const aus=m.sanft((z.bis-t)/.12);let Y=T.yc-T.h/2+T.la*.76;T.R.forEach(R=>{const q=R[R.length-1],X=mx-(q.X+q.b)/2;R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.03)return;c.globalAlpha=m.sanft((a+.03)/.08)*aus;m.serif(T.px);m.s(q.x,X+q.X,Y+m.vib(a,11,.13)*T.px/u*.07,stMisch(P.akz,P.ink,m.sanft((a-.1)/.45)))});Y+=T.la});c.globalAlpha=1}
+ for(const q of L){const X=xa+(q.t-t)*(x+w-xa)/sek;if(X>x+w)continue;const X1=Math.min(x+w,xa+(q.t+Math.max(.06,q.l)-t)*(x+w-xa)/sek-4*u),X0=Math.max(xa,X);if(X1<=X0)continue;const i=q.k-lo;if(i<0||i>=n)continue;const an=q.t<=t;c.strokeStyle=an?P.akz:P.ink;c.lineWidth=stKl(dz*.36,6*u,11*u);c.lineCap='round';c.globalAlpha=stKl((x+w-X0)/(50*u));c.beginPath();for(let j=0;j<=10;j++){const X=X0+(X1-X0)*j/10;j?c.lineTo(X,lage(i,X)):c.moveTo(X,lage(i,X))}c.stroke();c.globalAlpha=1;c.lineCap='butt'}
+ if(T){const weg=m.sanft((z.bis-t)/.12);let Y=T.yc-T.h/2+T.la*.76;T.R.forEach(R=>{const q=R[R.length-1],X=mx-(q.X+q.b)/2;R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.03)return;c.globalAlpha=m.sanft((a+.03)/.12)*weg;m.serif(T.px);m.s(q.x,X+q.X,Y+(1-m.sanft((a+.03)/.22))*T.px*.12,stMisch(P.akz,P.ink,m.sanft((a-.1)/.45)))});Y+=T.la});c.globalAlpha=1}
  m.korn(.035)};
 
-/* ---- Ringe: vierzehnmal je Sekunde entsteht in der Mitte ein Ring und läuft nach außen, wie Jahresringe eines Baums. Stille = Kreis. Jeder Ton biegt ihn:
+/* ---- Ringe: zehnmal je Sekunde entsteht in der Mitte ein Ring und läuft nach außen, wie Jahresringe eines Baums. Stille = Kreis. Jeder Ton biegt ihn:
    je reiner das Intervall zum Grundton, desto weniger Bögen (Quinte drei, Quarte vier, große Terz fünf …), der Bass drückt ihn oval. ---- */
-const ST_IV=[2,11,9,6,5,4,10,3,8,6,7,9],ST_RT=14;
+const ST_IV=[2,11,9,6,5,4,10,3,8,6,7,9],ST_RT=10;
 function stGrundton(D){if(D.grund==null){const z=new Float32Array(12);D.toene.forEach(n=>z[n.k%12]+=n.l*(n.r==='bass'?2:1));let b=0;for(let i=1;i<12;i++)if(z[i]>z[b])b=i;D.grund=b}return D.grund}
 // Form eines Rings, der zur Zeit s/ST_RT entstanden ist: [[Bögen, Stärke, Drehung], …] und wie laut es dabei war
 function stRing(D,s){const M=D.rin||(D.rin=new Map());let r=M.get(s);if(r)return r;const T=s/ST_RT,g=stGrundton(D),Z=new Map();let la=0;for(const n of D.toene){const a=T-n.t;if(a<0)break;if(a>n.l+1.2)continue;const e=(1-Math.exp(-a/.07))*(a<n.l?.55+.45*Math.exp(-a/.3):(.55+.45*Math.exp(-n.l/.3))*Math.exp(-(a-n.l)/.22))*n.v;if(e<.01)continue;const b=n.r==='bass',f=b?2:ST_IV[((n.k-g)%12+12)%12];Z.set(f,Math.max(Z.get(f)||0,e*(b?.8:1)));la=Math.max(la,e)}
  let ki=0;for(const h of D.hits.kick){const a=T-h.t;if(a<-.5/ST_RT)continue;if(a>=.5/ST_RT)break;ki=Math.max(ki,h.v)}
  const L=[...Z].sort((a,b)=>b[1]-a[1]).slice(0,3),su=L.reduce((a,q)=>a+q[1],0);r={f:L.map(([n,e])=>[n,.2*e/Math.max(1,su)*Math.pow(3/Math.max(3,n),.55),(T+D.start)*.5+n]),la,ki};if(M.size>900)M.delete(M.keys().next().value);M.set(s,r);return r}
 ST_STIL.koerper=m=>{const{c,D,t,u,P,O,Z}=m,rx=Math.min(Z.w,Z.h)/2,ry=m.hoch?rx*1.3:rx,mx=Z.x+Z.w/2,my=Z.y+(m.hoch?Z.h*.47:Z.h/2),dau=5.2,G=m.gruppe(9),auf=m.offen(.35),rand=.85,R0=.07+auf*.36,s1=Math.floor(t*ST_RT),n=Math.floor(dau*ST_RT),N=u<.6?160:260,Li=-2.2;
- for(let i=n;i>=0;i--){const s=s1-i,a=t-s/ST_RT,p=a/dau;if(p>=1)continue;const r=stRing(D,s),R=R0+(rand-R0)*Math.pow(p,.86),nah=(.25+.75*m.sanft((R-R0)/.22))*(1-.5*m.sanft((R-.5)/.35)),vi=m.vs*.05*Math.exp(-a/.35)*Math.sin(2*Math.PI*6*a)*r.la,jung=Math.exp(-((a/.8)**2))*stKl(r.la*2),dick=(r.ki?6.4:3.3)*u,A=[],B=[];
+ for(let i=n;i>=0;i--){const s=s1-i,a=t-s/ST_RT,p=a/dau;if(p>=1)continue;const r=stRing(D,s),R=R0+(rand-R0)*Math.pow(p,.86),nah=(.25+.75*m.sanft((R-R0)/.22))*(1-.5*m.sanft((R-.5)/.35)),vi=m.vs*.05*Math.exp(-a/.5)*Math.sin(2*Math.PI*2.5*a)*r.la,jung=Math.exp(-((a/.8)**2))*stKl(r.la*2),dick=(r.ki?7.2:4)*u,A=[],B=[];
   // wie graviert: Der Strich wird dick, wo die Flanke vom Licht weg zeigt, und dünn, wo sie im Licht liegt
   for(let k=0;k<N;k++){const w=k/N*2*Math.PI;let v=1+vi*nah,dv=0;for(const[f,e,ph]of r.f){v+=.62*nah*e*Math.cos(f*w+ph);dv-=.62*nah*e*f*Math.sin(f*w+ph)}const li=.5-.5*Math.cos(w-Li-Math.atan(dv*1.6)),d=dick*(.24+.95*li*li),ax=Math.cos(w),ay=Math.sin(w),X=ax*R*v*rx,Y=ay*R*v*ry;A.push([mx+X+ax*d/2,my+Y+ay*d/2]);B.push([mx+X-ax*d/2,my+Y-ay*d/2])}
   c.globalAlpha=m.sanft(a*ST_RT*1.2)*m.sanft((1-p)/.12)*(r.ki?1:.6+.4*stKl(r.la));c.fillStyle=stMisch(P.ink,P.akz,jung);c.beginPath();for(const L of[A,B]){L.forEach((q,k)=>k?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1]));c.closePath()}c.fill('evenodd')}
@@ -19467,7 +19474,7 @@ ST_STIL.koerper=m=>{const{c,D,t,u,P,O,Z}=m,rx=Math.min(Z.w,Z.h)/2,ry=m.hoch?rx*1
  const px=36*u,ein=[[O.name||'',0],[O.titel||'',1]].filter(q=>q[0]);if(ein.length){const RX=rx-px*.8,RY=ry-px*.8,M=720,W=[0];for(let i=1;i<=M;i++){const a=2*Math.PI*(i-1)/M,b=2*Math.PI*i/M;W.push(W[i-1]+Math.hypot(RX*(Math.cos(b)-Math.cos(a)),RY*(Math.sin(b)-Math.sin(a))))}const U=W[M],F=q=>q?m.serif(px*1.16):m.schrift(px,600),sp=3*u,br=ein.map(([x,q])=>{F(q);return[...x].map(b=>c.measureText(b).width+sp)}),lang=br.reduce((a,b)=>a+b.reduce((p,q)=>p+q,0),0),lu=px*.5;
   let s=U-(lang+lu*(ein.length-1))/2,j=0;c.textAlign='center';ein.forEach(([x,q],e)=>{F(q);c.fillStyle=q?P.g(.72):P.ink;[...x].forEach((b,i)=>{const l=(s+br[e][i]/2)%U;j=0;let h=M;while(h-j>1){const o=j+h>>1;W[o]<=l?j=o:h=o}const w=2*Math.PI*(j+(l-W[j])/(W[j+1]-W[j]))/M-Math.PI/2,X=RX*Math.cos(w),Y=RY*Math.sin(w);c.save();c.translate(mx+X,my+Y);c.rotate(Math.atan2(RY*Math.cos(w),-RX*Math.sin(w)));c.fillText(b,0,px*.35);c.restore();s+=br[e][i]});s+=lu})}
  // das gesungene Wort in der Mitte
- if(G){const ww=2*rx*R0*.8,S=m.satz(G.ws.map(q=>q.x),ww,2*ry*R0*.62,150*u,600,.98);if(S){const aus=m.sanft((G.bis-t)/.05);let Y=my-S.h/2+S.la*.82;S.R.forEach(R=>{const e=R[R.length-1],X=mx-(e.X+e.b)/2;R.forEach(q=>{const a=t-G.ws[q.i].t;if(a<-.02)return;m.schrift(S.px,600);c.globalAlpha=m.sanft((a+.02)/.06)*aus;m.s(q.x,X+q.X,Y+m.vib(a,13,.11)*S.px/u*.05,P.ink)});Y+=S.la});c.globalAlpha=1}}
+ if(G){const ww=2*rx*R0*.8,S=m.satz(G.ws.map(q=>q.x),ww,2*ry*R0*.62,150*u,600,.98);if(S){const aus=m.sanft((G.bis-t)/.05);let Y=my-S.h/2+S.la*.82;S.R.forEach(R=>{const e=R[R.length-1],X=mx-(e.X+e.b)/2;R.forEach(q=>{const a=t-G.ws[q.i].t;if(a<-.02)return;m.schrift(S.px,600);c.globalAlpha=m.sanft((a+.02)/.08)*aus;m.s(q.x,X+q.X,Y+(1-m.sanft((a+.02)/.18))*S.px*.1,P.ink)});Y+=S.la});c.globalAlpha=1}}
  m.korn(.035)};
 /* ---------- v2.72: Tech-Video – Wellen und Schrift ----------
    Wellen: vorn schlägt der Song ein, jeder Ton hebt die Fläche auf seiner Höhe, dann läuft alles als dichtes Linienfeld nach hinten.
@@ -19477,13 +19484,15 @@ ST_STIL.koerper=m=>{const{c,D,t,u,P,O,Z}=m,rx=Math.min(Z.w,Z.h)/2,ry=m.hoch?rx*1
 const ST_WB=256,ST_WZ=40;
 // Höhen einer Zeile (Zeitpunkt z/ST_WZ s): Töne als Buckel auf ihrer Tonhöhe, nachschwingend, dazu feine Kräuselung aus dem Spektrum
 function stWelle(D,z,vs){const M=D.wel&&D.welV===vs?D.wel:(D.welV=vs,D.wel=new Map());let r=M.get(z);if(r)return r;const T=z/ST_WZ,lo=D.lo,hi=D.hi;r=new Float32Array(ST_WB*2);
- for(const n of D.toene){const a=T-n.t;if(a<0)break;if(a>n.l+1.2)continue;const l=Math.max(.09,n.l),e=(1-Math.exp(-a/.02))*(a<l?.55+.45*Math.exp(-a/.22):(.55+.45*Math.exp(-l/.22))*Math.exp(-(a-l)/.13))*n.v;if(e<.01)continue;const bass=n.r==='bass',x=(.16+(n.k-lo)/(hi-lo)*.68)*ST_WB,b=(bass?.075:.03)*ST_WB,A=e*(bass?.72:1)*(1+vs*.42*Math.cos(2*Math.PI*8*a)*Math.exp(-a/.4)),j0=Math.max(0,Math.floor(x-b*3.4)),j1=Math.min(ST_WB-1,Math.ceil(x+b*3.4));for(let j=j0;j<=j1;j++){const d=(j-x)/b,q=A*Math.exp(-d*d);r[j]+=q;r[ST_WB+j]=Math.max(r[ST_WB+j],q)}}
+ for(const n of D.toene){const a=T-n.t;if(a<0)break;if(a>n.l+1.2)continue;const l=Math.max(.09,n.l),e=(1-Math.exp(-a/.045))*(a<l?.55+.45*Math.exp(-a/.22):(.55+.45*Math.exp(-l/.22))*Math.exp(-(a-l)/.13))*n.v;if(e<.01)continue;const bass=n.r==='bass',x=(.16+(n.k-lo)/(hi-lo)*.68)*ST_WB,b=(bass?.075:.03)*ST_WB,A=e*(bass?.72:1)*(1+vs*.3*Math.sin(2*Math.PI*2.5*a)*Math.exp(-a/.6)),j0=Math.max(0,Math.floor(x-b*3.4)),j1=Math.min(ST_WB-1,Math.ceil(x+b*3.4));for(let j=j0;j<=j1;j++){const d=(j-x)/b,q=A*Math.exp(-d*d);r[j]+=q;r[ST_WB+j]=Math.max(r[ST_WB+j],q)}}
  let k=0;for(const h of D.hits.kick){const a=T-h.t;if(a<0)break;if(a<.5)k+=h.v*Math.exp(-a/.07)}const S=stZeile(D,Math.max(0,Math.floor(T*30)));for(let j=0;j<ST_WB;j++){const p=j/ST_WB,q=S[Math.min(ST_B-1,Math.floor(p*ST_B))],e=Math.sin(Math.PI*p);r[j]=1.25*Math.tanh(r[j]/1.25)+.13*q*q+.05*k*e*(1+Math.sin(j*.55))}
  if(M.size>700)M.delete(M.keys().next().value);M.set(z,r);return r}
 ST_STIL.wellen=m=>{const{c,D,t,W,H,u,P}=m,min=Math.min(W,H),quer=m.quer,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null,F=stStaub(W,H,true),ink=stRgb(P.ink),ak=stRgb(P.akz),sch=stRgb(stMisch(P.bg,P.akz,.6)),M=m.marke('mitte'),T=!!m.mitText,A=M[3]*(quer?.26:.2),oben=M[1]+M[3]*(bild?T?.3:.04:quer?.5:.44),vorn=M[1]+M[3],nr=Math.round(stKl((vorn-oben)/u/(bild?5.2:9),36,190)),z0=Math.floor(t*ST_WZ),ph=t*ST_WZ-z0,ho=new Float32Array(W).fill(1e9),tief=new Float32Array(W).fill(1e9),x0=Math.round(M[0]),x1=Math.round(M[0]+M[2]);
  let px=null,pw=0,phh=0;if(bild){pw=360;const ar=(x1-x0)/(vorn-oben),ca=bild.cv.width/bild.cv.height;phh=nr;if(bild.zk!==bild.i+'/'+nr+'/'+ar){const k=stWC||(stWC=document.createElement('canvas'));k.width=pw;k.height=phh;const g=k.getContext('2d',{willReadFrequently:true}),sw=ca>ar?bild.cv.height*ar:bild.cv.width,sh=ca>ar?bild.cv.height:bild.cv.width/ar;g.imageSmoothingQuality='high';g.drawImage(bild.cv,(bild.cv.width-sw)/2,(bild.cv.height-sh)/2,sw,sh,0,0,pw,phh);bild.zp=g.getImageData(0,0,pw,phh).data;bild.zk=bild.i+'/'+nr+'/'+ar}px=bild.zp}
+ // v2.81: Die Linien stehen fest, nur die Höhen laufen durch sie hindurch. Vorher wanderten die Linien selbst, je Bild um mehr als einen halben Abstand: das flimmerte und lief scheinbar rückwärts
+ const R=stWR;
  // von vorn nach hinten; was hinter einem höheren Kamm liegt, fällt weg
- for(let i=0;i<nr;i++){const q=bild?i/nr:(i+ph)/nr,pe=bild?1:1/(1+q*1.9),lage=bild?q:(1-pe)/(1-1/2.9),Y=vorn-(vorn-oben)*lage,z=z0-i,R=stWelle(D,bild?z:z-(z0%2?1:0)*0,m.vs),A1=A*(bild?.4*(1-.4*q):pe),br=1,rand=stKl((1-q)*5)*(bild?1:stKl((i+ph)/1.2)),zl=bild?nr-1-i:0;let vy=null;
+ for(let i=0;i<nr;i++){const q=i/nr,pe=bild?1:1/(1+q*1.9),lage=bild?q:(1-pe)/(1-1/2.9),Y=vorn-(vorn-oben)*lage,z=z0-i,Ra=stWelle(D,z,m.vs),Rb=stWelle(D,z+1,m.vs),A1=A*(bild?.4*(1-.4*q):pe),br=1,rand=stKl((1-q)*5)*(bild?1:stKl((i+1)/2)),zl=bild?nr-1-i:0;for(let j=0;j<R.length;j++)R[j]=Ra[j]+(Rb[j]-Ra[j])*ph;let vy=null;
   for(let x=x0|0;x<x1;x++){const p=bild?(x-x0)/(x1-x0):.5+((x-x0)/(x1-x0)-.5)/br;if(p<0||p>=1){vy=null;continue}const jf=p*(ST_WB-1),j=jf|0,b=jf-j;let h=R[j]*(1-b)+R[j+1]*b,to=R[ST_WB+j]*(1-b)+R[ST_WB+j+1]*b,r=ink[0],g=ink[1],bl=ink[2],k;
    if(px){const X=p*(pw-1),xi=X|0,o=X-xi,a=(zl*pw+xi)*4,e=a+(xi<pw-1?4:0);r=px[a]+(px[e]-px[a])*o;g=px[a+1]+(px[e+1]-px[a+1])*o;bl=px[a+2]+(px[e+2]-px[a+2])*o;const L=(r*.3+g*.59+bl*.11)/255;h=h*(.75-.4*q)+L*.3;k=P.dunkel?.12+2.1*L:.3+1.9*(1-L)}
    else{ // Licht von der Seite: zugewandte Hänge in Tinte, abgewandte versinken im dunklen Akzent
@@ -19498,7 +19507,7 @@ ST_STIL.wellen=m=>{const{c,D,t,W,H,u,P}=m,min=Math.min(W,H),quer=m.quer,bild=m.O
  if(G){const x=G.ws.map(q=>q.x).join(' ').toUpperCase(),hm=(oben-M[1])*(bild?.8:.52);c.font=ST_SF;const q=c.measureText(x),f=Math.min(M[2]*.96/q.width,hm/145),auf=m.feder(t-G.t+.05,.07,1.5)*m.sanft((G.bis-t)/.06),Y=oben-(bild?26:M[3]*.03+A*.3)*(bild?u:1)+(1-auf)*145*f*1.25;c.save();c.beginPath();c.rect(0,0,W,oben+(bild?-10*u:A*.5));c.clip();c.translate(mx-q.width*f/2,Y);c.scale(f,f);c.textAlign='left';c.fillStyle=P.ink;c.fillText(x,0,0);c.restore()}
  if(!bild){c.fillStyle=P.bg;c.beginPath();c.moveTo(x0,vorn+2);for(let x=x0|0;x<x1;x++)c.lineTo(x,Math.min(vorn,ho[x]+.5));c.lineTo(x1,vorn+2);c.fill()}
  F.fertig(c,P.ink,1.5);m.korn(.05)};
-let stWC=null;
+let stWC=null;const stWR=new Float32Array(ST_WB*2);
 
 /* ---- Schrift ---- */
 const stGM=new Map();   // Maße der Buchstaben bei 200 px
@@ -19507,20 +19516,20 @@ const ST_SF="700 condensed 200px 'rgt-archivo','Helvetica Neue',Arial,sans-serif
 ST_STIL.schrift=m=>{const{c,D,t,u,P,O}=m,[x0,Y0,w,H0]=m.marke('weit'),z=m.zeile(),rein=x=>x.toUpperCase().replace(/[^\p{L}\p{N}'’?!&-]/gu,'')||x;
  // Reihen: [Wort, seit wann]. Ohne Text und in langen Pausen laufen Name und Titel, auf jede Eins und Drei das nächste Wort
  let R=[],art=0;if(z){R=z.w.map(q=>[rein(q.x),t-q.t+.03]);art=z.i%3}else if(m.offen()<=0){let ws=((O.name||'')+' '+(O.titel||'')).trim().split(/\s+/).filter(Boolean).map(rein);if(!ws.length)ws=['REELATION'];const s=m.takt(),hb=(D.takt||2)/2,k=Math.floor((t-s.t)/hb+.001),nr=(s.n-1)*2+k,a=t-s.t-k*hb;art=m.abschnitt().i&1;for(let i=5;i>=0;i--)R.push([ws[(((nr-i)%ws.length)+ws.length)%ws.length],a+i*hb])}
- const aus=z?m.sanft((z.bis-t)/.1):1,kl=D.toene.filter(q=>t>=q.t&&t-q.t-q.l<.9).map(q=>({p:(q.k-D.lo)/(D.hi-D.lo),e:m.huelle(q,.22)*q.v*(1+m.vs*.5*Math.cos(2*Math.PI*7*(t-q.t))*Math.exp(-(t-q.t)/.3))}));
+ const aus=z?m.sanft((z.bis-t)/.1):1,kl=D.toene.filter(q=>t>=q.t&&t-q.t-q.l<.9).map(q=>({p:(q.k-D.lo)/(D.hi-D.lo),e:m.huelle(q,.22)*q.v*(1-Math.exp(-(t-q.t)/.06))}));
  // ein Wort als Block zwischen X und X + W0, Oberkante yo, Unterkante yu; Töne ziehen seine Buchstaben breit
  const block=(r,X,W0,yo,yu,st,al)=>{const rh=yu-yo;c.globalAlpha=al;const B=[...r[0]],l=B.length,G=B.map(b=>stGlyph(c,b)),ba=G.map((q,i)=>{const p=(i+.5)/l;let e=0;kl.forEach(k=>{const d=(p-(.06+.88*k.p))*l;e+=k.e*Math.exp(-d*d*.9)});return Math.pow(q.b,.8)*(1+1.5*st*Math.tanh(e*.95))}),lu=Math.min(11*u,W0/l*.1),k=(W0-lu*(l-1))/ba.reduce((a,b)=>a+b,0),top=Math.max(120,...G.map((q,i)=>/[ÄÖÜ]/.test(B[i])?0:q.o)),um=top/Math.max(top,...G.map(q=>q.o));let x=X;
   B.forEach((b,i)=>{const q=G[i],bw=ba[i]*k;c.save();c.translate(x,yu);c.scale(bw/q.b,rh*um/top);c.font=ST_SF;c.textAlign='left';c.fillStyle=stMisch(P.akz,P.ink,m.sanft((r[1]-.12)/.5));c.fillText(b,q.l,0);c.restore();x+=bw+lu})},gap=11*u;
  if(art<2){ // das neueste Wort groß unten (oder oben), jedes frühere rückt weiter und wird um den goldenen Schnitt kleiner
-  R=R.filter(q=>q[1]>0);const n=R.length,neu=n?m.feder(R[n-1][1],.075,1.9):0,rand=i=>H0*(1-Math.pow(1/ST_PHI,i));
+  R=R.filter(q=>q[1]>0);const n=R.length,neu=n?m.feder(R[n-1][1],.1,1.2):0,voll=1-Math.pow(1/ST_PHI,n+neu),rand=i=>H0*(1-Math.pow(1/ST_PHI,i))/voll;
   for(let j=0;j<n&&j<7;j++){const a=rand(Math.max(0,j-1+neu)),b=rand(j+neu),d=b-a,rh=d-gap*Math.min(1,d/(60*u)),mi=(m.quer?46:16)*u;if(rh<mi)continue;const al=aus*stKl((rh-mi)/(mi*.4));art?block(R[n-1-j],x0,w,Y0+a,Y0+a+rh,j?.35:1,al):block(R[n-1-j],x0,w,Y0+H0-a-rh,Y0+H0-a,j?.35:1,al)}}
  else{ // Plakat: jedes Wort hat seinen festen Platz; kurze Wörter stehen klein und kursiv vor dem nächsten großen
   const Z=[[]];R.forEach((r,i)=>{const l=Z[Z.length-1],kurz=[...r[0]].length<=3&&i<R.length-1&&!(l.length&&l[l.length-1].kurz&&l.length>1);l.push({r,kurz,x:z.w[i].x.toLowerCase().replace(/[.,]/g,'')});if(!kurz)Z.push([])});if(!Z[Z.length-1].length)Z.pop();
   const max=m.quer?3:5;while(Z.length>max){let k=0,b=1e9;for(let i=0;i<Z.length-1;i++){const q=[...Z[i],...Z[i+1]].reduce((a,e)=>a+e.x.length,0);if(q<b){b=q;k=i}}Z.splice(k,2,[...Z[k],...Z[k+1]])}
-  const ge=Z.map((q,i)=>Math.pow(ST_PHI,[1,0,1.5,0,.5][(i+z.i)%5])*(q.reduce((a,e)=>a+e.x.length,0)>9?.75:1)),su=ge.reduce((a,b)=>a+b,0);let Y=Y0;
+  const da=aus*m.sanft((t-z.s+.12)/.2),ge=Z.map((q,i)=>Math.pow(ST_PHI,[1,0,1.5,0,.5][(i+z.i)%5])*(q.reduce((a,e)=>a+e.x.length,0)>9?.75:1)),su=ge.reduce((a,b)=>a+b,0);let Y=Y0;
   Z.forEach((q,i)=>{const h=(H0-gap*1.4*(Z.length-1))*ge[i]/su,kl=q.filter(e=>e.kurz),gr=q.filter(e=>!e.kurz),px=Math.min(h*.95,(m.quer?170:150)*u);m.serif(px);const lu=px*.2,bk=kl.map(e=>c.measureText(e.x).width+lu),re=w-bk.reduce((a,b)=>a+b,0)-(gr.length-1)*gap*2,le=gr.reduce((a,e)=>a+Math.max(2,[...e.r[0]].length),0);let X=x0;
-   q.forEach(e=>{const an=e.r[1];if(e.kurz){const b=bk[kl.indexOf(e)];if(an>0){m.serif(px);c.globalAlpha=aus*m.sanft(an/.07);m.s(e.x,X,Y+h-px*.02+m.vib(an,12,.12)*px/u*.05,stMisch(P.akz,P.ink,m.sanft((an-.12)/.5)))}X+=b}
-    else{const b=re*Math.max(2,[...e.r[0]].length)/le;if(an>0){const k=m.feder(an,.06,2);block(e.r,X,b,Y+h*(1-k),Y+h,.7,aus)}X+=b+gap*2}});Y+=h+gap*1.4})}
+   q.forEach(e=>{const an=e.r[1];if(e.kurz){const b=bk[kl.indexOf(e)];if(an<=0){m.serif(px);c.globalAlpha=.1*da;m.s(e.x,X,Y+h-px*.02,P.ink)}else{m.serif(px);c.globalAlpha=aus*m.sanft(an/.07);m.s(e.x,X,Y+h-px*.02+(1-m.sanft(an/.18))*px*.12,stMisch(P.akz,P.ink,m.sanft((an-.12)/.5)))}X+=b}
+    else{const b=re*Math.max(2,[...e.r[0]].length)/le;if(an>0){const k=m.feder(an,.085,1.3);block(e.r,X,b,Y+h*(1-k),Y+h,.7,aus)}if(an<.2)block([e.r[0],9],X,b,Y,Y+h,0,.075*da*stKl(1-an/.2));X+=b+gap*2}});Y+=h+gap*1.4})}
  c.globalAlpha=1;m.korn(.035)};
 /* ---------- v2.80: Tech-Video – Wolken ----------
    Rechts warten die Töne als Punkte. Trifft einer auf die Linie, blüht er als Farbwolke mit feinem Kreis auf und zieht nach links davon. Die Farben mischen sich wie
@@ -19535,12 +19544,12 @@ ST_STIL.wolken=m=>{const{c,D,t,u,P}=m,[x,y,w,h]=m.marke('links'),xs=x+w/ST_PHI,l
  saum=(fn,al,b=2.1)=>{c.globalCompositeOperation=misch;(P.dunkel?['#ff3030','#30ff60','#4060ff']:['#ffe500','#ff2fd0','#19d3ff']).forEach((f,i)=>{c.save();c.translate((i-1)*b*u,0);c.globalAlpha=al*.8;c.strokeStyle=c.fillStyle=f;fn();c.restore()});c.globalCompositeOperation='source-over';c.globalAlpha=al;c.strokeStyle=c.fillStyle=P.ink;fn();c.globalAlpha=1};
  const da=[];for(const n of L){const a=t-n.t;if(a<0)break;const X=xs-a*v;if(a<dau)da.push({n,a,X,Y:Y(n.k),R:gr(n),al:m.sanft((X-x)/(links*.42))})}
  // Farbe: weiche Wolken, laut und satt beim Anschlag, danach größer und blasser
- const voll=stKl(Math.pow(9/Math.max(1,da.reduce((a,q)=>a+q.al*(.4+q.n.v),0)),.45),.45,1);c.globalCompositeOperation=misch;for(const q of da.slice(-70)){const R=q.R*(1.1+.75*(1-Math.exp(-q.a/1.1)))*auf(q.a)*(1+.05*m.vs*Math.sin(2*Math.PI*5*q.a)*Math.exp(-q.a/.3)),al=q.al*voll*(.42+.5*Math.exp(-q.a/.7))*(.55+.45*q.n.v);if(R<1||al<.01||q.X<x+4*u)continue;const RX=Math.min(R*1.5,q.X-x+45*u,q.Y-y+45*u,y+h+45*u-q.Y),f=F(q.n),G=c.createRadialGradient(q.X,q.Y,0,q.X,q.Y,RX);for(const[p,s]of[[0,1],[.25,.86],[.45,.56],[.65,.25],[.83,.07],[1,0]])G.addColorStop(p,stRgba(f,al*s));c.fillStyle=G;c.fillRect(q.X-RX,q.Y-RX,2*RX,2*RX)}
+ const voll=stKl(Math.pow(9/Math.max(1,da.reduce((a,q)=>a+q.al*(.4+q.n.v),0)),.45),.45,1);c.globalCompositeOperation=misch;for(const q of da.slice(-70)){const R=q.R*(1.1+.75*(1-Math.exp(-q.a/1.1)))*auf(q.a)*(1+.05*m.vs*Math.sin(2*Math.PI*2.5*q.a)*Math.exp(-q.a/.5)),al=q.al*voll*(.42+.5*Math.exp(-q.a/.7))*(.55+.45*q.n.v);if(R<1||al<.01||q.X<x+4*u)continue;const RX=Math.min(R*1.5,q.X-x+45*u,q.Y-y+45*u,y+h+45*u-q.Y),f=F(q.n),G=c.createRadialGradient(q.X,q.Y,0,q.X,q.Y,RX);for(const[p,s]of[[0,1],[.25,.86],[.45,.56],[.65,.25],[.83,.07],[1,0]])G.addColorStop(p,stRgba(f,al*s));c.fillStyle=G;c.fillRect(q.X-RX,q.Y-RX,2*RX,2*RX)}
  c.globalCompositeOperation='source-over';
  // Zeichnung: Kreis und Mittelpunkt je Ton, ein Strich, solange er klingt, und die Verbindung zum nächsten Ton derselben Spur
  const vor={};for(const q of da){const R=q.R*auf(q.a*.8),jung=Math.exp(-q.a/.5),al=q.al*(.3+.7*jung),bass=q.n.r==='bass',X1=Math.min(xs,q.X+q.n.l*v);
   if(q.X-R>x&&q.Y+R<y+h){c.globalAlpha=al;c.strokeStyle=stMisch(F(q.n),P.ink,bass?.9:.35);c.lineWidth=(bass?4.2:1.6)*u*(.7+.6*jung);c.beginPath();c.arc(q.X,q.Y,R,0,7);c.stroke()}
-  c.globalAlpha=q.al*(.4+.6*jung);c.strokeStyle=c.fillStyle=P.ink;c.lineWidth=(bass?3.2:1.8)*u;c.beginPath();for(let j=0,N=24;j<=N;j++){const X=q.X+(X1-q.X)*j/N,yy=q.Y+(m.klingt(q.n)?m.V*7*Math.sin(Math.PI*j/N)*Math.sin(2*Math.PI*9*q.a)*Math.exp(-q.a/.5):0);j?c.lineTo(X,yy):c.moveTo(X,yy)}c.stroke();c.beginPath();c.arc(q.X,q.Y,(bass?7:4.6)*u,0,7);c.fill();
+  c.globalAlpha=q.al*(.4+.6*jung);c.strokeStyle=c.fillStyle=P.ink;c.lineWidth=(bass?3.2:1.8)*u;c.beginPath();for(let j=0,N=24;j<=N;j++){const X=q.X+(X1-q.X)*j/N,yy=q.Y+(m.klingt(q.n)?m.V*11*Math.sin(Math.PI*j/N)*Math.sin(2*Math.PI*2.8*q.a)*Math.exp(-q.a/.7):0);j?c.lineTo(X,yy):c.moveTo(X,yy)}c.stroke();c.beginPath();c.arc(q.X,q.Y,(bass?7:4.6)*u,0,7);c.fill();
   const p=vor[q.n.sp];if(p&&q.n.t-p.n.t>.02&&q.n.t-p.n.t<1.2){c.globalAlpha=q.al*p.al*.38;c.lineWidth=1.1*u;c.beginPath();c.moveTo(p.X,p.Y);c.lineTo(q.X,q.Y);c.stroke()}vor[q.n.sp]=q}
  c.globalAlpha=1;
  // Linie: läuft oben und unten spitz aus, auf der Kick wird sie dick

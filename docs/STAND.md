@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.80
+# Stand 26.12.2026 – v2.81
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.80 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.81 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.81
+- Tech-Video: Gabriel meinte mit „hakt“ das Beispielvideo selbst, nicht den Mac. Ursache war die Bewegung im Stil (zu schnelles Schwingen, wandernde Linien), nicht die Lage zum Song
+  (an vier Songs nachgemessen: höchstens 0,01 s, bei allen Spuren mit klarem Anschlag). Dazu lag das Verzeichnis im zusammengesetzten Beispiel am Dateiende.
 
 ## Neu in v2.80
 - Tech-Video, Stil „Wolken“ (`83_studio_wolken.js`) nach seinem Bild mit den Farbwolken, Palette „Licht“. „Sand“ ist raus (Gabriel: „bis auf das mit diesem Labyrinth gefallen die mir jetzt alle“),

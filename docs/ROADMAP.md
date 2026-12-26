@@ -687,6 +687,10 @@
 - [x] `VideoFrame` ohne Füllbytes (`mmDicht`), Farbprobe mit krummer Breite, keine Look-Vorschau für Tech-Videos
 - [ ] Auf dem Mac: Tech-Video und Mini in 5:4 ansehen
 
+## v2.81 – Tech-Video: ruhige Bewegung (2026-12-26)
+- [x] Saiten, Wellen, Schrift, Ringe, Wolken: kein Schwingen über etwa 3 Hz, Linien in „Wellen“ stehen fest
+- [ ] Gabriel: neues Beispiel ansehen
+
 ## v2.80 – Tech-Video: Stil „Wolken“ (2026-12-26)
 - [x] Farbwolken je Ton, Text an der Linie, Palette „Licht“, alle Formate
 - [x] „Sand“ raus, Datei wird gegen die Vorschau geprüft
