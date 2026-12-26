@@ -31,7 +31,7 @@ let stWC=null;
 /* ---- Schrift ---- */
 const stGM=new Map();   // Maße der Buchstaben bei 200 px
 function stGlyph(c,b){let q=stGM.get(b);if(!q){c.font=ST_SF;const m=c.measureText(b);q={l:m.actualBoundingBoxLeft,b:Math.max(1,m.actualBoundingBoxLeft+m.actualBoundingBoxRight),o:m.actualBoundingBoxAscent,u:m.actualBoundingBoxDescent};stGM.set(b,q)}return q}
-const ST_SF="700 condensed 200px 'rg-archivo','Helvetica Neue',Arial,sans-serif";
+const ST_SF="700 condensed 200px 'rgt-archivo','Helvetica Neue',Arial,sans-serif";
 ST_STIL.schrift=m=>{const{c,D,t,W,H,u,P,O}=m,g=P.g,z=m.zeile(),x0=m.rx,w=W-2*m.rx,y0=m.kopf()+14*u,y1=H-m.ru,h=y1-y0,gap=20*u;
  let ws,za,feld=1;if(z){ws=z.w.map(q=>q.x);za=z.w.map(q=>q.t);feld=1}else{ws=((O.name||'')+' '+(O.titel||'')).trim().split(/\s+/).filter(Boolean).slice(0,6);if(!ws.length)ws=['Reelation'];for(const n=ws.length;ws.length<(m.quer?2:4);)ws.push(ws[ws.length%n]);za=null}
  // höchstens sechs Reihen (quer drei): kurze Nachbarn teilen sich eine

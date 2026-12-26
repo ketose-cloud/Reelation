@@ -12,7 +12,7 @@ function tvMerk(){try{localStorage.setItem('tech',JSON.stringify(TV));localStora
 const tvMsg=t=>{$('tvMsg').textContent=t||''};
 // „Künstler - Titel V2.wav“ → Name und Titel vorausgefüllt
 function tvNamen(){if(!song)return{name:'',titel:''};const n=song.name;if(TVN[n])return TVN[n];const x=n.replace(/\.[a-z0-9]{2,4}$/i,'').split(/\s+[-–—]\s+/),t=x.length>1?x.slice(1).join(' - '):x[0];return{name:x.length>1?x[0]:TV.name||'',titel:t.replace(/[\s_]+v\d+$/i,'')}}
-function tvSchrift(){return tvSchriftP||(tvSchriftP=Promise.all([['rg-text','geist'],['rg-mono','geistmono'],['rg-archivo','archivoc']].map(async([n,k])=>{const f=new FontFace(n,'url(/font/'+k+')',{weight:'100 900',...(k==='archivoc'?{stretch:'62% 125%'}:{})});await f.load();document.fonts.add(f)})).then(()=>stGM.clear()).catch(e=>{tvSchriftP=null;throw e}))}
+function tvSchrift(){return tvSchriftP||(tvSchriftP=Promise.all([['rgt-text','geist'],['rgt-mono','geistmono'],['rgt-archivo','archivoc']].map(async([n,k])=>{const f=new FontFace(n,'url(/font/'+k+')',{weight:'100 900',...(k==='archivoc'?{stretch:'62% 125%'}:{})});await f.load();document.fonts.add(f)})).then(()=>stGM.clear()).catch(e=>{tvSchriftP=null;throw e}))}
 function tvWav(b){const v=new DataView(b);let q=12;while(q<b.byteLength-8&&v.getUint32(q,false)!==0x64617461)q+=8+v.getUint32(q+4,true);const n=(b.byteLength-q-8)>>2,l=new Float32Array(n),r=new Float32Array(n);for(let i=0,o=q+8;i<n;i++,o+=4){l[i]=v.getInt16(o,true)/32768;r[i]=v.getInt16(o+2,true)/32768}return{l,r,sr:44100}}
 function tvSpitzen(){const d=song.buf.getChannelData(0),N=6000,p=new Float32Array(N);for(let i=0;i<d.length;i++){const j=Math.floor(i/d.length*N),v=Math.abs(d[i]);if(v>p[j])p[j]=v}const m=Math.max(...p)||1;return p.map(v=>v/m)}
 function tvZeilen(){const sh=+$('capShift').value||0,C=capsFor===regKey()?capsClean():[];return C.map((c,i)=>{const W=capToks(c.t),ws=c.w&&c.w.length===W.length?c.w:W.map((x,j)=>c.s+(c.e-c.s)*j/W.length),nx=C[i+1];return{s:c.s+sh,e:c.e+sh,bis:Math.min(nx?nx.s:1e9,c.e+.35)+sh,w:W.map((x,j)=>({x,t:ws[j]+sh}))}})}
@@ -36,7 +36,7 @@ async function tvDatei(f,still){if(!song){tvPend=f;if(TAB!=='studio')setTab('stu
 
 /* ---- v2.70 Clip in den Wellen: eines deiner Videos, Bild für Bild gelesen. tvClipB = das Bild, das gerade gezeichnet wird ---- */
 let tvClipQ=null,tvClipB=null,tvClipBusy=false,tvClipWill=-1,tvClips=null;
-const tvClipAn=()=>TV.ansicht==='wellen'&&TV.clip&&tvClipQ&&tvClipQ.id===TV.clip,tvClipNr=t=>{const q=tvClipQ.q;return Math.floor(((t*q.fps)%q.n+q.n)%q.n)};
+const tvClipFuer=()=>TV.ansicht==='wellen'||TV.ansicht==='code',tvClipAn=()=>tvClipFuer()&&TV.clip&&tvClipQ&&tvClipQ.id===TV.clip,tvClipNr=t=>{const q=tvClipQ.q;return Math.floor(((t*q.fps)%q.n+q.n)%q.n)};
 async function tvClipLaden(){const id=TV.clip;if(!id||tvClipQ&&tvClipQ.id===id){if(!id){tvClipQ=null;tvClipB=null}return}tvClipB=null;tvClipQ=null;
  try{const r=await api('/api/studio/clip',{id});if(r.error)throw Error(r.error);const q=new MotorQuelle(r.url,r.ix);if(!await q.geht())throw Error('Dieses Video lässt sich hier nicht lesen');if(TV.clip!==id)return;tvClipQ={id,q};await tvClipBild(tvT);tvMal();tvBilder()}
  catch(e){if(TV.clip===id){TV.clip='';tvMerk();tvMsg('Clip ging nicht: '+(e.message||e));tvClipUI()}}}
@@ -45,7 +45,7 @@ async function tvClipBild(t){const Q=tvClipQ,i=tvClipNr(t);if(tvClipB&&tvClipB.q
  const kl=tvClipB&&tvClipB.kl||document.createElement('canvas');kl.width=48;kl.height=32;const g=kl.getContext('2d',{willReadFrequently:true});g.drawImage(cv,0,0,48,32);tvClipB={q:Q,i,cv,kl,px:g.getImageData(0,0,48,32).data}}
 // Vorschau: immer nur eine Anfrage, danach das neueste Bild
 async function tvClipNach(t){if(!tvClipAn())return;tvClipWill=t;if(tvClipBusy)return;tvClipBusy=true;try{while(tvClipWill>=0&&tvClipAn()){const z=tvClipWill;tvClipWill=-1;const v=tvClipB&&tvClipB.i;await tvClipBild(z);if(!tvLauf&&tvClipB&&tvClipB.i!==v)tvMal()}}catch(e){}finally{tvClipBusy=false}}
-function tvClipUI(){const an=TV.ansicht==='wellen',L=$('tvClips');$('tvClipBox').hidden=!an;if(!an)return;if(!tvClips){tvClips=[];api('/api/own').then(r=>{tvClips=r.clips||[];if(TV.clip&&!tvClips.some(c=>c.id===TV.clip)){TV.clip='';tvMerk()}tvClipUI()}).catch(()=>{tvClips=null});return}
+function tvClipUI(){const an=tvClipFuer(),L=$('tvClips');$('tvClipBox').hidden=!an;if(!an)return;if(!tvClips){tvClips=[];api('/api/own').then(r=>{tvClips=r.clips||[];if(TV.clip&&!tvClips.some(c=>c.id===TV.clip)){TV.clip='';tvMerk()}tvClipUI()}).catch(()=>{tvClips=null});return}
  const sig=tvClips.map(c=>c.id).join();if(L.dataset.sig!==sig){L.dataset.sig=sig;L.innerHTML='';[{id:'',page:'Ohne Clip'}].concat(tvClips).forEach(c=>{const b=document.createElement('button');b.type='button';b.dataset.v=c.id;b.title=(c.page||c.term||'').replace(/^Datei: /,'');b.setAttribute('aria-label',b.title);if(c.thumb){const i=new Image();i.alt='';i.loading='lazy';i.src=c.thumb;b.appendChild(i)}else b.textContent=c.id?c.term:'Ohne';b.onclick=()=>{if(TV.clip!==c.id)tvSetz({clip:c.id},'Clip')};L.appendChild(b)})}
  L.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===(TV.clip||'')));if((TV.clip||'')!==(tvClipQ?tvClipQ.id:''))tvClipLaden()}
 
@@ -101,9 +101,9 @@ $('tvWeg').onclick=async()=>{tvStop();await api('/api/studio',{song:song.id,weg:
 document.querySelectorAll('#tvLage button').forEach(b=>b.onclick=()=>{const v=b.dataset.d,T=TVD?TVD.takt:2;tvSchieb(v==='auto'?null:v.endsWith('T')?parseFloat(v)*T:v.endsWith('S')?parseFloat(v)*T/(TVD?TVD.zaehler:4):+v)});
 
 /* ---- Fertiges Video: jedes Bild mit derselben Funktion wie in der Vorschau ---- */
-async function tvGo(){if(!song){goStep('song');return}if(!tvBereit()){tvSetup();return}tvStop();$('navNext').disabled=true;await timingReady();if(TV.ansicht==='wellen'&&TV.clip&&!tvClipAn())await tvClipLaden();$('navNext').disabled=false;if(STEP!=='studio')return;tvZl=tvZeilen();memSave(true);
+async function tvGo(){if(!song){goStep('song');return}if(!tvBereit()){tvSetup();return}tvStop();$('navNext').disabled=true;await timingReady();if(tvClipFuer()&&TV.clip&&!tvClipAn())await tvClipLaden();$('navNext').disabled=false;if(STEP!=='studio')return;tvZl=tvZeilen();memSave(true);
  if(TVD.L>180){tvMsg('Höchstens 3 Minuten. Kürz den Ausschnitt im Schritt „Song“.');return}
- const O=tvOpt(),D=TVD;if(TV.ansicht!=='wellen'||!TV.clip)O.clip=null;const S={id:song.id,start:song.start,end:song.end,name:song.name},C=TV.text?capsClean():[],an=TV.ansicht,fm=VFMT;$('log').textContent='';$('barI').style.width='0';busyUI('Malt dein Tech-Video …');let z='',e=null;
+ const O=tvOpt(),D=TVD;if(!tvClipFuer()||!TV.clip)O.clip=null;const S={id:song.id,start:song.start,end:song.end,name:song.name},C=TV.text?capsClean():[],an=TV.ansicht,fm=VFMT;$('log').textContent='';$('barI').style.width='0';busyUI('Malt dein Tech-Video …');let z='',e=null;
  try{e=await tvExport(D,O,fm,(t,p)=>{if(t!==z){z=t;$('log').textContent=t;const x=$('stage').querySelector('.empty span');if(x)x.textContent=t}$('barI').style.width=p+'%'})}catch(x){api('/api/motor/log',{m:'Tech-Video ging nicht: '+(x.message||x)}).catch(()=>{});if(jobRun)jobNein('Das Video ließ sich hier nicht bauen ('+(x.message||x)+').');return}
  if(!e||!jobRun)return;const r=await api('/api/studio/bauen',Object.assign(e,{song:S,fmt:fm,ansicht:an,farbe:O.farbe,dreh:O.dreh,text:O.text,titel:O.titel,captions:C}));if(r.error)return jobNein(r.error);jobGo(r.id)}
 async function tvExport(D,O,fm,say){const me=MM.ex={z:performance.now()},w=setInterval(()=>{if(performance.now()-me.z>30000)me.fest(Error('Export bleibt stehen'))},1000);

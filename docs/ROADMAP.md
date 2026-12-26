@@ -683,6 +683,11 @@
 - [x] Video + Text, Squash (am fertigen Video) und Mini (je Stück)
 - [ ] Auf dem Mac ansehen: Stärke, Rechenzeit, Wirkung bei eigenen Aufnahmen
 
+## v2.76 – Tech-Video: Stil „Code“ (2026-12-26)
+- [x] Szene aus Zeichen, laufender Code, Text als Eingabezeile, eigener Clip, alle Formate
+- [ ] Auf dem Mac ansehen: läuft die Vorschau flüssig, ist der Code auf dem Handy groß genug?
+- [ ] Der Nutzer entscheidet, ob einer der sechs Stile rausfliegt
+
 ## v2.72 – Tech-Video neu gestaltet (2026-12-25)
 - [x] Fünf neue Stile (Messblatt, Wellen, Schrift, Rauch, Sand), neue Schriften, Paletten und Staub-Technik
 - [x] Eigener Clip als Linienbild in „Wellen“

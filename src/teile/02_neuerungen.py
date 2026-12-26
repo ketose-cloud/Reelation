@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.76", ["Tech-Video, neuer Stil „Code“: ein Leuchtturm nachts am Meer, nur aus Schriftzeichen, darunter läuft der Code dazu. Die Zeile, die gerade etwas auslöst, leuchtet auf und zeigt den Ton oder die Stärke",
+              "Die Kick schickt Ringe übers Wasser, der Bass hebt die Wellen, die Snare lässt die Wolken aufleuchten. Töne, die zusammen klingen, werden ein Sternbild. Der Lichtkegel dreht sich mit dem Takt",
+              "Dein Text wird dazwischen wie in ein Terminal getippt. Mit eigenem Clip steht oben dein Video aus Zeichen",
+              "Behoben: Die kleine Schrift in allen Tech-Video-Stilen und die großen Buchstaben in „Schrift“ konnten durch eine falsche Schriftart ersetzt werden"]),
     ("2.75", ["Drei neue Effekte: „Brechung“ macht den Clip davor zu Glas, das dein Bild in Splitter verbiegt. Auf jedem Schlag schlägt es stärker aus",
               "„Bewegung“: alles, was stillsteht, wird dunkel, und nur was sich bewegt, leuchtet und zieht eine Spur. Vier Farben",
               "„Dreiton“: nur noch Schwarz, eine kräftige Farbe und Weiß. Fünf Farben",
