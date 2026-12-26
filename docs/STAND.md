@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.78
+# Stand 26.12.2026 – v2.79
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.78 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.79 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.79
+- Tech-Video: Gabriel fand v2.77 „lieblos“, den Namen „viel zu weit drunten“ und den Text „immer an der gleichen Stelle“. Jetzt hat jeder Stil seinen eigenen Satz,
+  der Text gehört zum Motiv, Name und Titel stehen oben. Auf dem Mac ansehen.
 
 ## Neu in v2.78
 - Export in 5:4 (1350 px) war auf dem Mac schräg verzerrt: Safari überliest `layout` beim `VideoFrame`. `mmDicht()` übergibt das Bild ohne Füllbytes, die Farbprobe prüft jetzt mit krummer Breite.

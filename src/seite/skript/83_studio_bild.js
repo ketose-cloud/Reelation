@@ -14,7 +14,7 @@ const ST_FARBEN={
  tinte:{n:'Tinte',f:['#0a1230','#e4eaf6','#7fb2ff','#f3b07c','#a48ff0']},
  glut:{n:'Glut',f:['#170504','#ffdcb4','#ee3f1c','#e79a3c','#7fa9b5']},
  wald:{n:'Wald',f:['#0f1f1a','#e2eadf','#a4d68c','#e0b765','#62b0aa']}};
-const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'weiss'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
+const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'nebel'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join(''),stRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),stRgba=(h,a)=>'rgba('+stRgb(h).join()+','+a+')';
 function stPalette(k,d){d=((d||0)%6+6)%6;const P=(ST_FARBEN[k]||ST_FARBEN.papier).f,um=d&1,z=d>>1,bg=um?P[1]:P[0],ink=um?P[0]:P[1],les=f=>{let g=f;for(let i=0;i<8&&stKon(g,bg)<2.6;i++)g=stMisch(g,ink,.16);return g},N=[2,3,4].map(i=>les(P[2+(i-2+z)%3])),F=[bg,ink,...N],g=p=>stMisch(bg,ink,p);
@@ -68,11 +68,12 @@ class StMal{
   this.rx=W*(this.hoch?.085:this.quer?.05:.065);this.ro=H*(this.hoch?.06:.055);this.ru=H*(this.hoch?.075:.055);this.mitText=!!(O.text&&O.zeilen&&O.zeilen.length);
   // v2.77: Feld, in dem alles steht. Hochkant ist es ein goldenes Rechteck (1 : 1,618) zwischen den Knöpfen und Texten von Instagram und TikTok, in den anderen Formaten ein ruhiger Rand
   const w=W*(this.hoch?.75:this.quer?.84:.8),h=this.hoch?Math.min(w*ST_PHI,H*.69):H*(this.quer?.78:.8);this.Z={x:(W-w)/2,y:this.hoch?H*.12:(H-h)/2,w,h}}
- // Aufteilung im goldenen Schnitt: das Motiv bekommt den großen Teil, der Songtext den kleinen. quadrat = Motiv ist so breit wie hoch
- teile(quadrat){const{Z,u,quer,mitText:T}=this,lb=58*u;let a,b;if(quer){const w=T?Z.w/ST_PHI:Z.w,q=Math.min(w,Z.h);a=quadrat?[T?Z.x+Z.w-q:Z.x+(Z.w-q)/2,Z.y+(Z.h-q)/2,q,q]:[Z.x+Z.w-w,Z.y,w,T?Z.h:Z.h-lb];b=[Z.x,Z.y,(quadrat?Z.w-q:Z.w-w)-56*u,Z.h-lb]}
-  else{const h=T?Z.h/ST_PHI:Z.h-lb,q=Math.min(Z.w,h);a=quadrat?[Z.x+(T?0:(Z.w-q)/2),T?Z.y:Z.y+(h-q)/2,q,q]:[Z.x,Z.y,Z.w,h];b=[Z.x,Z.y+h+44*u,Z.w,Z.h-h-44*u-lb]}return{m:a,t:b}}
- // Songtext in seinem Teil und darunter, klein wie ein Schild im Museum, Name und Titel
- schild(b){const{O,u,P,c,Z}=this,px=23*u,Y=Z.y+Z.h;if(this.mitText&&b)this.text(b[0],b[1],b[2],b[3],{max:this.quer?78:68,unten:this.quer,g:500});let t=O.titel||'';this.schrift(px,500);const n=O.name||'',w=n?c.measureText(n).width+px*.6:0;this.s(n,Z.x,Y,P.ink);this.schrift(px,400);while(t.length>2&&w+c.measureText(t).width>Z.w)t=t.slice(0,-1);this.s(t,Z.x+w,Y,P.g(.55))}
+ // v2.78: Name und Titel stehen oben am Feld, der Name gerade, der Titel kursiv. art: links | mitte | weit (Name links, Titel rechts). Gibt das Feld darunter zurück
+ marke(art='links',px=38){const{O,u,P,c,Z}=this,n=O.name||'';let t=O.titel||'';px*=u;const Y=Z.y+px*.76,q=px*1.16,lu=n&&t?px*.42:0;this.schrift(px,600);while(px>14*u&&c.measureText(n).width>Z.w*.9)this.schrift(px*=.94,600);const wn=c.measureText(n).width;this.serif(q);const wt=x=>c.measureText(x).width;if(wn+lu+wt(t)>Z.w){while(t.length>2&&wn+lu+wt(t+'…')>Z.w)t=t.slice(0,-1);t=t.trim()+'…'}
+  const b=wt(t),x=art==='mitte'?Z.x+(Z.w-wn-lu-b)/2:Z.x;this.s(t,art==='weit'?Z.x+Z.w-b:x+wn+lu,Y,P.g(.72));this.schrift(px,600);this.s(n,x,Y,P.ink);const k=n||t?px*2.1:0;return[Z.x,Z.y+k,Z.w,Z.h-k]}
+ serif(px){this.c.font='400 '+px+"px 'rgt-serif','Iowan Old Style',Georgia,serif"}
+ // Songtext in kleinen Gruppen (kurze, schnelle Wörter zusammen): die Gruppe, die gerade gesungen wird, {ws: [{x, t}], t, bis, i}
+ gruppe(zeichen=11,luecke=.42){const z=this.zeile();if(!z)return null;const G=z.gr&&z.gr.k===zeichen?z.gr:(()=>{const g=[];z.w.forEach(q=>{const l=g[g.length-1];if(l&&l.n+1+q.x.length<=zeichen&&q.t-l.t<luecke){l.ws.push(q);l.n+=1+q.x.length}else g.push({ws:[q],n:q.x.length,t:q.t})});g.forEach((q,i)=>{q.i=z.i*40+i;q.bis=g[i+1]?g[i+1].t:z.bis});return Object.assign(g,{k:zeichen})})();this.O.zeilen[z.i].gr=G;let r=null;for(const g of G)if(g.t-.04<=this.t)r=g;return r}
  // Deckkraft, die zum Rand eines Rechtecks weich auf 0 läuft
  saum(x,y,R,b){const d=Math.min(x-R[0],R[0]+R[2]-x,y-R[1],R[1]+R[3]-y)/b;return d<=0?0:d>=1?1:d*d*(3-2*d)}
  // Nachschwingen: gedämpfte Schwingung seit dem Anschlag (a = Sekunden danach), in Pixeln
@@ -83,9 +84,6 @@ class StMal{
  feder(a,d=.09,f=2.6){return a<=0?0:1-Math.exp(-a/d)*Math.cos(2*Math.PI*f*a*(this.vs?1:0))}
  schrift(px,g=500){this.c.font=g+' '+px+"px 'rgt-text','Helvetica Neue',Arial,sans-serif"}
  mono(px,g=400){this.c.font=g+' '+px+"px 'rgt-mono',Menlo,monospace"}
- // Beschriftung (px in 1080er-Einheiten) und Haarlinie
- b(x,X,Y,f,al,px=19,g=400){this.mono(px*this.u,g);this.s(x,X,Y,f,al)}
- linie(x0,y0,x1,y1,f,w=1.2){const c=this.c;c.strokeStyle=f;c.lineWidth=Math.max(.7,w*this.u);c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke()}
  s(x,X,Y,f,al='left'){const c=this.c;c.fillStyle=f;c.textAlign=al;c.fillText(x,X,Y)}
  r(x,y,w,h,f){this.c.fillStyle=f;this.c.fillRect(x,y,w,h)}
  rahmen(x,y,w,h,fn){const c=this.c;c.save();c.beginPath();c.rect(x,y,w,h);c.clip();fn();c.restore()}
@@ -100,14 +98,13 @@ class StMal{
  abschnitt(){const{D,t}=this,T=D.takt||2,q=this.takt(),k=Math.floor((q.n-1)/4),e=D.takte.find(x=>x.n===k*4+1);return{i:k,t:e?e.t:q.t-((q.n-1)%4)*T}}
 
  /* Text: aktuelle Zeile, und wie weit ihr Platz im Bild offen ist (0…1; kurze Pausen halten ihn offen) */
- zeile(){if(!this.mitText)return null;const Z=this.O.zeilen,t=this.t;let i=-1;for(let j=0;j<Z.length;j++)if(Z[j].s-.12<=t)i=j;else break;if(i<0||t>=Z[i].bis+.0)return null;return Object.assign({i},Z[i])}
+ zeile(){if(!this.mitText)return null;const Z=this.O.zeilen,t=this.t;let i=-1;for(let j=0;j<Z.length;j++)if(Z[j].s-.12<=t)i=j;else break;if(i<0||t>=Z[i].bis+.0)return null;const n=Z[i+1];return Object.assign({i},Z[i],n?{bis:Math.min(Z[i].bis,n.s-.12)}:{})}
  offen(auf=.32){if(!this.mitText)return 0;const t=this.t;let a=null,b=null;for(const z of this.O.zeilen){if(b!=null&&z.s-b<1.3)b=Math.max(b,z.bis);else{if(b!=null&&t<=b+auf)break;a=z.s-.12;b=z.bis}}return a==null?0:this.sanft((t-a+auf)/auf)*this.sanft((b+auf-t)/auf)}
- // größter Satz, der in w × h passt: {px, R: [[{x, i, X, b}]], h, la}
- satz(ws,w,h,max,g=500,zab=1.02){const c=this.c;for(let px=max;px>8*this.u;px*=.95){this.schrift(px,g);const sp=c.measureText('n n').width-c.measureText('nn').width,R=[[]];let X=0,ok=1;ws.forEach((x,i)=>{const bw=c.measureText(x).width;if(bw>w)ok=0;if(X&&X+bw>w){R.push([]);X=0}R[R.length-1].push({x,i,X,b:bw});X+=bw+sp});if(ok&&R.length*px*zab<=h)return{px,R,h:R.length*px*zab,la:px*zab}}return null}
- // Songtext: jedes Wort erscheint, wenn es gesungen wird, an seinem festen Platz. Es schwingt kurz nach wie eine Saite, mehr nicht.
- text(x,y,w,h,o={}){const z=this.zeile();if(!z)return null;const S=this.satz(z.w.map(q=>q.x),w,h,(o.max||84)*this.u,o.g),{c,t,u}=this;if(!S)return null;let Y=y+(o.unten?h-S.h:0)+S.la*.8;const aus=this.sanft((z.bis-t)/.1);
-  S.R.forEach(R=>{R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.02)return;this.schrift(S.px,o.g||500);c.globalAlpha=this.sanft((a+.02)/.07)*aus;this.s(q.x,x+q.X,Y+this.vib(a,15,.1)*S.px/u*.035,o.f||this.P.ink)});Y+=S.la});c.globalAlpha=1;return S}
- // Kopfzeile: Name, Titel, Tempo und Takt – klein, alle Stile gleich
+ // größter Satz, der in w × h passt, die Zeilen möglichst gleich lang (g = 0: Serifen kursiv): {px, R: [[{x, i, X, b}]], h, la}
+ satz(ws,w,h,max,g=500,zab=1.02){const c=this.c,setz=(B,sp,w)=>{const R=[[]];let X=0;B.forEach((b,i)=>{if(X&&X+b>w){R.push([]);X=0}R[R.length-1].push({x:ws[i],i,X,b});X+=b+sp});return R};
+  for(let px=max;px>8*this.u;px*=.95){g?this.schrift(px,g):this.serif(px);const sp=c.measureText('n n').width-c.measureText('nn').width,B=ws.map(x=>c.measureText(x).width),br=Math.max(...B);if(br>w)continue;let R=setz(B,sp,w);if(R.length*px*zab>h)continue;let a=br,b=w;for(let i=0;i<8;i++){const m=(a+b)/2;setz(B,sp,m).length>R.length?a=m:b=m}R=setz(B,sp,b);return{px,R,h:R.length*px*zab,la:px*zab}}return null}
+ satzSerif(ws,w,h,max){return this.satz(ws,w,h,max,0,.9)}
+ // Kopfzeile: Name, Titel, Tempo und Takt – klein (nur noch bei „Code“)
  kopf(y=this.ro){const{D,O,u,P,c}=this,px=25*u,x0=this.rx,x1=this.W-this.rx,q=this.takt(),re=(D.bpm?Math.round(D.bpm)+' BPM  ':'')+String(Math.max(1,q.n)).padStart(2,'0')+'.'+(1+stKl(Math.floor((this.t-q.t)/(D.takt||2)*D.zaehler+.001),0,D.zaehler-1)),Y=y+px*.8;this.mono(21*u);this.s(re,x1,Y,P.g(.62),'right');const platz=x1-x0-c.measureText(re).width-40*u;
   let a=O.name||'',b=O.titel||'';this.schrift(px,600);const wa=a?c.measureText(a).width+px*.5:0;this.schrift(px,400);while(b.length>2&&wa+c.measureText(b).width>platz)b=b.slice(0,-1);this.s(b,x0+wa,Y,P.g(.62));this.schrift(px,600);this.s(a,x0,Y,P.ink);return y+px*1.6}
  // Filmkorn: hält weiche Verläufe streifenfrei und nimmt dem Bild das Glatte

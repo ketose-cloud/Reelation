@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.78"
+VERSION = "2.79"
 
 
 CHANGELOG = [
+    ("2.79", ["Tech-Video: Der Name steht jetzt oben, der Titel kursiv daneben. Und dein Text gehört in jedem Stil zum Bild, statt immer an derselben Stelle zu stehen",
+              "„Saiten“: Deine Zeile drückt die Saiten auseinander und steht dazwischen, jede Zeile an einer anderen Stelle. „Wellen“: Hinter den Bergen steht eine Sonne, und die Wörter gehen davor auf",
+              "„Schrift“ setzt jede Zeile anders: von unten, von oben oder als Plakat mit kleinen kursiven Wörtern dazwischen. „Ringe“: Das gesungene Wort steht in der Mitte, die Ringe haben Licht und Schatten",
+              "„Sand“: Die Körner rieseln zu deinen Wörtern zusammen und danach zurück ins Muster"]),
     ("2.78", ["Behoben: Tech-Videos in 5:4 kamen schräg verzerrt und mit falschen Farben heraus. Jetzt sieht das fertige Video wieder aus wie die Vorschau. Betroffene Videos bitte einmal neu machen",
               "Derselbe Fehler steckte im Mini-Musikvideo in 5:4. Dort prüft Reelation das fertige Bild und nimmt notfalls den langsameren alten Weg, das sollte jetzt nicht mehr nötig sein"]),
     ("2.77", ["Tech-Video: Alles steht jetzt im sicheren Bereich von Instagram und TikTok, nichts läuft mehr unter die Knöpfe oder an den Rand. Nur „Code“ füllt weiter das ganze Bild, Name und Text sitzen aber auch dort im Bereich",
@@ -19147,7 +19151,7 @@ const ST_FARBEN={
  tinte:{n:'Tinte',f:['#0a1230','#e4eaf6','#7fb2ff','#f3b07c','#a48ff0']},
  glut:{n:'Glut',f:['#170504','#ffdcb4','#ee3f1c','#e79a3c','#7fa9b5']},
  wald:{n:'Wald',f:['#0f1f1a','#e2eadf','#a4d68c','#e0b765','#62b0aa']}};
-const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'weiss'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
+const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'nebel'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join(''),stRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),stRgba=(h,a)=>'rgba('+stRgb(h).join()+','+a+')';
 function stPalette(k,d){d=((d||0)%6+6)%6;const P=(ST_FARBEN[k]||ST_FARBEN.papier).f,um=d&1,z=d>>1,bg=um?P[1]:P[0],ink=um?P[0]:P[1],les=f=>{let g=f;for(let i=0;i<8&&stKon(g,bg)<2.6;i++)g=stMisch(g,ink,.16);return g},N=[2,3,4].map(i=>les(P[2+(i-2+z)%3])),F=[bg,ink,...N],g=p=>stMisch(bg,ink,p);
@@ -19201,11 +19205,12 @@ class StMal{
   this.rx=W*(this.hoch?.085:this.quer?.05:.065);this.ro=H*(this.hoch?.06:.055);this.ru=H*(this.hoch?.075:.055);this.mitText=!!(O.text&&O.zeilen&&O.zeilen.length);
   // v2.77: Feld, in dem alles steht. Hochkant ist es ein goldenes Rechteck (1 : 1,618) zwischen den Knöpfen und Texten von Instagram und TikTok, in den anderen Formaten ein ruhiger Rand
   const w=W*(this.hoch?.75:this.quer?.84:.8),h=this.hoch?Math.min(w*ST_PHI,H*.69):H*(this.quer?.78:.8);this.Z={x:(W-w)/2,y:this.hoch?H*.12:(H-h)/2,w,h}}
- // Aufteilung im goldenen Schnitt: das Motiv bekommt den großen Teil, der Songtext den kleinen. quadrat = Motiv ist so breit wie hoch
- teile(quadrat){const{Z,u,quer,mitText:T}=this,lb=58*u;let a,b;if(quer){const w=T?Z.w/ST_PHI:Z.w,q=Math.min(w,Z.h);a=quadrat?[T?Z.x+Z.w-q:Z.x+(Z.w-q)/2,Z.y+(Z.h-q)/2,q,q]:[Z.x+Z.w-w,Z.y,w,T?Z.h:Z.h-lb];b=[Z.x,Z.y,(quadrat?Z.w-q:Z.w-w)-56*u,Z.h-lb]}
-  else{const h=T?Z.h/ST_PHI:Z.h-lb,q=Math.min(Z.w,h);a=quadrat?[Z.x+(T?0:(Z.w-q)/2),T?Z.y:Z.y+(h-q)/2,q,q]:[Z.x,Z.y,Z.w,h];b=[Z.x,Z.y+h+44*u,Z.w,Z.h-h-44*u-lb]}return{m:a,t:b}}
- // Songtext in seinem Teil und darunter, klein wie ein Schild im Museum, Name und Titel
- schild(b){const{O,u,P,c,Z}=this,px=23*u,Y=Z.y+Z.h;if(this.mitText&&b)this.text(b[0],b[1],b[2],b[3],{max:this.quer?78:68,unten:this.quer,g:500});let t=O.titel||'';this.schrift(px,500);const n=O.name||'',w=n?c.measureText(n).width+px*.6:0;this.s(n,Z.x,Y,P.ink);this.schrift(px,400);while(t.length>2&&w+c.measureText(t).width>Z.w)t=t.slice(0,-1);this.s(t,Z.x+w,Y,P.g(.55))}
+ // v2.78: Name und Titel stehen oben am Feld, der Name gerade, der Titel kursiv. art: links | mitte | weit (Name links, Titel rechts). Gibt das Feld darunter zurück
+ marke(art='links',px=38){const{O,u,P,c,Z}=this,n=O.name||'';let t=O.titel||'';px*=u;const Y=Z.y+px*.76,q=px*1.16,lu=n&&t?px*.42:0;this.schrift(px,600);while(px>14*u&&c.measureText(n).width>Z.w*.9)this.schrift(px*=.94,600);const wn=c.measureText(n).width;this.serif(q);const wt=x=>c.measureText(x).width;if(wn+lu+wt(t)>Z.w){while(t.length>2&&wn+lu+wt(t+'…')>Z.w)t=t.slice(0,-1);t=t.trim()+'…'}
+  const b=wt(t),x=art==='mitte'?Z.x+(Z.w-wn-lu-b)/2:Z.x;this.s(t,art==='weit'?Z.x+Z.w-b:x+wn+lu,Y,P.g(.72));this.schrift(px,600);this.s(n,x,Y,P.ink);const k=n||t?px*2.1:0;return[Z.x,Z.y+k,Z.w,Z.h-k]}
+ serif(px){this.c.font='400 '+px+"px 'rgt-serif','Iowan Old Style',Georgia,serif"}
+ // Songtext in kleinen Gruppen (kurze, schnelle Wörter zusammen): die Gruppe, die gerade gesungen wird, {ws: [{x, t}], t, bis, i}
+ gruppe(zeichen=11,luecke=.42){const z=this.zeile();if(!z)return null;const G=z.gr&&z.gr.k===zeichen?z.gr:(()=>{const g=[];z.w.forEach(q=>{const l=g[g.length-1];if(l&&l.n+1+q.x.length<=zeichen&&q.t-l.t<luecke){l.ws.push(q);l.n+=1+q.x.length}else g.push({ws:[q],n:q.x.length,t:q.t})});g.forEach((q,i)=>{q.i=z.i*40+i;q.bis=g[i+1]?g[i+1].t:z.bis});return Object.assign(g,{k:zeichen})})();this.O.zeilen[z.i].gr=G;let r=null;for(const g of G)if(g.t-.04<=this.t)r=g;return r}
  // Deckkraft, die zum Rand eines Rechtecks weich auf 0 läuft
  saum(x,y,R,b){const d=Math.min(x-R[0],R[0]+R[2]-x,y-R[1],R[1]+R[3]-y)/b;return d<=0?0:d>=1?1:d*d*(3-2*d)}
  // Nachschwingen: gedämpfte Schwingung seit dem Anschlag (a = Sekunden danach), in Pixeln
@@ -19216,9 +19221,6 @@ class StMal{
  feder(a,d=.09,f=2.6){return a<=0?0:1-Math.exp(-a/d)*Math.cos(2*Math.PI*f*a*(this.vs?1:0))}
  schrift(px,g=500){this.c.font=g+' '+px+"px 'rgt-text','Helvetica Neue',Arial,sans-serif"}
  mono(px,g=400){this.c.font=g+' '+px+"px 'rgt-mono',Menlo,monospace"}
- // Beschriftung (px in 1080er-Einheiten) und Haarlinie
- b(x,X,Y,f,al,px=19,g=400){this.mono(px*this.u,g);this.s(x,X,Y,f,al)}
- linie(x0,y0,x1,y1,f,w=1.2){const c=this.c;c.strokeStyle=f;c.lineWidth=Math.max(.7,w*this.u);c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke()}
  s(x,X,Y,f,al='left'){const c=this.c;c.fillStyle=f;c.textAlign=al;c.fillText(x,X,Y)}
  r(x,y,w,h,f){this.c.fillStyle=f;this.c.fillRect(x,y,w,h)}
  rahmen(x,y,w,h,fn){const c=this.c;c.save();c.beginPath();c.rect(x,y,w,h);c.clip();fn();c.restore()}
@@ -19233,14 +19235,13 @@ class StMal{
  abschnitt(){const{D,t}=this,T=D.takt||2,q=this.takt(),k=Math.floor((q.n-1)/4),e=D.takte.find(x=>x.n===k*4+1);return{i:k,t:e?e.t:q.t-((q.n-1)%4)*T}}
 
  /* Text: aktuelle Zeile, und wie weit ihr Platz im Bild offen ist (0…1; kurze Pausen halten ihn offen) */
- zeile(){if(!this.mitText)return null;const Z=this.O.zeilen,t=this.t;let i=-1;for(let j=0;j<Z.length;j++)if(Z[j].s-.12<=t)i=j;else break;if(i<0||t>=Z[i].bis+.0)return null;return Object.assign({i},Z[i])}
+ zeile(){if(!this.mitText)return null;const Z=this.O.zeilen,t=this.t;let i=-1;for(let j=0;j<Z.length;j++)if(Z[j].s-.12<=t)i=j;else break;if(i<0||t>=Z[i].bis+.0)return null;const n=Z[i+1];return Object.assign({i},Z[i],n?{bis:Math.min(Z[i].bis,n.s-.12)}:{})}
  offen(auf=.32){if(!this.mitText)return 0;const t=this.t;let a=null,b=null;for(const z of this.O.zeilen){if(b!=null&&z.s-b<1.3)b=Math.max(b,z.bis);else{if(b!=null&&t<=b+auf)break;a=z.s-.12;b=z.bis}}return a==null?0:this.sanft((t-a+auf)/auf)*this.sanft((b+auf-t)/auf)}
- // größter Satz, der in w × h passt: {px, R: [[{x, i, X, b}]], h, la}
- satz(ws,w,h,max,g=500,zab=1.02){const c=this.c;for(let px=max;px>8*this.u;px*=.95){this.schrift(px,g);const sp=c.measureText('n n').width-c.measureText('nn').width,R=[[]];let X=0,ok=1;ws.forEach((x,i)=>{const bw=c.measureText(x).width;if(bw>w)ok=0;if(X&&X+bw>w){R.push([]);X=0}R[R.length-1].push({x,i,X,b:bw});X+=bw+sp});if(ok&&R.length*px*zab<=h)return{px,R,h:R.length*px*zab,la:px*zab}}return null}
- // Songtext: jedes Wort erscheint, wenn es gesungen wird, an seinem festen Platz. Es schwingt kurz nach wie eine Saite, mehr nicht.
- text(x,y,w,h,o={}){const z=this.zeile();if(!z)return null;const S=this.satz(z.w.map(q=>q.x),w,h,(o.max||84)*this.u,o.g),{c,t,u}=this;if(!S)return null;let Y=y+(o.unten?h-S.h:0)+S.la*.8;const aus=this.sanft((z.bis-t)/.1);
-  S.R.forEach(R=>{R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.02)return;this.schrift(S.px,o.g||500);c.globalAlpha=this.sanft((a+.02)/.07)*aus;this.s(q.x,x+q.X,Y+this.vib(a,15,.1)*S.px/u*.035,o.f||this.P.ink)});Y+=S.la});c.globalAlpha=1;return S}
- // Kopfzeile: Name, Titel, Tempo und Takt – klein, alle Stile gleich
+ // größter Satz, der in w × h passt, die Zeilen möglichst gleich lang (g = 0: Serifen kursiv): {px, R: [[{x, i, X, b}]], h, la}
+ satz(ws,w,h,max,g=500,zab=1.02){const c=this.c,setz=(B,sp,w)=>{const R=[[]];let X=0;B.forEach((b,i)=>{if(X&&X+b>w){R.push([]);X=0}R[R.length-1].push({x:ws[i],i,X,b});X+=b+sp});return R};
+  for(let px=max;px>8*this.u;px*=.95){g?this.schrift(px,g):this.serif(px);const sp=c.measureText('n n').width-c.measureText('nn').width,B=ws.map(x=>c.measureText(x).width),br=Math.max(...B);if(br>w)continue;let R=setz(B,sp,w);if(R.length*px*zab>h)continue;let a=br,b=w;for(let i=0;i<8;i++){const m=(a+b)/2;setz(B,sp,m).length>R.length?a=m:b=m}R=setz(B,sp,b);return{px,R,h:R.length*px*zab,la:px*zab}}return null}
+ satzSerif(ws,w,h,max){return this.satz(ws,w,h,max,0,.9)}
+ // Kopfzeile: Name, Titel, Tempo und Takt – klein (nur noch bei „Code“)
  kopf(y=this.ro){const{D,O,u,P,c}=this,px=25*u,x0=this.rx,x1=this.W-this.rx,q=this.takt(),re=(D.bpm?Math.round(D.bpm)+' BPM  ':'')+String(Math.max(1,q.n)).padStart(2,'0')+'.'+(1+stKl(Math.floor((this.t-q.t)/(D.takt||2)*D.zaehler+.001),0,D.zaehler-1)),Y=y+px*.8;this.mono(21*u);this.s(re,x1,Y,P.g(.62),'right');const platz=x1-x0-c.measureText(re).width-40*u;
   let a=O.name||'',b=O.titel||'';this.schrift(px,600);const wa=a?c.measureText(a).width+px*.5:0;this.schrift(px,400);while(b.length>2&&wa+c.measureText(b).width>platz)b=b.slice(0,-1);this.s(b,x0+wa,Y,P.g(.62));this.schrift(px,600);this.s(a,x0,Y,P.ink);return y+px*1.6}
  // Filmkorn: hält weiche Verläufe streifenfrei und nimmt dem Bild das Glatte
@@ -19400,23 +19401,24 @@ ST_STIL.code=m=>{const{c,t,W,H,u,P}=m,quer=W>H*1.5,bild=m.O.clip&&m.O.clip.cv?m.
   const ws=z?z.w.map(q=>q.x):[];let p=mx,R=null;for(;;p*=.95){m.mono(p,500);const b=c.measureText('0').width,n=Math.floor((ww-p*.6)/b)-2;R=[[]];let l=0,ok=1;ws.forEach((q,i)=>{const k=[...q].length;if(k>n)ok=0;if(l&&l+1+k>n){R.push([]);l=0}R[R.length-1].push([q,i,l?l+1:0]);l=l?l+1+k:k});if(ok&&R.length*p*1.2<=th*.86||p<14*u){R.b=b;break}}
   const y0=sh+(th-R.length*p*1.2)/2+p*.93;m.mono(p,500);m.s('>',x0,y0,P.akz);let cx=x0+2*R.b,cY=y0;R.forEach((Q,j)=>Q.forEach(([q,i,l])=>{const a=t-z.w[i].t+.03;if(a<0)return;const B=[...q],n=Math.min(B.length,1+Math.floor(a/.022)),X=x0+(2+l)*R.b,Y=y0+j*p*1.2;m.mono(p,500);m.s(B.slice(0,n).join(''),X,Y,a<.16?stMisch(P.akz,P.ink,stKl(a/.16)):P.ink);cx=X+(n+.25)*R.b;cY=Y}));cur(cx,cY,p)}
  if(quer){m.r(sw,0,W-sw,H,P.bg);stCodeFeld(m,sw,0,W-sw,H,bild);m.r(sw,0,Math.max(1,1.4*u),H,P.g(.24))}else stCodeFeld(m,0,cy,W,H-cy,bild);m.korn(.035)};
-/* ---------- v2.77: Tech-Video – Saiten, Ringe, Sand ----------
-   Ein Motiv je Stil, sonst nichts: Was man in der ersten Sekunde sieht, ist der ganze Stil. Alles steht im Feld m.Z (sichere Zone, goldener Schnitt).
-   Saiten: die Töne kommen von rechts, treffen auf den Steg und bringen ihre Saite zum Schwingen. Ringe: der Song wächst als Jahresringe aus der Mitte.
-   Sand: Klangfiguren nach Chladni, Körner sammeln sich dort, wo die Platte stillsteht. */
+/* ---------- v2.78: Tech-Video – Saiten, Ringe, Sand ----------
+   Ein Motiv je Stil, und der Songtext gehört zum Motiv: Zwischen den Saiten macht er sich Platz, in den Ringen steht er in der Mitte, der Sand formt ihn.
+   Alles steht im Feld m.Z (sichere Zone, goldener Schnitt), Name und Titel oben daran. */
 
-/* ---- Saiten: je vorkommender Tonhöhe eine. Links vom Steg schwingt sie, rechts kommen die Töne an ---- */
-ST_STIL.blatt=m=>{const{c,D,t,u,P}=m,g=P.g,{m:[x,y,w,h],t:tb}=m.teile(),dr=!D.saiten.length,L=dr?['hat','snare','kick'].flatMap((k,i)=>(D.hits[k]||[]).map(n=>({...n,k:9-i}))):D.toene,S=dr?[7,8,9]:D.saiten,n=S.length,dz=h/n,xs=x+w/ST_PHI,sek=(D.takt||2)*(m.quer?1:.75),X=s=>xs+(s-t)*(x+w-xs)/sek,ki=m.schlag('kick',.1);
- S.forEach((k,i)=>{const Y=y+h-(i+.5)*dz;let e=0,a=0;for(const q of L){if(q.k!==k)continue;const b=t-q.t;if(b<0)break;if(b>q.l+2.4)continue;const v=m.huelle(q,.55)*q.v;if(v>e){e=v;a=b}}
-  // Ruhelage, rechts vom Steg ganz leise
-  m.linie(xs,Y,x+w,Y,g(.16),1);
-  const f=1+(i*5+2)%4,A=stKl(dz*.9,16*u,74*u)*e*(.35+.65*m.vs)*(1+.12*Math.cos(2*Math.PI*6*a)*m.vs)+(dr?0:ki*2*m.V);
-  if(A<.6*u)m.linie(x,Y,xs,Y,g(.38),1.2);
-  else{ // stehende Welle wie unter dem Stroboskop: Bauch und Knoten, elf Lagen
-   const N=11,zug=(o,al,b)=>{c.globalAlpha=al;c.lineWidth=Math.max(.7,b*u);c.beginPath();for(let j=0;j<=96;j++){const p=j/96,s=Math.sin(Math.PI*f*p),yy=Y+A*o*s;j?c.lineTo(x+p*(xs-x),yy):c.moveTo(x,yy)}c.stroke()};c.strokeStyle=e>.04?stMisch(g(.38),P.akz,stKl(e*3)):g(.38);for(let j=0;j<N;j++)zug(Math.cos(Math.PI*j/(N-1)),.2+.4*stKl(e*1.4),1.1);zug(Math.cos(2*Math.PI*9*a),.95,2.2);c.globalAlpha=1}});
- // ankommende Töne, am rechten Rand blenden sie ein; was klingt, liegt obenauf
- for(const an of[0,1])for(const q of L){if((q.t<=t?1:0)!==an)continue;const a=Math.max(xs,X(q.t)),b=Math.min(x+w,X(q.t+Math.max(.05,q.l))-3*u);if(b<=a||q.t>t+sek)continue;const i=S.indexOf(q.k);if(i<0)continue;const Y=y+h-(i+.5)*dz,hh=stKl(dz*.2,4*u,9*u);c.globalAlpha=stKl((x+w-a)/(60*u));m.r(a,Y-hh/2,b-a,hh,q.t<=t?P.akz:P.ink);c.globalAlpha=1}
- m.linie(xs,y,xs,y+h,P.ink,2+3*ki);m.schild(tb);m.korn(.03)};
+/* ---- Saiten: ein Feld aus Saiten, eine je Halbton, tiefe dicker. Töne laufen von rechts zum Anschlag und bringen ihre Saite zum Schwingen.
+   Jede Zeile drückt die Saiten an einer anderen Stelle auseinander und steht dazwischen. ---- */
+ST_STIL.blatt=m=>{const{c,D,t,u,P}=m,g=P.g,[x,y,w,h]=m.marke('links'),dr=!D.saiten.length,L=dr?['hat','snare','kick'].flatMap((k,i)=>(D.hits[k]||[]).map(n=>({...n,k:[22,13,4][i]}))):D.toene,lo=dr?0:D.lo,n=dr?28:D.hi-D.lo+1,dz=h/n,xa=x+w/ST_PHI,sek=(D.takt||2)*(m.quer?1:.75),ki=m.schlag('kick',.1),z=m.zeile();
+ // Platz für die Zeile: wo sie steht, wechselt mit jeder Zeile
+ let T=null,auf=0;if(z){const S=m.satzSerif(z.w.map(q=>q.x),w*.72,h*.34,(m.quer?150:138)*u);if(S){T=S;T.yc=y+h*[.382,.66,.5,.3,.618][z.i%5];T.hh=S.h/2+(m.quer?18:38)*u;T.yc=T.hh*5.2>h?y+h/2:stKl(T.yc,y+T.hh*2.6,y+h-T.hh*2.6);T.b=Math.max(...S.R.map(r=>{const q=r[r.length-1];return q.X+q.b}));auf=m.feder(t-z.s+.12,.07,1.3)*m.sanft((z.bis-t)/.14)}}
+ const mx=x+w/2,qb=T?Math.pow(stKl(T.b/w,0,.8),3.4):0,bieg=X=>(1-Math.pow(Math.min(1,Math.abs(X-mx)/(w/2)),3.4))/(1-qb*.75),ruhe=(Y,X)=>{if(!T||auf<=0)return Y;const d=Y-T.yc,R=d<0?T.yc-y:y+h-T.yc,k=1-Math.abs(d)/R;return k<=0?Y:Y+(d<0?-1:1)*Math.min(T.hh*auf*bieg(X),R*.47)*k*k};
+ for(let i=0;i<n;i++){const k=lo+i,Y=y+h-(i+.5)*dz,tief=1-i/n,dick=1+2.2*tief*tief;let e=0,a=0;for(const q of L){if(q.k!==k)continue;const b=t-q.t;if(b<0)break;if(b>q.l+2.4)continue;const v=m.huelle(q,.55)*q.v;if(v>e){e=v;a=b}}
+  const f=1+(i*5+2)%4,A=stKl(dz*1.5,20*u,60*u)*e*(.3+.7*m.vs)*(1+.12*Math.cos(2*Math.PI*6*a)*m.vs)+ki*1.6*m.V*tief,N=80,weg=o=>{for(let j=0;j<=N;j++){const p=j/N,X=x+p*w,yy=ruhe(Y,X)+A*o*Math.sin(Math.PI*f*p);j?c.lineTo(X,yy):c.moveTo(X,yy)}},zug=(o,al,b,fa)=>{c.globalAlpha=al;c.strokeStyle=fa;c.lineWidth=Math.max(.7,b*u);c.beginPath();weg(o);c.stroke()};
+  if(e<.03)zug(1,1,dick,g(.3+.25*tief));
+  else{const fa=stMisch(g(.5),P.akz,stKl(e*4));for(let j=0;j<9;j++)zug(Math.cos(Math.PI*j/8),.16+.34*stKl(e*1.4),1.1,fa);zug(Math.cos(2*Math.PI*9*a),1,dick+1.6,fa)}c.globalAlpha=1}
+ // ankommende Töne gleiten auf ihrer Saite bis zum Anschlag
+ for(const q of L){const X=xa+(q.t-t)*(x+w-xa)/sek;if(X>x+w)continue;const X1=Math.min(x+w,xa+(q.t+Math.max(.06,q.l)-t)*(x+w-xa)/sek-4*u),X0=Math.max(xa,X);if(X1<=X0)continue;const i=q.k-lo;if(i<0||i>=n)continue;const Y=y+h-(i+.5)*dz,an=q.t<=t;c.strokeStyle=an?P.akz:P.ink;c.lineWidth=stKl(dz*.36,6*u,11*u);c.lineCap='round';c.globalAlpha=stKl((x+w-X0)/(50*u));c.beginPath();for(let j=0;j<=10;j++){const X=X0+(X1-X0)*j/10;j?c.lineTo(X,ruhe(Y,X)):c.moveTo(X,ruhe(Y,X))}c.stroke();c.globalAlpha=1;c.lineCap='butt'}
+ if(T){const aus=m.sanft((z.bis-t)/.12);let Y=T.yc-T.h/2+T.la*.76;T.R.forEach(R=>{const q=R[R.length-1],X=mx-(q.X+q.b)/2;R.forEach(q=>{const a=t-z.w[q.i].t;if(a<-.03)return;c.globalAlpha=m.sanft((a+.03)/.08)*aus;m.serif(T.px);m.s(q.x,X+q.X,Y+m.vib(a,11,.13)*T.px/u*.07,stMisch(P.akz,P.ink,m.sanft((a-.1)/.45)))});Y+=T.la});c.globalAlpha=1}
+ m.korn(.035)};
 
 /* ---- Ringe: vierzehnmal je Sekunde entsteht in der Mitte ein Ring und läuft nach außen, wie Jahresringe eines Baums. Stille = Kreis. Jeder Ton biegt ihn:
    je reiner das Intervall zum Grundton, desto weniger Bögen (Quinte drei, Quarte vier, große Terz fünf …), der Bass drückt ihn oval. ---- */
@@ -19426,42 +19428,58 @@ function stGrundton(D){if(D.grund==null){const z=new Float32Array(12);D.toene.fo
 function stRing(D,s){const M=D.rin||(D.rin=new Map());let r=M.get(s);if(r)return r;const T=s/ST_RT,g=stGrundton(D),Z=new Map();let la=0;for(const n of D.toene){const a=T-n.t;if(a<0)break;if(a>n.l+1.2)continue;const e=(1-Math.exp(-a/.07))*(a<n.l?.55+.45*Math.exp(-a/.3):(.55+.45*Math.exp(-n.l/.3))*Math.exp(-(a-n.l)/.22))*n.v;if(e<.01)continue;const b=n.r==='bass',f=b?2:ST_IV[((n.k-g)%12+12)%12];Z.set(f,Math.max(Z.get(f)||0,e*(b?.8:1)));la=Math.max(la,e)}
  let ki=0;for(const h of D.hits.kick){const a=T-h.t;if(a<-.5/ST_RT)continue;if(a>=.5/ST_RT)break;ki=Math.max(ki,h.v)}
  const L=[...Z].sort((a,b)=>b[1]-a[1]).slice(0,3),su=L.reduce((a,q)=>a+q[1],0);r={f:L.map(([n,e])=>[n,.2*e/Math.max(1,su)*Math.pow(3/Math.max(3,n),.55),(T+D.start)*.5+n]),la,ki};if(M.size>900)M.delete(M.keys().next().value);M.set(s,r);return r}
-ST_STIL.koerper=m=>{const{c,D,t,u,P}=m,{m:[X,Y,q],t:tb}=m.teile(true),mx=X+q/2,my=Y+q/2,dau=4.6,R1=q*.455,R0=q*.045,s1=Math.floor(t*ST_RT),n=Math.floor(dau*ST_RT),N=300;
- for(let i=n;i>=0;i--){const s=s1-i,a=t-s/ST_RT,p=a/dau;if(p>=1)continue;const r=stRing(D,s),R=R0+(R1-R0)*Math.pow(p,.86),vi=m.vs*.05*Math.exp(-a/.35)*Math.sin(2*Math.PI*6*a)*r.la,jung=Math.exp(-((a/.75)**2))*stKl(r.la*2);
-  c.beginPath();for(let k=0;k<N;k++){const w=k/N*2*Math.PI;let v=1+vi;for(const[f,e,ph]of r.f)v+=e*Math.cos(f*w+ph);const x=mx+Math.cos(w)*R*v,y=my+Math.sin(w)*R*v;k?c.lineTo(x,y):c.moveTo(x,y)}c.closePath();
-  c.globalAlpha=m.sanft(a*ST_RT*1.2)*m.sanft((1-p)/.3)*(r.ki?1:.45+.5*stKl(r.la));c.strokeStyle=stMisch(P.ink,P.akz,jung);c.lineWidth=Math.max(.8,(r.ki?3.4:1.5)*u);c.stroke()}
- c.globalAlpha=1;m.schild(tb);m.korn(.03)};
+ST_STIL.koerper=m=>{const{c,D,t,u,P,O,Z}=m,rx=Math.min(Z.w,Z.h)/2-(m.quer?0:0)*u,ry=m.hoch?rx*1.3:rx,mx=Z.x+Z.w/2,my=Z.y+(m.hoch?Z.h*.47:Z.h/2),dau=5.2,G=m.gruppe(9),auf=m.offen(.35),rand=.85,R0=.07+auf*.36,s1=Math.floor(t*ST_RT),n=Math.floor(dau*ST_RT),N=260,Li=-2.2;
+ for(let i=n;i>=0;i--){const s=s1-i,a=t-s/ST_RT,p=a/dau;if(p>=1)continue;const r=stRing(D,s),R=R0+(rand-R0)*Math.pow(p,.86),nah=(.25+.75*m.sanft((R-R0)/.22))*(1-.5*m.sanft((R-.5)/.35)),vi=m.vs*.05*Math.exp(-a/.35)*Math.sin(2*Math.PI*6*a)*r.la,jung=Math.exp(-((a/.8)**2))*stKl(r.la*2),dick=(r.ki?6.4:3.3)*u,A=[],B=[];
+  // wie graviert: Der Strich wird dick, wo die Flanke vom Licht weg zeigt, und dünn, wo sie im Licht liegt
+  for(let k=0;k<N;k++){const w=k/N*2*Math.PI;let v=1+vi*nah,dv=0;for(const[f,e,ph]of r.f){v+=.62*nah*e*Math.cos(f*w+ph);dv-=.62*nah*e*f*Math.sin(f*w+ph)}const li=.5-.5*Math.cos(w-Li-Math.atan(dv*1.6)),d=dick*(.24+.95*li*li),ax=Math.cos(w),ay=Math.sin(w),X=ax*R*v*rx,Y=ay*R*v*ry;A.push([mx+X+ax*d/2,my+Y+ay*d/2]);B.push([mx+X-ax*d/2,my+Y-ay*d/2])}
+  c.globalAlpha=m.sanft(a*ST_RT*1.2)*m.sanft((1-p)/.12)*(r.ki?1:.6+.4*stKl(r.la));c.fillStyle=stMisch(P.ink,P.akz,jung);c.beginPath();for(const L of[A,B]){L.forEach((q,k)=>k?c.lineTo(q[0],q[1]):c.moveTo(q[0],q[1]));c.closePath()}c.fill('evenodd')}
+ c.globalAlpha=1;
+ // Name und Titel liegen als Bogen oben auf dem äußersten Ring, wie auf dem Etikett einer Platte
+ const px=36*u,ein=[[O.name||'',0],[O.titel||'',1]].filter(q=>q[0]);if(ein.length){const RX=rx-px*.8,RY=ry-px*.8,M=720,W=[0];for(let i=1;i<=M;i++){const a=2*Math.PI*(i-1)/M,b=2*Math.PI*i/M;W.push(W[i-1]+Math.hypot(RX*(Math.cos(b)-Math.cos(a)),RY*(Math.sin(b)-Math.sin(a))))}const U=W[M],F=q=>q?m.serif(px*1.16):m.schrift(px,600),sp=3*u,br=ein.map(([x,q])=>{F(q);return[...x].map(b=>c.measureText(b).width+sp)}),lang=br.reduce((a,b)=>a+b.reduce((p,q)=>p+q,0),0),lu=px*.5;
+  let s=U-(lang+lu*(ein.length-1))/2,j=0;c.textAlign='center';ein.forEach(([x,q],e)=>{F(q);c.fillStyle=q?P.g(.72):P.ink;[...x].forEach((b,i)=>{const l=(s+br[e][i]/2)%U;j=0;let h=M;while(h-j>1){const o=j+h>>1;W[o]<=l?j=o:h=o}const w=2*Math.PI*(j+(l-W[j])/(W[j+1]-W[j]))/M-Math.PI/2,X=RX*Math.cos(w),Y=RY*Math.sin(w);c.save();c.translate(mx+X,my+Y);c.rotate(Math.atan2(RY*Math.cos(w),-RX*Math.sin(w)));c.fillText(b,0,px*.35);c.restore();s+=br[e][i]});s+=lu})}
+ // das gesungene Wort in der Mitte
+ if(G){const ww=2*rx*R0*.8,S=m.satz(G.ws.map(q=>q.x),ww,2*ry*R0*.62,150*u,600,.98);if(S){const aus=m.sanft((G.bis-t)/.05);let Y=my-S.h/2+S.la*.82;S.R.forEach(R=>{const e=R[R.length-1],X=mx-(e.X+e.b)/2;R.forEach(q=>{const a=t-G.ws[q.i].t;if(a<-.02)return;m.schrift(S.px,600);c.globalAlpha=m.sanft((a+.02)/.06)*aus;m.s(q.x,X+q.X,Y+m.vib(a,13,.11)*S.px/u*.05,P.ink)});Y+=S.la});c.globalAlpha=1}}
+ m.korn(.035)};
 
-/* ---- Sand: Klangfiguren. Jeder Ton regt die Platte mit seinem Muster an, die Körner wandern dorthin, wo sie ruhig ist; Schläge werfen sie hoch. ---- */
+/* ---- Sand: Klangfiguren. Jeder Ton regt die Platte mit seinem Muster an, die Körner wandern dorthin, wo sie ruhig ist; Schläge werfen sie hoch.
+   Wird gesungen, rieseln Körner zu den Buchstaben des Worts zusammen und danach zurück in die Figur. ---- */
 // nur gerade Zahlen: dann ist jede Figur und jede Mischung um die Mitte gespiegelt, ein Ornament statt eines Labyrinths
-const stModen=(()=>{const L=[];for(let a=2;a<14;a+=2)for(let b=a+2;b<16;b+=2)L.push([a,b]);return L.sort((p,q)=>p[0]**2+p[1]**2-q[0]**2-q[1]**2)})(),ST_SG=288;let stSF=null;
+const stModen=(()=>{const L=[];for(let a=2;a<14;a+=2)for(let b=a+2;b<16;b+=2)L.push([a,b]);return L.sort((p,q)=>p[0]**2+p[1]**2-q[0]**2-q[1]**2)})(),ST_SG=288;let stSF=null,stSB={};
 ST_STIL.sand=m=>{const{c,D,t,W,H,u,P}=m,g=P.g,quer=m.quer,N=ST_SG,f=stSF||(stSF={f:new Float32Array(N*N),c:new Float32Array(N*16)});if(!stSF.ok){for(let k=0;k<16;k++)for(let i=0;i<N;i++)f.c[k*N+i]=Math.cos(Math.PI*k*(i+.5)/N);stSF.ok=1}
- const TE=m.teile(true),[X0,Y0,gr]=TE.m,
+ const TE=m.marke('weit'),[X0,Y0,gb,gh]=TE,gr=Math.max(gb,gh/(m.hoch?1.62:1)),vx=(gr-gb)/2,vy=(gh-gr)/2,z=m.zeile(),
  // klingende Töne mit langem Nachhall, damit die Figuren ineinander übergehen
  A=new Map();D.toene.forEach(n=>{const a=t-n.t;if(a<0||a>n.l+3)return;const e=(1-Math.exp(-a/.05))*(a<n.l?1:Math.exp(-(a-n.l)/.5))*n.v*(n.r==='bass'?.8:1);if(e>.01)A.set(n.k,Math.max(A.get(n.k)||0,e))});
  const L=[...A].sort((a,b)=>b[1]-a[1]).slice(0,3).map(q=>[q[0],q[1]**2]);let su=0;L.forEach(q=>su+=q[1]*q[1]);su=Math.sqrt(su);const G=f.f,sp=stKl((D.hi-D.lo)/1,24,60),grund=.06/(su+.06);G.fill(0);
  const dazu=(a,b,s,v)=>{const Ca=a*N,Cb=b*N,q=f.c;for(let j=0;j<N;j++){const cb=q[Cb+j]*v,ca=q[Ca+j]*v*s,o=j*N;for(let i=0;i<N;i++)G[o+i]+=q[Ca+i]*cb+q[Cb+i]*ca}};
  L.forEach(([k,e])=>{const i=Math.round(stKl((k-D.lo)/sp)*12),M=stModen[i];dazu(M[0],M[1],k%2?1:-1,e/(su+.06))});dazu(2,4,1,grund);
- const F=stStaub(W,H,true),anz=Math.round(105000*(quer?.8:1)),ink=stRgb(P.ink),ak=stRgb(P.akz),ki=m.letzt(D.hits.kick),sn=m.letzt(D.hits.snare),wurf=(ki?ki.v*m.stoss(t-ki.t,.11):0)*.035+(sn?sn.v*m.stoss(t-sn.t,.09):0)*.02,un=.0032+.004*stKl(su)*m.vs,takt60=Math.floor((t+D.start)*60),Zt=(takt60*7919)&262143,s=gr/N,k0=.5*(gr/(900*u))**2*u*u;
- for(let i=0;i<anz;i++){let x=stZ[i]*N,y=stZ[(i*3+77777)&262143]*N;const x00=x,y00=y;
+ // Buchstaben: Punkte in der Tinte jedes Worts, je Zeile einmal gerechnet und gemerkt
+ let B=null;if(z){const k=z.i+'/'+W+'x'+H+'/'+z.w.map(q=>q.x).join(' ');if(stSB.k!==k){stSB={k,p:null};const S=m.satz(z.w.map(q=>q.x),gb*.86,gh*.42,(quer?210:190)*u,800,.94);if(S){const cv=stLein(stSB.cv=document.createElement('canvas'),W,H),q=cv.getContext('2d',{willReadFrequently:true}),yc=Y0+gh*[.5,.382,.618][z.i%3],O=[],K=[];let Y=yc-S.h/2+S.la*.8;S.R.forEach(R=>{const e=R[R.length-1],X=X0+(gb-e.X-e.b)/2;R.forEach(w=>{q.clearRect(0,0,W,H);q.font=c.font;q.fillStyle='#000';q.font='800 '+S.px+"px 'rgt-text','Helvetica Neue',Arial,sans-serif";q.fillText(w.x,X+w.X,Y);const ax=Math.max(0,X+w.X-4|0),ay=Math.max(0,Y-S.px|0),bw=Math.min(W-ax,w.b+8|0),bh=Math.min(H-ay,S.px*1.3|0),I=q.getImageData(ax,ay,bw,bh).data;for(let j=0;j<bh;j++)for(let i=0;i<bw;i++)if(I[(j*bw+i)*4+3]>120)O.push(ax+i,ay+j,w.i)});K.push([X+(e.X+e.b)/2,Y-S.px*.3,(e.X+e.b)/2,S.px*.36,z.w[R[0].i].t]);Y+=S.la});stSB.p=Float32Array.from(O);stSB.K=K}}if(stSB.p&&stSB.p.length)B=stSB}
+ const nB=B?B.p.length/3:0,TB=B?z.w.map(q=>q.t):[],ausB=B?m.sanft((z.bis-t)/.16):0,zNr=B?z.i*331:0,KZ=B?B.K.map(k=>[...k.slice(0,4),m.sanft((t-k[4]+.12)/.22)*ausB]).filter(k=>k[4]>0):[],s2=95*u;
+ const F=stStaub(W,H,true),anz=quer?130000:150000,ink=stRgb(P.ink),ak=stRgb(P.akz),ki=m.letzt(D.hits.kick),sn=m.letzt(D.hits.snare),wurf=(ki?ki.v*m.stoss(t-ki.t,.11):0)*.035+(sn?sn.v*m.stoss(t-sn.t,.09):0)*.02,un=.0032+.004*stKl(su)*m.vs,takt60=Math.floor((t+D.start)*60),Zt=(takt60*7919)&262143,s=gr/N,k0=.62*(gb*gh/(810*1230*u*u))*u*u*(150000/anz);
+ for(let i=0;i<anz;i++){const u0=stZ[i],v0=stZ[(i*3+77777)&262143];let x=(vx+u0*gb)/s,y=(v0*gh-vy)/s;const ky=y<0?-1:y>N?1:0;if(ky<0)y=-y;else if(ky>0)y=2*N-y;const x00=x,y00=y;
   for(let r=0;r<7;r++){let a=x|0,b=y|0;if(a<1)a=1;else if(a>N-2)a=N-2;if(b<1)b=1;else if(b>N-2)b=N-2;const o=b*N+a,v=G[o]+(x-a)*(G[o+1]-G[o])+(y-b)*(G[o+N]-G[o]),dx=(G[o+1]-G[o-1])*.5,dy=(G[o+N]-G[o-N])*.5,n=dx*dx+dy*dy+4e-5;let q=v/n*.55;const l=q*Math.sqrt(n);if(l>5)q*=5/l;else if(l<-5)q*=-5/l;x-=dx*q;y-=dy*q}
-  if(x<0)x=-x;if(y<0)y=-y;if(x>N)x=2*N-x;if(y>N)y=2*N-y;
+  if(x<0)x=-x;if(y<0)y=-y;if(x>N)x=2*N-x;if(y>N)y=2*N-y;if(ky<0)y=-y;else if(ky>0)y=2*N-y;
   // Reste, die liegen bleiben, und das Zittern der Körner
-  const z=stZ[(i*5+13)&262143];if(z>.93){x=x*.25+x00*.75;y=y*.25+y00*.75}const a=stZ[(i+Zt)&262143]*6.2832,b=stZ[(i*11+5)&262143],w=stZ[(i*13+9)&262143],e=(un*(.35+1.5*b*b)+wurf*w*w*2.4)*N,h=wurf*w*w*N*1.3;x+=Math.cos(a)*e*b+(z-.5)*1.5;y+=Math.sin(a)*e*b+(w-.5)*1.5-h;
-  const akz=i%23===0,q=akz?ak:ink;F.pf(X0+x*s,Y0+y*s,k0*(akz?1.5:.55+.9*b),q[0],q[1],q[2])}
+  const z=stZ[(i*5+13)&262143];if(z>.93){x=x*.25+x00*.75;y=y*.25+(ky<0?-y00:ky>0?2*N-y00:y00)*.75}const a=stZ[(i+Zt)&262143]*6.2832,b=stZ[(i*11+5)&262143],w=stZ[(i*13+9)&262143],e=(un*(.35+1.5*b*b)+wurf*w*w*2.4)*N,h=wurf*w*w*N*1.3;x+=Math.cos(a)*e*b+(z-.5)*1.5;y+=Math.sin(a)*e*b+(w-.5)*1.5-h;
+  let PX=X0-vx+x*s,PY=Y0+vy+y*s,ge=1;const akz=i%23===0;
+  if(B){const o=((i*7+zNr)%5<2)?((stZ[(i*17+5)&262143]*nB)|0)*3:-1;let p=0;if(o>=0){const a1=t-TB[B.p[o+2]]+.08-stZ[(i*19+3)&262143]*.1;p=m.sanft(a1/.2)*ausB}
+   if(p>0){const zi=(.8+wurf*60*w*w)*u;PX+=(B.p[o]+Math.cos(a)*zi-PX)*p;PY+=(B.p[o+1]+Math.sin(a)*zi-h*s*.5-PY)*p;ge=1+p*.9}
+   if(p<1){let f=1;for(const k of KZ){const dx=Math.max(0,Math.abs(PX-k[0])-k[2]),dy=Math.max(0,Math.abs(PY-k[1])-k[3]),d=dx*dx+dy*dy;if(d<s2*s2)f=Math.min(f,1-k[4]*m.sanft(1.18-Math.sqrt(d)/s2))}ge*=1-(1-p)*(1-f)}}
+  const S1=m.saum(PX,PY,TE,18*u);if(S1<=0||ge<.03)continue;const q=akz?ak:ink;F.pf(PX,PY,k0*ge*S1*(akz?1.5:.55+.9*b),q[0],q[1],q[2])}
  F.fertig(c,P.ink,P.dunkel?2.9:2.1);
- m.schild(TE.t);m.korn(.04)};
+ m.korn(.04)};
 /* ---------- v2.72: Tech-Video – Wellen und Schrift ----------
    Wellen: vorn schlägt der Song ein, jeder Ton hebt die Fläche auf seiner Höhe, dann läuft alles als dichtes Linienfeld nach hinten.
    Mit eigenem Clip wird dein Video selbst aus diesen Linien gezeichnet: Helligkeit und Töne heben die Zeilen an.
-   Schrift: das gesungene Wort steht groß unten, jedes frühere rückt hoch und wird um den goldenen Schnitt kleiner. */
+   v2.78: Hinter den Kämmen steht eine Sonne, und die gesungenen Wörter gehen vor ihr auf.
+   Schrift: drei Arten zu setzen, mit jeder Zeile eine andere – von unten wachsend, von oben wachsend und als fester Plakatsatz. */
 const ST_WB=256,ST_WZ=40;
 // Höhen einer Zeile (Zeitpunkt z/ST_WZ s): Töne als Buckel auf ihrer Tonhöhe, nachschwingend, dazu feine Kräuselung aus dem Spektrum
 function stWelle(D,z,vs){const M=D.wel&&D.welV===vs?D.wel:(D.welV=vs,D.wel=new Map());let r=M.get(z);if(r)return r;const T=z/ST_WZ,lo=D.lo,hi=D.hi;r=new Float32Array(ST_WB*2);
  for(const n of D.toene){const a=T-n.t;if(a<0)break;if(a>n.l+1.2)continue;const l=Math.max(.09,n.l),e=(1-Math.exp(-a/.02))*(a<l?.55+.45*Math.exp(-a/.22):(.55+.45*Math.exp(-l/.22))*Math.exp(-(a-l)/.13))*n.v;if(e<.01)continue;const bass=n.r==='bass',x=(.16+(n.k-lo)/(hi-lo)*.68)*ST_WB,b=(bass?.075:.03)*ST_WB,A=e*(bass?.72:1)*(1+vs*.42*Math.cos(2*Math.PI*8*a)*Math.exp(-a/.4)),j0=Math.max(0,Math.floor(x-b*3.4)),j1=Math.min(ST_WB-1,Math.ceil(x+b*3.4));for(let j=j0;j<=j1;j++){const d=(j-x)/b,q=A*Math.exp(-d*d);r[j]+=q;r[ST_WB+j]=Math.max(r[ST_WB+j],q)}}
  let k=0;for(const h of D.hits.kick){const a=T-h.t;if(a<0)break;if(a<.5)k+=h.v*Math.exp(-a/.07)}const S=stZeile(D,Math.max(0,Math.floor(T*30)));for(let j=0;j<ST_WB;j++){const p=j/ST_WB,q=S[Math.min(ST_B-1,Math.floor(p*ST_B))],e=Math.sin(Math.PI*p);r[j]=1.25*Math.tanh(r[j]/1.25)+.13*q*q+.05*k*e*(1+Math.sin(j*.55))}
  if(M.size>700)M.delete(M.keys().next().value);M.set(z,r);return r}
-ST_STIL.wellen=m=>{const{c,D,t,W,H,u,P}=m,min=Math.min(W,H),quer=m.quer,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null,F=stStaub(W,H,true),ink=stRgb(P.ink),ak=stRgb(P.akz),sch=stRgb(stMisch(P.bg,P.akz,.6)),{m:M,t:tb}=m.teile(),A=M[3]*(quer?.34:.3),oben=M[1]+(bild?0:A*.62),vorn=M[1]+M[3],nr=Math.round(stKl((vorn-oben)/u/(bild?5.2:9),36,190)),z0=Math.floor(t*ST_WZ),ph=t*ST_WZ-z0,ho=new Float32Array(W).fill(1e9),tief=new Float32Array(W).fill(1e9),x0=Math.round(M[0]),x1=Math.round(M[0]+M[2]);
+ST_STIL.wellen=m=>{const{c,D,t,W,H,u,P}=m,min=Math.min(W,H),quer=m.quer,bild=m.O.clip&&m.O.clip.cv?m.O.clip:null,F=stStaub(W,H,true),ink=stRgb(P.ink),ak=stRgb(P.akz),sch=stRgb(stMisch(P.bg,P.akz,.6)),M=m.marke('mitte'),T=!!m.mitText,A=M[3]*(quer?.26:.2),oben=M[1]+M[3]*(bild?T?.3:.04:quer?.5:.44),vorn=M[1]+M[3],nr=Math.round(stKl((vorn-oben)/u/(bild?5.2:9),36,190)),z0=Math.floor(t*ST_WZ),ph=t*ST_WZ-z0,ho=new Float32Array(W).fill(1e9),tief=new Float32Array(W).fill(1e9),x0=Math.round(M[0]),x1=Math.round(M[0]+M[2]);
  let px=null,pw=0,phh=0;if(bild){pw=360;const ar=(x1-x0)/(vorn-oben),ca=bild.cv.width/bild.cv.height;phh=nr;if(bild.zk!==bild.i+'/'+nr+'/'+ar){const k=stWC||(stWC=document.createElement('canvas'));k.width=pw;k.height=phh;const g=k.getContext('2d',{willReadFrequently:true}),sw=ca>ar?bild.cv.height*ar:bild.cv.width,sh=ca>ar?bild.cv.height:bild.cv.width/ar;g.imageSmoothingQuality='high';g.drawImage(bild.cv,(bild.cv.width-sw)/2,(bild.cv.height-sh)/2,sw,sh,0,0,pw,phh);bild.zp=g.getImageData(0,0,pw,phh).data;bild.zk=bild.i+'/'+nr+'/'+ar}px=bild.zp}
  // von vorn nach hinten; was hinter einem höheren Kamm liegt, fällt weg
  for(let i=0;i<nr;i++){const q=bild?i/nr:(i+ph)/nr,pe=bild?1:1/(1+q*1.9),lage=bild?q:(1-pe)/(1-1/2.9),Y=vorn-(vorn-oben)*lage,z=z0-i,R=stWelle(D,bild?z:z-(z0%2?1:0)*0,m.vs),A1=A*(bild?.4*(1-.4*q):pe),br=1,rand=stKl((1-q)*5)*(bild?1:stKl((i+ph)/1.2)),zl=bild?nr-1-i:0;let vy=null;
@@ -19473,27 +19491,36 @@ ST_STIL.wellen=m=>{const{c,D,t,W,H,u,P}=m,min=Math.min(W,H),quer=m.quer,bild=m.O
    if(o>=ho[x]-.6){if(y<ho[x])ho[x]=y;continue}
    const f=px?0:stKl(to*1.5-.15)*Math.exp(-(i+ph)*(2/ST_WZ)/.32);if(f>.01){r+=(ak[0]-r)*f;g+=(ak[1]-g)*f;bl+=(ak[2]-bl)*f;k+=.9*f}
    const un=Math.min(v,ho[x]-.4),n=Math.max(1,Math.ceil(un-o)),w=k*rand*(px?1.5:1.75)*Math.max(.45,u*1.4)/Math.pow(n,.42);for(let s=0;s<n;s++)F.pf(x,o+(n>1?(un-o)*s/(n-1):0),w,r,g,bl);if(y<ho[x])ho[x]=y}}
- F.fertig(c,P.ink,1.5);
- m.schild(tb);m.korn(.035)};
+ // Himmel: Sonne und Songtext, verdeckt von allem, was davor aufragt
+ const mx=M[0]+M[2]/2,vor=Math.exp(-((t-(m.letzt(D.hits.kick)||{t:-9}).t)/.16))*m.vs,G=m.gruppe(m.quer?16:11);
+ if(!bild){const R=Math.min(M[2]*.36,(oben-M[1])*(quer?.62:.54))*(1+.02*vor),sy=oben-R*.34,g=c.createLinearGradient(0,sy-R,0,sy+R);g.addColorStop(0,P.akz);g.addColorStop(.45,stMisch(P.akz,P.bg,.12));g.addColorStop(1,stMisch(P.akz,P.bg,.75));c.fillStyle=g;c.beginPath();c.arc(mx,sy,R,0,7);c.fill()}
+ if(G){const x=G.ws.map(q=>q.x).join(' ').toUpperCase(),hm=(oben-M[1])*(bild?.8:.52);c.font=ST_SF;const q=c.measureText(x),f=Math.min(M[2]*.96/q.width,hm/145),auf=m.feder(t-G.t+.05,.07,1.5)*m.sanft((G.bis-t)/.06),Y=oben-(bild?26:M[3]*.03+A*.3)*(bild?u:1)+(1-auf)*145*f*1.25;c.save();c.beginPath();c.rect(0,0,W,oben+(bild?-10*u:A*.5));c.clip();c.translate(mx-q.width*f/2,Y);c.scale(f,f);c.textAlign='left';c.fillStyle=P.ink;c.fillText(x,0,0);c.restore()}
+ if(!bild){c.fillStyle=P.bg;c.beginPath();c.moveTo(x0,vorn+2);for(let x=x0|0;x<x1;x++)c.lineTo(x,Math.min(vorn,ho[x]+.5));c.lineTo(x1,vorn+2);c.fill()}
+ F.fertig(c,P.ink,1.5);m.korn(.05)};
 let stWC=null;
 
 /* ---- Schrift ---- */
 const stGM=new Map();   // Maße der Buchstaben bei 200 px
 function stGlyph(c,b){let q=stGM.get(b);if(!q){c.font=ST_SF;const m=c.measureText(b);q={l:m.actualBoundingBoxLeft,b:Math.max(1,m.actualBoundingBoxLeft+m.actualBoundingBoxRight),o:m.actualBoundingBoxAscent,u:m.actualBoundingBoxDescent};stGM.set(b,q)}return q}
 const ST_SF="700 condensed 200px 'rgt-archivo','Helvetica Neue',Arial,sans-serif";
-const ST_STUFE=1/ST_PHI/ST_PHI;   // erste Zeile 38,2 % der Höhe, jede ältere um den goldenen Schnitt kleiner: zusammen genau das ganze Feld
-ST_STIL.schrift=m=>{const{c,D,t,u,P,O,Z}=m,g=P.g,x0=Z.x,w=Z.w,H0=Z.h-58*u,unten=Z.y+H0,z=m.zeile(),rein=x=>x.toUpperCase().replace(/[^\p{L}\p{N}'’?!&-]/gu,'')||x;
+ST_STIL.schrift=m=>{const{c,D,t,u,P,O}=m,[x0,Y0,w,H0]=m.marke('weit'),z=m.zeile(),rein=x=>x.toUpperCase().replace(/[^\p{L}\p{N}'’?!&-]/gu,'')||x;
  // Reihen: [Wort, seit wann]. Ohne Text und in langen Pausen laufen Name und Titel, auf jede Eins und Drei das nächste Wort
- let R=[];if(z){R=z.w.map(q=>[rein(q.x),t-q.t+.03]).filter(q=>q[1]>0)}else if(m.offen()<=0){let ws=((O.name||'')+' '+(O.titel||'')).trim().split(/\s+/).filter(Boolean).map(rein);if(!ws.length)ws=['REELATION'];const s=m.takt(),hb=(D.takt||2)/2,k=Math.floor((t-s.t)/hb+.001),nr=(s.n-1)*2+k,a=t-s.t-k*hb;for(let i=5;i>=0;i--)R.push([ws[(((nr-i)%ws.length)+ws.length)%ws.length],a+i*hb])}
- if(!R.length){m.schild();m.korn(.03);return}
- // Stelle jeder Reihe von unten (0 = die neueste), beim Umspringen weich dazwischen
- const n=R.length,neu=m.feder(R[n-1][1],.075,1.9),aus=z?m.sanft((z.bis-t)/.1):1,rand=i=>H0*(1-Math.pow(1/ST_PHI,i)),gap=11*u;
- const kl=D.toene.filter(q=>t>=q.t&&t-q.t-q.l<.9).map(q=>({p:(q.k-D.lo)/(D.hi-D.lo),e:m.huelle(q,.22)*q.v*(1+m.vs*.5*Math.cos(2*Math.PI*7*(t-q.t))*Math.exp(-(t-q.t)/.3))}));c.globalAlpha=aus;
- for(let j=0;j<n&&j<7;j++){const r=R[n-1-j],q0=Math.max(0,j-1+neu),q1=j+neu,yu=unten-rand(q0),yo=unten-rand(q1),rh=yu-yo-gap*Math.min(1,(yu-yo)/(60*u));const mi=(m.quer?46:16)*u;if(rh<mi)continue;c.globalAlpha=aus*stKl((rh-mi)/(mi*.4));   // ganz flache Reihen blenden aus
- 
-  const B=[...r[0]],l=B.length,G=B.map(b=>stGlyph(c,b)),st=j?.35:1,ba=G.map((q,i)=>{const p=(i+.5)/l;let e=0;kl.forEach(k=>{const d=(p-(.06+.88*k.p))*l;e+=k.e*Math.exp(-d*d*.9)});return Math.pow(q.b,.8)*(1+1.5*st*Math.tanh(e*.95))}),lu=Math.min(11*u,w/l*.1),k=(w-lu*(l-1))/ba.reduce((a,b)=>a+b,0),top=Math.max(120,...G.map((q,i)=>/[ÄÖÜ]/.test(B[i])?0:q.o)),um=top/Math.max(top,...G.map(q=>q.o));let x=x0;
-  B.forEach((b,i)=>{const q=G[i],bw=ba[i]*k;c.save();c.translate(x,yu);c.scale(bw/q.b,rh*um/top);c.font=ST_SF;c.textAlign='left';c.fillStyle=j?P.ink:stMisch(P.akz,P.ink,m.sanft((r[1]-.12)/.5));c.fillText(b,q.l,0);c.restore();x+=bw+lu})}
- c.globalAlpha=1;m.schild();m.korn(.035)};
+ let R=[],art=0;if(z){R=z.w.map(q=>[rein(q.x),t-q.t+.03]);art=z.i%3}else if(m.offen()<=0){let ws=((O.name||'')+' '+(O.titel||'')).trim().split(/\s+/).filter(Boolean).map(rein);if(!ws.length)ws=['REELATION'];const s=m.takt(),hb=(D.takt||2)/2,k=Math.floor((t-s.t)/hb+.001),nr=(s.n-1)*2+k,a=t-s.t-k*hb;art=m.abschnitt().i&1;for(let i=5;i>=0;i--)R.push([ws[(((nr-i)%ws.length)+ws.length)%ws.length],a+i*hb])}
+ const aus=z?m.sanft((z.bis-t)/.1):1,kl=D.toene.filter(q=>t>=q.t&&t-q.t-q.l<.9).map(q=>({p:(q.k-D.lo)/(D.hi-D.lo),e:m.huelle(q,.22)*q.v*(1+m.vs*.5*Math.cos(2*Math.PI*7*(t-q.t))*Math.exp(-(t-q.t)/.3))}));
+ // ein Wort als Block zwischen X und X + W0, Oberkante yo, Unterkante yu; Töne ziehen seine Buchstaben breit
+ const block=(r,X,W0,yo,yu,st,al)=>{const rh=yu-yo;c.globalAlpha=al;const B=[...r[0]],l=B.length,G=B.map(b=>stGlyph(c,b)),ba=G.map((q,i)=>{const p=(i+.5)/l;let e=0;kl.forEach(k=>{const d=(p-(.06+.88*k.p))*l;e+=k.e*Math.exp(-d*d*.9)});return Math.pow(q.b,.8)*(1+1.5*st*Math.tanh(e*.95))}),lu=Math.min(11*u,W0/l*.1),k=(W0-lu*(l-1))/ba.reduce((a,b)=>a+b,0),top=Math.max(120,...G.map((q,i)=>/[ÄÖÜ]/.test(B[i])?0:q.o)),um=top/Math.max(top,...G.map(q=>q.o));let x=X;
+  B.forEach((b,i)=>{const q=G[i],bw=ba[i]*k;c.save();c.translate(x,yu);c.scale(bw/q.b,rh*um/top);c.font=ST_SF;c.textAlign='left';c.fillStyle=stMisch(P.akz,P.ink,m.sanft((r[1]-.12)/.5));c.fillText(b,q.l,0);c.restore();x+=bw+lu})},gap=11*u;
+ if(art<2){ // das neueste Wort groß unten (oder oben), jedes frühere rückt weiter und wird um den goldenen Schnitt kleiner
+  R=R.filter(q=>q[1]>0);const n=R.length,neu=n?m.feder(R[n-1][1],.075,1.9):0,rand=i=>H0*(1-Math.pow(1/ST_PHI,i));
+  for(let j=0;j<n&&j<7;j++){const a=rand(Math.max(0,j-1+neu)),b=rand(j+neu),d=b-a,rh=d-gap*Math.min(1,d/(60*u)),mi=(m.quer?46:16)*u;if(rh<mi)continue;const al=aus*stKl((rh-mi)/(mi*.4));art?block(R[n-1-j],x0,w,Y0+a,Y0+a+rh,j?.35:1,al):block(R[n-1-j],x0,w,Y0+H0-a-rh,Y0+H0-a,j?.35:1,al)}}
+ else{ // Plakat: jedes Wort hat seinen festen Platz; kurze Wörter stehen klein und kursiv vor dem nächsten großen
+  const Z=[[]];R.forEach((r,i)=>{const l=Z[Z.length-1],kurz=[...r[0]].length<=3&&i<R.length-1&&!(l.length&&l[l.length-1].kurz&&l.length>1);l.push({r,kurz,x:z.w[i].x.toLowerCase().replace(/[.,]/g,'')});if(!kurz)Z.push([])});if(!Z[Z.length-1].length)Z.pop();
+  const max=m.quer?3:5;while(Z.length>max){let k=0,b=1e9;for(let i=0;i<Z.length-1;i++){const q=[...Z[i],...Z[i+1]].reduce((a,e)=>a+e.x.length,0);if(q<b){b=q;k=i}}Z.splice(k,2,[...Z[k],...Z[k+1]])}
+  const ge=Z.map((q,i)=>Math.pow(ST_PHI,[1,0,1.5,0,.5][(i+z.i)%5])*(q.reduce((a,e)=>a+e.x.length,0)>9?.75:1)),su=ge.reduce((a,b)=>a+b,0);let Y=Y0;
+  Z.forEach((q,i)=>{const h=(H0-gap*1.4*(Z.length-1))*ge[i]/su,kl=q.filter(e=>e.kurz),gr=q.filter(e=>!e.kurz),px=Math.min(h*.95,(m.quer?170:150)*u);m.serif(px);const lu=px*.2,bk=kl.map(e=>c.measureText(e.x).width+lu),re=w-bk.reduce((a,b)=>a+b,0)-(gr.length-1)*gap*2,le=gr.reduce((a,e)=>a+Math.max(2,[...e.r[0]].length),0);let X=x0;
+   q.forEach(e=>{const an=e.r[1];if(e.kurz){const b=bk[kl.indexOf(e)];if(an>0){m.serif(px);c.globalAlpha=aus*m.sanft(an/.07);m.s(e.x,X,Y+h-px*.02+m.vib(an,12,.12)*px/u*.05,stMisch(P.akz,P.ink,m.sanft((an-.12)/.5)))}X+=b}
+    else{const b=re*Math.max(2,[...e.r[0]].length)/le;if(an>0){const k=m.feder(an,.06,2);block(e.r,X,b,Y+h*(1-k),Y+h,.7,aus)}X+=b+gap*2}});Y+=h+gap*1.4})}
+ c.globalAlpha=1;m.korn(.035)};
 
 /* ---------- v2.68: Tech-Video – Schritt „Stil“ und fertiges Video ----------
    Projekt (Ableton/FL Studio) + Song-Stelle + deine Zeilen → 83_studio_bild.js malt. Hier: laden, einstellen, anhören, exportieren. */
@@ -19508,7 +19535,7 @@ function tvMerk(){try{localStorage.setItem('tech',JSON.stringify(TV));localStora
 const tvMsg=t=>{$('tvMsg').textContent=t||''};
 // „Künstler - Titel V2.wav“ → Name und Titel vorausgefüllt
 function tvNamen(){if(!song)return{name:'',titel:''};const n=song.name;if(TVN[n])return TVN[n];const x=n.replace(/\.[a-z0-9]{2,4}$/i,'').split(/\s+[-–—]\s+/),t=x.length>1?x.slice(1).join(' - '):x[0];return{name:x.length>1?x[0]:TV.name||'',titel:t.replace(/[\s_]+v\d+$/i,'')}}
-function tvSchrift(){return tvSchriftP||(tvSchriftP=Promise.all([['rgt-text','geist'],['rgt-mono','geistmono'],['rgt-archivo','archivoc']].map(async([n,k])=>{const f=new FontFace(n,'url(/font/'+k+')',{weight:'100 900',...(k==='archivoc'?{stretch:'62% 125%'}:{})});await f.load();document.fonts.add(f)})).then(()=>stGM.clear()).catch(e=>{tvSchriftP=null;throw e}))}
+function tvSchrift(){return tvSchriftP||(tvSchriftP=Promise.all([['rgt-text','geist'],['rgt-mono','geistmono'],['rgt-archivo','archivoc'],['rgt-serif','serif']].map(async([n,k])=>{const f=new FontFace(n,'url(/font/'+k+')',{weight:k==='serif'?'400':'100 900',...(k==='archivoc'?{stretch:'62% 125%'}:{})});await f.load();document.fonts.add(f)})).then(()=>stGM.clear()).catch(e=>{tvSchriftP=null;throw e}))}
 function tvWav(b){const v=new DataView(b);let q=12;while(q<b.byteLength-8&&v.getUint32(q,false)!==0x64617461)q+=8+v.getUint32(q+4,true);const n=(b.byteLength-q-8)>>2,l=new Float32Array(n),r=new Float32Array(n);for(let i=0,o=q+8;i<n;i++,o+=4){l[i]=v.getInt16(o,true)/32768;r[i]=v.getInt16(o+2,true)/32768}return{l,r,sr:44100}}
 function tvSpitzen(){const d=song.buf.getChannelData(0),N=6000,p=new Float32Array(N);for(let i=0;i<d.length;i++){const j=Math.floor(i/d.length*N),v=Math.abs(d[i]);if(v>p[j])p[j]=v}const m=Math.max(...p)||1;return p.map(v=>v/m)}
 function tvZeilen(){const sh=+$('capShift').value||0,C=capsFor===regKey()?capsClean():[];return C.map((c,i)=>{const W=capToks(c.t),ws=c.w&&c.w.length===W.length?c.w:W.map((x,j)=>c.s+(c.e-c.s)*j/W.length),nx=C[i+1];return{s:c.s+sh,e:c.e+sh,bis:Math.min(nx?nx.s:1e9,c.e+.35)+sh,w:W.map((x,j)=>({x,t:ws[j]+sh}))}})}
