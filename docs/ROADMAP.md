@@ -687,6 +687,10 @@
 - [x] `VideoFrame` ohne Füllbytes (`mmDicht`), Farbprobe mit krummer Breite, keine Look-Vorschau für Tech-Videos
 - [ ] Auf dem Mac: Tech-Video und Mini in 5:4 ansehen
 
+## v2.83 – Tech-Video: Figur zum Songtext (2026-12-26)
+- [x] 45 Figuren, Wahl aus Ausschnitt, dann ganzem Song und Titel, sonst Kristall je Song; Auswahl, Aus, Low-Poly/ASCII
+- [ ] An seinen echten Songtexten prüfen, ob die Wortwahl passt, fehlende Wörter in `ST_FIG` ergänzen
+
 ## v2.82 – Tech-Video: Motive bis an den Rand (2026-12-26)
 - [x] Saiten, Wellen, Ringe, Wolken laufen durch oder weich aus
 - [ ] Motiv aus dem Songtext

@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.83", ["Tech-Video: Jedes Video bekommt seine eigene Figur. Reelation sucht im Songtext ein Wort heraus und stellt die passende kleine 3D-Figur ins Bild, zum Beispiel Auto, Mond, Krone, Herz oder Geist",
+              "Die Figur gehört zum Bild jedes Stils, leuchtet mit den Tönen, geht mit der Kick mit und dreht sich einmal ganz herum, wenn ihr Wort gesungen wird",
+              "Im Schritt „Stil“ wählst du unter „Figur zum Text“ eine von 45 selbst aus, schaltest sie aus oder wechselst zwischen Low-Poly und ASCII. Passt kein Wort, wächst ein Kristall, den nur dieser Song hat"]),
     ("2.82", ["Tech-Video: Nichts hört mehr mitten im Bild auf. Saiten, Wellen, Ringe und Wolken laufen jetzt bis an den Bildrand oder weich aus, nur Name und Text bleiben im sicheren Bereich",
               "„Saiten“: Jeder Ton ist vorn dick und läuft in seine Saite aus, statt als Balken abzubrechen. Die nächsten Wörter stehen schon blass da und leuchten auf, wenn sie gesungen werden"]),
     ("2.81", ["Tech-Video läuft jetzt ruhig: In „Saiten“ und „Wellen“ sprangen die Linien von Bild zu Bild so schnell, dass es wie Ruckeln aussah. Jetzt schwingen sie weich und gut sichtbar",

@@ -21,6 +21,7 @@ ST_STIL.wolken=m=>{const{c,D,t,u,P,W:BW,H:BH}=m,[x,y,w,h]=m.marke('links'),xs=x+
  c.globalAlpha=1;
  // Linie: läuft oben und unten spitz aus, auf der Kick wird sie dick
  const d=(2.2+7*ki)*u;saum(()=>{c.beginPath();c.moveTo(xs,y);c.quadraticCurveTo(xs+d,y+h*.55,xs,BH);c.quadraticCurveTo(xs-d,y+h*.55,xs,y);c.fill()},1,1.6+2.5*ki);
+ if(m.O.motiv)m.motiv(x+(xs-x)*.4,y+h*.86,Math.min(w*.2,h*.17));
  // Text rechts der Linie, jede Zeile an einer anderen Höhe
  let T=null;if(z){const X=xs+30*u,W=x+w-X;T=m.satz(z.w.map(q=>q.x),W,h*.62,(m.quer?104:86)*u,600,1.0);if(T){T.X=X;T.y=y+(h-T.h)*[.2,.62,.4,.8,.1][z.i%5]}}
  // wartende Töne

@@ -23,7 +23,7 @@ class StZellen{
    for(let b=0;b<ST_CH;b++){let o=((j*ST_CH+b)*W+q*ST_CW)*4,a=a0+b*ST_CW;for(let s=0;s<ST_CW;s++,o+=4,a++){const m=A[a];if(m>.02){D[o]=R;D[o+1]=G;D[o+2]=B;D[o+3]=m*al}}}}
   this.kc.putImageData(this.J,0,0);this.c.putImageData(this.I,0,0);c.save();c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(this.kl,x,y,w,h);c.drawImage(this.cv,x,y,w,h);c.restore()}
 }
-const stZellM=new Map();function stZellen(nx,ny){const k=nx+'x'+ny;let Z=stZellM.get(k);if(!Z){if(stZellM.size>2)stZellM.delete(stZellM.keys().next().value);stZellM.set(k,Z=new StZellen(nx,ny))}Z.leer();return Z}
+const stZellM=new Map();function stZellen(nx,ny){const k=nx+'x'+ny;let Z=stZellM.get(k);if(!Z){if(stZellM.size>5)stZellM.delete(stZellM.keys().next().value);stZellM.set(k,Z=new StZellen(nx,ny))}Z.leer();return Z}
 
 /* ---- Die Szene: Kamera 4,4 m über dem Wasser, Blick nach vorn. Maße in Metern, f = Brennweite in Pixeln ---- */
 const ST_KH=4.4,ST_LZ=14;
@@ -123,6 +123,7 @@ ST_STIL.code=m=>{const{c,t,W,H,u,P}=m,quer=W>H*1.5,bild=m.O.clip&&m.O.clip.cv?m.
  // Hoch: Szene, Eingabezeile, Code. Quer: Szene mit Eingabezeile links, Code rechts
  const sw=quer?Math.round(W*.62):W,th=m.mitText?H*(m.hoch?.115:quer?.17:.13):0,cy=quer?0:Math.round(H*(m.hoch?.62:.6)),sh=quer?H-th:cy-th+0,nx=Math.max(20,Math.round(sw/u/ST_CW)),ny=Math.max(16,Math.round(sh/u/ST_CH)),Z=bild?stClipZellen(m,nx,ny,bild):stLeuchtturm(m,nx,ny);
  Z.malen(c,0,0,sw,sh,P.dunkel?.42:.3,P.dunkel?1.5:2.3);
+ if(m.O.motiv&&!bild)m.motiv(sw*.2,sh*.47,Math.min(sw*.165,sh*.19),1,1,'zeichen');   // schwebt als Zeichen-Figur links über dem Wasser
  // Kopf und Fußzeile liegen auf der Szene: dahinter wird sie dunkler
  const V=(y0,y1,a,b)=>{const G=c.createLinearGradient(0,y0,0,y1);G.addColorStop(0,stRgba(P.bg,a));G.addColorStop(1,stRgba(P.bg,b));c.fillStyle=G;c.fillRect(0,y0,sw,y1-y0)};if(bild){V(m.ro-110*u,m.ro+12*u,0,.86);V(m.ro+12*u,m.ro+140*u,.86,0)}else V(0,m.ro+80*u,.92,0);
  if(quer){const g=Object.assign(Object.create(Object.getPrototypeOf(m)),m,{W:sw+m.rx*.35});g.kopf()}else m.kopf();

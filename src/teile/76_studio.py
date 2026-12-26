@@ -605,7 +605,7 @@ def studio_bauen(job):
     run_ff(["-r", str(fps), "-f", "h264", "-i", roh, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L),
             *studio_bild(o), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
     os.remove(roh)
-    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip")}, "segs": [], "sources": []})
+    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip", "motiv")}, "segs": [], "sources": []})
     save_json(base_paths(out)[1], {"tech": 1, "captions": o.get("captions") or [], "capstyle": {}, "lofi": "aus"})
     job.files.append({"file": name, "name": "Tech-Video", "label": str(o.get("ansicht") or "")})
     job.file = name

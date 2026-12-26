@@ -1,8 +1,8 @@
 
 /* ---------- v2.68: Tech-Video – Schritt „Stil“ und fertiges Video ----------
    Projekt (Ableton/FL Studio) + Song-Stelle + deine Zeilen → 83_studio_bild.js malt. Hier: laden, einstellen, anhören, exportieren. */
-const TV={ansicht:'blatt',je:{},text:1,vib:2,clip:''},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
-try{const a=JSON.parse(localStorage.getItem('tech')||'{}');['ansicht','je','text','vib','name','clip'].forEach(k=>{if(a[k]!=null)TV[k]=a[k]})}catch(e){}if(!ST_ANS[TV.ansicht])TV.ansicht='blatt';if(!TV.je||typeof TV.je!=='object')TV.je={};
+const TV={ansicht:'blatt',je:{},text:1,vib:2,clip:'',mo:{},moAus:0,mst:{}},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
+try{const a=JSON.parse(localStorage.getItem('tech')||'{}');['ansicht','je','text','vib','name','clip','mo','moAus','mst'].forEach(k=>{if(a[k]!=null)TV[k]=a[k]})}catch(e){}if(!ST_ANS[TV.ansicht])TV.ansicht='blatt';if(!TV.je||typeof TV.je!=='object')TV.je={};
 // Farben merkt sich jeder Stil für sich: [Palette, wie oft getauscht]
 const tvFarb=k=>{const a=TV.je[k];return a&&ST_FARBEN[a[0]]?a:[ST_ANS[k].std,0]},tvPal=(k=TV.ansicht)=>{const[f,d]=tvFarb(k);return{ansicht:k,farbe:f,dreh:d}};
 let TVN={};try{TVN=JSON.parse(localStorage.getItem('techNamen')||'{}')||{}}catch(e){}   // Name + Titel je Song
@@ -16,13 +16,23 @@ function tvSchrift(){return tvSchriftP||(tvSchriftP=Promise.all([['rgt-text','ge
 function tvWav(b){const v=new DataView(b);let q=12;while(q<b.byteLength-8&&v.getUint32(q,false)!==0x64617461)q+=8+v.getUint32(q+4,true);const n=(b.byteLength-q-8)>>2,l=new Float32Array(n),r=new Float32Array(n);for(let i=0,o=q+8;i<n;i++,o+=4){l[i]=v.getInt16(o,true)/32768;r[i]=v.getInt16(o+2,true)/32768}return{l,r,sr:44100}}
 function tvSpitzen(){const d=song.buf.getChannelData(0),N=6000,p=new Float32Array(N);for(let i=0;i<d.length;i++){const j=Math.floor(i/d.length*N),v=Math.abs(d[i]);if(v>p[j])p[j]=v}const m=Math.max(...p)||1;return p.map(v=>v/m)}
 function tvZeilen(){const sh=+$('capShift').value||0,C=capsFor===regKey()?capsClean():[];return C.map((c,i)=>{const W=capToks(c.t),ws=c.w&&c.w.length===W.length?c.w:W.map((x,j)=>c.s+(c.e-c.s)*j/W.length),nx=C[i+1];return{s:c.s+sh,e:c.e+sh,bis:Math.min(nx?nx.s:1e9,c.e+.35)+sh,w:W.map((x,j)=>({x,t:ws[j]+sh}))}})}
-function tvOpt(){const n=tvNamen();return{...tvPal(),text:TV.text,vib:TV.vib,name:n.name,titel:n.titel,zeilen:tvZl,clip:tvClipB}}
+/* ---- v2.83 Figur: passt zu einem Wort aus deinem Text. Erst zählt der Ausschnitt, dann der ganze Song und der Titel, sonst wächst ein Kristall, den nur dieser Song hat ---- */
+let TVL={id:'',w:[]};
+const tvMst=k=>k==='code'?'zeichen':TV.mst[k]||'flaechen';
+async function tvSongText(){const id=song.id;if(TVL.id===id)return;TVL={id,w:[]};try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);if(TVL.id===id)TVL.w=(r.lines||[]).flatMap(l=>String(l.t).split(/\s+/))}catch(e){TVL.id=''}}
+// Welche Figur kommt in diesen Wörtern am deutlichsten vor? Häufige und handfeste Wörter („Auto“) schlagen lose verwandte („schnell“)
+function tvFund(ws){const P={};ws.forEach(([x,g])=>{const k=stWortFigur(x);if(!k)return;const r=x.toLowerCase().replace(/[^\p{L}]/gu,''),i=ST_FIG[k].w.split(' ').indexOf(r),v=g/(1+.09*(i<0?6:i)),q=P[k]||(P[k]={k,p:0,b:0,x:''});q.p+=v;if(v>q.b){q.b=v;q.x=r}});return Object.values(P).sort((a,b)=>b.p-a.p)[0]||null}
+function tvAuto(){const n=tvNamen(),t=n.titel.split(/\s+/);return tvFund(tvZl.flatMap(z=>z.w.map(q=>[q.x,1])))||tvFund(TVL.w.map(x=>[x,1]).concat(t.map(x=>[x,3])))||{k:'kristall',x:''}}
+function tvMotiv(st=TV.ansicht){if(TV.moAus||!song)return null;const f=TV.mo[song.name],k=f&&(ST_FIG[f]||f==='kristall')?f:tvAuto().k;let seed=7;for(const b of song.name)seed=(seed*31+b.codePointAt(0))%9973;return{k,stil:tvMst(st),seed,wann:tvZl.flatMap(z=>z.w.filter(q=>stWortFigur(q.x)===k).map(q=>q.t))}}
+function tvMotivUI(){const S=$('tvMo'),a=tvAuto(),n=k=>k==='kristall'?'Kristall':ST_FIG[k].n;if(!S.options.length){S.add(new Option('',''));S.add(new Option('Aus','aus'));Object.keys(ST_FIG).concat('kristall').sort((a,b)=>n(a).localeCompare(n(b),'de')).forEach(k=>S.add(new Option(n(k),k)))}
+ S.options[0].text='Automatisch: '+n(a.k)+(a.x&&a.x!==n(a.k).toLowerCase()?' („'+a.x+'“)':'');S.value=TV.moAus?'aus':TV.mo[song.name]||'';$('tvMst').hidden=!!TV.moAus||TV.ansicht==='code';document.querySelectorAll('#tvMst button').forEach(b=>b.classList.toggle('on',b.dataset.v===tvMst(TV.ansicht)));$('tvMoBox').hidden=!!(tvClipFuer()&&TV.clip)}
+function tvOpt(){const n=tvNamen();return{...tvPal(),text:TV.text,vib:TV.vib,name:n.name,titel:n.titel,zeilen:tvZl,clip:tvClipB,motiv:tvMotiv()}}
 const tvBereit=()=>!!(TVD&&song&&tvKey===regKey());
 function tvBau(){if(!TVT)return;TVD=stDaten(TVS,song.start,song.end,TVT,TVT.spitzen,song.an.dur,{bpm:curBpm(),downs:song.an.downs})}
 
 /* ---- Schritt öffnen: Text, Projekt und Ton zur Song-Stelle holen ---- */
 async function tvSetup(){if(!song){goStep('song');return}const k=regKey(),me=++tvSeq,id=song.id;$('tvStage').classList.toggle('laedt',k!==tvKey);if(k!==tvKey){tvStop();tvT=0;tvMsg('Lade …')}tvUI();
- try{if(tvPend){const f=tvPend;tvPend=null;await tvDatei(f,true)}if(me!==tvSeq)return;if(k!==capsFor)await memLoad();
+ try{if(tvPend){const f=tvPend;tvPend=null;await tvDatei(f,true)}if(me!==tvSeq)return;if(k!==capsFor)await memLoad();await tvSongText();
   if(k!==tvKey||!TVT){const vor=Math.min(song.start,2.5),[S,b]=await Promise.all([api('/api/studio',{song:id}),fetch('/api/studio/ton?id='+encodeURIComponent(id)+'&a='+(song.start-vor)+'&b='+(song.end+.5)).then(r=>{if(!r.ok)throw Error('Ton nicht lesbar');return r.arrayBuffer()}),tvSchrift()]);
    if(me!==tvSeq||!song||regKey()!==k)return;TVS=S&&S.projekt?S:null;TVT=Object.assign(tvWav(b),{vor,spitzen:tvSpitzen()});tvKey=k;tvBau()}
   if(me!==tvSeq)return;tvZl=tvZeilen();tvMsg('');$('tvStage').classList.remove('laedt');tvUI();tvBilder();uBase('studio')}
@@ -59,7 +69,7 @@ function tvUI(){if(!song)return;const pr=TVS&&TVS.projekt,frei=!pr&&tvOhne!==son
  document.querySelectorAll('#tvFmt button').forEach(b=>b.classList.toggle('on',b.dataset.v===VFMT));const[fa,dr]=tvFarb(TV.ansicht);document.querySelectorAll('#tvFarbe button').forEach(b=>{const an=b.dataset.v===fa;b.classList.toggle('on',an);b.setAttribute('aria-pressed',an);tvStreif(b.firstElementChild,b.dataset.v,an?dr:0)});
  [['tvText','text'],['tvVib','vib']].forEach(([i,k])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.classList.toggle('on',+b.dataset.v===+TV[k])));
  $('tvTh').hidden=!(TV.text&&!tvZl.length&&tvBereit());if(document.activeElement!==$('tvName'))$('tvName').value=n.name;if(document.activeElement!==$('tvTitel'))$('tvTitel').value=n.titel;
- tvClipUI();tvGroesse();tvMal();renderStepper()}
+ tvClipUI();tvMotivUI();tvGroesse();tvMal();renderStepper()}
 function tvStreif(el,k,d){const F=stPalette(k,d).F;el.style.background='linear-gradient(90deg,'+F.map((f,i)=>f+' '+(i?40+(i-1)*15:0)+'% '+(40+i*15)+'%').join(',')+')'}
 function tvSetz(o,lab){Object.assign(TV,o);tvMerk();uPush({k:'set',el:'Tech '+Object.keys(o)[0],v:Object.values(o)[0],where:'Stil'});tvUI();if(!('ansicht'in o))tvBilder();uSync('studio',lab)}
 function tvSpuren(){const L=$('tvSp'),pr=TVS.projekt;L.innerHTML='';pr.spuren.forEach(s=>{const d=document.createElement('div'),n=document.createElement('span'),w=document.createElement('select');d.className='tvSp';n.textContent=s.name;n.title=s.name+(s.noten.length?' · '+s.noten.length+' Töne':'');w.setAttribute('aria-label','Was ist '+s.name);
@@ -77,7 +87,7 @@ function tvLeiste(){const cv=$('tvZl'),w=cv.clientWidth,h=cv.clientHeight,d=devi
  c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);c.drawImage(cv._b,0,0);c.fillStyle='#ffd60a';c.fillRect(Math.min(cv.width-2*d,tvT/L*cv.width),0,2*d,cv.height);$('tvUhr').textContent=erUhr(tvT)+' / '+erUhr(L)}
 // kleine Bilder der Ansichten: dein Song, deine Farben, eine Stelle, an der etwas los ist
 let tvBT=0;function tvBilder(){clearTimeout(tvBT);tvBT=setTimeout(async()=>{if(!tvBereit()||STEP!=='studio')return;const[W,H]=TV_GR[VFMT]||TV_GR.reel,quer=W>H*1.05,b=quer?300:170,h=Math.round(b*H/W),me=tvBT,T=TVD.toene.filter(n=>n.t>.5&&n.t<TVD.L-1).map(n=>n.t),t=T.length?T[Math.floor(T.length*.4)]+.09:TVD.L*.4;$('tvAns').classList.toggle('quer',quer);
-  for(const x of $('tvAns').children){if(me!==tvBT||!tvBereit())return;if(tvLauf){tvBilder();return}const cv=x.firstElementChild;cv.width=b;cv.height=h;stMale(cv.getContext('2d'),b,h,t,TVD,Object.assign(tvOpt(),tvPal(x.dataset.v)));
+  for(const x of $('tvAns').children){if(me!==tvBT||!tvBereit())return;if(tvLauf){tvBilder();return}const cv=x.firstElementChild;cv.width=b;cv.height=h;stMale(cv.getContext('2d'),b,h,t,TVD,Object.assign(tvOpt(),tvPal(x.dataset.v),{motiv:tvMotiv(x.dataset.v)}));
    await new Promise(r=>setTimeout(r,0))}},120)}
 function tvStop(){const l=tvLauf;tvLauf=null;if(l){if(l.n>30){const s=(performance.now()-l.p0)/1000;ev('tech_vorschau',{ansicht:TV.ansicht,proSek:Math.round(l.n/s),laengsteMs:Math.round(l.ma),ton:+(l.src.context.currentTime-l.c0).toFixed(2),uhr:+s.toFixed(2)})}cancelAnimationFrame(l.raf);try{l.src.onended=null;l.src.stop()}catch(e){}}$('tvPlay').classList.remove('spielt')}
 function tvPlay(){if(tvLauf){tvStop();tvMal();return}if(!tvBereit())return;const A=ac();A.resume();if(!TVT.buf){const b=TVT.buf=A.createBuffer(2,TVT.l.length,TVT.sr);b.copyToChannel(TVT.l,0);b.copyToChannel(TVT.r,1)}
@@ -94,6 +104,7 @@ Object.entries(ST_FARBEN).forEach(([k,f])=>{const b=document.createElement('butt
 [['tvText','text','Text'],['tvVib','vib','Vibration']].forEach(([i,k,n])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.onclick=()=>tvSetz({[k]:+b.dataset.v},n)));
 $('tvClipF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;tvMsg('„'+f.name+'“ wird vorbereitet …');let j;try{j=await(await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f})).json()}catch(x){j={error:'Hochladen hat nicht geklappt.'}}tvMsg(j.error||'');if(j.clip){tvClips=[j.clip].concat((tvClips||[]).filter(c=>c.id!==j.clip.id));tvSetz({clip:j.clip.id},'Clip')}};
 ['tvName','tvTitel'].forEach(i=>{$(i).addEventListener('input',()=>{if(!song)return;const n=TVN[song.name]={name:$('tvName').value,titel:$('tvTitel').value};if(i==='tvName')TV.name=n.name;tvMerk();if(!tvLauf)tvMal()});$(i).addEventListener('change',()=>uSync('studio','Name'))});
+$('tvMo').onchange=()=>{const v=$('tvMo').value,mo={...TV.mo};if(v!=='aus'){if(v)mo[song.name]=v;else delete mo[song.name]}tvSetz({mo,moAus:v==='aus'?1:0},'Figur')};document.querySelectorAll('#tvMst button').forEach(b=>b.onclick=()=>tvSetz({mst:{...TV.mst,[TV.ansicht]:b.dataset.v}},'Figur'));
 $('tvTausch').onclick=()=>{const[f,d]=tvFarb(TV.ansicht);tvSetz({je:{...TV.je,[TV.ansicht]:[f,(d+1)%6]}},'Farben')};
 $('tvPlay').onclick=tvPlay;$('tvThB').onclick=()=>goStep('text');$('tvOhneB').onclick=()=>{tvOhne=song.id;tvUI();tvBilder()};
 document.querySelectorAll('.tvFile').forEach(x=>x.onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)tvDatei(f)});
@@ -105,7 +116,7 @@ async function tvGo(){if(!song){goStep('song');return}if(!tvBereit()){tvSetup();
  if(TVD.L>180){tvMsg('Höchstens 3 Minuten. Kürz den Ausschnitt im Schritt „Song“.');return}
  const O=tvOpt(),D=TVD;if(!tvClipFuer()||!TV.clip)O.clip=null;const S={id:song.id,start:song.start,end:song.end,name:song.name},C=TV.text?capsClean():[],an=TV.ansicht,fm=VFMT;$('log').textContent='';$('barI').style.width='0';busyUI('Malt dein Tech-Video …');let z='',e=null;
  try{e=await tvExport(D,O,fm,(t,p)=>{if(t!==z){z=t;$('log').textContent=t;const x=$('stage').querySelector('.empty span');if(x)x.textContent=t}$('barI').style.width=p+'%'})}catch(x){api('/api/motor/log',{m:'Tech-Video ging nicht: '+(x.message||x)}).catch(()=>{});if(jobRun)jobNein('Das Video ließ sich hier nicht bauen ('+(x.message||x)+').');return}
- if(!e||!jobRun)return;const r=await api('/api/studio/bauen',Object.assign(e,{song:S,fmt:fm,ansicht:an,farbe:O.farbe,dreh:O.dreh,text:O.text,titel:O.titel,captions:C}));if(r.error)return jobNein(r.error);jobGo(r.id)}
+ if(!e||!jobRun)return;const r=await api('/api/studio/bauen',Object.assign(e,{song:S,fmt:fm,ansicht:an,farbe:O.farbe,dreh:O.dreh,text:O.text,titel:O.titel,motiv:O.motiv?O.motiv.k+'/'+O.motiv.stil:'',captions:C}));if(r.error)return jobNein(r.error);jobGo(r.id)}
 // kleines Bild der Leinwand (Flächenmittel) zum Vergleich mit der fertigen Datei
 function tvKlein(cv,w,h){let q=cv;while(q.width>=w*2&&q.height>=h*2){const k=document.createElement('canvas');k.width=Math.max(w,q.width>>1);k.height=Math.max(h,q.height>>1);k.getContext('2d').drawImage(q,0,0,k.width,k.height);q=k}const k=document.createElement('canvas');k.width=w;k.height=h;const g=k.getContext('2d');g.drawImage(q,0,0,w,h);return btoa(String.fromCharCode(...g.getImageData(0,0,w,h).data.filter((v,i)=>i%4<3)))}
 async function tvExport(D,O,fm,say){for(const nur of['','voll']){const e=await tvExportWache(D,O,fm,say,nur);if(!e)return null;

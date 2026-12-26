@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.82
+# Stand 26.12.2026 – v2.83
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.82 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.83 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.83
+- Tech-Video: Figur zum Songtext in allen sechs Stilen (`83_studio_figuren.js`, `83_studio_motiv.js`), 45 Figuren, Low-Poly oder ASCII. Mit eigenem Clip in „Wellen“/„Code“ gibt es keine Figur.
+- Auf dem Mac noch nicht gesehen: Tempo der Vorschau, Wortwahl an seinen echten Texten.
 
 ## Neu in v2.82
 - Tech-Video: „abgehackt“ meinte den Bildaufbau (seine zwei Bilder: Saiten und Ringe endeten an der unsichtbaren Kante der sicheren Zone). Motive laufen jetzt durchs ganze Bild, `m.Z` gilt nur noch
