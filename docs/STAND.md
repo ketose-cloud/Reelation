@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.79
+# Stand 26.12.2026 – v2.80
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.79 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.80 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.80
+- Tech-Video, Stil „Wolken“ (`83_studio_wolken.js`) nach seinem Bild mit den Farbwolken, Palette „Licht“. „Sand“ ist raus (Gabriel: „bis auf das mit diesem Labyrinth gefallen die mir jetzt alle“),
+  bleibt in der Git-Geschichte bei v2.79. Sechs Stile.
+- Offen: Gabriel meldete, dass Vorschau und Video auf dem Mac „komisch aussehen, auch vom MIDI“. Sein letzter Bericht war v2.77 mit 5:4 (in v2.78 behoben). In WebKitGTK läuft alles im Takt.
+  Im nächsten Bericht nachsehen: „TECH-VIDEO: Datei gegen Vorschau“ und `tech_vorschau` (Bilder je Sekunde, Ton gegen Uhr).
 
 ## Neu in v2.79
 - Tech-Video: Gabriel fand v2.77 „lieblos“, den Namen „viel zu weit drunten“ und den Text „immer an der gleichen Stelle“. Jetzt hat jeder Stil seinen eigenen Satz,

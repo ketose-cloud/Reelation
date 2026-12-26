@@ -687,6 +687,12 @@
 - [x] `VideoFrame` ohne Füllbytes (`mmDicht`), Farbprobe mit krummer Breite, keine Look-Vorschau für Tech-Videos
 - [ ] Auf dem Mac: Tech-Video und Mini in 5:4 ansehen
 
+## v2.80 – Tech-Video: Stil „Wolken“ (2026-12-26)
+- [x] Farbwolken je Ton, Text an der Linie, Palette „Licht“, alle Formate
+- [x] „Sand“ raus, Datei wird gegen die Vorschau geprüft
+- [ ] Bestätigung vom Mac: Vorschau und Video sauber und im Takt?
+- [ ] Idee: weitere Szenen aus Zeichen für „Code“ (sein Fund ascii-magic.com, laut Seite MIT)
+
 ## v2.79 – Tech-Video: jeder Stil mit eigener Komposition (2026-12-26)
 - [x] Text im Motiv (Saiten, Wellen, Schrift, Ringe, Sand), Name oben, Serifen-Kursive als zweite Schrift
 - [ ] Rückmeldung von Gabriel, Tempo von „Sand“ auf dem Mac (im Container rund 100 ms je Bild)

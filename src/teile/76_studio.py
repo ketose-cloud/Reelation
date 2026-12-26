@@ -562,6 +562,33 @@ def studio_ton(sid, a, b):
             os.remove(p)
 
 
+def studio_bild(o):
+    """H.264 aus dem Fenster unverändert übernehmen und als Rec. 709 kennzeichnen."""
+    return ["-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
+            % (1 if o.get("voll") else 0)]
+
+
+def studio_pruefen(o):
+    """v2.80: Kommt das Bild so in der Datei an, wie das Fenster es gemalt hat? (Safari hat 5:4 schon einmal schräg gespeichert.)"""
+    roh = os.path.join(motor_dir(), os.path.basename(str(o.get("roh") or "")))
+    if not os.path.isfile(roh):
+        return {"ok": False, "ab": "Datei fehlt"}
+    fps, mp4 = int(o.get("fps") or 60), roh + ".mp4"
+    try:
+        run_ff(["-r", str(fps), "-f", "h264", "-i", roh] + studio_bild(o) + [mp4])
+        ab = motor_probe(mp4, o, fps)
+    except (RuntimeError, OSError, ValueError) as e:
+        logline("TECH-VIDEO: Prüfung ging nicht (%r)" % e)
+        return {"ok": True, "ab": None}
+    finally:
+        if os.path.isfile(mp4):
+            os.remove(mp4)
+    logline("TECH-VIDEO: Datei gegen Vorschau, Abweichung %.1f" % ab)
+    if ab > 14:
+        os.remove(roh)
+    return {"ok": bool(ab <= 14), "ab": round(float(ab), 1)}
+
+
 def studio_bauen(job):
     """Das Bild kommt fertig aus dem Fenster (H.264) – hier kommt der Ton in voller Güte dazu."""
     o = job.opts
@@ -576,8 +603,7 @@ def studio_bauen(job):
     out = os.path.join(OUT, name)
     job.say("Ton dazu …", 94)
     run_ff(["-r", str(fps), "-f", "h264", "-i", roh, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L),
-            "-c:v", "copy", "-bsf:v", "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=%d"
-            % (1 if o.get("voll") else 0), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
+            *studio_bild(o), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
     os.remove(roh)
     save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip")}, "segs": [], "sources": []})
     save_json(base_paths(out)[1], {"tech": 1, "captions": o.get("captions") or [], "capstyle": {}, "lofi": "aus"})

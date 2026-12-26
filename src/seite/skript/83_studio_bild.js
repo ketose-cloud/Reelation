@@ -8,13 +8,14 @@
 const ST_FARBEN={
  papier:{n:'Papier',f:['#ebe9e3','#171614','#e5401a','#a67c1e','#4f7f8f']},
  weiss:{n:'Weiß',f:['#ffffff','#0b0b0b','#0b0b0b','#e0311c','#1f4fe0']},
+ licht:{n:'Licht',f:['#f8f6f6','#0c0a10','#1fa04c','#6b2df5','#ff5a1c']},
  nebel:{n:'Nebel',f:['#dde4e4','#10181b','#0b8fb0','#d8503a','#5a55b8']},
  rosa:{n:'Rosa',f:['#f1dcdd','#2b1118','#d11a56','#7a4fc4','#c95f22']},
  nacht:{n:'Nacht',f:['#0c0c0b','#ece7da','#ff5a2b','#4fa3bb','#9a89e6']},
  tinte:{n:'Tinte',f:['#0a1230','#e4eaf6','#7fb2ff','#f3b07c','#a48ff0']},
  glut:{n:'Glut',f:['#170504','#ffdcb4','#ee3f1c','#e79a3c','#7fa9b5']},
  wald:{n:'Wald',f:['#0f1f1a','#e2eadf','#a4d68c','#e0b765','#62b0aa']}};
-const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'nebel'},sand:{n:'Sand',std:'nacht'},code:{n:'Code',std:'nacht'}};
+const ST_ANS={blatt:{n:'Saiten',std:'papier'},wellen:{n:'Wellen',std:'glut'},schrift:{n:'Schrift',std:'papier'},koerper:{n:'Ringe',std:'nebel'},wolken:{n:'Wolken',std:'licht'},code:{n:'Code',std:'nacht'}};
 const stHell=h=>{const v=[1,3,5].map(i=>{const x=parseInt(h.slice(i,i+2),16)/255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*v[0]+.7152*v[1]+.0722*v[2]},stKon=(a,b)=>{const x=stHell(a),y=stHell(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
 const stMisch=(a,b,p)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-p)+parseInt(b.slice(i,i+2),16)*p).toString(16).padStart(2,'0')).join(''),stRgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),stRgba=(h,a)=>'rgba('+stRgb(h).join()+','+a+')';
 function stPalette(k,d){d=((d||0)%6+6)%6;const P=(ST_FARBEN[k]||ST_FARBEN.papier).f,um=d&1,z=d>>1,bg=um?P[1]:P[0],ink=um?P[0]:P[1],les=f=>{let g=f;for(let i=0;i<8&&stKon(g,bg)<2.6;i++)g=stMisch(g,ink,.16);return g},N=[2,3,4].map(i=>les(P[2+(i-2+z)%3])),F=[bg,ink,...N],g=p=>stMisch(bg,ink,p);
@@ -74,8 +75,6 @@ class StMal{
  serif(px){this.c.font='400 '+px+"px 'rgt-serif','Iowan Old Style',Georgia,serif"}
  // Songtext in kleinen Gruppen (kurze, schnelle Wörter zusammen): die Gruppe, die gerade gesungen wird, {ws: [{x, t}], t, bis, i}
  gruppe(zeichen=11,luecke=.42){const z=this.zeile();if(!z)return null;const G=z.gr&&z.gr.k===zeichen?z.gr:(()=>{const g=[];z.w.forEach(q=>{const l=g[g.length-1];if(l&&l.n+1+q.x.length<=zeichen&&q.t-l.t<luecke){l.ws.push(q);l.n+=1+q.x.length}else g.push({ws:[q],n:q.x.length,t:q.t})});g.forEach((q,i)=>{q.i=z.i*40+i;q.bis=g[i+1]?g[i+1].t:z.bis});return Object.assign(g,{k:zeichen})})();this.O.zeilen[z.i].gr=G;let r=null;for(const g of G)if(g.t-.04<=this.t)r=g;return r}
- // Deckkraft, die zum Rand eines Rechtecks weich auf 0 läuft
- saum(x,y,R,b){const d=Math.min(x-R[0],R[0]+R[2]-x,y-R[1],R[1]+R[3]-y)/b;return d<=0?0:d>=1?1:d*d*(3-2*d)}
  // Nachschwingen: gedämpfte Schwingung seit dem Anschlag (a = Sekunden danach), in Pixeln
  vib(a,f=13,d=.24){return a<0||a>d*6?0:Math.sin(2*Math.PI*f*a)*Math.exp(-a/d)*this.V}
  stoss(a,d=.13){return a<0||a>d*8?0:Math.exp(-a/d)}

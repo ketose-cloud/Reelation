@@ -921,6 +921,8 @@ class H(BaseHTTPRequestHandler):
             self.send_json((studio_aendern(b) if len(b) > 1 else studio_stand(b.get("song"))) or {})
         elif u.path == "/api/studio/clip":
             self.send_json(studio_clip(b.get("id")))
+        elif u.path == "/api/studio/pruefen":
+            self.send_json(studio_pruefen(b))
         elif u.path == "/api/studio/bauen":
             job_wait()
             if any(j.state == "running" for j in JOBS.values()):

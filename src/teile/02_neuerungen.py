@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.80", ["Tech-Video, neuer Stil „Wolken“: Töne warten rechts als Punkte. Trifft einer auf die Linie, blüht er als leuchtende Farbwolke mit feinem Kreis auf und zieht davon, und die Farben mischen sich",
+              "Dein Text steht dabei Wort für Wort rechts an der Linie. Dazu die neue Farbpalette „Licht“",
+              "Jedes fertige Tech-Video wird jetzt mit der Vorschau verglichen. Kommt das Bild verzerrt heraus, rechnet Reelation es von selbst auf einem anderen Weg neu",
+              "Der Stil „Sand“ ist raus"]),
     ("2.79", ["Tech-Video: Der Name steht jetzt oben, der Titel kursiv daneben. Und dein Text gehört in jedem Stil zum Bild, statt immer an derselben Stelle zu stehen",
               "„Saiten“: Deine Zeile drückt die Saiten auseinander und steht dazwischen, jede Zeile an einer anderen Stelle. „Wellen“: Hinter den Bergen steht eine Sonne, und die Wörter gehen davor auf",
               "„Schrift“ setzt jede Zeile anders: von unten, von oben oder als Plakat mit kleinen kursiven Wörtern dazwischen. „Ringe“: Das gesungene Wort steht in der Mitte, die Ringe haben Licht und Schatten",
