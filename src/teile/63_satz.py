@@ -396,7 +396,7 @@ def cap_masks(text, style, W, H, reveal=None):
         keys = [key] * len(lines)
         sizes = [s] * len(lines)
     # Höhe begrenzen (mehrere Zeilen in Plakat-Größe würden das halbe Bild zudecken)
-    est = sum(s * (0.75 if P["case"] == "upper" else 1.0) * sy * (1 + P.get("gap", 0.2)) for s in sizes)
+    est = sum(s * P.get("hoch", 0.75 if P["case"] == "upper" else 1.0) * sy * (1 + P.get("gap", 0.2)) for s in sizes)
     if est > 0.4 * H and not P.get("solo"):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)

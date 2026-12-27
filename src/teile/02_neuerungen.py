@@ -1,4 +1,5 @@
 CHANGELOG = [
+    ("2.89", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.88", ["„Untereinander“ zeigt jetzt ganze Sätze: Reelation legt deine Zeilen nach Sinn, Pausen, Reim und Takt zusammen, statt stur immer zwei",
               "„Zeilen zusammen“ (vorher „Zwei Zeilen zusammen“) trennt bei allen Schriften nach Sinn. Eine Zeile, die für sich steht, bleibt allein",
               "Plakat und Mix verteilen die Wörter nach Sinn auf höchstens drei Reihen, dadurch ist die Schrift bei langen Zeilen größer",

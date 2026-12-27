@@ -30,6 +30,8 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "geistmono": ("Geist Mono", "ofl/geistmono/GeistMono[wght].ttf", 1.0, 400, 1.0),
     # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
     "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
+    # v2.89 Sternchen (Beispielbild 28.12. „normalize glazing …“): eigene Schrift, gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
+    "stern":   ("Reelation Sternchen", "schriften/ReelationSternchen.ttf", 1.0, 0, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -47,7 +49,7 @@ CAP_SOLID = {"weiss": "#f4f4f0", "creme": "#f3e6cc", "schwarz": "#111111"}
 CAP_FLASH_STEP = 0.34    # Flash: Farbwechsel alle 0,34 s (unter 3 pro Sekunde – Grenze für Lichtempfindliche)
 CAP_FLASH_NEON = "#ff1fd2"   # Flash im Neon-Stil: satte Grundfarbe – der weiße Kern hält die Lesbarkeit
 CAP_LOOKS = ("vhs", "clean", "spaced", "glow", "outline", "neon", "raster", "soft", "marker", "copy",
-             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "turm", "film", "filmgelb", "filmfein", "filmclean", "filmbox", "filmmono", "filmvhs")
+             "crt", "plakat", "sticker", "gotik", "mix", "digital", "fill", "streu", "turm", "stern", "film", "filmgelb", "filmfein", "filmclean", "filmbox", "filmmono", "filmvhs")
 # v2.15 – Bericht 08.12. 19:15: „wir brauchen keine 27 Stile, sondern 3, die richtig gut sind“ + Beispielbilder:
 # weiche Arial im Blocksatz (klein geschrieben, leicht unscharf), Edding-Handschrift, Kopierer-Schrift mit Scan-Schlieren.
 # v2.26 – Bericht 11.12. 22:29 + Beispielbilder („kombiniere Types, forme richtig geile Schrift-Profile und Anzeige-Muster“):
@@ -76,6 +78,8 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
+    # v2.89 Sternchen: Pixel-Serifen mit kleinen Sternen, klein geschrieben, kurze Reihen mit viel Luft dazwischen
+    "stern":   {"font": "stern", "case": "lower", "per": (3, 16), "maxw": 0.75, "cap": 0.155, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
     "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
@@ -85,7 +89,7 @@ CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2), "filmvhs": (6, 0.1)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
-                 "filmgelb": ("#f5d142",), "filmfein": ("#fbf8f1",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",), "turm": ("#fdf7b8",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
+                 "filmgelb": ("#f5d142",), "filmfein": ("#fbf8f1",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",), "turm": ("#fdf7b8",), "stern": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
 CAP_ACCENT = "#ff2a3a"                            # Mix: rote Schreibschrift (wie „Destiny“, „Girls Don't Cry“)
 # v2.37 – „Mix ist kacke, dass es immer die gleiche Farbe ist – so 4 Farben wählen“: Farbe der Schreibschrift (style.acc), „wechsel“ = je Zeile eine
 CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "#3fe0ff"}
@@ -104,7 +108,14 @@ def font_path(key):
         if os.path.isfile(local):
             shutil.copyfile(local, dst)
             return dst
-    for base in ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/"):
+    basen = ("https://raw.githubusercontent.com/google/fonts/main/", "https://github.com/google/fonts/raw/main/")
+    if rel.startswith("schriften/"):                     # eigene Schrift: aus dem Repo der App, beim Entwickeln gleich vom Ordner daneben
+        basen = ("https://raw.githubusercontent.com/ketose-cloud/Reelation/main/", "https://github.com/ketose-cloud/Reelation/raw/main/")
+        lokal = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), rel)
+        if os.path.isfile(lokal):
+            shutil.copyfile(lokal, dst)
+            return dst
+    for base in basen:
         try:
             return download(base + urllib.parse.quote(rel), dst)
         except Exception as e:
