@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.91", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
+              "„Im Wechsel“ nimmt jedes Mal eine andere Art und lässt weg, was zum Bild nicht passt. „Öfter“ setzt alle paar Sekunden einen Akzent, du kannst auch eine Art fest wählen",
+              "Akzente gibt es auch im Mini-Musikvideo, je Stück"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),

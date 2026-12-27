@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Akzente (v2.90)
+# ---------------------------------------------------------------- Akzente (v2.91)
 # Nachricht 27.12. + Aufnahme: „so subtle … von der Unterschiedlichkeit, was man so machen kann“. Im Beispiel läuft das Bild fast immer sauber, nur auf
 # einem Schnitt oder Schlag passiert für eine halbe Sekunde etwas, und jedes Mal etwas anderes. Genau das ist hier ein „Akzent“:
 #   zug     – das Bild reißt am Motiv auf und zieht es in die Breite (aus dem Auto wird eine Stretchlimo), dann federt es zurück
@@ -31,6 +31,21 @@ def akz_treffer(n, fps, schnitte, takt, mix, start=0):
     return [(t, AKZ_ARTEN[(start + i) % len(AKZ_ARTEN)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
 
 
+def akz_passt(art, m):
+    """Sieht die Art auf so einem Bild nach etwas aus? m = color_stats() der Einstellung (y Helligkeit, sy Kontrast, sat Farbigkeit)."""
+    if not m:
+        return True
+    if art == "stoss":
+        return m["y"] < .62                               # ein helles Bild wird nur eine weiße Fläche
+    if art == "roehre":
+        return m["y"] < .62 and m["sat"] > .05            # lebt von der Farbe
+    if art == "hoch":
+        return m["sy"] > .11                              # ohne Unterschiede im Bild sind die Säulen eine graue Wand
+    if art == "negativ":
+        return m["sy"] > .08
+    return True
+
+
 def akz_stellen(picks, grid, drop, stufe, art, fps=30):
     """Video + Text, Squash: jeder Treffer ist eine eigene kurze Stelle [(erstes Bild, Ende-Bild, ("akzente", Art), [Schnitt])] wie bei mosh_stellen().
     Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt."""
@@ -55,11 +70,13 @@ def akz_stellen(picks, grid, drop, stufe, art, fps=30):
             if all(abs(f - t) >= luft for t in T):
                 T.append(f)
     T.sort()
-    if art == "mix":                                      # jede Runde alle sieben, neu gemischt, nie zweimal dieselbe hintereinander; hängt nur am Schnitt
+    if art == "mix":                                      # erst die, die noch nicht dran waren und zum Bild passen; hängt nur an Schnitt und Farbmessung aus dem Rezept
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
-        while len(arten) < len(T):
-            x = r.sample(AKZ_ARTEN, len(AKZ_ARTEN))
-            arten += x[1:] + x[:1] if arten and x[0] == arten[-1] else x
+        for t in T:
+            m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if not arten or a != arten[-1]]
+            gut = [a for a in reihe if akz_passt(a, m)]
+            arten.append(min(gut or reihe, key=arten.count))
     else:
         arten = [art] * len(T)
     aus = []

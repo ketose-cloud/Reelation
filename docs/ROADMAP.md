@@ -743,3 +743,8 @@
 - [x] 16 Ansichten, Text an/aus, sechs Farbwelten, Export über den Bildmotor
 - [ ] Auf dem Mac prüfen: Tempo der Vorschau, Dauer des Exports, Vibration
 - [ ] Vielleicht: Tinte/Rauch, neblige 3D-Räume, eigene Fotos in den Feldern
+
+## v2.91 – Akzente (2026-12-28)
+- [x] Sieben kurze Akzente auf Schnitten, im Wechsel und passend zu Helligkeit, Kontrast und Farbe
+- [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)
+- [ ] An „Passend“ anhängen, sobald es ausgeliefert ist

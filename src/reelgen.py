@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.90"
+VERSION = "2.91"
 
 
 CHANGELOG = [
+    ("2.91", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
+              "„Im Wechsel“ nimmt jedes Mal eine andere Art und lässt weg, was zum Bild nicht passt. „Öfter“ setzt alle paar Sekunden einen Akzent, du kannst auch eine Art fest wählen",
+              "Akzente gibt es auch im Mini-Musikvideo, je Stück"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
@@ -8321,7 +8324,7 @@ WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeic
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.90: 56_akzente.py, statt einer Farbe die Art
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.91: 56_akzente.py, statt einer Farbe die Art
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
 _RISS_RAMPE = {"blau": ((0, 0, .02), (0, .02, .30), (.02, .10, 1.), (.35, .72, 1.), (1, 1, 1)), "rot": ((.02, 0, .01), (.34, 0, .06), (1., .06, .22), (1., .42, .62), (1, 1, 1)),
@@ -8884,7 +8887,7 @@ def wirk_bild(frames, art, farbe, text=""):
     return bio.getvalue()
 
 
-# ---------------------------------------------------------------- Akzente (v2.90)
+# ---------------------------------------------------------------- Akzente (v2.91)
 # Nachricht 27.12. + Aufnahme: „so subtle … von der Unterschiedlichkeit, was man so machen kann“. Im Beispiel läuft das Bild fast immer sauber, nur auf
 # einem Schnitt oder Schlag passiert für eine halbe Sekunde etwas, und jedes Mal etwas anderes. Genau das ist hier ein „Akzent“:
 #   zug     – das Bild reißt am Motiv auf und zieht es in die Breite (aus dem Auto wird eine Stretchlimo), dann federt es zurück
@@ -8917,6 +8920,21 @@ def akz_treffer(n, fps, schnitte, takt, mix, start=0):
     return [(t, AKZ_ARTEN[(start + i) % len(AKZ_ARTEN)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
 
 
+def akz_passt(art, m):
+    """Sieht die Art auf so einem Bild nach etwas aus? m = color_stats() der Einstellung (y Helligkeit, sy Kontrast, sat Farbigkeit)."""
+    if not m:
+        return True
+    if art == "stoss":
+        return m["y"] < .62                               # ein helles Bild wird nur eine weiße Fläche
+    if art == "roehre":
+        return m["y"] < .62 and m["sat"] > .05            # lebt von der Farbe
+    if art == "hoch":
+        return m["sy"] > .11                              # ohne Unterschiede im Bild sind die Säulen eine graue Wand
+    if art == "negativ":
+        return m["sy"] > .08
+    return True
+
+
 def akz_stellen(picks, grid, drop, stufe, art, fps=30):
     """Video + Text, Squash: jeder Treffer ist eine eigene kurze Stelle [(erstes Bild, Ende-Bild, ("akzente", Art), [Schnitt])] wie bei mosh_stellen().
     Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt."""
@@ -8941,11 +8959,13 @@ def akz_stellen(picks, grid, drop, stufe, art, fps=30):
             if all(abs(f - t) >= luft for t in T):
                 T.append(f)
     T.sort()
-    if art == "mix":                                      # jede Runde alle sieben, neu gemischt, nie zweimal dieselbe hintereinander; hängt nur am Schnitt
+    if art == "mix":                                      # erst die, die noch nicht dran waren und zum Bild passen; hängt nur an Schnitt und Farbmessung aus dem Rezept
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
-        while len(arten) < len(T):
-            x = r.sample(AKZ_ARTEN, len(AKZ_ARTEN))
-            arten += x[1:] + x[:1] if arten and x[0] == arten[-1] else x
+        for t in T:
+            m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if not arten or a != arten[-1]]
+            gut = [a for a in reihe if akz_passt(a, m)]
+            arten.append(min(gut or reihe, key=arten.count))
     else:
         arten = [art] * len(T)
     aus = []
