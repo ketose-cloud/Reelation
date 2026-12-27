@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baut schriften/ReelationSternchen.ttf: eine Pixel-Serifenschrift mit kleinen Sternchen an den Buchstaben (v2.89).
+"""Baut schriften/ReelationSternchen.ttf: eine Pixel-Serifenschrift mit kleinen Sternchen an den Buchstaben (v2.90).
 
 Vorlage ist Gabriels Bild vom 28.12. („normalize glazing / real / fucking talent“). Die Schrift darauf war nirgends zu finden, deshalb eine eigene:
 EB Garamond (OFL) schmal und fett auf ein grobes Raster gesetzt, dazu je Buchstabe feste Sterne mit offener Mitte. Wo und wie groß sie sitzen, ist

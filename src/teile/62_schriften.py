@@ -30,7 +30,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "geistmono": ("Geist Mono", "ofl/geistmono/GeistMono[wght].ttf", 1.0, 400, 1.0),
     # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
     "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
-    # v2.89 Sternchen (Beispielbild 28.12. „normalize glazing …“): eigene Schrift, gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
+    # v2.90 Sternchen (Beispielbild 28.12. „normalize glazing …“): eigene Schrift, gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
     "stern":   ("Reelation Sternchen", "schriften/ReelationSternchen.ttf", 1.0, 0, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
@@ -78,7 +78,7 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.89 Sternchen: Pixel-Serifen mit kleinen Sternen, klein geschrieben, kurze Reihen mit viel Luft dazwischen
+    # v2.90 Sternchen: Pixel-Serifen mit kleinen Sternen, klein geschrieben, kurze Reihen mit viel Luft dazwischen
     "stern":   {"font": "stern", "case": "lower", "per": (3, 16), "maxw": 0.75, "cap": 0.155, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
