@@ -743,3 +743,6 @@
 - [x] 16 Ansichten, Text an/aus, sechs Farbwelten, Export über den Bildmotor
 - [ ] Auf dem Mac prüfen: Tempo der Vorschau, Dauer des Exports, Vibration
 - [ ] Vielleicht: Tinte/Rauch, neblige 3D-Räume, eigene Fotos in den Feldern
+
+- [x] Effekte nach Bild und Song setzen statt nur nach Takt (v2.88, „Passend“)
+- [ ] „Passend“ an seinen Berichten nachstellen: Welche Vorschläge behält er, welche tippt er weg? (`PASSEND:` im Log)

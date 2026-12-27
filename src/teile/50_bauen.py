@@ -416,9 +416,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
-    stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
+    note, o["_wo"] = None, []
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.88: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+        job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
+        note = passt_mass(picks, grid, drop, o)
+    if note and o["mosh"] == "passt":
+        o["wirk"], stellen = passt_plan(picks, grid, drop, note, o.get("wirk") or {})
+        wahl = wirk_wahl(o["wirk"])
+    else:
+        stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl, note and (lambda f: note(wahl[0] if wahl else "mosh", f)))   # v2.71: Datamosh
+    if note:
+        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else note(wahl[0] if wahl else "mosh", a)[2]} for a, b, _, _ in stellen]
     if stellen:
-        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s" % (a / 30.0, b / 30.0) for a, b, _, _ in stellen), tag))
+        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, " (%s)" % o["_wo"][k]["t"] if o["_wo"] and o["_wo"][k]["t"] else "") for k, (a, b, _, _) in enumerate(stellen)), tag))
     fahrt = trans if wahl else mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals

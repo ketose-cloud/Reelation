@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.88", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
+              "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
+              "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",
+              "Auch „Drop“ und „Öfter“ achten jetzt darauf, ob das Bild den Effekt trägt"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
