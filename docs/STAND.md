@@ -1,4 +1,4 @@
-# Stand 27.12.2026 – v2.89
+# Stand 28.12.2026 – v2.89
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
@@ -15,6 +15,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 ## Neu in v2.89
 - Mehrere Clips auf einmal reinziehen: alle sofort verschoben, je eine Kachel „in Arbeit“, zwei gleichzeitig vorbereitet (`own_ziehen()`, `_zieh_lauf()`).
 - Verschieben (v2.65) vom Mac bestätigt (Bericht 27.12. 22:39). Ob das Fenster nur eine Datei bekam, steht ab jetzt im Log: „REINGEZOGEN: … im Fenster, … vom Finder“.
+
+## Neu in v2.88
+- Gabriel zur gelben Schrift („Untereinander“): „cool, aber die Aufteilung war völlig joppe“. Zeilen werden jetzt nach Sinn zusammengelegt (`satzGruppen()`), Plakat/Mix/Vollschreiben brechen nach Sinn um.
+- Im nächsten Bericht nachsehen, ob er „Untereinander“ jetzt behält (Text-Stil danach nicht mehr gewechselt) und ob er „Zeilen zusammen“ bei anderen Schriften anschaltet.
 
 ## Neu in v2.87
 - Anzeige „Tippen“ gleichmäßiger, Vertipper auch in schnellen Zeilen (`tipp_plan()`, `tipp_fehler()`). Gabriel fand es vorher „bissl hackelig, aber schon sehr nah dran“: nur noch fein nachstellen.

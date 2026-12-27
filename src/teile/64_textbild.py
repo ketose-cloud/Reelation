@@ -132,7 +132,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     words = [w for l, _ in lines for w in l]
     if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
         if CAP_PROF[style.get("look")].get("solo"):     # Säule: die erste Zeile sind mehrere Wörter untereinander
-            return [(0.0, ("w", len(str(text).split("/")[0].split()))), (r2 - a, None)]
+            teile = [len(x.split()) for x in str(text).split("/") if x.strip()]
+            zeit = [float(ws[sum(teile[:k])]) - a for k in range(1, len(teile))] if ws and len(ws) == sum(teile) else [r2 - a]
+            out = [(0.0, ("w", teile[0]))]              # v2.88: auch mehr als zwei Zeilen – jede kommt, wenn du sie rappst
+            for k, t in enumerate(zeit):
+                if t < dur - 0.1:
+                    n_ = sum(teile[:k + 2])
+                    out.append((max(out[-1][0] + 0.034, t), ("w", n_) if k + 1 < len(zeit) else None))
+            return out if out[-1][1] is None else out[:-1] + [(out[-1][0], None)]
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
     if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
         out, n = [], len(words)

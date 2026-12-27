@@ -87,7 +87,13 @@ def fill_satz(words, g, k, prev, rnd, bonus=0.0):
         S = min(width / mx, hoch / (capr + (nl - 1) * 1.1 + 0.1), FILL_SMAX * g["ref"] / k)
         big, voll = S * k / g["ref"], S * (capr + (nl - 1) * 1.1) / hoch
         flat = [1 - x / mx for x in br[:-1]] + [0.4 * (1 - br[-1] / mx)]
-        pt = 3.0 * min(big, 0.5) + 1.0 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        pt = 3.0 * min(big, 0.5) + 1.4 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        i = 0
+        for c, x in zip(lens[:-1], br):                  # v2.88: keine Reihe endet auf „die/auf/mein“, kein kurzes Wort allein mitten im Text („zu“)
+            i += c
+            w = norm_word(words[i - 1])
+            pt -= 0.4 if w in ENG_WORDS else 0.05 if w in FUNC_WORDS else 0
+            pt -= 0.3 if c == 1 and i > 1 and x < 0.45 * mx else 0
         if prev and abs(math.log(S / prev)) < 0.16:      # nicht zweimal dieselbe Größe
             pt -= 0.35
         if best is None or pt > best[0]:
@@ -118,7 +124,11 @@ def fill_plan(caps, W, H, style):
         words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
         if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
             kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
-            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if kurz else 0.1), 2))
+            a_, b_ = norm_word(words[-1]), norm_word(items[i + 1][0][0])
+            # v2.88: zusammen nur, was zusammengehört – sonst steht „noch schwindelfrei jetzt …“ auf einer Seite und der Satz ist zerschnitten
+            passt = b_ not in SATZ_AN and (b_ in SATZ_WEITER or a_ in SATZ_OFFEN or a_ in FUNC_WORDS)
+            sehr = items[i + 1][1][0] - items[i][1][0] < 0.5
+            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
         (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
         pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
         lines, q = [], 0

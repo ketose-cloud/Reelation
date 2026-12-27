@@ -55,7 +55,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/":
             b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
                 "__FONTS__", json.dumps({k: [v[0], "", v[2], v[3], v[4]] for k, v in FONTS.items()})).replace(
-                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).encode("utf-8")
+                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).replace("__SATZAN__", json.dumps(sorted(SATZ_AN))).replace(
+                "__SATZWEITER__", json.dumps(sorted(SATZ_WEITER))).replace("__SATZOFFEN__", json.dumps(sorted(SATZ_OFFEN))).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
