@@ -241,7 +241,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
 
 def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
-    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.90): Bild und Song
+    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.91): Bild und Song
     entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []

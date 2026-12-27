@@ -38,7 +38,7 @@ async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='e
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 // v2.73 – erst welcher Effekt, dann wann und in welcher Farbe
 const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.mosh==='passt'?'passend':r.wirk?r.wirk.a:'mosh';
-// v2.90 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
+// v2.91 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
 let wirkHin=null;
 function wirkSpring(a){const me=ER;if(!me)return;const los=()=>{if(ER!==me)return;me.v.currentTime=Math.max(0,a-1.2);me.v.play().catch(()=>{})};me.v.readyState>=1?los():me.v.addEventListener('loadedmetadata',los,{once:true})}
 function wirkWoUI(r){const d=$('wirkWo'),w=r.mosh==='voll'?[]:r.wo||[],an=(r.mosh||'aus')!=='aus';d.innerHTML='';d.hidden=!an||!w.length;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(d.hidden){wirkHin=null;return}

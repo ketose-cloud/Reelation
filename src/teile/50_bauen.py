@@ -417,7 +417,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
     note, o["_wo"] = None, []
-    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.90: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
         job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
         note = passt_mass(picks, grid, drop, o)
     if note and o["mosh"] == "passt":

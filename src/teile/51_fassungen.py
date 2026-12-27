@@ -173,7 +173,7 @@ def relook(job):
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
-        rec["o"]["_passt"] = 1                           # v2.90: ab hier zählen Bild und Song
+        rec["o"]["_passt"] = 1                           # v2.91: ab hier zählen Bild und Song
         if rec["o"]["mosh"] == "passt":
             x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
             n = max(0, int(x.get("auto") or 0))
