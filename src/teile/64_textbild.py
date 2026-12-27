@@ -377,6 +377,11 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0,
             put(np.clip(blur(m, size * 0.28) * 1.5, 0, 1) * 0.5 * boost, edge)
             put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
+    elif fx == "stern":                                  # Sternchen: scharfe Pixel, nur ein kleiner weicher Schatten wie im Beispiel
+        shadow(m, 0.05, 0.3)
+        if boost > 0.05:
+            put(blur(m, size * 0.2) * 0.55 * boost, (0, 0, 0) if not dark else (255, 255, 255))
+        put(m, rgb)
     elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
         fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
         if not dark and rgb != (244, 244, 240):
