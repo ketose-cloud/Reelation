@@ -49,14 +49,20 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.88"
+VERSION = "2.90"
 
 
 CHANGELOG = [
-    ("2.88", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
+    ("2.90", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
               "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
               "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",
               "Auch „Drop“ und „Öfter“ achten jetzt darauf, ob das Bild den Effekt trägt"]),
+    ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
+              "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
+    ("2.88", ["„Untereinander“ zeigt jetzt ganze Sätze: Reelation legt deine Zeilen nach Sinn, Pausen, Reim und Takt zusammen, statt stur immer zwei",
+              "„Zeilen zusammen“ (vorher „Zwei Zeilen zusammen“) trennt bei allen Schriften nach Sinn. Eine Zeile, die für sich steht, bleibt allein",
+              "Plakat und Mix verteilen die Wörter nach Sinn auf höchstens drei Reihen, dadurch ist die Schrift bei langen Zeilen größer",
+              "„Vollschreiben“ reißt keine Sätze mehr auseinander, und bei keiner Schrift endet eine Reihe unnötig auf „die“, „auf“ oder „mein“"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
@@ -3233,10 +3239,9 @@ def own_scan(settle=3):
                     if x["id"] == e["id"]:
                         x["src_file"] = nm
                 own_save(l2)
-    known = {e.get("src_file") for e in own_list()}
     for f, st in sorted(files.items(), key=lambda x: x[1].st_mtime):
         key = (f, st.st_size)
-        if f in known or f in OWN_BUSY or key in OWN_SKIP:
+        if f in OWN_BUSY or key in OWN_SKIP or any(e.get("src_file") == f for e in own_list()):
             continue
         OWN_BUSY.add(f)
         try:
@@ -3304,73 +3309,129 @@ def own_unique(d, name):
     return nm
 
 
+class Gezogen(list):
+    """Merkliste von pywebview (paths += Dateien) – hier weiß man zusätzlich, was zusammen losgelassen wurde."""
+    gruppe, zeit = (), 0.0
+
+    def __iadd__(self, neu):
+        neu = list(neu)
+        self.gruppe, self.zeit = tuple(p for _, p in neu), time.time()
+        del self[:-500]
+        self.extend(neu)
+        return self
+
+
 def gezogen_an():
     """v2.65: pywebview merkt sich die echten Pfade reingezogener Dateien nur, wenn jemand sie haben will."""
     try:
         from webview.dom import _dnd_state
+        _dnd_state["paths"] = Gezogen(_dnd_state["paths"])
         _dnd_state["num_listeners"] += 1
     except Exception as e:  # noqa – andere pywebview-Fassung: dann wird wie früher kopiert
         logline("Reingezogene Clips: Pfade unbekannt (%r) – es wird kopiert" % e)
 
 
-def gezogen_pfad(name, size):
-    """Wo liegt die gerade ins Fenster gezogene Datei? Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage."""
+def gezogen_gruppe(files):
+    """Alle Videos, die gerade zusammen ins Fenster gezogen wurden. Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage:
+    Mindestens eine Datei, die das Fenster nennt (Name + Größe), muss dabei sein."""
     try:
         from webview.dom import _dnd_state
-        paths = _dnd_state["paths"]
-        nfc = lambda s: unicodedata.normalize("NFC", s)
-        for i in range(len(paths) - 1, -1, -1):          # die zuletzt gezogene zuerst
-            p = paths[i][1]
-            if nfc(os.path.basename(p)) == nfc(name) and os.path.isfile(p) and os.path.getsize(p) == size:
-                del paths[i]
-                return p
-        del paths[:-500]
+        g = _dnd_state["paths"]
+        if not isinstance(g, Gezogen) or time.time() - g.zeit > 30:
+            return []
+        da = [p for p in g.gruppe if p.lower().endswith(VID_EXT) and os.path.isfile(p)]
+        if not {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in da} & {_zieh_key(n, s) for n, s in files}:
+            return []
+        g.gruppe = ()
+        return da
     except Exception as e:  # noqa
         logline("Reingezogene Clips: %r" % e)
-    return None
+        return []
 
 
-def own_ziehen(name, size):
-    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): das Original nach Reel-Clips verschieben.
-    → Antwort fürs Fenster; {"kopieren": True} = Pfad unbekannt, anderes Laufwerk oder kein Zugriff → das Fenster lädt hoch."""
-    p, d = gezogen_pfad(name, size), own_inbox()
-    if not p or os.path.islink(p) or os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
-        return {"kopieren": True}
-    von = os.path.dirname(p)
-    drin = os.path.realpath(von) == os.path.realpath(d)
-    if not drin and os.stat(p).st_dev != os.stat(d).st_dev:
-        return {"kopieren": True}                        # Speicherkarte, externe Platte: dort bleibt das Original
-    digest = file_sha1(p)
-    old = next((x for x in own_list() if x.get("sha1") == digest), None)
-    if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
-        return {"clip": own_clip(old), "dup": True}      # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
-    nm = os.path.basename(p) if drin else own_unique(d, os.path.basename(p))
-    if nm in OWN_BUSY:                                   # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
-        return {"laeuft": True}
-    ziel = os.path.join(d, nm)
-    OWN_BUSY.add(nm)
-    try:
-        if not drin:
-            try:
-                os.rename(p, ziel)
-            except OSError as e:
-                logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
-                return {"kopieren": True}
-            logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+def _zieh_key(name, size):
+    return unicodedata.normalize("NFC", name), size
+
+
+OWN_FEHLER = []                    # was beim Vorbereiten schiefging – das Fenster holt es mit /api/own ab
+_ZIEH_SEM = threading.Semaphore(2)     # zwei Clips gleichzeitig vorbereiten
+
+
+def own_ziehen(files):
+    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): Originale nach Reel-Clips verschieben.
+    v2.89 – „nur 1 auf einmal“: alle sofort verschieben, vorbereitet wird im Hintergrund; das Fenster zeigt für jeden eine Kachel.
+    files = [(Name, Größe)] aus dem Fenster → {"n", "von", "da": schon vorhandene Clips, "rest": Nummern, die das Fenster hochladen muss}."""
+    pfade, d = gezogen_gruppe(files), own_inbox()
+    logline("REINGEZOGEN: %d Dateien im Fenster, %d vom Finder" % (len(files), len(pfade)))
+    keys = {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in pfade}
+    res = {"n": 0, "von": [], "da": [], "rest": [i for i, (n, s) in enumerate(files) if _zieh_key(n, s) not in keys]}
+    gesehen = set()
+    for p in pfade:
+        name, von = os.path.basename(p), os.path.dirname(p)
+        drin = os.path.realpath(von) == os.path.realpath(d)
         try:
+            digest = file_sha1(p)
+            old = next((x for x in own_list() if x.get("sha1") == digest), None)
+            if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
+                res["da"].append(own_clip(old))          # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
+                continue
+            if digest in gesehen:
+                continue
+            gesehen.add(digest)
+            nm = name if drin else own_unique(d, name)
+            if nm in OWN_BUSY:                           # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
+                continue
+            OWN_BUSY.add(nm)
+            art = "drin" if drin else "kopieren"
+            # Speicherkarte, externe Platte, Verknüpfung, eigener Datenordner: dort bleibt das Original
+            if not drin and not os.path.islink(p) and os.stat(p).st_dev == os.stat(d).st_dev \
+                    and not os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
+                try:
+                    os.rename(p, os.path.join(d, nm))
+                    art = "verschoben"
+                    logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+                    if os.path.basename(von) not in res["von"]:
+                        res["von"].append(os.path.basename(von))
+                except OSError as e:
+                    logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
+            res["n"] += 1
+            threading.Thread(target=_zieh_lauf, args=(p, d, nm, art), daemon=True).start()
+        except OSError as e:
+            logline("EIGENER CLIP FEHLER %s: %s" % (name, e))
+            OWN_FEHLER.append("„%s“ lässt sich nicht lesen." % name)
+    return res
+
+
+def _zieh_lauf(p, d, nm, art):
+    """Eine reingezogene Datei im Hintergrund vorbereiten. Klappt es nicht, liegt das Original wieder am alten Ort."""
+    name, ziel = os.path.basename(p), os.path.join(d, nm)
+    with _ZIEH_SEM:
+        try:
+            if art == "kopieren":
+                tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(nm)[1]))
+                try:
+                    shutil.copy2(p, tmp)
+                    os.replace(tmp, ziel)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
             e, dup = own_import(ziel, name, src_file=nm)
+            if dup:
+                with OWN_LOCK:
+                    own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
+            record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
         except Exception as ex:
-            if not drin and not os.path.exists(p):       # nicht lesbar → zurück, wo sie war
-                os.rename(ziel, p)
             logline("EIGENER CLIP FEHLER %s: %s" % (name, str(ex)[-300:]))
-            return {"error": str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name}
-        if dup:
-            with OWN_LOCK:
-                own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
-    finally:
-        OWN_BUSY.discard(nm)
-    record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
-    return {"clip": own_clip(e), "dup": dup, "von": "" if drin else os.path.basename(von)}
+            OWN_FEHLER.append(str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name)
+            try:
+                if art == "verschoben" and not os.path.exists(p):
+                    os.rename(ziel, p)
+                elif art == "kopieren" and os.path.exists(ziel):
+                    os.remove(ziel)
+            except OSError as e2:
+                logline("EIGENER CLIP zurücklegen ging nicht (%s): %s" % (name, e2))
+        finally:
+            OWN_BUSY.discard(nm)
 
 
 def own_watch():
@@ -6879,7 +6940,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
     note, o["_wo"] = None, []
-    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.88: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.90: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
         job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
         note = passt_mass(picks, grid, drop, o)
     if note and o["mosh"] == "passt":
@@ -7171,7 +7232,7 @@ def relook(job):
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
-        rec["o"]["_passt"] = 1                           # v2.88: ab hier zählen Bild und Song
+        rec["o"]["_passt"] = 1                           # v2.90: ab hier zählen Bild und Song
         if rec["o"]["mosh"] == "passt":
             x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
             n = max(0, int(x.get("auto") or 0))
@@ -8094,7 +8155,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
 
 def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
-    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.88): Bild und Song
+    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.90): Bild und Song
     entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
@@ -8844,7 +8905,7 @@ def wirk_bild(frames, art, farbe, text=""):
     return bio.getvalue()
 
 
-# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.88)
+# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.90)
 # Nachricht 27.12.: „man hat noch das Gefühl, dass der einfach irgendwas macht“ – selbst setzen will er die Stellen aber nicht. Bisher zählte nur der
 # Takt: Das Bild spielte weder bei der Stelle noch beim Effekt eine Rolle. Jetzt wird jede Einstellung gemessen (was bewegt sich, wie viel vom Bild, wie viele
 # Umrisse, ruhige Flächen, Haut, Farben) und der Song an jedem Schnitt (Drop, Taktanfang, wird es lauter). Eine Stelle braucht beides.
@@ -10201,6 +10262,16 @@ FUNC_WORDS = set("""der die das den dem des ein eine einen einem einer eines und
 ob wie mit von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur nach über uber unter vor hinter neben durch
 gegen ohne um bis ich du er sie es wir ihr mein meine meinen meinem dein deine deinen deinem sein seine kein keine the a an and or but
 of to in on at for with from by my your his her our their i you we they he she it is i'm im it's its no not just like""".split())
+# v2.88: davon die, die am nächsten Wort kleben (Artikel, Präpositionen, mein/dein) – eine Reihe, die auf „die“ oder „auf“ endet, liest sich kaputt
+ENG_WORDS = set("""der die das den dem des ein eine einen einem einer eines von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur
+über uber unter vor hinter neben durch gegen ohne um mein meine meinen meinem dein deine deinen deinem sein seine kein keine all alle
+the a an of to in on at for with from by my your his her our their""".split())
+# v2.88: damit fängt ein neuer Satzteil an / damit hängt eine Zeile an der davor / damit ist eine Zeile noch nicht fertig (dazu FUNC_WORDS).
+# Gilt fürs Zusammenlegen von Zeilen im Fenster (satzGruppen) und für die Seiten von „Vollschreiben“
+SATZ_AN = set("""und aber doch denn ich du wir ihr sie er ey yo oh okay jetzt heute damals früher hab kannst sag i you we they but""".split())
+SATZ_WEITER = set("""zu auf in im ins beim am an ohne für mit von vom aus um dass ob oder als wie so to for with without of on at that or than""".split())
+SATZ_OFFEN = set("""war waren ist sind bin bist wird will was nicht schon noch immer so mehr sich is was were not
+fucking fuckng fuckin""".split())
 
 
 def file_sha1(path):
@@ -10598,7 +10669,7 @@ def cap_wrap(ws, wl, sp, T, per0):
                 w = wid(i, j)
                 c = ((w - avg) / max(1.0, T)) ** 2
                 if j < n and norm_word(ws[j - 1]) in FUNC_WORDS:
-                    c += 0.25
+                    c += 0.45 if norm_word(ws[j - 1]) in ENG_WORDS else 0.25
                 if j < n and re.search(r"[,;:.!?]$", ws[j - 1]):
                     c -= 0.12
                 if j - i == 1 and n >= 3:
@@ -10666,6 +10737,37 @@ def solo_satz(text, P, upr, cap, T, wsf, W, H):
     return [(l, 0) for l in ls], min(s, 200 * T / max(1.0, breit))
 
 
+def stapel_lines(ws, zl):
+    """v2.88 – Plakat/Mix: ws auf zl Reihen verteilen, nach Sinn statt stur zwei Wörter je Reihe („SCHEISS / DRAUF WIR / SIND ALLE / BALLER“ →
+    „SCHEISS DRAUF / WIR SIND / ALLE BALLER“). Jede Reihe füllt später die Breite, deshalb sollen sie ähnlich lang sein."""
+    n, zl = len(ws), max(1, min(zl, len(ws)))
+    if zl == 1 or n > 12:
+        return None if n > 12 else [ws]
+    best = None
+    for cuts in itertools.combinations(range(1, n), zl - 1):
+        ls = [ws[a:b] for a, b in zip((0,) + cuts, cuts + (n,))]
+        lg = [math.log(len(" ".join(l)) + 1.0) for l in ls]
+        m = sum(lg) / zl
+        c = 1.6 * (sum((x - m) ** 2 for x in lg) / zl) ** 0.5
+        for l in ls[:-1]:
+            w = norm_word(l[-1])
+            c += 0.6 if w in ENG_WORDS else 0.2 if w in FUNC_WORDS else -0.3 if re.search(r"[,;:.!?]$", l[-1]) else 0
+        if best is None or c < best[0] - 1e-9:
+            best = (c, ls)
+    return best[1]
+
+
+def mix_ende(words):
+    """Mix: wie viele Wörter hinten in Schreibschrift stehen (1–3) – ein Stück, das zusammengehört und nicht zu lang ist („in der / Prada“ nie)."""
+    n = len(words)
+
+    def kosten(k):
+        w = norm_word(words[n - k - 1])
+        return (0.5 * abs(k - 0.4 * n) + (0.8 if w in ENG_WORDS else 0.25 if w in FUNC_WORDS else 0)
+                + 0.12 * max(0, len(" ".join(words[-k:])) - 12))
+    return min(range(1, min(3, n - 1) + 1), key=kosten)
+
+
 def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
     fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
@@ -10695,8 +10797,9 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         elif len(words) == 1:
             ls = [(words, 0)]
         else:
-            ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
-            ls = [(l, 0) for l in brk(words[:-ns], per)] + [(words[-ns:], 1)]
+            ns = mix_ende(words)                                       # hinten 1–3 Wörter in Schreibschrift
+            z = brk(words[:-ns], per)
+            ls = [(l, 0) for l in stapel_lines(words[:-ns], min(2, len(z))) or z] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
@@ -10714,13 +10817,16 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
             # v2.64 – „KANNST / GAR NICHT / GLAUBEN ABER“ im Querformat: Spart etwas mehr Breite eine ganze Zeile, dann so (gleiche Schriftgröße)
             if breit > T and len(z) > 1:
                 z2 = cap_wrap(sw, wl, sp, breit, p0 + 1)
-                if len(z2) < len(z) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
+                klebt = [sum(norm_word(l[-1]) in ENG_WORDS for l in q[:-1]) for q in (z, z2)]     # v2.88: „GAS JA DIE / TAUGEN WAS“ genauso vermeiden
+                if (len(z2) < len(z) or len(z2) == len(z) and klebt[1] < klebt[0]) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
                     z = z2
             ls += z
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
     ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, per)
+    if P["align"] == "stack" and len(forced) <= 1:
+        ls = stapel_lines(words, min(3, len(ls))) or ls
     maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
     if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
         cpl = int(math.ceil(len(" ".join(words)) / float(maxl)))
@@ -11075,7 +11181,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     words = [w for l, _ in lines for w in l]
     if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
         if CAP_PROF[style.get("look")].get("solo"):     # Säule: die erste Zeile sind mehrere Wörter untereinander
-            return [(0.0, ("w", len(str(text).split("/")[0].split()))), (r2 - a, None)]
+            teile = [len(x.split()) for x in str(text).split("/") if x.strip()]
+            zeit = [float(ws[sum(teile[:k])]) - a for k in range(1, len(teile))] if ws and len(ws) == sum(teile) else [r2 - a]
+            out = [(0.0, ("w", teile[0]))]              # v2.88: auch mehr als zwei Zeilen – jede kommt, wenn du sie rappst
+            for k, t in enumerate(zeit):
+                if t < dur - 0.1:
+                    n_ = sum(teile[:k + 2])
+                    out.append((max(out[-1][0] + 0.034, t), ("w", n_) if k + 1 < len(zeit) else None))
+            return out if out[-1][1] is None else out[:-1] + [(out[-1][0], None)]
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
     if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
         out, n = [], len(words)
@@ -11923,7 +12036,13 @@ def fill_satz(words, g, k, prev, rnd, bonus=0.0):
         S = min(width / mx, hoch / (capr + (nl - 1) * 1.1 + 0.1), FILL_SMAX * g["ref"] / k)
         big, voll = S * k / g["ref"], S * (capr + (nl - 1) * 1.1) / hoch
         flat = [1 - x / mx for x in br[:-1]] + [0.4 * (1 - br[-1] / mx)]
-        pt = 3.0 * min(big, 0.5) + 1.0 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        pt = 3.0 * min(big, 0.5) + 1.4 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        i = 0
+        for c, x in zip(lens[:-1], br):                  # v2.88: keine Reihe endet auf „die/auf/mein“, kein kurzes Wort allein mitten im Text („zu“)
+            i += c
+            w = norm_word(words[i - 1])
+            pt -= 0.4 if w in ENG_WORDS else 0.05 if w in FUNC_WORDS else 0
+            pt -= 0.3 if c == 1 and i > 1 and x < 0.45 * mx else 0
         if prev and abs(math.log(S / prev)) < 0.16:      # nicht zweimal dieselbe Größe
             pt -= 0.35
         if best is None or pt > best[0]:
@@ -11954,7 +12073,11 @@ def fill_plan(caps, W, H, style):
         words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
         if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
             kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
-            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if kurz else 0.1), 2))
+            a_, b_ = norm_word(words[-1]), norm_word(items[i + 1][0][0])
+            # v2.88: zusammen nur, was zusammengehört – sonst steht „noch schwindelfrei jetzt …“ auf einer Seite und der Satz ist zerschnitten
+            passt = b_ not in SATZ_AN and (b_ in SATZ_WEITER or a_ in SATZ_OFFEN or a_ in FUNC_WORDS)
+            sehr = items[i + 1][1][0] - items[i][1][0] < 0.5
+            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
         (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
         pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
         lines, q = [], 0
@@ -16854,6 +16977,7 @@ button.pri{margin-top:14px}
 /* Navigation unten: gleiche Kanten wie der Inhalt */
 .navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
 @media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
+.wart{aspect-ratio:16/9;border-radius:10px;border:2px dashed var(--line);display:flex;align-items:center;justify-content:center;padding:8px;font-size:12px;color:var(--mut);overflow:hidden;overflow-wrap:anywhere;text-align:center}
 /* v2.29 – Bericht 19:06: „Layout total Schaden auf dem MacBook“, Startseite „als ob da 9 hinkommen“ */
 .tabs.big{grid-template-columns:1fr 1fr!important;gap:var(--gap);margin-top:20px}.tabs.big button{min-height:max(190px,calc((100vh - 330px)/2))}
 .recDrop{border:2px dashed var(--line);border-radius:var(--r);min-height:min(46vh,420px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
@@ -17143,7 +17267,7 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
 #p-result:has(#spiel:not([hidden])) .bar{display:none}
 #capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
-/* ===== v2.88 Effekt: wo er sitzt und warum ===== */
+/* ===== v2.90 Effekt: wo er sitzt und warum ===== */
 #erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
 #wirkWo{display:flex;flex-direction:column;gap:6px;margin-top:10px}#wirkWo[hidden]{display:none}#wirkWo>b{font-size:14px}
 #wirkWo button{width:100%;min-height:36px;margin:0;padding:6px 10px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;text-align:left;justify-content:flex-start}
@@ -17218,6 +17342,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 .lb.baut .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#fffb,#fff0);animation:lbLicht 2.6s ease-in-out infinite}
 @keyframes lbNeu{from{opacity:0;scale:.985}}
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
+.lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
@@ -17292,7 +17417,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
 <div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmvhs">Kassette</option><option value="filmgelb">Kursiv gelb</option><option value="filmfein">Kursiv fein</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="turm">Untereinander</option><option value="digital">Digital</option></select>
-<label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
+<label class="chk" title="Legt Zeilen, die zusammengehören, als eine Einblendung zusammen – jede kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
 <label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="mit" title="Die Zeile steht blass da, jedes Wort leuchtet auf, wenn du es sagst">Mitlesen</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
@@ -17532,10 +17657,11 @@ function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
  const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
- freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
- const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
+ freeIn(st);st.innerHTML='';const w=t===OWN_T&&(all||!pos[t])?ownWart:[];if(!P.length&&!w.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
+ (all?w:w.slice(0,PER)).forEach(n=>{const d=document.createElement('div');d.className='wart';d.textContent=n;st.appendChild(d)});
+ const items=all?P:P.slice(pos[t],pos[t]+Math.max(0,PER-w.length));items.forEach(c=>st.appendChild(card(c)));
  if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
- const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
+ const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=w.length?(P.length?P.length+' da · ':'')+w.length+' in Arbeit':all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
  row.querySelectorAll('.rnav button:not(.ghost)').forEach(b=>b.disabled=all||P.length<=PER&&!more[t]);
  const fresh=items.filter(c=>!shownOnce.has(c.id));fresh.forEach(c=>shownOnce.add(c.id));if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
  upd()}
@@ -17588,12 +17714,15 @@ const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSi
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
- const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
- const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.')),wNeu=busy.join('|')!==ownWart.join('|');ownWart=busy;const sig=ownKey(r.clips);
+ const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)).reverse():[];ownSeen=new Set(r.clips.map(c=>c.id));
  if(sig!==ownSig||(OWN.length&&pools[OWN_T]!==OWN)){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
+ else if(wNeu)ownPool();
+ if(ownZug){ownZug.neu+=fresh.length;ownZug.err.push(...(r.fehler||[]))}
  const msg=$('ownMsg');
- if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
+ if(busy.length)msg.textContent=busy.length>1?'Bereite '+busy.length+' Clips vor …':'Bereite „'+busy[0]+'“ vor …';
+ else if(ownZug){if(!ownZug.offen)ownFertig()}
  else if(fresh.length&&quiet)msg.textContent='✓ Neu aus dem Ordner: '+fresh.map(c=>c.term).join(', ')+' – ausgewählt';
  else if(ownBusy.length&&!busy.length&&!fresh.length)msg.textContent=ownHint();
  else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
@@ -17609,7 +17738,7 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
 $('pexGo').onclick=async()=>{const t=$('terms').value.trim();if(!t){$('terms').focus();return}
  const r=await api('/api/pexels_web',{terms:t}).catch(()=>null);$('ownMsg').textContent=r&&r.ok?ownHint():'⚠ Der Browser ließ sich nicht öffnen.'};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
-function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
+function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length||ownWart.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
 function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=ownKey(OWN);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
@@ -17624,17 +17753,25 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
  d.append(ed,del)}
 // v2.65 – „nicht kopiert, sondern reingezogen“: gezogene Dateien verschiebt der Server (er kennt den Pfad vom Fenster), sonst Upload.
 // Bericht 25.12. 21:56: „3 liegen drin, er zeigt nur 2“ – die Reihe wurde erst nach der LETZTEN Datei neu gezeichnet; jetzt nach jeder.
+// v2.89 – „nur 1 auf einmal“: Alle gezogenen Dateien gehen in EINER Anfrage an den Server, er verschiebt sofort alle und bereitet sie im
+// Hintergrund vor. Jede hat gleich eine Kachel (ownWart), fertige Clips kommen über ownLoad() dazu und sind ausgewählt.
+let ownWart=[],ownZug=null,ownTaktT=0;
+function ownNimm(c){OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c)}
+function ownTakt(){clearTimeout(ownTaktT);if(ownWart.length||ownZug)ownTaktT=setTimeout(async()=>{await ownLoad(true);ownTakt()},1000)}
+function ownFertig(){const z=ownZug;ownZug=null;const n=z.neu;
+ $('ownMsg').textContent=(z.err.length?'⚠ '+z.err.join(' ')+' ':'')+(n?'✓ '+n+(n>1?' Clips':' Clip')+(z.von.length?' aus „'+z.von.join('“, „')+'“ verschoben':' drin')+' und ausgewählt':'')+(z.da?(n?' · ':'✓ ')+z.da+(z.da>1?' waren':' war')+' schon da':'')}
 async function ownAdd(files,gezogen){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
- if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0,von=new Set(),da=0;const added=[],err=[];$('ownBtn').classList.add('busy');
- for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
-  let j=null;if(gezogen)try{j=await api('/api/own_ziehen',{name:f.name,size:f.size})}catch(e){}
-  if(j&&j.laeuft)continue;
-  if(!j||j.kopieren||!(j.clip||j.error))try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
-  if(j.error){err.push(j.error);msg.textContent='⚠ '+j.error;continue}
-  if(j.von)von.add(j.von);if(j.dup)da++;
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c);pos[OWN_T]=0;ownPool();upd()}
- $('ownBtn').classList.remove('busy');$('fOwn').value='';
- if(added.length||err.length)msg.textContent=(err.length?'⚠ '+err.join(' ')+' ':'')+(!added.length?'':'✓ '+added.length+(added.length>1?' Clips':' Clip')+(von.size?' aus „'+[...von].join('“, „')+'“ verschoben':' drin')+' und ausgewählt'+(da?' · '+da+' schon da gewesen':'')+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':''))}
+ if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');
+ if(!ownZug)ownZug={neu:0,da:0,von:[],err:[],offen:0};const z=ownZug;z.offen++;$('ownBtn').classList.add('busy');
+ msg.textContent=files.length>1?files.length+' Clips kommen rein …':'„'+files[0].name+'“ kommt rein …';
+ if(gezogen){let r=null;try{r=await api('/api/own_ziehen',{files:files.map(f=>({name:f.name,size:f.size}))})}catch(e){}
+  if(r&&r.rest){r.von.forEach(v=>{if(!z.von.includes(v))z.von.push(v)});r.da.forEach(ownNimm);z.da+=r.da.length;if(r.da.length){ownPool();upd()}
+   files=r.rest.map(i=>files[i]);await ownLoad(true);ownTakt()}}
+ let k=0;for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
+  let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
+  if(j.error){z.err.push(j.error);continue}
+  if(j.dup)z.da++;else if(!ownSeen||!ownSeen.has(j.clip.id))z.neu++;ownNimm(j.clip);pos[OWN_T]=0;ownPool();upd()}
+ z.offen--;$('ownBtn').classList.toggle('busy',z.offen>0);$('fOwn').value='';await ownLoad(true);ownTakt()}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
 {let t0=0;$('ownAll').onclick=async()=>{const b=$('ownAll');if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='Wirklich alle '+OWN.length+' weg?';clearTimeout(t0);
   t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}
@@ -17732,7 +17869,7 @@ async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='e
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 // v2.73 – erst welcher Effekt, dann wann und in welcher Farbe
 const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.mosh==='passt'?'passend':r.wirk?r.wirk.a:'mosh';
-// v2.88 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
+// v2.90 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
 let wirkHin=null;
 function wirkSpring(a){const me=ER;if(!me)return;const los=()=>{if(ER!==me)return;me.v.currentTime=Math.max(0,a-1.2);me.v.play().catch(()=>{})};me.v.readyState>=1?los():me.v.addEventListener('loadedmetadata',los,{once:true})}
 function wirkWoUI(r){const d=$('wirkWo'),w=r.mosh==='voll'?[]:r.wo||[],an=(r.mosh||'aus')!=='aus';d.innerHTML='';d.hidden=!an||!w.length;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(d.hidden){wirkHin=null;return}
@@ -18790,10 +18927,35 @@ function capStyle(){return{acc:capAcc,font:capFont,color:$('capColor').value,cus
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;const q=ws&&c.w.map((w,i)=>w.q?i:-1).filter(i=>i>=0);if(q&&q.length)o.q=q;return o})}
 // v2.30 – „ich cutte die Sätze da, wo ich sie sage – im Zweizeiligen muss er dann 1, 2 zusammenfügen“: je zwei deiner Zeilen
 // werden EINE Einblendung (eine Zeile pro Reihe), die zweite kommt dazu, wenn du sie rappst (r2). Gespeichert wird nie gepaart.
-function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];
- for(let i=0;i<L.length;i++){const a=L[i],b=L[i+1];
-  if(st&&st.pair&&b&&!/\//.test(a.t)&&!/\//.test(b.t)&&b.s-a.e<=0.8&&b.e-a.s<=8){const o={t:a.t.trim()+' / '+b.t.trim(),s:a.s,e:b.e,r2:b.s,pair:1};
-   if(capWs(a)&&capWs(b))o.w=a.w.concat(b.w);map.set(a,o);map.set(b,o);list.push(o);i++}else{map.set(a,a);list.push(a)}}
+// v2.88 – Bericht 27.12.: „diese gelbe Schrift ist cool, aber die Aufteilung war völlig joppe … die Aufteilung pro unterschiedlicher Schrift“. Bisher
+// wurden stur je zwei Zeilen zusammengelegt: stand am Anfang eine Zeile allein („Neumann Mic“), war danach JEDER Satz in der Mitte zerschnitten
+// („nicht immer leicht / doch ich bleib“). Jetzt entscheidet der Sinn, und jede Schrift sagt selbst, wie viel sie verträgt:
+// [gute Wortzahl, höchste Wortzahl, höchstens so viele deiner Zeilen]
+const TEILUNG={turm:[6,9,4]},TEIL_PAAR=[6,14,2];   // „Untereinander“ eine Säule bis 9 Wörter, sonst höchstens 2 Zeilen
+const SATZ_AN=new Set(__SATZAN__),SATZ_WEITER=new Set(__SATZWEITER__),SATZ_OFFEN=new Set(__SATZOFFEN__);   // stehen in 61_songtext.py
+// Womit reimt sich die Zeile: letzter betonter Vokal („leicht“, „bleibst“ → ei; „Bücher“ → üe)
+function reim(t){const w=capToks(t),v=(nw(w[w.length-1]||'').match(/ei|ai|ie|au|eu|äu|[aeiouyäöü]/g)||[]).map(x=>x==='ai'?'ei':x==='äu'?'eu':x);
+ return v.length>1&&v[v.length-1]==='e'?v.slice(-2).join(''):v[v.length-1]||''}
+// Kosten, nach Zeile/Wort a mit b eine neue Einblendung anzufangen (klein = gute Stelle)
+function trennung(a,b,luft){const x=nw(a),y=nw(b);let c=0;
+ if(FW.has(x))c+=3;else if(SATZ_OFFEN.has(x))c+=2;
+ if(SATZ_AN.has(y))c-=1;else if(SATZ_WEITER.has(y))c+=1;
+ if(/[,;:!?.]$/.test(a))c-=2;return c-Math.min(0.5,Math.max(0,luft))*4}
+function letztesEnde(c){const w=capWs(c);return w?Math.min(c.e,Math.max(c.w[c.w.length-1].e||0,w[w.length-1]+0.15)):c.e}
+// Zeilen zu Einblendungen: alle Möglichkeiten, die beste gewinnt. fp = Zeit in Schlägen: Sätze fangen im Rap immer an derselben Stelle im halben Takt an
+function satzGruppen(L,V,fp){const n=L.length,[ziel,max,zl]=V,W=L.map(c=>capToks(c.t).length),R=L.map(c=>reim(c.t)),E=L.map(letztesEnde),
+  T=L.map((c,j)=>{if(!j)return 0;const a=capToks(L[j-1].t),b=capToks(c.t);let k=trennung(a[a.length-1],b[0],c.s-E[j-1]);
+   for(let q=Math.max(0,j-4);q<Math.min(n,j+3);q++)if(q!==j-1&&R[q]&&R[q]===R[j-1]){k-=0.8;break}return k});
+ const lauf=ph=>{const best=[0],von=[0];for(let j=1;j<=n;j++){best[j]=1e9;for(let i=j-1;i>=Math.max(0,j-zl);i--){
+    if(i<j-1&&(/\//.test(L[i].t)||/\//.test(L[j-1].t)||L[i+1].s-E[i]>0.8||L[j-1].e-L[i].s>8))break;let k=0;for(let q=i;q<j;q++)k+=W[q];if(k>max&&i<j-1)break;
+    const c=best[i]+T[i]+(k<ziel?0.16:0.2)*(k-ziel)*(k-ziel)+(fp?0.5*(1-Math.cos(Math.PI*(fp(L[i].s)-ph))):0);if(c<best[j]){best[j]=c;von[j]=i}}}
+  const g=[];for(let j=n;j>0;j=von[j])g.unshift([von[j],j]);return[best[n],g]};
+ let r=lauf(0);if(fp)for(let q=1;q<16;q++){const x=lauf(q/8);if(x[0]<r[0])r=x}return r[1]}
+let teilK='',teilG=[];   // die Vorschau fragt in jedem Bild – gerechnet wird nur, wenn sich Text oder Zeiten ändern
+function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];if(!st||!st.pair){L.forEach(c=>{map.set(c,c);list.push(c)});return{map,list}}
+ const an=song&&song.an,k=JSON.stringify([st.look,L.map(c=>[c.t,c.s,c.e,capWs(c)]),an&&an.ai?[an.bpm,song.start,an.beats.length]:0]);if(k!==teilK){teilG=satzGruppen(L,TEILUNG[st.look]||TEIL_PAAR,flowPos());teilK=k}
+ teilG.forEach(([i,j])=>{const g=L.slice(i,j);if(g.length<2){map.set(g[0],g[0]);list.push(g[0]);return}
+  const o={t:g.map(c=>c.t.trim()).join(' / '),s:g[0].s,e:g[g.length-1].e,r2:g[1].s,pair:1};if(g.every(capWs))o.w=[].concat(...g.map(c=>c.w));g.forEach(c=>map.set(c,o));list.push(o)});
  return{map,list}}
 function capsOut(st){st=st||capStyle();if(!st.pair)return capsClean();return pairGroups(st).list.map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);
  if(ws)o.w=ws;if(c.r2!=null)o.r2=+(+c.r2).toFixed(2);return o})}
@@ -20522,7 +20684,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/":
             b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
                 "__FONTS__", json.dumps({k: [v[0], "", v[2], v[3], v[4]] for k, v in FONTS.items()})).replace(
-                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).encode("utf-8")
+                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).replace("__SATZAN__", json.dumps(sorted(SATZ_AN))).replace(
+                "__SATZWEITER__", json.dumps(sorted(SATZ_WEITER))).replace("__SATZOFFEN__", json.dumps(sorted(SATZ_OFFEN))).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))
@@ -20628,8 +20791,9 @@ class H(BaseHTTPRequestHandler):
                     logline("Filmstreifen: %s" % str(e)[-200:])
             self.send_json({"img": "/song/" + urllib.parse.quote(sid + ".strip2.jpg") if os.path.isfile(out) else "", "n": n, "cols": cols, "dur": dur, "ton": rec_ton(rec)})
         elif u.path == "/api/own":
-            d = own_inbox()
-            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY),
+            d, busy = own_inbox(), sorted(list(OWN_BUSY))    # erst busy lesen: was nicht mehr in Arbeit ist, steht sicher in der Liste
+            fehler = [OWN_FEHLER.pop(0) for _ in range(len(OWN_FEHLER))]
+            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": busy, "fehler": fehler,
                             "folder": d.replace(os.path.expanduser("~"), "~", 1)})
         elif u.path.startswith("/own/"):
             path = os.path.join(OWN, os.path.basename(urllib.parse.unquote(u.path[5:])))
@@ -21180,7 +21344,7 @@ class H(BaseHTTPRequestHandler):
             e = next((x for x in lst if x["id"] == cid), None)
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
         if u.path == "/api/own_ziehen":                  # v2.65: reingezogenes Original verschieben statt kopieren
-            return self.send_json(own_ziehen(str(b.get("name") or ""), int(b.get("size") or 0)))
+            return self.send_json(own_ziehen([(str(x.get("name") or ""), int(x.get("size") or 0)) for x in (b.get("files") or [])[:500]]))
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“

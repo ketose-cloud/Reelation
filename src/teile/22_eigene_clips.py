@@ -409,10 +409,9 @@ def own_scan(settle=3):
                     if x["id"] == e["id"]:
                         x["src_file"] = nm
                 own_save(l2)
-    known = {e.get("src_file") for e in own_list()}
     for f, st in sorted(files.items(), key=lambda x: x[1].st_mtime):
         key = (f, st.st_size)
-        if f in known or f in OWN_BUSY or key in OWN_SKIP:
+        if f in OWN_BUSY or key in OWN_SKIP or any(e.get("src_file") == f for e in own_list()):
             continue
         OWN_BUSY.add(f)
         try:
@@ -480,73 +479,129 @@ def own_unique(d, name):
     return nm
 
 
+class Gezogen(list):
+    """Merkliste von pywebview (paths += Dateien) – hier weiß man zusätzlich, was zusammen losgelassen wurde."""
+    gruppe, zeit = (), 0.0
+
+    def __iadd__(self, neu):
+        neu = list(neu)
+        self.gruppe, self.zeit = tuple(p for _, p in neu), time.time()
+        del self[:-500]
+        self.extend(neu)
+        return self
+
+
 def gezogen_an():
     """v2.65: pywebview merkt sich die echten Pfade reingezogener Dateien nur, wenn jemand sie haben will."""
     try:
         from webview.dom import _dnd_state
+        _dnd_state["paths"] = Gezogen(_dnd_state["paths"])
         _dnd_state["num_listeners"] += 1
     except Exception as e:  # noqa – andere pywebview-Fassung: dann wird wie früher kopiert
         logline("Reingezogene Clips: Pfade unbekannt (%r) – es wird kopiert" % e)
 
 
-def gezogen_pfad(name, size):
-    """Wo liegt die gerade ins Fenster gezogene Datei? Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage."""
+def gezogen_gruppe(files):
+    """Alle Videos, die gerade zusammen ins Fenster gezogen wurden. Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage:
+    Mindestens eine Datei, die das Fenster nennt (Name + Größe), muss dabei sein."""
     try:
         from webview.dom import _dnd_state
-        paths = _dnd_state["paths"]
-        nfc = lambda s: unicodedata.normalize("NFC", s)
-        for i in range(len(paths) - 1, -1, -1):          # die zuletzt gezogene zuerst
-            p = paths[i][1]
-            if nfc(os.path.basename(p)) == nfc(name) and os.path.isfile(p) and os.path.getsize(p) == size:
-                del paths[i]
-                return p
-        del paths[:-500]
+        g = _dnd_state["paths"]
+        if not isinstance(g, Gezogen) or time.time() - g.zeit > 30:
+            return []
+        da = [p for p in g.gruppe if p.lower().endswith(VID_EXT) and os.path.isfile(p)]
+        if not {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in da} & {_zieh_key(n, s) for n, s in files}:
+            return []
+        g.gruppe = ()
+        return da
     except Exception as e:  # noqa
         logline("Reingezogene Clips: %r" % e)
-    return None
+        return []
 
 
-def own_ziehen(name, size):
-    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): das Original nach Reel-Clips verschieben.
-    → Antwort fürs Fenster; {"kopieren": True} = Pfad unbekannt, anderes Laufwerk oder kein Zugriff → das Fenster lädt hoch."""
-    p, d = gezogen_pfad(name, size), own_inbox()
-    if not p or os.path.islink(p) or os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
-        return {"kopieren": True}
-    von = os.path.dirname(p)
-    drin = os.path.realpath(von) == os.path.realpath(d)
-    if not drin and os.stat(p).st_dev != os.stat(d).st_dev:
-        return {"kopieren": True}                        # Speicherkarte, externe Platte: dort bleibt das Original
-    digest = file_sha1(p)
-    old = next((x for x in own_list() if x.get("sha1") == digest), None)
-    if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
-        return {"clip": own_clip(old), "dup": True}      # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
-    nm = os.path.basename(p) if drin else own_unique(d, os.path.basename(p))
-    if nm in OWN_BUSY:                                   # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
-        return {"laeuft": True}
-    ziel = os.path.join(d, nm)
-    OWN_BUSY.add(nm)
-    try:
-        if not drin:
-            try:
-                os.rename(p, ziel)
-            except OSError as e:
-                logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
-                return {"kopieren": True}
-            logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+def _zieh_key(name, size):
+    return unicodedata.normalize("NFC", name), size
+
+
+OWN_FEHLER = []                    # was beim Vorbereiten schiefging – das Fenster holt es mit /api/own ab
+_ZIEH_SEM = threading.Semaphore(2)     # zwei Clips gleichzeitig vorbereiten
+
+
+def own_ziehen(files):
+    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): Originale nach Reel-Clips verschieben.
+    v2.89 – „nur 1 auf einmal“: alle sofort verschieben, vorbereitet wird im Hintergrund; das Fenster zeigt für jeden eine Kachel.
+    files = [(Name, Größe)] aus dem Fenster → {"n", "von", "da": schon vorhandene Clips, "rest": Nummern, die das Fenster hochladen muss}."""
+    pfade, d = gezogen_gruppe(files), own_inbox()
+    logline("REINGEZOGEN: %d Dateien im Fenster, %d vom Finder" % (len(files), len(pfade)))
+    keys = {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in pfade}
+    res = {"n": 0, "von": [], "da": [], "rest": [i for i, (n, s) in enumerate(files) if _zieh_key(n, s) not in keys]}
+    gesehen = set()
+    for p in pfade:
+        name, von = os.path.basename(p), os.path.dirname(p)
+        drin = os.path.realpath(von) == os.path.realpath(d)
         try:
+            digest = file_sha1(p)
+            old = next((x for x in own_list() if x.get("sha1") == digest), None)
+            if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
+                res["da"].append(own_clip(old))          # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
+                continue
+            if digest in gesehen:
+                continue
+            gesehen.add(digest)
+            nm = name if drin else own_unique(d, name)
+            if nm in OWN_BUSY:                           # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
+                continue
+            OWN_BUSY.add(nm)
+            art = "drin" if drin else "kopieren"
+            # Speicherkarte, externe Platte, Verknüpfung, eigener Datenordner: dort bleibt das Original
+            if not drin and not os.path.islink(p) and os.stat(p).st_dev == os.stat(d).st_dev \
+                    and not os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
+                try:
+                    os.rename(p, os.path.join(d, nm))
+                    art = "verschoben"
+                    logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+                    if os.path.basename(von) not in res["von"]:
+                        res["von"].append(os.path.basename(von))
+                except OSError as e:
+                    logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
+            res["n"] += 1
+            threading.Thread(target=_zieh_lauf, args=(p, d, nm, art), daemon=True).start()
+        except OSError as e:
+            logline("EIGENER CLIP FEHLER %s: %s" % (name, e))
+            OWN_FEHLER.append("„%s“ lässt sich nicht lesen." % name)
+    return res
+
+
+def _zieh_lauf(p, d, nm, art):
+    """Eine reingezogene Datei im Hintergrund vorbereiten. Klappt es nicht, liegt das Original wieder am alten Ort."""
+    name, ziel = os.path.basename(p), os.path.join(d, nm)
+    with _ZIEH_SEM:
+        try:
+            if art == "kopieren":
+                tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(nm)[1]))
+                try:
+                    shutil.copy2(p, tmp)
+                    os.replace(tmp, ziel)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
             e, dup = own_import(ziel, name, src_file=nm)
+            if dup:
+                with OWN_LOCK:
+                    own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
+            record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
         except Exception as ex:
-            if not drin and not os.path.exists(p):       # nicht lesbar → zurück, wo sie war
-                os.rename(ziel, p)
             logline("EIGENER CLIP FEHLER %s: %s" % (name, str(ex)[-300:]))
-            return {"error": str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name}
-        if dup:
-            with OWN_LOCK:
-                own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
-    finally:
-        OWN_BUSY.discard(nm)
-    record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
-    return {"clip": own_clip(e), "dup": dup, "von": "" if drin else os.path.basename(von)}
+            OWN_FEHLER.append(str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name)
+            try:
+                if art == "verschoben" and not os.path.exists(p):
+                    os.rename(ziel, p)
+                elif art == "kopieren" and os.path.exists(ziel):
+                    os.remove(ziel)
+            except OSError as e2:
+                logline("EIGENER CLIP zurücklegen ging nicht (%s): %s" % (name, e2))
+        finally:
+            OWN_BUSY.discard(nm)
 
 
 def own_watch():

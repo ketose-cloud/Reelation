@@ -41,3 +41,4 @@
 .lb.baut .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#fffb,#fff0);animation:lbLicht 2.6s ease-in-out infinite}
 @keyframes lbNeu{from{opacity:0;scale:.985}}
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
+.lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}

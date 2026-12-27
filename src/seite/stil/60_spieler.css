@@ -37,7 +37,7 @@
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
 #p-result:has(#spiel:not([hidden])) .bar{display:none}
 #capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
-/* ===== v2.88 Effekt: wo er sitzt und warum ===== */
+/* ===== v2.90 Effekt: wo er sitzt und warum ===== */
 #erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
 #wirkWo{display:flex;flex-direction:column;gap:6px;margin-top:10px}#wirkWo[hidden]{display:none}#wirkWo>b{font-size:14px}
 #wirkWo button{width:100%;min-height:36px;margin:0;padding:6px 10px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;text-align:left;justify-content:flex-start}

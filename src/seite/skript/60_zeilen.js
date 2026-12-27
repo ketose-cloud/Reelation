@@ -1,9 +1,34 @@
 // v2.30 – „ich cutte die Sätze da, wo ich sie sage – im Zweizeiligen muss er dann 1, 2 zusammenfügen“: je zwei deiner Zeilen
 // werden EINE Einblendung (eine Zeile pro Reihe), die zweite kommt dazu, wenn du sie rappst (r2). Gespeichert wird nie gepaart.
-function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];
- for(let i=0;i<L.length;i++){const a=L[i],b=L[i+1];
-  if(st&&st.pair&&b&&!/\//.test(a.t)&&!/\//.test(b.t)&&b.s-a.e<=0.8&&b.e-a.s<=8){const o={t:a.t.trim()+' / '+b.t.trim(),s:a.s,e:b.e,r2:b.s,pair:1};
-   if(capWs(a)&&capWs(b))o.w=a.w.concat(b.w);map.set(a,o);map.set(b,o);list.push(o);i++}else{map.set(a,a);list.push(a)}}
+// v2.88 – Bericht 27.12.: „diese gelbe Schrift ist cool, aber die Aufteilung war völlig joppe … die Aufteilung pro unterschiedlicher Schrift“. Bisher
+// wurden stur je zwei Zeilen zusammengelegt: stand am Anfang eine Zeile allein („Neumann Mic“), war danach JEDER Satz in der Mitte zerschnitten
+// („nicht immer leicht / doch ich bleib“). Jetzt entscheidet der Sinn, und jede Schrift sagt selbst, wie viel sie verträgt:
+// [gute Wortzahl, höchste Wortzahl, höchstens so viele deiner Zeilen]
+const TEILUNG={turm:[6,9,4]},TEIL_PAAR=[6,14,2];   // „Untereinander“ eine Säule bis 9 Wörter, sonst höchstens 2 Zeilen
+const SATZ_AN=new Set(__SATZAN__),SATZ_WEITER=new Set(__SATZWEITER__),SATZ_OFFEN=new Set(__SATZOFFEN__);   // stehen in 61_songtext.py
+// Womit reimt sich die Zeile: letzter betonter Vokal („leicht“, „bleibst“ → ei; „Bücher“ → üe)
+function reim(t){const w=capToks(t),v=(nw(w[w.length-1]||'').match(/ei|ai|ie|au|eu|äu|[aeiouyäöü]/g)||[]).map(x=>x==='ai'?'ei':x==='äu'?'eu':x);
+ return v.length>1&&v[v.length-1]==='e'?v.slice(-2).join(''):v[v.length-1]||''}
+// Kosten, nach Zeile/Wort a mit b eine neue Einblendung anzufangen (klein = gute Stelle)
+function trennung(a,b,luft){const x=nw(a),y=nw(b);let c=0;
+ if(FW.has(x))c+=3;else if(SATZ_OFFEN.has(x))c+=2;
+ if(SATZ_AN.has(y))c-=1;else if(SATZ_WEITER.has(y))c+=1;
+ if(/[,;:!?.]$/.test(a))c-=2;return c-Math.min(0.5,Math.max(0,luft))*4}
+function letztesEnde(c){const w=capWs(c);return w?Math.min(c.e,Math.max(c.w[c.w.length-1].e||0,w[w.length-1]+0.15)):c.e}
+// Zeilen zu Einblendungen: alle Möglichkeiten, die beste gewinnt. fp = Zeit in Schlägen: Sätze fangen im Rap immer an derselben Stelle im halben Takt an
+function satzGruppen(L,V,fp){const n=L.length,[ziel,max,zl]=V,W=L.map(c=>capToks(c.t).length),R=L.map(c=>reim(c.t)),E=L.map(letztesEnde),
+  T=L.map((c,j)=>{if(!j)return 0;const a=capToks(L[j-1].t),b=capToks(c.t);let k=trennung(a[a.length-1],b[0],c.s-E[j-1]);
+   for(let q=Math.max(0,j-4);q<Math.min(n,j+3);q++)if(q!==j-1&&R[q]&&R[q]===R[j-1]){k-=0.8;break}return k});
+ const lauf=ph=>{const best=[0],von=[0];for(let j=1;j<=n;j++){best[j]=1e9;for(let i=j-1;i>=Math.max(0,j-zl);i--){
+    if(i<j-1&&(/\//.test(L[i].t)||/\//.test(L[j-1].t)||L[i+1].s-E[i]>0.8||L[j-1].e-L[i].s>8))break;let k=0;for(let q=i;q<j;q++)k+=W[q];if(k>max&&i<j-1)break;
+    const c=best[i]+T[i]+(k<ziel?0.16:0.2)*(k-ziel)*(k-ziel)+(fp?0.5*(1-Math.cos(Math.PI*(fp(L[i].s)-ph))):0);if(c<best[j]){best[j]=c;von[j]=i}}}
+  const g=[];for(let j=n;j>0;j=von[j])g.unshift([von[j],j]);return[best[n],g]};
+ let r=lauf(0);if(fp)for(let q=1;q<16;q++){const x=lauf(q/8);if(x[0]<r[0])r=x}return r[1]}
+let teilK='',teilG=[];   // die Vorschau fragt in jedem Bild – gerechnet wird nur, wenn sich Text oder Zeiten ändern
+function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];if(!st||!st.pair){L.forEach(c=>{map.set(c,c);list.push(c)});return{map,list}}
+ const an=song&&song.an,k=JSON.stringify([st.look,L.map(c=>[c.t,c.s,c.e,capWs(c)]),an&&an.ai?[an.bpm,song.start,an.beats.length]:0]);if(k!==teilK){teilG=satzGruppen(L,TEILUNG[st.look]||TEIL_PAAR,flowPos());teilK=k}
+ teilG.forEach(([i,j])=>{const g=L.slice(i,j);if(g.length<2){map.set(g[0],g[0]);list.push(g[0]);return}
+  const o={t:g.map(c=>c.t.trim()).join(' / '),s:g[0].s,e:g[g.length-1].e,r2:g[1].s,pair:1};if(g.every(capWs))o.w=[].concat(...g.map(c=>c.w));g.forEach(c=>map.set(c,o));list.push(o)});
  return{map,list}}
 function capsOut(st){st=st||capStyle();if(!st.pair)return capsClean();return pairGroups(st).list.map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);
  if(ws)o.w=ws;if(c.r2!=null)o.r2=+(+c.r2).toFixed(2);return o})}

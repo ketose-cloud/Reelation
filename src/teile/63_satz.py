@@ -110,7 +110,7 @@ def cap_wrap(ws, wl, sp, T, per0):
                 w = wid(i, j)
                 c = ((w - avg) / max(1.0, T)) ** 2
                 if j < n and norm_word(ws[j - 1]) in FUNC_WORDS:
-                    c += 0.25
+                    c += 0.45 if norm_word(ws[j - 1]) in ENG_WORDS else 0.25
                 if j < n and re.search(r"[,;:.!?]$", ws[j - 1]):
                     c -= 0.12
                 if j - i == 1 and n >= 3:
@@ -178,6 +178,37 @@ def solo_satz(text, P, upr, cap, T, wsf, W, H):
     return [(l, 0) for l in ls], min(s, 200 * T / max(1.0, breit))
 
 
+def stapel_lines(ws, zl):
+    """v2.88 – Plakat/Mix: ws auf zl Reihen verteilen, nach Sinn statt stur zwei Wörter je Reihe („SCHEISS / DRAUF WIR / SIND ALLE / BALLER“ →
+    „SCHEISS DRAUF / WIR SIND / ALLE BALLER“). Jede Reihe füllt später die Breite, deshalb sollen sie ähnlich lang sein."""
+    n, zl = len(ws), max(1, min(zl, len(ws)))
+    if zl == 1 or n > 12:
+        return None if n > 12 else [ws]
+    best = None
+    for cuts in itertools.combinations(range(1, n), zl - 1):
+        ls = [ws[a:b] for a, b in zip((0,) + cuts, cuts + (n,))]
+        lg = [math.log(len(" ".join(l)) + 1.0) for l in ls]
+        m = sum(lg) / zl
+        c = 1.6 * (sum((x - m) ** 2 for x in lg) / zl) ** 0.5
+        for l in ls[:-1]:
+            w = norm_word(l[-1])
+            c += 0.6 if w in ENG_WORDS else 0.2 if w in FUNC_WORDS else -0.3 if re.search(r"[,;:.!?]$", l[-1]) else 0
+        if best is None or c < best[0] - 1e-9:
+            best = (c, ls)
+    return best[1]
+
+
+def mix_ende(words):
+    """Mix: wie viele Wörter hinten in Schreibschrift stehen (1–3) – ein Stück, das zusammengehört und nicht zu lang ist („in der / Prada“ nie)."""
+    n = len(words)
+
+    def kosten(k):
+        w = norm_word(words[n - k - 1])
+        return (0.5 * abs(k - 0.4 * n) + (0.8 if w in ENG_WORDS else 0.25 if w in FUNC_WORDS else 0)
+                + 0.12 * max(0, len(" ".join(words[-k:])) - 12))
+    return min(range(1, min(3, n - 1) + 1), key=kosten)
+
+
 def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
     fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
@@ -207,8 +238,9 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         elif len(words) == 1:
             ls = [(words, 0)]
         else:
-            ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
-            ls = [(l, 0) for l in brk(words[:-ns], per)] + [(words[-ns:], 1)]
+            ns = mix_ende(words)                                       # hinten 1–3 Wörter in Schreibschrift
+            z = brk(words[:-ns], per)
+            ls = [(l, 0) for l in stapel_lines(words[:-ns], min(2, len(z))) or z] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
@@ -226,13 +258,16 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
             # v2.64 – „KANNST / GAR NICHT / GLAUBEN ABER“ im Querformat: Spart etwas mehr Breite eine ganze Zeile, dann so (gleiche Schriftgröße)
             if breit > T and len(z) > 1:
                 z2 = cap_wrap(sw, wl, sp, breit, p0 + 1)
-                if len(z2) < len(z) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
+                klebt = [sum(norm_word(l[-1]) in ENG_WORDS for l in q[:-1]) for q in (z, z2)]     # v2.88: „GAS JA DIE / TAUGEN WAS“ genauso vermeiden
+                if (len(z2) < len(z) or len(z2) == len(z) and klebt[1] < klebt[0]) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
                     z = z2
             ls += z
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
     ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, per)
+    if P["align"] == "stack" and len(forced) <= 1:
+        ls = stapel_lines(words, min(3, len(ls))) or ls
     maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
     if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
         cpl = int(math.ceil(len(" ".join(words)) / float(maxl)))

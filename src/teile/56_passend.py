@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.88)
+# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.90)
 # Nachricht 27.12.: „man hat noch das Gefühl, dass der einfach irgendwas macht“ – selbst setzen will er die Stellen aber nicht. Bisher zählte nur der
 # Takt: Das Bild spielte weder bei der Stelle noch beim Effekt eine Rolle. Jetzt wird jede Einstellung gemessen (was bewegt sich, wie viel vom Bild, wie viele
 # Umrisse, ruhige Flächen, Haut, Farben) und der Song an jedem Schnitt (Drop, Taktanfang, wird es lauter). Eine Stelle braucht beides.
