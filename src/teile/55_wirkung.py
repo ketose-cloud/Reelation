@@ -11,10 +11,11 @@
 # Gerechnet wird nur hier: „Video + Text“ setzt die Bilder ins fertige Video, der Mini-Schnittplatz bekommt sie wie Datamosh als kleine Videodatei.
 WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
-              "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton"}
+              "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente"}
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
-               "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold")}
+               "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.90: 56_akzente.py, statt einer Farbe die Art
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
 _RISS_RAMPE = {"blau": ((0, 0, .02), (0, .02, .30), (.02, .10, 1.), (.35, .72, 1.), (1, 1, 1)), "rot": ((.02, 0, .01), (.34, 0, .06), (1., .06, .22), (1., .42, .62), (1, 1, 1)),
@@ -148,7 +149,7 @@ class WirkFlaeche:
 class Wirkung:
     """Ein Effekt über ein Stück: vor() der Reihe nach (merkt sich die Bilder davor), mal() darf nebeneinander laufen."""
 
-    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None):
+    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0):
         self.art, self.W, self.H, self.fps = art, W, H, fps
         self.farbe = farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
         self.takt = sorted(float(t) for t in (takt or []))  # Schläge in Bildern ab Anfang
@@ -156,6 +157,7 @@ class Wirkung:
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = Matte(say) if art == "gravur" else None
         self.z = None
+        self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat) if art == "akzente" else None
         self.glas = self.glas_laden(glas) if art == "brechung" and glas else None      # [(ffmpeg-Eingabe, Filter)] des zweiten Clips
 
     def schlag(self, k):
@@ -173,6 +175,8 @@ class Wirkung:
 
     def vor(self, rgb):
         np = lazy_import("numpy", ["numpy"])
+        if self.akz:
+            return self.akz.mitte(rgb)
         if self.art == "gravur":
             return self.matte(rgb)
         if self.art == "riss":
@@ -194,6 +198,11 @@ class Wirkung:
         np = lazy_import("numpy", ["numpy"])
         img = rgb.astype(np.float32) / 255.0
         return np.clip(getattr(self, "_" + self.art)(img, x, k), 0, 1)
+
+    def bild(self, rgb, x, k):
+        """Fertiges Bild als uint8. Akzente lassen die meisten Bilder unangetastet."""
+        np = lazy_import("numpy", ["numpy"])
+        return self.akz.mal(rgb, x, k) if self.akz else (self.mal(rgb, x, k) * 255 + .5).astype(np.uint8)
 
     # ---- Brechung
     def glas_laden(self, glas):
@@ -525,7 +534,7 @@ class WirkBilder:
                         break
                     a = np.frombuffer(b, np.uint8).reshape(self.form)
                     x = self.w.vor(a)
-                    todo.append(pool.submit(lambda a, x, k: (self.w.mal(a, x, k) * 255 + .5).astype(np.uint8).tobytes(), a, x, k))
+                    todo.append(pool.submit(lambda a, x, k: self.w.bild(a, x, k).tobytes(), a, x, k))
                     while len(todo) > n:
                         self.wr.stdin.write(todo.popleft().result())
                 while todo and not self.halt:
@@ -558,13 +567,12 @@ class WirkBilder:
 
 def wirk_bild(frames, art, farbe, text=""):
     """Standbild-Vorschau fürs Mini (JPEG), wie fx_preview()."""
-    np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     import io
     H, W = frames[-1].shape[:2]
-    w = Wirkung(art, farbe, W, H, text=text)
+    w = Wirkung(art, farbe, W, H, text=text, n=60)
     for f in frames:
         x = w.vor(f)
     bio = io.BytesIO()
-    Image.fromarray((w.mal(frames[-1], x, 7) * 255 + .5).astype(np.uint8)).save(bio, "JPEG", quality=88)
+    Image.fromarray(w.bild(frames[-1], x, 3 if farbe == "negativ" else 7)).save(bio, "JPEG", quality=88)
     return bio.getvalue()
