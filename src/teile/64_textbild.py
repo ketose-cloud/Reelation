@@ -505,8 +505,13 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
 
 def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     """Fertiges Bild (beschnitten, PNG) + Kasten im Video (x0, y0, b, h). Gleicher Rahmen für alle reveal-Stufen."""
-    png, bw, bh, q = _cap_bild(text, style, W, H, color, rnd.random(), boost, reveal)
+    zufall = rnd.random()
+    png, bw, bh, q = _cap_bild(text, style, W, H, color, zufall, boost, reveal)
     look, meta, y_a, cxi = style.get("look"), q["meta"], q["y_a"], q["cxi"]
+    if look == "copy" and (reveal or style.get("_boil")):
+        # v2.85 – „der Text ist plötzlich nicht mehr auf dem Video“: Die Mitte des Kopierers kam aus den Buchstaben DIESER Stufe. Beim Tippen
+        # wanderte sie, breite Zeilen wurden je Stufe anders am Bildrand beschnitten, und ffmpeg warf beim Größenwechsel allen Text weg.
+        cxi = _cap_bild(text, {k: v for k, v in style.items() if k != "_boil"}, W, H, color, zufall, boost, None)[3]["cxi"]
     P = CAP_PROF[look]
     cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))

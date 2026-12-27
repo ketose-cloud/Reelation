@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.85", ["Dein Text ist wieder im Video: Bei „Kopierer“ mit „Tippen“ oder „Wort für Wort“ fehlte er seit v2.64 in vielen fertigen Videos, obwohl ihn die Vorschau zeigte",
+              "Reelation sieht jetzt nach jedem Setzen nach, ob der Text wirklich im Video steht, und setzt ihn sonst von selbst nochmal",
+              "Beim Tippen bleibt der Text in der Vorschau ruhig an seinem Platz"]),
     ("2.84", ["Tech-Video ist komplett neu: vier neue Stile statt der sechs alten, und jeder hat eigene Einstellungen",
               "„Strom“: Deine Tonspuren sind leuchtende Teilchen, aus denen auch der Text entsteht. Du wählst Richtung und Form. „Raum“: Eine Figur steht vor einer Lichtwand, auf der die gesungenen Wörter stehen. Du wählst Figur, Platz und Blickrichtung",
               "„Spur“: Deine eigenen Clips sind das Bild, jeder Ton reißt ein Fenster auf. Mehrere Clips wechseln sich im Takt ab. „Midi-Art“: Deine Noten in elf Formen, zum Beispiel Kreis, Spirale, Tunnel, Kugel oder Helix, auf Schwarz oder Weiß",

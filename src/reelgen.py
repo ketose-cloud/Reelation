@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.84"
+VERSION = "2.85"
 
 
 CHANGELOG = [
+    ("2.85", ["Dein Text ist wieder im Video: Bei „Kopierer“ mit „Tippen“ oder „Wort für Wort“ fehlte er seit v2.64 in vielen fertigen Videos, obwohl ihn die Vorschau zeigte",
+              "Reelation sieht jetzt nach jedem Setzen nach, ob der Text wirklich im Video steht, und setzt ihn sonst von selbst nochmal",
+              "Beim Tippen bleibt der Text in der Vorschau ruhig an seinem Platz"]),
     ("2.84", ["Tech-Video ist komplett neu: vier neue Stile statt der sechs alten, und jeder hat eigene Einstellungen",
               "„Strom“: Deine Tonspuren sind leuchtende Teilchen, aus denen auch der Text entsteht. Du wählst Richtung und Form. „Raum“: Eine Figur steht vor einer Lichtwand, auf der die gesungenen Wörter stehen. Du wählst Figur, Platz und Blickrichtung",
               "„Spur“: Deine eigenen Clips sind das Bild, jeder Ton reißt ein Fenster auf. Mehrere Clips wechseln sich im Takt ab. „Midi-Art“: Deine Noten in elf Formen, zum Beispiel Kreis, Spirale, Tunnel, Kugel oder Helix, auf Schwarz oder Weiß",
@@ -11203,8 +11206,13 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
 
 def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
     """Fertiges Bild (beschnitten, PNG) + Kasten im Video (x0, y0, b, h). Gleicher Rahmen für alle reveal-Stufen."""
-    png, bw, bh, q = _cap_bild(text, style, W, H, color, rnd.random(), boost, reveal)
+    zufall = rnd.random()
+    png, bw, bh, q = _cap_bild(text, style, W, H, color, zufall, boost, reveal)
     look, meta, y_a, cxi = style.get("look"), q["meta"], q["y_a"], q["cxi"]
+    if look == "copy" and (reveal or style.get("_boil")):
+        # v2.85 – „der Text ist plötzlich nicht mehr auf dem Video“: Die Mitte des Kopierers kam aus den Buchstaben DIESER Stufe. Beim Tippen
+        # wanderte sie, breite Zeilen wurden je Stufe anders am Bildrand beschnitten, und ffmpeg warf beim Größenwechsel allen Text weg.
+        cxi = _cap_bild(text, {k: v for k, v in style.items() if k != "_boil"}, W, H, color, zufall, boost, None)[3]["cxi"]
     P = CAP_PROF[look]
     cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
@@ -12569,16 +12577,95 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
     return eb, {"lines": len(caps), "boosted": len(boosted), "max": max(boosted) if boosted else 0.0}
 
 
+def gleich_gross(seq, ende):
+    """v2.85: Alle Bilder einer Ebene auf dieselbe Größe bringen (unten/rechts durchsichtig ergänzt). Wechselt die Größe mitten in der Bildfolge,
+    baut ffmpeg alles neu auf und zeigt danach gar keinen Text mehr – ohne Fehlermeldung."""
+    from PIL import Image
+    namen = {f_ for f_, _ in seq} | {ende or seq[-1][0]}
+    masse = {}
+    for f_ in namen:
+        with Image.open(f_) as im:
+            masse[f_] = im.size
+    w, h = max(m[0] for m in masse.values()), max(m[1] for m in masse.values())
+    for f_, m in masse.items():
+        if m != (w, h):
+            with Image.open(f_) as im:
+                neu = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                neu.paste(im.convert("RGBA"), (0, 0))
+            neu.save(f_, "PNG", compress_level=1)
+
+
+def text_fehlt(src, dst, eb, W, H, n=6):
+    """v2.85: Steht der Text wirklich im fertigen Video? Vergleicht bis zu n Ebenen kurz vor ihrem Ende mit dem Bild ohne Text.
+    Gibt die Zahl der geprüften und der fehlenden Ebenen zurück."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    w, h = W // 4, H // 4
+
+    def bild(p, t):
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % max(0.0, t), "-i", p, "-frames:v", "1", "-vf", "scale=%d:%d:flags=area" % (w, h),
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        a = np.frombuffer(r.stdout, np.uint8)
+        return a[:w * h * 3].reshape(h, w, 3).astype(np.float32) if len(a) >= w * h * 3 else None
+
+    def eine(x):                                         # None = nicht messbar, sonst fehlt ja/nein
+        t = x["b"] - min(0.1, (x["b"] - x["a"]) / 3)
+        for a_, b_ in x.get("offs") or []:               # nicht gerade in einem Flacker-Aussetzer messen
+            if a_ - 0.05 <= t <= b_ + 0.05:
+                t = a_ - 0.08
+        f_, tt = x["seq"][0][0], x["a"]
+        for p, d in x["seq"]:
+            if tt > t + 1e-6:
+                break
+            f_, tt = p, tt + max(0.02, d)
+        with Image.open(f_) as im:
+            voll = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            voll.paste(im.convert("RGBA"), (int(x["x"]), int(x["y"])))
+        k = np.asarray(voll.resize((w, h), Image.BOX), dtype=np.float32)
+        al = k[..., 3:] / 255.0
+        da = al[..., 0] > 0.35
+        ohne, mit = bild(src, t), bild(dst, t)
+        if da.sum() < 8 or ohne is None or mit is None:
+            return None
+        soll = float((np.abs(k[..., :3] - ohne) * al)[da].mean())
+        ist = float(np.abs(mit - ohne)[da].mean())
+        if x.get("flash") is not None:                   # Flash wechselt die Farbe, da zählt nur: es hat sich etwas geändert
+            soll = min(soll, 30.0)
+        return None if soll < 8 else ist < 0.35 * soll
+    lang = [x for x in eb if x["b"] - x["a"] > 0.15]
+    wahl = lang if len(lang) <= n else [lang[round(i * (len(lang) - 1) / (n - 1))] for i in range(n)]
+    r = [x for x in nebenher([lambda x=x: eine(x) for x in wahl]) if x is not None]
+    return len(r), sum(r)
+
+
 def burn_captions(src, dst, caps, style, W, H, seed=0):
-    """Text ins Video: die Ebenen aus text_ebenen per ffmpeg drüberlegen."""
+    """Text ins Video. v2.85: Danach wird nachgesehen, ob er wirklich da ist – sonst noch einmal ohne Bildfolgen (Text steht dann, statt zu tippen),
+    und wenn auch das nicht hilft, eine klare Meldung statt eines Videos ohne Text."""
+    info, fehlt = _burn_captions(src, dst, caps, style, W, H, seed)
+    if fehlt:
+        logline("TEXT FEHLT im fertigen Video (%d von %d geprüften Zeilen, %s) – nochmal ohne Animation" % (fehlt[1], fehlt[0], json.dumps(style, ensure_ascii=False)))
+        info, fehlt = _burn_captions(src, dst, caps, style, W, H, seed, True)
+        if fehlt:
+            logline("TEXT FEHLT auch ohne Animation (%d von %d)" % (fehlt[1], fehlt[0]))
+            raise UserError("Der Text ließ sich nicht ins Video setzen. Schick mir den Bericht (Gelernt → Bericht für Claude).")
+        info["einfach"] = True
+    return info
+
+
+def _burn_captions(src, dst, caps, style, W, H, seed, einfach=False):
+    """Die Ebenen aus text_ebenen per ffmpeg drüberlegen → (Zahlen, (geprüft, fehlend) oder None). einfach = jede Zeile als ein stehendes Bild."""
     work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
     os.makedirs(work, exist_ok=True)
     try:
         eb, info = text_ebenen(caps, style, W, H, seed, work, lambda: bg_frames(src, W, H))
-        inputs, fc, cur = ["-i", src], [], "[0:v]"
+        if einfach:
+            for x in eb:
+                x.update(seq=[(x.get("ende") or x["seq"][-1][0], x["b"] - x["a"] + 0.1)], stufen=False)
+        inputs, fc, cur, fehlt = ["-i", src], [], "[0:v]", None
         for k, x in enumerate(eb, start=1):
             a, b = x["a"], x["b"]
             if x["stufen"]:                            # Bildfolge mit Dauer je Stufe (ffconcat), letzter Eintrag doppelt – sonst zählt seine Dauer nicht
+                gleich_gross(x["seq"], x.get("ende"))
                 lst = os.path.join(work, "e%03d.txt" % k)
                 q = lambda f_: "file '%s'" % f_.replace("'", "'\\''")
                 rows = ["ffconcat version 1.0"]
@@ -12620,9 +12707,14 @@ def burn_captions(src, dst, caps, style, W, H, seed=0):
             run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
                              "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
                              "-movflags", "+faststart", dst])
+            try:
+                n_, f_ = text_fehlt(src, dst, eb, W, H)
+                fehlt = (n_, f_) if f_ else None
+            except Exception as e:  # noqa                # die Kontrolle selbst darf nie ein gutes Video verhindern
+                logline("Text-Kontrolle ging nicht: %r" % e)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return info
+    return info, fehlt
 
 
 # ---------------------------------------------------------------- Gesangsspur (v2.56)
