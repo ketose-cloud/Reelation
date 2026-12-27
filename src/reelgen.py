@@ -49,10 +49,14 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.87"
+VERSION = "2.88"
 
 
 CHANGELOG = [
+    ("2.88", ["„Untereinander“ zeigt jetzt ganze Sätze: Reelation legt deine Zeilen nach Sinn, Pausen, Reim und Takt zusammen, statt stur immer zwei",
+              "„Zeilen zusammen“ (vorher „Zwei Zeilen zusammen“) trennt bei allen Schriften nach Sinn. Eine Zeile, die für sich steht, bleibt allein",
+              "Plakat und Mix verteilen die Wörter nach Sinn auf höchstens drei Reihen, dadurch ist die Schrift bei langen Zeilen größer",
+              "„Vollschreiben“ reißt keine Sätze mehr auseinander, und bei keiner Schrift endet eine Reihe unnötig auf „die“, „auf“ oder „mein“"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
@@ -9988,6 +9992,16 @@ FUNC_WORDS = set("""der die das den dem des ein eine einen einem einer eines und
 ob wie mit von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur nach über uber unter vor hinter neben durch
 gegen ohne um bis ich du er sie es wir ihr mein meine meinen meinem dein deine deinen deinem sein seine kein keine the a an and or but
 of to in on at for with from by my your his her our their i you we they he she it is i'm im it's its no not just like""".split())
+# v2.88: davon die, die am nächsten Wort kleben (Artikel, Präpositionen, mein/dein) – eine Reihe, die auf „die“ oder „auf“ endet, liest sich kaputt
+ENG_WORDS = set("""der die das den dem des ein eine einen einem einer eines von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur
+über uber unter vor hinter neben durch gegen ohne um mein meine meinen meinem dein deine deinen deinem sein seine kein keine all alle
+the a an of to in on at for with from by my your his her our their""".split())
+# v2.88: damit fängt ein neuer Satzteil an / damit hängt eine Zeile an der davor / damit ist eine Zeile noch nicht fertig (dazu FUNC_WORDS).
+# Gilt fürs Zusammenlegen von Zeilen im Fenster (satzGruppen) und für die Seiten von „Vollschreiben“
+SATZ_AN = set("""und aber doch denn ich du wir ihr sie er ey yo oh okay jetzt heute damals früher hab kannst sag i you we they but""".split())
+SATZ_WEITER = set("""zu auf in im ins beim am an ohne für mit von vom aus um dass ob oder als wie so to for with without of on at that or than""".split())
+SATZ_OFFEN = set("""war waren ist sind bin bist wird will was nicht schon noch immer so mehr sich is was were not
+fucking fuckng fuckin""".split())
 
 
 def file_sha1(path):
@@ -10385,7 +10399,7 @@ def cap_wrap(ws, wl, sp, T, per0):
                 w = wid(i, j)
                 c = ((w - avg) / max(1.0, T)) ** 2
                 if j < n and norm_word(ws[j - 1]) in FUNC_WORDS:
-                    c += 0.25
+                    c += 0.45 if norm_word(ws[j - 1]) in ENG_WORDS else 0.25
                 if j < n and re.search(r"[,;:.!?]$", ws[j - 1]):
                     c -= 0.12
                 if j - i == 1 and n >= 3:
@@ -10453,6 +10467,37 @@ def solo_satz(text, P, upr, cap, T, wsf, W, H):
     return [(l, 0) for l in ls], min(s, 200 * T / max(1.0, breit))
 
 
+def stapel_lines(ws, zl):
+    """v2.88 – Plakat/Mix: ws auf zl Reihen verteilen, nach Sinn statt stur zwei Wörter je Reihe („SCHEISS / DRAUF WIR / SIND ALLE / BALLER“ →
+    „SCHEISS DRAUF / WIR SIND / ALLE BALLER“). Jede Reihe füllt später die Breite, deshalb sollen sie ähnlich lang sein."""
+    n, zl = len(ws), max(1, min(zl, len(ws)))
+    if zl == 1 or n > 12:
+        return None if n > 12 else [ws]
+    best = None
+    for cuts in itertools.combinations(range(1, n), zl - 1):
+        ls = [ws[a:b] for a, b in zip((0,) + cuts, cuts + (n,))]
+        lg = [math.log(len(" ".join(l)) + 1.0) for l in ls]
+        m = sum(lg) / zl
+        c = 1.6 * (sum((x - m) ** 2 for x in lg) / zl) ** 0.5
+        for l in ls[:-1]:
+            w = norm_word(l[-1])
+            c += 0.6 if w in ENG_WORDS else 0.2 if w in FUNC_WORDS else -0.3 if re.search(r"[,;:.!?]$", l[-1]) else 0
+        if best is None or c < best[0] - 1e-9:
+            best = (c, ls)
+    return best[1]
+
+
+def mix_ende(words):
+    """Mix: wie viele Wörter hinten in Schreibschrift stehen (1–3) – ein Stück, das zusammengehört und nicht zu lang ist („in der / Prada“ nie)."""
+    n = len(words)
+
+    def kosten(k):
+        w = norm_word(words[n - k - 1])
+        return (0.5 * abs(k - 0.4 * n) + (0.8 if w in ENG_WORDS else 0.25 if w in FUNC_WORDS else 0)
+                + 0.12 * max(0, len(" ".join(words[-k:])) - 12))
+    return min(range(1, min(3, n - 1) + 1), key=kosten)
+
+
 def cap_lines(text, look, upper=False, fit=None, per=None):
     """Zeilen als [(Wörter, Rolle)]. Rolle 0 = Hauptschrift, 1 = zweite Schrift (Mix: Schreibschrift).
     fit = (Schrift, Wortabstand, Zielbreite): v2.31 Umbruch nach Pixeln bei FESTER Größe (sonst nach Zeichen).
@@ -10482,8 +10527,9 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
         elif len(words) == 1:
             ls = [(words, 0)]
         else:
-            ns = min(3, max(1, int(round(len(words) * 0.4))))          # hinten 1–3 Wörter in Schreibschrift
-            ls = [(l, 0) for l in brk(words[:-ns], per)] + [(words[-ns:], 1)]
+            ns = mix_ende(words)                                       # hinten 1–3 Wörter in Schreibschrift
+            z = brk(words[:-ns], per)
+            ls = [(l, 0) for l in stapel_lines(words[:-ns], min(2, len(z))) or z] + [(words[-ns:], 1)]
         return [([cap_case(w, "upper" if r == 0 else "keep") for w in l], r) for l, r in ls]
     case = P["case"]
     if fit and P["align"] != "stack":
@@ -10501,13 +10547,16 @@ def cap_lines(text, look, upper=False, fit=None, per=None):
             # v2.64 – „KANNST / GAR NICHT / GLAUBEN ABER“ im Querformat: Spart etwas mehr Breite eine ganze Zeile, dann so (gleiche Schriftgröße)
             if breit > T and len(z) > 1:
                 z2 = cap_wrap(sw, wl, sp, breit, p0 + 1)
-                if len(z2) < len(z) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
+                klebt = [sum(norm_word(l[-1]) in ENG_WORDS for l in q[:-1]) for q in (z, z2)]     # v2.88: „GAS JA DIE / TAUGEN WAS“ genauso vermeiden
+                if (len(z2) < len(z) or len(z2) == len(z) and klebt[1] < klebt[0]) and all(sum(f.getlength(w) for w in l) + sp * (len(l) - 1) <= breit for l in z2):
                     z = z2
             ls += z
         if case == "title":
             return [([cap_case(w, "title") if i == 0 and j == 0 else w for j, w in enumerate(l)], 0) for i, l in enumerate(ls)]
         return [(l, 0) for l in ls]
     ls = [l.split() for l in forced[:4]] if len(forced) > 1 else brk(words, per)
+    if P["align"] == "stack" and len(forced) <= 1:
+        ls = stapel_lines(words, min(3, len(ls))) or ls
     maxl = P.get("maxl")                                # v2.28 nur Untertitel: höchstens 2 Zeilen (wie Netflix) – Reel-Stile bleiben wie sie sind
     if maxl and len(forced) <= 1 and len(ls) > maxl:             # zu viel Text → gleichmäßig auf maxl Zeilen verteilen (Schrift wird kleiner)
         cpl = int(math.ceil(len(" ".join(words)) / float(maxl)))
@@ -10862,7 +10911,14 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     words = [w for l, _ in lines for w in l]
     if r2 is not None and anim not in ("wort", "mit", "tippen") and len(lines) >= 2 and 0.15 < r2 - a < dur - 0.1:
         if CAP_PROF[style.get("look")].get("solo"):     # Säule: die erste Zeile sind mehrere Wörter untereinander
-            return [(0.0, ("w", len(str(text).split("/")[0].split()))), (r2 - a, None)]
+            teile = [len(x.split()) for x in str(text).split("/") if x.strip()]
+            zeit = [float(ws[sum(teile[:k])]) - a for k in range(1, len(teile))] if ws and len(ws) == sum(teile) else [r2 - a]
+            out = [(0.0, ("w", teile[0]))]              # v2.88: auch mehr als zwei Zeilen – jede kommt, wenn du sie rappst
+            for k, t in enumerate(zeit):
+                if t < dur - 0.1:
+                    n_ = sum(teile[:k + 2])
+                    out.append((max(out[-1][0] + 0.034, t), ("w", n_) if k + 1 < len(zeit) else None))
+            return out if out[-1][1] is None else out[:-1] + [(out[-1][0], None)]
         return [(0.0, ("l", 1)), (r2 - a, None)]        # erste Zeile, dann kommt die zweite dazu, wenn du sie rappst
     if anim == "mit" and len(words) > 1:                 # v2.56 „Mitlesen“: die ganze Zeile steht blass da, jedes Wort wird voll, wenn du es sagst
         out, n = [], len(words)
@@ -11710,7 +11766,13 @@ def fill_satz(words, g, k, prev, rnd, bonus=0.0):
         S = min(width / mx, hoch / (capr + (nl - 1) * 1.1 + 0.1), FILL_SMAX * g["ref"] / k)
         big, voll = S * k / g["ref"], S * (capr + (nl - 1) * 1.1) / hoch
         flat = [1 - x / mx for x in br[:-1]] + [0.4 * (1 - br[-1] / mx)]
-        pt = 3.0 * min(big, 0.5) + 1.0 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        pt = 3.0 * min(big, 0.5) + 1.4 * voll - 0.9 * sum(flat) / nl + 1.3 * min(1.0, S * mx / width) + bonus + rnd.uniform(0, 0.15)
+        i = 0
+        for c, x in zip(lens[:-1], br):                  # v2.88: keine Reihe endet auf „die/auf/mein“, kein kurzes Wort allein mitten im Text („zu“)
+            i += c
+            w = norm_word(words[i - 1])
+            pt -= 0.4 if w in ENG_WORDS else 0.05 if w in FUNC_WORDS else 0
+            pt -= 0.3 if c == 1 and i > 1 and x < 0.45 * mx else 0
         if prev and abs(math.log(S / prev)) < 0.16:      # nicht zweimal dieselbe Größe
             pt -= 0.35
         if best is None or pt > best[0]:
@@ -11741,7 +11803,11 @@ def fill_plan(caps, W, H, style):
         words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
         if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
             kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
-            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if kurz else 0.1), 2))
+            a_, b_ = norm_word(words[-1]), norm_word(items[i + 1][0][0])
+            # v2.88: zusammen nur, was zusammengehört – sonst steht „noch schwindelfrei jetzt …“ auf einer Seite und der Satz ist zerschnitten
+            passt = b_ not in SATZ_AN and (b_ in SATZ_WEITER or a_ in SATZ_OFFEN or a_ in FUNC_WORDS)
+            sehr = items[i + 1][1][0] - items[i][1][0] < 0.5
+            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
         (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
         pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
         lines, q = [], 0
@@ -17074,7 +17140,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <aside class="card side"><div class="capPrev" id="capPrev"><span id="capPrevT"></span><svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rgPix" x="0" y="0" width="1" height="1"><feFlood x="0" y="0" width="1" height="1" flood-color="#fff"/><feComposite id="rgPixC" width="4" height="4"/><feTile result="t"/><feComposite in="SourceGraphic" in2="t" operator="in"/><feMorphology id="rgPixM" operator="dilate" radius="1"/></filter></svg></div>
 <h3>Stil</h3><div class="styles3" id="presets"></div>
 <div class="fonts" id="fonts" style="display:none"></div><select id="capLook" hidden><option value="film">Untertitel</option><option value="filmvhs">Kassette</option><option value="filmgelb">Kursiv gelb</option><option value="filmfein">Kursiv fein</option><option value="filmclean">Clean</option><option value="filmbox">Kasten</option><option value="filmmono">Schreibmaschine</option><option value="soft">Blocksatz</option><option value="marker">Marker</option><option value="copy">Kopierer</option><option value="crt">Röhre</option><option value="plakat">Plakat</option><option value="sticker">Sticker</option><option value="gotik">Gotik</option><option value="mix">Mix</option><option value="fill">Vollschreiben</option><option value="streu">Collage</option><option value="turm">Untereinander</option><option value="digital">Digital</option></select>
-<label class="chk" title="Je zwei deiner Zeilen als eine Einblendung – die zweite Zeile kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zwei Zeilen zusammen</label>
+<label class="chk" title="Legt Zeilen, die zusammengehören, als eine Einblendung zusammen – jede kommt dazu, wenn du sie rappst"><input type="checkbox" id="capPair"> Zeilen zusammen</label>
 <div id="capAccBox" hidden><label>Farbe der Schreibschrift</label><div class="seg accSeg" id="capAccSeg"><button type="button" data-v="rot" title="Rot"><i style="background:#ff2a3a"></i></button><button type="button" data-v="pink" title="Pink"><i style="background:#ff3cf0"></i></button><button type="button" data-v="gelb" title="Gelb"><i style="background:#ffd400"></i></button><button type="button" data-v="cyan" title="Cyan"><i style="background:#3fe0ff"></i></button><button type="button" data-v="wechsel" title="Jede Zeile eine andere Farbe">Wechsel</button></div></div>
 <details class="more" id="capMore"><summary>Anpassen <small>Anzeige · Farbe · Größe · Höhe</small></summary>
 <label>Anzeige</label><div class="seg" id="capAnimSeg"><button type="button" data-v="aus" title="Ganze Zeile auf einmal">Ganz</button><button type="button" data-v="wort" title="Wort für Wort, wie gesungen">Wort</button><button type="button" data-v="mit" title="Die Zeile steht blass da, jedes Wort leuchtet auf, wenn du es sagst">Mitlesen</button><button type="button" data-v="tippen" title="Buchstabe für Buchstabe, wie getippt">Tippen</button><button type="button" data-v="pop" title="Zeile springt rein">Pop</button><button type="button" data-v="flacker" title="Flackert wie eine Röhre">Flackern</button></div>
@@ -18564,10 +18630,35 @@ function capStyle(){return{acc:capAcc,font:capFont,color:$('capColor').value,cus
 function capsClean(){return CAPS.filter(c=>c.t.trim()&&c.e>c.s).map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);if(ws)o.w=ws;if(c.m)o.m=1;if(c.a&&ws)o.a=c.a;if(c.k0)o.u=1;const q=ws&&c.w.map((w,i)=>w.q?i:-1).filter(i=>i>=0);if(q&&q.length)o.q=q;return o})}
 // v2.30 – „ich cutte die Sätze da, wo ich sie sage – im Zweizeiligen muss er dann 1, 2 zusammenfügen“: je zwei deiner Zeilen
 // werden EINE Einblendung (eine Zeile pro Reihe), die zweite kommt dazu, wenn du sie rappst (r2). Gespeichert wird nie gepaart.
-function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];
- for(let i=0;i<L.length;i++){const a=L[i],b=L[i+1];
-  if(st&&st.pair&&b&&!/\//.test(a.t)&&!/\//.test(b.t)&&b.s-a.e<=0.8&&b.e-a.s<=8){const o={t:a.t.trim()+' / '+b.t.trim(),s:a.s,e:b.e,r2:b.s,pair:1};
-   if(capWs(a)&&capWs(b))o.w=a.w.concat(b.w);map.set(a,o);map.set(b,o);list.push(o);i++}else{map.set(a,a);list.push(a)}}
+// v2.88 – Bericht 27.12.: „diese gelbe Schrift ist cool, aber die Aufteilung war völlig joppe … die Aufteilung pro unterschiedlicher Schrift“. Bisher
+// wurden stur je zwei Zeilen zusammengelegt: stand am Anfang eine Zeile allein („Neumann Mic“), war danach JEDER Satz in der Mitte zerschnitten
+// („nicht immer leicht / doch ich bleib“). Jetzt entscheidet der Sinn, und jede Schrift sagt selbst, wie viel sie verträgt:
+// [gute Wortzahl, höchste Wortzahl, höchstens so viele deiner Zeilen]
+const TEILUNG={turm:[6,9,4]},TEIL_PAAR=[6,14,2];   // „Untereinander“ eine Säule bis 9 Wörter, sonst höchstens 2 Zeilen
+const SATZ_AN=new Set(__SATZAN__),SATZ_WEITER=new Set(__SATZWEITER__),SATZ_OFFEN=new Set(__SATZOFFEN__);   // stehen in 61_songtext.py
+// Womit reimt sich die Zeile: letzter betonter Vokal („leicht“, „bleibst“ → ei; „Bücher“ → üe)
+function reim(t){const w=capToks(t),v=(nw(w[w.length-1]||'').match(/ei|ai|ie|au|eu|äu|[aeiouyäöü]/g)||[]).map(x=>x==='ai'?'ei':x==='äu'?'eu':x);
+ return v.length>1&&v[v.length-1]==='e'?v.slice(-2).join(''):v[v.length-1]||''}
+// Kosten, nach Zeile/Wort a mit b eine neue Einblendung anzufangen (klein = gute Stelle)
+function trennung(a,b,luft){const x=nw(a),y=nw(b);let c=0;
+ if(FW.has(x))c+=3;else if(SATZ_OFFEN.has(x))c+=2;
+ if(SATZ_AN.has(y))c-=1;else if(SATZ_WEITER.has(y))c+=1;
+ if(/[,;:!?.]$/.test(a))c-=2;return c-Math.min(0.5,Math.max(0,luft))*4}
+function letztesEnde(c){const w=capWs(c);return w?Math.min(c.e,Math.max(c.w[c.w.length-1].e||0,w[w.length-1]+0.15)):c.e}
+// Zeilen zu Einblendungen: alle Möglichkeiten, die beste gewinnt. fp = Zeit in Schlägen: Sätze fangen im Rap immer an derselben Stelle im halben Takt an
+function satzGruppen(L,V,fp){const n=L.length,[ziel,max,zl]=V,W=L.map(c=>capToks(c.t).length),R=L.map(c=>reim(c.t)),E=L.map(letztesEnde),
+  T=L.map((c,j)=>{if(!j)return 0;const a=capToks(L[j-1].t),b=capToks(c.t);let k=trennung(a[a.length-1],b[0],c.s-E[j-1]);
+   for(let q=Math.max(0,j-4);q<Math.min(n,j+3);q++)if(q!==j-1&&R[q]&&R[q]===R[j-1]){k-=0.8;break}return k});
+ const lauf=ph=>{const best=[0],von=[0];for(let j=1;j<=n;j++){best[j]=1e9;for(let i=j-1;i>=Math.max(0,j-zl);i--){
+    if(i<j-1&&(/\//.test(L[i].t)||/\//.test(L[j-1].t)||L[i+1].s-E[i]>0.8||L[j-1].e-L[i].s>8))break;let k=0;for(let q=i;q<j;q++)k+=W[q];if(k>max&&i<j-1)break;
+    const c=best[i]+T[i]+(k<ziel?0.16:0.2)*(k-ziel)*(k-ziel)+(fp?0.5*(1-Math.cos(Math.PI*(fp(L[i].s)-ph))):0);if(c<best[j]){best[j]=c;von[j]=i}}}
+  const g=[];for(let j=n;j>0;j=von[j])g.unshift([von[j],j]);return[best[n],g]};
+ let r=lauf(0);if(fp)for(let q=1;q<16;q++){const x=lauf(q/8);if(x[0]<r[0])r=x}return r[1]}
+let teilK='',teilG=[];   // die Vorschau fragt in jedem Bild – gerechnet wird nur, wenn sich Text oder Zeiten ändern
+function pairGroups(st){const L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),map=new Map(),list=[];if(!st||!st.pair){L.forEach(c=>{map.set(c,c);list.push(c)});return{map,list}}
+ const an=song&&song.an,k=JSON.stringify([st.look,L.map(c=>[c.t,c.s,c.e,capWs(c)]),an&&an.ai?[an.bpm,song.start,an.beats.length]:0]);if(k!==teilK){teilG=satzGruppen(L,TEILUNG[st.look]||TEIL_PAAR,flowPos());teilK=k}
+ teilG.forEach(([i,j])=>{const g=L.slice(i,j);if(g.length<2){map.set(g[0],g[0]);list.push(g[0]);return}
+  const o={t:g.map(c=>c.t.trim()).join(' / '),s:g[0].s,e:g[g.length-1].e,r2:g[1].s,pair:1};if(g.every(capWs))o.w=[].concat(...g.map(c=>c.w));g.forEach(c=>map.set(c,o));list.push(o)});
  return{map,list}}
 function capsOut(st){st=st||capStyle();if(!st.pair)return capsClean();return pairGroups(st).list.map(c=>{const o={t:c.t.trim().replace(/\s*\/\s*/g,' / '),s:+(+c.s).toFixed(2),e:+(+c.e).toFixed(2)},ws=capWs(c);
  if(ws)o.w=ws;if(c.r2!=null)o.r2=+(+c.r2).toFixed(2);return o})}
@@ -20296,7 +20387,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/":
             b = PAGE.replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION).replace("__FORMATS__", json.dumps(FORMATS, ensure_ascii=False)).replace(
                 "__FONTS__", json.dumps({k: [v[0], "", v[2], v[3], v[4]] for k, v in FONTS.items()})).replace(
-                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).encode("utf-8")
+                "__FUNCWORDS__", json.dumps(sorted(FUNC_WORDS))).replace("__SATZAN__", json.dumps(sorted(SATZ_AN))).replace(
+                "__SATZWEITER__", json.dumps(sorted(SATZ_WEITER))).replace("__SATZOFFEN__", json.dumps(sorted(SATZ_OFFEN))).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(b)))

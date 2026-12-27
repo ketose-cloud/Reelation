@@ -9,6 +9,16 @@ FUNC_WORDS = set("""der die das den dem des ein eine einen einem einer eines und
 ob wie mit von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur nach über uber unter vor hinter neben durch
 gegen ohne um bis ich du er sie es wir ihr mein meine meinen meinem dein deine deinen deinem sein seine kein keine the a an and or but
 of to in on at for with from by my your his her our their i you we they he she it is i'm im it's its no not just like""".split())
+# v2.88: davon die, die am nächsten Wort kleben (Artikel, Präpositionen, mein/dein) – eine Reihe, die auf „die“ oder „auf“ endet, liest sich kaputt
+ENG_WORDS = set("""der die das den dem des ein eine einen einem einer eines von vom zu zum zur auf aus in im ins an am ans aufs beim fürs bei für fur
+über uber unter vor hinter neben durch gegen ohne um mein meine meinen meinem dein deine deinen deinem sein seine kein keine all alle
+the a an of to in on at for with from by my your his her our their""".split())
+# v2.88: damit fängt ein neuer Satzteil an / damit hängt eine Zeile an der davor / damit ist eine Zeile noch nicht fertig (dazu FUNC_WORDS).
+# Gilt fürs Zusammenlegen von Zeilen im Fenster (satzGruppen) und für die Seiten von „Vollschreiben“
+SATZ_AN = set("""und aber doch denn ich du wir ihr sie er ey yo oh okay jetzt heute damals früher hab kannst sag i you we they but""".split())
+SATZ_WEITER = set("""zu auf in im ins beim am an ohne für mit von vom aus um dass ob oder als wie so to for with without of on at that or than""".split())
+SATZ_OFFEN = set("""war waren ist sind bin bist wird will was nicht schon noch immer so mehr sich is was were not
+fucking fuckng fuckin""".split())
 
 
 def file_sha1(path):

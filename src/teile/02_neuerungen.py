@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.88", ["„Untereinander“ zeigt jetzt ganze Sätze: Reelation legt deine Zeilen nach Sinn, Pausen, Reim und Takt zusammen, statt stur immer zwei",
+              "„Zeilen zusammen“ (vorher „Zwei Zeilen zusammen“) trennt bei allen Schriften nach Sinn. Eine Zeile, die für sich steht, bleibt allein",
+              "Plakat und Mix verteilen die Wörter nach Sinn auf höchstens drei Reihen, dadurch ist die Schrift bei langen Zeilen größer",
+              "„Vollschreiben“ reißt keine Sätze mehr auseinander, und bei keiner Schrift endet eine Reihe unnötig auf „die“, „auf“ oder „mein“"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
