@@ -48,6 +48,11 @@ def main():
         show_ui(url, own_server=False)
         return
     logline("START v%s%s" % (VERSION, " (App%s)" % (" als Reelation" if huelle_an() else "") if RUN_AS_APP else ""))
+    try:
+        logline("ffmpeg: %s · %s" % (FFMPEG, subprocess.run([FFMPEG, "-version"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                                     .stdout.decode("utf-8", "ignore").split("\n")[0][:90]))
+    except Exception as e:  # noqa
+        logline("ffmpeg: %s · %r" % (FFMPEG, e))
     print("\n  Reelation v%s läuft: %s\n  Videos: %s\n  Beenden: Ctrl+C\n" % (VERSION, url, OUT))
     if RUN_AS_APP:      # Sicherheitsnetz: ohne offenes Fenster (kein /api/ping) nach 15 min von selbst beenden
         threading.Thread(target=idle_watch, daemon=True).start()

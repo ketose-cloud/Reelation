@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.86", ["Videos bauen bleibt beim Text nicht mehr hängen: Reelation legt den Text jetzt selbst Bild für Bild auf, statt alles auf einmal an ffmpeg zu geben",
+              "Die Text-Kontrolle hält kein Video mehr auf. Findet sie etwas, steht das nur als Hinweis dabei",
+              "Bleibt das Bauen doch einmal stehen, steht im Bericht für Claude die genaue Stelle"]),
     ("2.85", ["Dein Text ist wieder im Video: Bei „Kopierer“ mit „Tippen“ oder „Wort für Wort“ fehlte er seit v2.64 in vielen fertigen Videos, obwohl ihn die Vorschau zeigte",
               "Reelation sieht jetzt nach jedem Setzen nach, ob der Text wirklich im Video steht, und setzt ihn sonst von selbst nochmal",
               "Beim Tippen bleibt der Text in der Vorschau ruhig an seinem Platz"]),

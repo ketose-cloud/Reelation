@@ -1,6 +1,6 @@
-def run_ff(args):
-    r = subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error"] + args,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def run_ff(args, hoechstens=None):
+    r = subprocess.run([FFMPEG, "-nostdin", "-y", "-hide_banner", "-loglevel", "error"] + args,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=hoechstens)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode("utf-8", "ignore")[-600:])
 
@@ -53,6 +53,26 @@ class Job:
             self.progress = p
 
 
+def job_wache(job, still=150):
+    """v2.86: Tut sich beim Bauen so lange nichts, steht im Bericht, an welcher Stelle im Programm es hängt (einmal je Job)."""
+    faden, stand_, seit = threading.get_ident(), None, time.time()
+
+    def lauf():
+        nonlocal stand_, seit
+        import traceback
+        while job.state == "running":
+            time.sleep(2)
+            neu = (len(job.log), job.progress)
+            if neu != stand_:
+                stand_, seit = neu, time.time()
+            elif time.time() - seit > still:
+                f_ = sys._current_frames().get(faden)
+                if f_ and job.state == "running":
+                    logline("HÄNGT seit %d s nach „%s“:\n%s" % (still, job.log[-1] if job.log else "", "".join(traceback.format_stack(f_)[-8:])))
+                return
+    threading.Thread(target=lauf, daemon=True).start()
+
+
 def run_job(job):
     o = {k: v for k, v in job.opts.items() if k not in ("selected", "captions", "lyrics")}
     if job.opts.get("captions"):
@@ -60,6 +80,7 @@ def run_job(job):
     selp = ["%s(%s,%.0fs,„%s“)" % (c.get("id"), src_key(c), float(c.get("dur") or 0), c.get("term", ""))
             for c in job.opts.get("selected") or []]
     logline(("=== NEU RENDERN === " if job.opts.get("_relook") else "=== NEUES VIDEO === ") + json.dumps(o, ensure_ascii=False) + (" | AUSWAHL: " + ", ".join(selp) if selp else " | AUTOMATISCH"))
+    job_wache(job)
     try:
         relook(job) if job.opts.get("_relook") else build(job)
         job.state = "done"

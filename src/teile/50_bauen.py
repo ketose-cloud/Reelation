@@ -505,6 +505,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if r["lines"]:
         job.say("  %d Textzeilen eingeblendet" % r["lines"] + (" · %d davon mit Schatten/Abdunklung, weil der Hintergrund hell oder unruhig ist"
                                                                % r["boosted"] if r.get("boosted") else ""))
+    if r.get("fehlt"):
+        job.say("  ⚠️ Schau kurz nach, ob der ganze Text im Video steht (%d von %d geprüften Zeilen unsicher)" % (r["fehlt"][1], r["fehlt"][0]))
     try:
         with open(final[:-4] + "_quellen.txt", "w", encoding="utf-8") as f:
             f.write("Clips in %s\n\n" % name + "\n".join(sorted(set(job.credits))) + "\n")

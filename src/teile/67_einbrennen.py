@@ -157,7 +157,7 @@ def _finish_video(video, captions, capstyle, lofi, seed):
         if os.path.isfile(t1):
             os.remove(t1)
     json.dump(m, open(meta, "w", encoding="utf-8"), ensure_ascii=False)
-    return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0}
+    return {"lines": len(caps), "lofi": m.get("lofi") or "aus", "boosted": info["boosted"] if caps else 0, "fehlt": info.get("fehlt") if caps else None}
 
 
 def bg_frames(src, W, H, fps=3):
@@ -404,14 +404,14 @@ def gleich_gross(seq, ende):
 
 def text_fehlt(src, dst, eb, W, H, n=6):
     """v2.85: Steht der Text wirklich im fertigen Video? Vergleicht bis zu n Ebenen kurz vor ihrem Ende mit dem Bild ohne Text.
-    Gibt die Zahl der geprüften und der fehlenden Ebenen zurück."""
+    Gibt die Zahl der geprüften und der fehlenden Ebenen zurück, dazu die Messwerte für den Bericht."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     w, h = W // 4, H // 4
 
     def bild(p, t):
         r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % max(0.0, t), "-i", p, "-frames:v", "1", "-vf", "scale=%d:%d:flags=area" % (w, h),
-                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=20)
         a = np.frombuffer(r.stdout, np.uint8)
         return a[:w * h * 3].reshape(h, w, 3).astype(np.float32) if len(a) >= w * h * 3 else None
 
@@ -438,87 +438,206 @@ def text_fehlt(src, dst, eb, W, H, n=6):
         ist = float(np.abs(mit - ohne)[da].mean())
         if x.get("flash") is not None:                   # Flash wechselt die Farbe, da zählt nur: es hat sich etwas geändert
             soll = min(soll, 30.0)
-        return None if soll < 8 else ist < 0.35 * soll
+        return None if soll < 8 else (ist < 0.35 * soll, "%.2f/%.0f/%.0f" % (t, soll, ist))
     lang = [x for x in eb if x["b"] - x["a"] > 0.15]
     wahl = lang if len(lang) <= n else [lang[round(i * (len(lang) - 1) / (n - 1))] for i in range(n)]
     r = [x for x in nebenher([lambda x=x: eine(x) for x in wahl]) if x is not None]
-    return len(r), sum(r)
+    return len(r), sum(x[0] for x in r), " ".join(x[1] for x in r)
+
+
+def text_yuv(f_, px, py, drehen=None):
+    """v2.86: Ein Text-Bild fertig zum Auflegen: (Versatz x, Versatz y, [(Deckkraft 0–256, Farbe × Deckkraft) für Y, U, V]) oder None (leer).
+    px/py = Platz im Video ungerade? (Farbe liegt nur auf jedem 2. Bildpunkt). drehen = Farbton in Grad für „Flash“."""
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image
+    with Image.open(f_) as im:
+        im = im.convert("RGBA")
+        kasten = im.getchannel("A").getbbox()
+        if not kasten:
+            return None
+        x0, y0 = (kasten[0] + px) // 2 * 2 - px, (kasten[1] + py) // 2 * 2 - py         # im Video auf gerade Bildpunkte legen
+        x1, y1 = kasten[2] + (kasten[2] - x0) % 2, kasten[3] + (kasten[3] - y0) % 2
+        a = np.asarray(im.crop((x0, y0, x1, y1)), dtype=np.float32)
+    al = a[..., 3] / 255.0
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    y = 16 + 0.256788 * r + 0.504129 * g + 0.097906 * b
+    u = -0.148223 * r - 0.290993 * g + 0.439216 * b
+    v = 0.439216 * r - 0.367788 * g - 0.071427 * b
+    if drehen is not None:
+        co, si = math.cos(math.radians(drehen)) * 1.15, math.sin(math.radians(drehen)) * 1.15
+        u, v = co * u - si * v, si * u + co * v
+    klein = lambda m: (m[::2, ::2] + m[1::2, ::2] + m[::2, 1::2] + m[1::2, 1::2]) / 4
+    ebenen = []
+    for d, w in ((al, al * y), (klein(al), klein(al * (128 + u))), (klein(al), klein(al * (128 + v)))):
+        ebenen.append(((256 - np.rint(d * 256)).astype(np.uint16), np.clip(np.rint(w * 256) + 128, 0, 65535 - 255).astype(np.uint16)))
+    return x0, y0, ebenen
+
+
+def text_malen(src, dst, eb, W, H, still=60):
+    """v2.86 – „Jetzt will er das Video nicht erstellen“: Der Text wird Bild für Bild selbst aufgelegt. ffmpeg liest und schreibt nur noch. Vorher bekam es bis
+    zu 16 Bildfolgen auf einmal; auf dem Mac verlor es dabei Text und blieb danach ganz stehen. Bewegt sich still Sekunden lang nichts, ist Schluss."""
+    np = lazy_import("numpy", ["numpy"])
+    kopf = subprocess.run([FFMPEG, "-hide_banner", "-i", src], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=still).stderr.decode("utf-8", "ignore")
+    rate, fps = media_fps(src)
+    # Die Farb-Angaben des Videos mitnehmen, sonst zeigt der Player danach andere Farben
+    m = re.search(r"Video: [^\n]*?yuvj?4\d\dp\w*\(([^)]*)\)", kopf)
+    tags = next((x.strip() for x in (m.group(1).split(",") if m else []) if re.search(r"bt|smpte|iec|/", x)), "")
+    tags = (tags.split("/") if "/" in tags else [tags] * 3) if tags else []
+    param = ["%s=%s" % (n, w) for n, w in zip(("colorspace", "color_primaries", "color_trc"), tags) if w not in ("unknown", "reserved", "")]
+    rd = subprocess.Popen([FFMPEG, "-nostdin", "-v", "error", "-i", src, "-an", "-r", rate, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    wr = None
+    herz, aus = [time.time()], threading.Event()
+
+    def wache():
+        while not aus.wait(1.0):
+            if time.time() - herz[0] > still:
+                for p in (rd, wr):
+                    if p:
+                        p.kill()
+                return
+    threading.Thread(target=wache, daemon=True).start()
+    fertig, zufall, k = {}, random.Random(5), 0
+
+    def hol(f_, px, py, drehen):
+        key = (f_, px, py, drehen)
+        if key not in fertig:
+            while len(fertig) > 7:
+                fertig.pop(next(iter(fertig)))
+            fertig[key] = text_yuv(f_, px, py, drehen)
+        return fertig[key]
+    try:
+        with tempfile.TemporaryFile() as fehler:
+            wr = subprocess.Popen([FFMPEG, "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", rate, "-i", "pipe:0",
+                                   "-i", src, "-map", "0:v", "-map", "1:a?", "-vf", "setsar=1,setparams=range=tv" + "".join(":" + x for x in param),
+                                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", dst],
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=fehler)
+            cw, ch = (W + 1) // 2, (H + 1) // 2
+            n = W * H + 2 * cw * ch
+            try:
+                while True:
+                    roh = rd.stdout.read(n)
+                    if len(roh) < n:
+                        break
+                    t, bild = k / fps, None
+                    for x in eb:
+                        if not (x["a"] - 5e-4 <= t < x["b"] - 5e-4) or any(a_ <= t <= b_ for a_, b_ in x.get("offs") or []):
+                            continue
+                        f_, tt = x["seq"][0][0], 0.0
+                        for p, d in x["seq"]:                 # Stufe, die jetzt dran ist (auf das nächste Bild gerundet)
+                            if tt > t - x["a"] + 0.5 / 30:
+                                break
+                            f_, tt = p, tt + max(0.02, d)
+                        X, Y = int(x["x"]), int(x["y"])
+                        if x.get("jit") and zufall.random() > 0.75:
+                            X += int((zufall.random() - 0.5) * 8)
+                        if x.get("sway"):
+                            Y = int(round(Y + H * 0.0045 * math.sin(2 * math.pi * 0.45 * (t - x["a"]))))
+                        dreh = 137.5 * int((t - x["a"]) / CAP_FLASH_STEP + x["flash"]) % 360 if x.get("flash") is not None else None
+                        s = hol(f_, X % 2, Y % 2, dreh)
+                        if s is None:
+                            continue
+                        if bild is None:
+                            bild = np.frombuffer(bytearray(roh), np.uint8)
+                        for (von, bw, bh), (rest, farbe), teil in zip(((0, W, H), (W * H, cw, ch), (W * H + cw * ch, cw, ch)), s[2], (1, 2, 2)):
+                            flaeche = bild[von:von + bw * bh].reshape(bh, bw)
+                            qx, qy = (X + s[0]) // teil, (Y + s[1]) // teil
+                            ax, ay = max(0, -qx), max(0, -qy)
+                            ex, ey = min(rest.shape[1], bw - qx), min(rest.shape[0], bh - qy)
+                            if ex <= ax or ey <= ay:
+                                continue
+                            z = flaeche[qy + ay:qy + ey, qx + ax:qx + ex]
+                            z[:] = (z * rest[ay:ey, ax:ex] + farbe[ay:ey, ax:ex]) >> 8
+                    wr.stdin.write(roh if bild is None else bild.tobytes())
+                    herz[0] = time.time()
+                    k += 1
+                wr.stdin.close()
+            except (BrokenPipeError, OSError):               # Schreiber weg: gleich unten mit seiner Meldung
+                pass
+            code = wr.wait(timeout=still * 2)
+            fehler.seek(0)
+            dazu = fehler.read()[-400:].decode("utf-8", "ignore")
+        if code != 0 or rd.wait(timeout=still) != 0 or not k:
+            raise RuntimeError("Text auflegen: nach %d Bildern Schluss (%s) %s" % (k, code, dazu))
+    finally:
+        aus.set()
+        for p in (rd, wr):
+            if p and p.poll() is None:
+                p.kill()
+    return k
+
+
+def text_ffmpeg(src, dst, eb, H, work):
+    """Der Weg bis v2.85: ffmpeg legt alle Ebenen selbst auf. Nur noch Ersatz, falls text_malen nicht geht, und nie länger als 4 Minuten."""
+    inputs, fc, cur = ["-i", src], [], "[0:v]"
+    for k, x in enumerate(eb, start=1):
+        a, b = x["a"], x["b"]
+        if x["stufen"]:                            # Bildfolge mit Dauer je Stufe (ffconcat), letzter Eintrag doppelt – sonst zählt seine Dauer nicht
+            gleich_gross(x["seq"], x.get("ende"))
+            lst = os.path.join(work, "e%03d.txt" % k)
+            q = lambda f_: "file '%s'" % f_.replace("'", "'\\''")
+            rows = ["ffconcat version 1.0"]
+            for f_, d_ in x["seq"]:
+                rows += [q(f_), "duration %.4f" % max(0.02, d_)]
+            rows.append(q(x.get("ende") or x["seq"][-1][0]))
+            with open(lst, "w") as fh:
+                fh.write("\n".join(rows) + "\n")
+            inputs += ["-f", "concat", "-safe", "0", "-i", lst]
+        else:
+            # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
+            # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
+            inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % x["seq"][0][1], "-i", x["seq"][0][0]]
+        if x.get("flash") is not None:
+            # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
+            fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,tpad=stop_mode=clone:stop_duration=0.2,setpts=PTS+%.3f/TB[h%d]"
+                      % (k, CAP_FLASH_STEP, x["flash"], a, k))
+        else:
+            # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
+            # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
+            # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
+            # tpad: das letzte Bild hält etwas länger, als die Zeile dauert – sonst ist die Folge ein Bild zu früh aus (eof_action=repeat
+            # würde dafür das ganze Video verlängern)
+            fc.append("[%d:v]format=yuva420p,%stpad=stop_mode=clone:stop_duration=0.2,settb=1/1000,setpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
+        en = "gte(t,%.3f)*lt(t,%.3f)" % (a, b)     # Ende gehört schon der nächsten Zeile (nie zwei, nie keine)
+        if x.get("offs"):
+            en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in x["offs"])
+        # v2.52: Sichtbar über die POSITION statt über enable – ffmpeg wertet enable schon fürs nächste Bild aus, dadurch war die alte Zeile weg,
+        # bevor die neue da war (ein Bild ohne Text bei jedem Zeilenwechsel). x/y rechnet overlay mit der Zeit genau dieses Bilds.
+        jit = "%d+(random(0)-0.5)*8*gt(random(1),0.75)" % x["x"] if x.get("jit") else "%d" % x["x"]
+        ye = "%d" % x["y"]
+        if x.get("sway"):                          # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
+            ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (x["y"], H * 0.0045, a)
+        fc.append("%s[h%d]overlay=x='if(%s,%s,-20000)':y='%s':eval=frame:eof_action=pass[o%d]" % (cur, k, en, jit, ye, k))
+        cur = "[o%d]" % k
+    run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
+                     "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                     "-movflags", "+faststart", dst], 240)
 
 
 def burn_captions(src, dst, caps, style, W, H, seed=0):
-    """Text ins Video. v2.85: Danach wird nachgesehen, ob er wirklich da ist – sonst noch einmal ohne Bildfolgen (Text steht dann, statt zu tippen),
-    und wenn auch das nicht hilft, eine klare Meldung statt eines Videos ohne Text."""
-    info, fehlt = _burn_captions(src, dst, caps, style, W, H, seed)
-    if fehlt:
-        logline("TEXT FEHLT im fertigen Video (%d von %d geprüften Zeilen, %s) – nochmal ohne Animation" % (fehlt[1], fehlt[0], json.dumps(style, ensure_ascii=False)))
-        info, fehlt = _burn_captions(src, dst, caps, style, W, H, seed, True)
-        if fehlt:
-            logline("TEXT FEHLT auch ohne Animation (%d von %d)" % (fehlt[1], fehlt[0]))
-            raise UserError("Der Text ließ sich nicht ins Video setzen. Schick mir den Bericht (Gelernt → Bericht für Claude).")
-        info["einfach"] = True
-    return info
-
-
-def _burn_captions(src, dst, caps, style, W, H, seed, einfach=False):
-    """Die Ebenen aus text_ebenen per ffmpeg drüberlegen → (Zahlen, (geprüft, fehlend) oder None). einfach = jede Zeile als ein stehendes Bild."""
+    """Text ins Video: Ebenen rechnen, auflegen, nachsehen. v2.86: Die Kontrolle meldet nur noch (info["fehlt"]), sie hält kein Video mehr auf."""
     work = os.path.join(TMP, "cap_%s" % uuid.uuid4().hex[:6])
     os.makedirs(work, exist_ok=True)
     try:
         eb, info = text_ebenen(caps, style, W, H, seed, work, lambda: bg_frames(src, W, H))
-        if einfach:
-            for x in eb:
-                x.update(seq=[(x.get("ende") or x["seq"][-1][0], x["b"] - x["a"] + 0.1)], stufen=False)
-        inputs, fc, cur, fehlt = ["-i", src], [], "[0:v]", None
-        for k, x in enumerate(eb, start=1):
-            a, b = x["a"], x["b"]
-            if x["stufen"]:                            # Bildfolge mit Dauer je Stufe (ffconcat), letzter Eintrag doppelt – sonst zählt seine Dauer nicht
-                gleich_gross(x["seq"], x.get("ende"))
-                lst = os.path.join(work, "e%03d.txt" % k)
-                q = lambda f_: "file '%s'" % f_.replace("'", "'\\''")
-                rows = ["ffconcat version 1.0"]
-                for f_, d_ in x["seq"]:
-                    rows += [q(f_), "duration %.4f" % max(0.02, d_)]
-                rows.append(q(x.get("ende") or x["seq"][-1][0]))
-                with open(lst, "w") as fh:
-                    fh.write("\n".join(rows) + "\n")
-                inputs += ["-f", "concat", "-safe", "0", "-i", lst]
-            else:
-                # Jede Zeile als Endlos-Bild für genau ihre Dauer, zeitlich an ihren Platz geschoben. (Bis v2.3 kamen nicht-
-                # Flash-Zeilen als Einzelbild: das lag bei t=0 – außerhalb von enable – und war danach zu Ende → unsichtbar.)
-                inputs += ["-loop", "1", "-framerate", "30", "-t", "%.3f" % x["seq"][0][1], "-i", x["seq"][0][0]]
-            if x.get("flash") is not None:
-                # Flash in allen Farben: Farbton springt alle 0,34 s um den „goldenen Winkel“ → nie zweimal ähnlich
-                fc.append("[%d:v]format=yuva420p,hue=h='137.5*floor(t/%.2f+%d)':s=1.15,tpad=stop_mode=clone:stop_duration=0.2,setpts=PTS+%.3f/TB[h%d]"
-                          % (k, CAP_FLASH_STEP, x["flash"], a, k))
-            else:
-                # v2.32 – Bericht 15.12. „Text hat die ganze Zeit voll geflackert“: Die Bildfolge (ffconcat) hat keine feste Bildrate;
-                # beim Wechsel auf das letzte Bild fehlte für EIN Bild der Text (gemessen bei Tippen, Wort für Wort, 2 Zeilen
-                # zusammen). fps=30 füllt jede Lücke mit dem letzten Bild.
-                # tpad: das letzte Bild hält etwas länger, als die Zeile dauert – sonst ist die Folge ein Bild zu früh aus (eof_action=repeat
-                # würde dafür das ganze Video verlängern)
-                fc.append("[%d:v]format=yuva420p,%stpad=stop_mode=clone:stop_duration=0.2,settb=1/1000,setpts=PTS+%.3f/TB[h%d]" % (k, "fps=30," if x["stufen"] else "", a, k))
-            en = "gte(t,%.3f)*lt(t,%.3f)" % (a, b)     # Ende gehört schon der nächsten Zeile (nie zwei, nie keine)
-            if x.get("offs"):
-                en += "*not(%s)" % "+".join("between(t,%.3f,%.3f)" % o for o in x["offs"])
-            # v2.52: Sichtbar über die POSITION statt über enable – ffmpeg wertet enable schon fürs nächste Bild aus, dadurch war die alte Zeile weg,
-            # bevor die neue da war (ein Bild ohne Text bei jedem Zeilenwechsel). x/y rechnet overlay mit der Zeit genau dieses Bilds.
-            jit = "%d+(random(0)-0.5)*8*gt(random(1),0.75)" % x["x"] if x.get("jit") else "%d" % x["x"]
-            ye = "%d" % x["y"]
-            if x.get("sway"):                          # v2.38 „Sticky leicht animiert“: schwebt sanft auf und ab
-                ye = "%d+%.1f*sin(2*PI*0.45*(t-%.3f))" % (x["y"], H * 0.0045, a)
-            fc.append("%s[h%d]overlay=x='if(%s,%s,-20000)':y='%s':eval=frame:eof_action=pass[o%d]" % (cur, k, en, jit, ye, k))
-            cur = "[o%d]" % k
         if not eb:
             shutil.copyfile(src, dst)
-        else:
-            run_ff(inputs + ["-filter_complex", ";".join(fc), "-map", cur, "-map", "0:a?", "-c:v", "libx264",
-                             "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy",
-                             "-movflags", "+faststart", dst])
-            try:
-                n_, f_ = text_fehlt(src, dst, eb, W, H)
-                fehlt = (n_, f_) if f_ else None
-            except Exception as e:  # noqa                # die Kontrolle selbst darf nie ein gutes Video verhindern
-                logline("Text-Kontrolle ging nicht: %r" % e)
+            return info
+        try:
+            text_malen(src, dst, eb, W, H)
+        except Exception as e:  # noqa
+            logline("Text auflegen ging nicht (%r) – jetzt über ffmpeg" % e)
+            info["ersatz"] = True
+            text_ffmpeg(src, dst, eb, H, work)
+        try:
+            n_, f_, werte = text_fehlt(src, dst, eb, W, H)
+            if f_:
+                info["fehlt"] = (n_, f_)
+                logline("TEXT FEHLT vielleicht: %d von %d geprüften Zeilen%s, %s · Zeit/erwartet/gemessen: %s"
+                        % (f_, n_, " (über ffmpeg)" if info.get("ersatz") else "", json.dumps(style, ensure_ascii=False), werte))
+        except Exception as e:  # noqa
+            logline("Text-Kontrolle ging nicht: %r" % e)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return info, fehlt
+    return info

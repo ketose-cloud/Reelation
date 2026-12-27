@@ -1,9 +1,9 @@
-# Stand 27.12.2026 – v2.85
+# Stand 27.12.2026 – v2.86
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.85 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.86 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.86
+- Gabriels Bau hing mit v2.85 37 Minuten beim Text (zweiter Versuch der neuen Kontrolle). Text wird jetzt selbst aufgelegt (`text_malen()`), mit Wächter und Ersatzweg.
+- Offen: Ursache auf dem Mac nicht nachgestellt. Im nächsten Bericht nach „ffmpeg:“, „TEXT FEHLT vielleicht“, „Text auflegen ging nicht“ und „HÄNGT seit“ suchen.
 
 ## Neu in v2.85
 - Text fehlte in fertigen Videos (Kopierer + Tippen/Wort, seit v2.64). Behoben, die App prüft jetzt jedes Video selbst, und `scripts/pruefe_text.py` läuft vor jedem Ausliefern.

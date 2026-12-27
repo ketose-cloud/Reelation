@@ -62,8 +62,9 @@ def brennen(src, W, H, look, anim, ordner):
     dst = os.path.join(ordner, "%s_%s_%dx%d.mp4" % (look, anim, W, H))
     st = {"look": look, "anim": anim, "color": "auto", "size": 1, "contrast": "auto", "upper": True,
           "pos": "untertitel" if look.startswith("film") else "mitte"}
-    if rg.burn_captions(src, dst, ZEILEN, st, W, H, 1).get("einfach"):       # das Sicherheitsnetz der App darf den Fehler hier nicht verdecken
-        raise RuntimeError("Text fehlte, die App musste auf stehende Bilder ausweichen")
+    info = rg.burn_captions(src, dst, ZEILEN, st, W, H, 1)
+    if info.get("einfach") or info.get("ersatz") or info.get("fehlt"):       # das Sicherheitsnetz der App darf den Fehler hier nicht verdecken
+        raise RuntimeError("Sicherheitsnetz hat angeschlagen: %r" % info)
     return tinte(dst, W, H), dst
 
 

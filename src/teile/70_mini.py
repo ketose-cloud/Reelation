@@ -520,6 +520,7 @@ def fmt_t(t):
 
 def run_mini(job):
     logline("=== MINI-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k not in ("captions", "motor")}, ensure_ascii=False)[:600])
+    job_wache(job)
     try:
         fertig = False
         if job.opts.get("motor"):                           # v2.51: Bild kommt fertig aus dem Fenster; passt etwas nicht → bisheriger Weg

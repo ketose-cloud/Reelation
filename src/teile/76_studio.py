@@ -699,6 +699,7 @@ def studio_punkte(cid):
 
 def run_studio(job):
     logline("=== TECH-VIDEO === " + json.dumps({k: v for k, v in job.opts.items() if k != "captions"}, ensure_ascii=False)[:500])
+    job_wache(job)
     try:
         studio_bauen(job)
         job.state, job.progress = "done", 100
