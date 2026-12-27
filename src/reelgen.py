@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.87"
+VERSION = "2.88"
 
 
 CHANGELOG = [
+    ("2.88", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
+              "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
@@ -3229,10 +3231,9 @@ def own_scan(settle=3):
                     if x["id"] == e["id"]:
                         x["src_file"] = nm
                 own_save(l2)
-    known = {e.get("src_file") for e in own_list()}
     for f, st in sorted(files.items(), key=lambda x: x[1].st_mtime):
         key = (f, st.st_size)
-        if f in known or f in OWN_BUSY or key in OWN_SKIP:
+        if f in OWN_BUSY or key in OWN_SKIP or any(e.get("src_file") == f for e in own_list()):
             continue
         OWN_BUSY.add(f)
         try:
@@ -3300,73 +3301,129 @@ def own_unique(d, name):
     return nm
 
 
+class Gezogen(list):
+    """Merkliste von pywebview (paths += Dateien) – hier weiß man zusätzlich, was zusammen losgelassen wurde."""
+    gruppe, zeit = (), 0.0
+
+    def __iadd__(self, neu):
+        neu = list(neu)
+        self.gruppe, self.zeit = tuple(p for _, p in neu), time.time()
+        del self[:-500]
+        self.extend(neu)
+        return self
+
+
 def gezogen_an():
     """v2.65: pywebview merkt sich die echten Pfade reingezogener Dateien nur, wenn jemand sie haben will."""
     try:
         from webview.dom import _dnd_state
+        _dnd_state["paths"] = Gezogen(_dnd_state["paths"])
         _dnd_state["num_listeners"] += 1
     except Exception as e:  # noqa – andere pywebview-Fassung: dann wird wie früher kopiert
         logline("Reingezogene Clips: Pfade unbekannt (%r) – es wird kopiert" % e)
 
 
-def gezogen_pfad(name, size):
-    """Wo liegt die gerade ins Fenster gezogene Datei? Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage."""
+def gezogen_gruppe(files):
+    """Alle Videos, die gerade zusammen ins Fenster gezogen wurden. Nur was wirklich gezogen wurde, nie ein Pfad aus der Anfrage:
+    Mindestens eine Datei, die das Fenster nennt (Name + Größe), muss dabei sein."""
     try:
         from webview.dom import _dnd_state
-        paths = _dnd_state["paths"]
-        nfc = lambda s: unicodedata.normalize("NFC", s)
-        for i in range(len(paths) - 1, -1, -1):          # die zuletzt gezogene zuerst
-            p = paths[i][1]
-            if nfc(os.path.basename(p)) == nfc(name) and os.path.isfile(p) and os.path.getsize(p) == size:
-                del paths[i]
-                return p
-        del paths[:-500]
+        g = _dnd_state["paths"]
+        if not isinstance(g, Gezogen) or time.time() - g.zeit > 30:
+            return []
+        da = [p for p in g.gruppe if p.lower().endswith(VID_EXT) and os.path.isfile(p)]
+        if not {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in da} & {_zieh_key(n, s) for n, s in files}:
+            return []
+        g.gruppe = ()
+        return da
     except Exception as e:  # noqa
         logline("Reingezogene Clips: %r" % e)
-    return None
+        return []
 
 
-def own_ziehen(name, size):
-    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): das Original nach Reel-Clips verschieben.
-    → Antwort fürs Fenster; {"kopieren": True} = Pfad unbekannt, anderes Laufwerk oder kein Zugriff → das Fenster lädt hoch."""
-    p, d = gezogen_pfad(name, size), own_inbox()
-    if not p or os.path.islink(p) or os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
-        return {"kopieren": True}
-    von = os.path.dirname(p)
-    drin = os.path.realpath(von) == os.path.realpath(d)
-    if not drin and os.stat(p).st_dev != os.stat(d).st_dev:
-        return {"kopieren": True}                        # Speicherkarte, externe Platte: dort bleibt das Original
-    digest = file_sha1(p)
-    old = next((x for x in own_list() if x.get("sha1") == digest), None)
-    if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
-        return {"clip": own_clip(old), "dup": True}      # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
-    nm = os.path.basename(p) if drin else own_unique(d, os.path.basename(p))
-    if nm in OWN_BUSY:                                   # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
-        return {"laeuft": True}
-    ziel = os.path.join(d, nm)
-    OWN_BUSY.add(nm)
-    try:
-        if not drin:
-            try:
-                os.rename(p, ziel)
-            except OSError as e:
-                logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
-                return {"kopieren": True}
-            logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+def _zieh_key(name, size):
+    return unicodedata.normalize("NFC", name), size
+
+
+OWN_FEHLER = []                    # was beim Vorbereiten schiefging – das Fenster holt es mit /api/own ab
+_ZIEH_SEM = threading.Semaphore(2)     # zwei Clips gleichzeitig vorbereiten
+
+
+def own_ziehen(files):
+    """v2.65 – „nicht kopiert, sondern reingezogen“ (AirDrop landet in Downloads): Originale nach Reel-Clips verschieben.
+    v2.88 – „nur 1 auf einmal“: alle sofort verschieben, vorbereitet wird im Hintergrund; das Fenster zeigt für jeden eine Kachel.
+    files = [(Name, Größe)] aus dem Fenster → {"n", "von", "da": schon vorhandene Clips, "rest": Nummern, die das Fenster hochladen muss}."""
+    pfade, d = gezogen_gruppe(files), own_inbox()
+    logline("REINGEZOGEN: %d Dateien im Fenster, %d vom Finder" % (len(files), len(pfade)))
+    keys = {_zieh_key(os.path.basename(p), os.path.getsize(p)) for p in pfade}
+    res = {"n": 0, "von": [], "da": [], "rest": [i for i, (n, s) in enumerate(files) if _zieh_key(n, s) not in keys]}
+    gesehen = set()
+    for p in pfade:
+        name, von = os.path.basename(p), os.path.dirname(p)
+        drin = os.path.realpath(von) == os.path.realpath(d)
         try:
+            digest = file_sha1(p)
+            old = next((x for x in own_list() if x.get("sha1") == digest), None)
+            if old and old.get("src_file") and os.path.isfile(os.path.join(d, old["src_file"])):
+                res["da"].append(own_clip(old))          # liegt schon im Ordner, das zweite Exemplar bleibt, wo es ist
+                continue
+            if digest in gesehen:
+                continue
+            gesehen.add(digest)
+            nm = name if drin else own_unique(d, name)
+            if nm in OWN_BUSY:                           # der Ordner-Abgleich bereitet sie gerade vor, sie erscheint von selbst
+                continue
+            OWN_BUSY.add(nm)
+            art = "drin" if drin else "kopieren"
+            # Speicherkarte, externe Platte, Verknüpfung, eigener Datenordner: dort bleibt das Original
+            if not drin and not os.path.islink(p) and os.stat(p).st_dev == os.stat(d).st_dev \
+                    and not os.path.realpath(p).startswith(os.path.realpath(HOME) + os.sep):
+                try:
+                    os.rename(p, os.path.join(d, nm))
+                    art = "verschoben"
+                    logline("EIGENER CLIP verschoben: %s → %s" % (p, nm))
+                    if os.path.basename(von) not in res["von"]:
+                        res["von"].append(os.path.basename(von))
+                except OSError as e:
+                    logline("EIGENER CLIP verschieben ging nicht (%s): %s" % (name, e))
+            res["n"] += 1
+            threading.Thread(target=_zieh_lauf, args=(p, d, nm, art), daemon=True).start()
+        except OSError as e:
+            logline("EIGENER CLIP FEHLER %s: %s" % (name, e))
+            OWN_FEHLER.append("„%s“ lässt sich nicht lesen." % name)
+    return res
+
+
+def _zieh_lauf(p, d, nm, art):
+    """Eine reingezogene Datei im Hintergrund vorbereiten. Klappt es nicht, liegt das Original wieder am alten Ort."""
+    name, ziel = os.path.basename(p), os.path.join(d, nm)
+    with _ZIEH_SEM:
+        try:
+            if art == "kopieren":
+                tmp = os.path.join(d, ".upload_%s%s" % (uuid.uuid4().hex[:8], os.path.splitext(nm)[1]))
+                try:
+                    shutil.copy2(p, tmp)
+                    os.replace(tmp, ziel)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
             e, dup = own_import(ziel, name, src_file=nm)
+            if dup:
+                with OWN_LOCK:
+                    own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
+            record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
         except Exception as ex:
-            if not drin and not os.path.exists(p):       # nicht lesbar → zurück, wo sie war
-                os.rename(ziel, p)
             logline("EIGENER CLIP FEHLER %s: %s" % (name, str(ex)[-300:]))
-            return {"error": str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name}
-        if dup:
-            with OWN_LOCK:
-                own_save([dict(x, src_file=nm) if x["id"] == e["id"] else x for x in own_list()])
-    finally:
-        OWN_BUSY.discard(nm)
-    record_event({"type": "own_add", "id": e["id"], "dur": e["dur"], "term": e["term"], "dup": dup, "via": "gezogen"})
-    return {"clip": own_clip(e), "dup": dup, "von": "" if drin else os.path.basename(von)}
+            OWN_FEHLER.append(str(ex) if isinstance(ex, UserError) else "„%s“ ließ sich nicht vorbereiten." % name)
+            try:
+                if art == "verschoben" and not os.path.exists(p):
+                    os.rename(ziel, p)
+                elif art == "kopieren" and os.path.exists(ziel):
+                    os.remove(ziel)
+            except OSError as e2:
+                logline("EIGENER CLIP zurücklegen ging nicht (%s): %s" % (name, e2))
+        finally:
+            OWN_BUSY.discard(nm)
 
 
 def own_watch():
@@ -16641,6 +16698,7 @@ button.pri{margin-top:14px}
 /* Navigation unten: gleiche Kanten wie der Inhalt */
 .navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
 @media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
+.wart{aspect-ratio:16/9;border-radius:10px;border:2px dashed var(--line);display:flex;align-items:center;justify-content:center;padding:8px;font-size:12px;color:var(--mut);overflow:hidden;overflow-wrap:anywhere;text-align:center}
 /* v2.29 – Bericht 19:06: „Layout total Schaden auf dem MacBook“, Startseite „als ob da 9 hinkommen“ */
 .tabs.big{grid-template-columns:1fr 1fr!important;gap:var(--gap);margin-top:20px}.tabs.big button{min-height:max(190px,calc((100vh - 330px)/2))}
 .recDrop{border:2px dashed var(--line);border-radius:var(--r);min-height:min(46vh,420px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
@@ -17000,6 +17058,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 .lb.baut .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#fffb,#fff0);animation:lbLicht 2.6s ease-in-out infinite}
 @keyframes lbNeu{from{opacity:0;scale:.985}}
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
+.lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
@@ -17314,10 +17373,11 @@ function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
  const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
- freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
- const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
+ freeIn(st);st.innerHTML='';const w=t===OWN_T&&(all||!pos[t])?ownWart:[];if(!P.length&&!w.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
+ (all?w:w.slice(0,PER)).forEach(n=>{const d=document.createElement('div');d.className='wart';d.textContent=n;st.appendChild(d)});
+ const items=all?P:P.slice(pos[t],pos[t]+Math.max(0,PER-w.length));items.forEach(c=>st.appendChild(card(c)));
  if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
- const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
+ const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=w.length?(P.length?P.length+' da · ':'')+w.length+' in Arbeit':all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
  row.querySelectorAll('.rnav button:not(.ghost)').forEach(b=>b.disabled=all||P.length<=PER&&!more[t]);
  const fresh=items.filter(c=>!shownOnce.has(c.id));fresh.forEach(c=>shownOnce.add(c.id));if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
  upd()}
@@ -17370,12 +17430,15 @@ const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSi
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
- const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
- const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.')),wNeu=busy.join('|')!==ownWart.join('|');ownWart=busy;const sig=ownKey(r.clips);
+ const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)).reverse():[];ownSeen=new Set(r.clips.map(c=>c.id));
  if(sig!==ownSig||(OWN.length&&pools[OWN_T]!==OWN)){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
+ else if(wNeu)ownPool();
+ if(ownZug){ownZug.neu+=fresh.length;ownZug.err.push(...(r.fehler||[]))}
  const msg=$('ownMsg');
- if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
+ if(busy.length)msg.textContent=busy.length>1?'Bereite '+busy.length+' Clips vor …':'Bereite „'+busy[0]+'“ vor …';
+ else if(ownZug){if(!ownZug.offen)ownFertig()}
  else if(fresh.length&&quiet)msg.textContent='✓ Neu aus dem Ordner: '+fresh.map(c=>c.term).join(', ')+' – ausgewählt';
  else if(ownBusy.length&&!busy.length&&!fresh.length)msg.textContent=ownHint();
  else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
@@ -17391,7 +17454,7 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
 $('pexGo').onclick=async()=>{const t=$('terms').value.trim();if(!t){$('terms').focus();return}
  const r=await api('/api/pexels_web',{terms:t}).catch(()=>null);$('ownMsg').textContent=r&&r.ok?ownHint():'⚠ Der Browser ließ sich nicht öffnen.'};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
-function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
+function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length||ownWart.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
 function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=ownKey(OWN);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
@@ -17406,17 +17469,25 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
  d.append(ed,del)}
 // v2.65 – „nicht kopiert, sondern reingezogen“: gezogene Dateien verschiebt der Server (er kennt den Pfad vom Fenster), sonst Upload.
 // Bericht 25.12. 21:56: „3 liegen drin, er zeigt nur 2“ – die Reihe wurde erst nach der LETZTEN Datei neu gezeichnet; jetzt nach jeder.
+// v2.88 – „nur 1 auf einmal“: Alle gezogenen Dateien gehen in EINER Anfrage an den Server, er verschiebt sofort alle und bereitet sie im
+// Hintergrund vor. Jede hat gleich eine Kachel (ownWart), fertige Clips kommen über ownLoad() dazu und sind ausgewählt.
+let ownWart=[],ownZug=null,ownTaktT=0;
+function ownNimm(c){OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c)}
+function ownTakt(){clearTimeout(ownTaktT);if(ownWart.length||ownZug)ownTaktT=setTimeout(async()=>{await ownLoad(true);ownTakt()},1000)}
+function ownFertig(){const z=ownZug;ownZug=null;const n=z.neu;
+ $('ownMsg').textContent=(z.err.length?'⚠ '+z.err.join(' ')+' ':'')+(n?'✓ '+n+(n>1?' Clips':' Clip')+(z.von.length?' aus „'+z.von.join('“, „')+'“ verschoben':' drin')+' und ausgewählt':'')+(z.da?(n?' · ':'✓ ')+z.da+(z.da>1?' waren':' war')+' schon da':'')}
 async function ownAdd(files,gezogen){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
- if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0,von=new Set(),da=0;const added=[],err=[];$('ownBtn').classList.add('busy');
- for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
-  let j=null;if(gezogen)try{j=await api('/api/own_ziehen',{name:f.name,size:f.size})}catch(e){}
-  if(j&&j.laeuft)continue;
-  if(!j||j.kopieren||!(j.clip||j.error))try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
-  if(j.error){err.push(j.error);msg.textContent='⚠ '+j.error;continue}
-  if(j.von)von.add(j.von);if(j.dup)da++;
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c);pos[OWN_T]=0;ownPool();upd()}
- $('ownBtn').classList.remove('busy');$('fOwn').value='';
- if(added.length||err.length)msg.textContent=(err.length?'⚠ '+err.join(' ')+' ':'')+(!added.length?'':'✓ '+added.length+(added.length>1?' Clips':' Clip')+(von.size?' aus „'+[...von].join('“, „')+'“ verschoben':' drin')+' und ausgewählt'+(da?' · '+da+' schon da gewesen':'')+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':''))}
+ if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');
+ if(!ownZug)ownZug={neu:0,da:0,von:[],err:[],offen:0};const z=ownZug;z.offen++;$('ownBtn').classList.add('busy');
+ msg.textContent=files.length>1?files.length+' Clips kommen rein …':'„'+files[0].name+'“ kommt rein …';
+ if(gezogen){let r=null;try{r=await api('/api/own_ziehen',{files:files.map(f=>({name:f.name,size:f.size}))})}catch(e){}
+  if(r&&r.rest){r.von.forEach(v=>{if(!z.von.includes(v))z.von.push(v)});r.da.forEach(ownNimm);z.da+=r.da.length;if(r.da.length){ownPool();upd()}
+   files=r.rest.map(i=>files[i]);await ownLoad(true);ownTakt()}}
+ let k=0;for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
+  let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
+  if(j.error){z.err.push(j.error);continue}
+  if(j.dup)z.da++;else if(!ownSeen||!ownSeen.has(j.clip.id))z.neu++;ownNimm(j.clip);pos[OWN_T]=0;ownPool();upd()}
+ z.offen--;$('ownBtn').classList.toggle('busy',z.offen>0);$('fOwn').value='';await ownLoad(true);ownTakt()}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
 {let t0=0;$('ownAll').onclick=async()=>{const b=$('ownAll');if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='Wirklich alle '+OWN.length+' weg?';clearTimeout(t0);
   t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}
@@ -20402,8 +20473,9 @@ class H(BaseHTTPRequestHandler):
                     logline("Filmstreifen: %s" % str(e)[-200:])
             self.send_json({"img": "/song/" + urllib.parse.quote(sid + ".strip2.jpg") if os.path.isfile(out) else "", "n": n, "cols": cols, "dur": dur, "ton": rec_ton(rec)})
         elif u.path == "/api/own":
-            d = own_inbox()
-            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY),
+            d, busy = own_inbox(), sorted(list(OWN_BUSY))    # erst busy lesen: was nicht mehr in Arbeit ist, steht sicher in der Liste
+            fehler = [OWN_FEHLER.pop(0) for _ in range(len(OWN_FEHLER))]
+            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": busy, "fehler": fehler,
                             "folder": d.replace(os.path.expanduser("~"), "~", 1)})
         elif u.path.startswith("/own/"):
             path = os.path.join(OWN, os.path.basename(urllib.parse.unquote(u.path[5:])))
@@ -20954,7 +21026,7 @@ class H(BaseHTTPRequestHandler):
             e = next((x for x in lst if x["id"] == cid), None)
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
         if u.path == "/api/own_ziehen":                  # v2.65: reingezogenes Original verschieben statt kopieren
-            return self.send_json(own_ziehen(str(b.get("name") or ""), int(b.get("size") or 0)))
+            return self.send_json(own_ziehen([(str(x.get("name") or ""), int(x.get("size") or 0)) for x in (b.get("files") or [])[:500]]))
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“

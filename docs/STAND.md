@@ -1,9 +1,9 @@
-# Stand 27.12.2026 – v2.87
+# Stand 27.12.2026 – v2.89
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.87 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.89 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.89
+- Mehrere Clips auf einmal reinziehen: alle sofort verschoben, je eine Kachel „in Arbeit“, zwei gleichzeitig vorbereitet (`own_ziehen()`, `_zieh_lauf()`).
+- Verschieben (v2.65) vom Mac bestätigt (Bericht 27.12. 22:39). Ob das Fenster nur eine Datei bekam, steht ab jetzt im Log: „REINGEZOGEN: … im Fenster, … vom Finder“.
 
 ## Neu in v2.87
 - Anzeige „Tippen“ gleichmäßiger, Vertipper auch in schnellen Zeilen (`tipp_plan()`, `tipp_fehler()`). Gabriel fand es vorher „bissl hackelig, aber schon sehr nah dran“: nur noch fein nachstellen.

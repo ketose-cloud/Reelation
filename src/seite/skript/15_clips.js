@@ -32,12 +32,15 @@ const OWN_T='📁 Eigene Clips';let OWN=[],ownDir='~/Downloads/Reel-Clips',ownSi
 const ownHint=()=>'Von Pexels direkt in „'+ownDir.replace(/^~\//,'').replace(/\//g,' › ')+'“ speichern oder reinziehen.';
 const isVid=f=>/^video\//.test(f.type)||/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(f.name);
 async function ownLoad(quiet,r0){let r=r0;if(!r)try{r=await api('/api/own')}catch(e){return}if(!r||!r.clips)return;ownDir=r.folder||ownDir;
- const busy=(r.busy||[]).filter(n=>!n.startsWith('.'));const sig=ownKey(r.clips);
- const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)):[];ownSeen=new Set(r.clips.map(c=>c.id));
+ const busy=(r.busy||[]).filter(n=>!n.startsWith('.')),wNeu=busy.join('|')!==ownWart.join('|');ownWart=busy;const sig=ownKey(r.clips);
+ const fresh=ownSeen?r.clips.filter(c=>!ownSeen.has(c.id)).reverse():[];ownSeen=new Set(r.clips.map(c=>c.id));
  if(sig!==ownSig||(OWN.length&&pools[OWN_T]!==OWN)){ownSig=sig;const gone=OWN.filter(c=>!ownSeen.has(c.id));OWN=r.clips;gone.forEach(c=>sel.delete(c.id));OWN.forEach(c=>{if(sel.has(c.id))sel.set(c.id,c)});
   fresh.forEach(c=>{if(!sel.has(c.id))sel.set(c.id,c)});if(fresh.length)pos[OWN_T]=0;ownPool();if(gone.length||fresh.length)upd()}
+ else if(wNeu)ownPool();
+ if(ownZug){ownZug.neu+=fresh.length;ownZug.err.push(...(r.fehler||[]))}
  const msg=$('ownMsg');
- if(busy.length)msg.textContent='Bereite „'+busy[0]+'“ vor …'+(busy.length>1?' (+'+(busy.length-1)+')':'');
+ if(busy.length)msg.textContent=busy.length>1?'Bereite '+busy.length+' Clips vor …':'Bereite „'+busy[0]+'“ vor …';
+ else if(ownZug){if(!ownZug.offen)ownFertig()}
  else if(fresh.length&&quiet)msg.textContent='✓ Neu aus dem Ordner: '+fresh.map(c=>c.term).join(', ')+' – ausgewählt';
  else if(ownBusy.length&&!busy.length&&!fresh.length)msg.textContent=ownHint();
  else if(!quiet&&!msg.dataset.keep)msg.textContent=ownHint();ownBusy=busy}
@@ -53,7 +56,7 @@ let ownReT=0;$('ownRe').onclick=async()=>{const b=$('ownRe');b.disabled=true;b.t
 $('pexGo').onclick=async()=>{const t=$('terms').value.trim();if(!t){$('terms').focus();return}
  const r=await api('/api/pexels_web',{terms:t}).catch(()=>null);$('ownMsg').textContent=r&&r.ok?ownHint():'⚠ Der Browser ließ sich nicht öffnen.'};
 $('ownDir').onclick=()=>{api('/api/reveal',{own:1}).catch(()=>{});$('ownMsg').textContent=ownHint()};
-function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
+function ownPool(){$('ownAll').hidden=OWN.length<2;if(OWN.length||ownWart.length){pools[OWN_T]=OWN;more[OWN_T]=false;if(!(pos[OWN_T]<OWN.length))pos[OWN_T]=0}else delete pools[OWN_T];
  if(Object.keys(pools).length)drawRows();else{$('pickEmpty').hidden=false;$('pickBody').hidden=true}}
 function ownSwap(c){OWN=OWN.map(x=>x.id===c.id?c:x);ownSig=ownKey(OWN);if(sel.has(c.id))sel.set(c.id,c);ownPool();renderTray(true)}
 function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className='ed';ed.textContent='✎';ed.title='Was ist drauf? (zählt für „Bild passt zum Text“)';
@@ -68,17 +71,25 @@ function ownBtns(d,c,tg){const ed=document.createElement('button');ed.className=
  d.append(ed,del)}
 // v2.65 – „nicht kopiert, sondern reingezogen“: gezogene Dateien verschiebt der Server (er kennt den Pfad vom Fenster), sonst Upload.
 // Bericht 25.12. 21:56: „3 liegen drin, er zeigt nur 2“ – die Reihe wurde erst nach der LETZTEN Datei neu gezeichnet; jetzt nach jeder.
+// v2.89 – „nur 1 auf einmal“: Alle gezogenen Dateien gehen in EINER Anfrage an den Server, er verschiebt sofort alle und bereitet sie im
+// Hintergrund vor. Jede hat gleich eine Kachel (ownWart), fertige Clips kommen über ownLoad() dazu und sind ausgewählt.
+let ownWart=[],ownZug=null,ownTaktT=0;
+function ownNimm(c){OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c)}
+function ownTakt(){clearTimeout(ownTaktT);if(ownWart.length||ownZug)ownTaktT=setTimeout(async()=>{await ownLoad(true);ownTakt()},1000)}
+function ownFertig(){const z=ownZug;ownZug=null;const n=z.neu;
+ $('ownMsg').textContent=(z.err.length?'⚠ '+z.err.join(' ')+' ':'')+(n?'✓ '+n+(n>1?' Clips':' Clip')+(z.von.length?' aus „'+z.von.join('“, „')+'“ verschoben':' drin')+' und ausgewählt':'')+(z.da?(n?' · ':'✓ ')+z.da+(z.da>1?' waren':' war')+' schon da':'')}
 async function ownAdd(files,gezogen){files=[...files].filter(isVid);const msg=$('ownMsg');if(!files.length){msg.textContent='Das sind keine Videos.';return}
- if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');let k=0,von=new Set(),da=0;const added=[],err=[];$('ownBtn').classList.add('busy');
- for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
-  let j=null;if(gezogen)try{j=await api('/api/own_ziehen',{name:f.name,size:f.size})}catch(e){}
-  if(j&&j.laeuft)continue;
-  if(!j||j.kopieren||!(j.clip||j.error))try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
-  if(j.error){err.push(j.error);msg.textContent='⚠ '+j.error;continue}
-  if(j.von)von.add(j.von);if(j.dup)da++;
-  const c=j.clip;OWN=[c].concat(OWN.filter(x=>x.id!==c.id));if(ownSeen)ownSeen.add(c.id);ownSig=ownKey(OWN);if(!sel.has(c.id))sel.set(c.id,c);added.push(c);pos[OWN_T]=0;ownPool();upd()}
- $('ownBtn').classList.remove('busy');$('fOwn').value='';
- if(added.length||err.length)msg.textContent=(err.length?'⚠ '+err.join(' ')+' ':'')+(!added.length?'':'✓ '+added.length+(added.length>1?' Clips':' Clip')+(von.size?' aus „'+[...von].join('“, „')+'“ verschoben':' drin')+' und ausgewählt'+(da?' · '+da+' schon da gewesen':'')+(added.some(c=>c.guess)?' · „?“ = Begriff von der Bild-KI geraten, ✎ zum Ändern':''))}
+ if(STEP!=='clips'&&steps().some(x=>x[0]==='clips'))goStep('clips');
+ if(!ownZug)ownZug={neu:0,da:0,von:[],err:[],offen:0};const z=ownZug;z.offen++;$('ownBtn').classList.add('busy');
+ msg.textContent=files.length>1?files.length+' Clips kommen rein …':'„'+files[0].name+'“ kommt rein …';
+ if(gezogen){let r=null;try{r=await api('/api/own_ziehen',{files:files.map(f=>({name:f.name,size:f.size}))})}catch(e){}
+  if(r&&r.rest){r.von.forEach(v=>{if(!z.von.includes(v))z.von.push(v)});r.da.forEach(ownNimm);z.da+=r.da.length;if(r.da.length){ownPool();upd()}
+   files=r.rest.map(i=>files[i]);await ownLoad(true);ownTakt()}}
+ let k=0;for(const f of files){k++;msg.textContent=(files.length>1?k+'/'+files.length+' · ':'')+'„'+f.name+'“ wird vorbereitet …';
+  let j;try{const r=await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}catch(e){j={error:'Hochladen hat nicht geklappt.'}}
+  if(j.error){z.err.push(j.error);continue}
+  if(j.dup)z.da++;else if(!ownSeen||!ownSeen.has(j.clip.id))z.neu++;ownNimm(j.clip);pos[OWN_T]=0;ownPool();upd()}
+ z.offen--;$('ownBtn').classList.toggle('busy',z.offen>0);$('fOwn').value='';await ownLoad(true);ownTakt()}
 $('fOwn').onchange=e=>ownAdd(e.target.files);
 {let t0=0;$('ownAll').onclick=async()=>{const b=$('ownAll');if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='Wirklich alle '+OWN.length+' weg?';clearTimeout(t0);
   t0=setTimeout(()=>{b.classList.remove('warn');b.textContent='🗑 Alle entfernen'},3500);return}

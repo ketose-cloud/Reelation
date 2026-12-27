@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
+              "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
     ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
               "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
               "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),

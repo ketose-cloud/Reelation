@@ -111,10 +111,11 @@ function drawRows(){freeIn($('rows'));$('rows').innerHTML='';
 function rowEl(t){return [...document.querySelectorAll('#rows .trow')].find(r=>r.dataset.t===t)}
 function showRow(t){const P=pools[t]||[],row=rowEl(t);if(!row)return;const st=row.querySelector('.strip');
  const all=!!allMode[t];st.classList.toggle('all',all);row.querySelector('.ghost').classList.toggle('on',all);
- freeIn(st);st.innerHTML='';if(!P.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
- const items=all?P:P.slice(pos[t],pos[t]+PER);items.forEach(c=>st.appendChild(card(c)));
+ freeIn(st);st.innerHTML='';const w=t===OWN_T&&(all||!pos[t])?ownWart:[];if(!P.length&&!w.length){st.innerHTML='<p class="hint">Keine Clips.</p>'}
+ (all?w:w.slice(0,PER)).forEach(n=>{const d=document.createElement('div');d.className='wart';d.textContent=n;st.appendChild(d)});
+ const items=all?P:P.slice(pos[t],pos[t]+Math.max(0,PER-w.length));items.forEach(c=>st.appendChild(card(c)));
  if(all&&more[t]){const m=document.createElement('button');m.className='moreBtn';m.textContent=loading[t]?'Lade …':'＋ Mehr laden';m.onclick=async()=>{await loadMore(t);showRow(t)};st.appendChild(m)}
- const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
+ const n=P.length+(more[t]?'+':'');row.querySelector('.rpos').textContent=w.length?(P.length?P.length+' da · ':'')+w.length+' in Arbeit':all?n+' Clips':P.length?(pos[t]+1)+'–'+Math.min(P.length,pos[t]+PER)+' von '+n:'0';
  row.querySelectorAll('.rnav button:not(.ghost)').forEach(b=>b.disabled=all||P.length<=PER&&!more[t]);
  const fresh=items.filter(c=>!shownOnce.has(c.id));fresh.forEach(c=>shownOnce.add(c.id));if(fresh.length)ev('shown',{term:t,clips:fresh.map(slim)});
  upd()}

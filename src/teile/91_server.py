@@ -161,8 +161,9 @@ class H(BaseHTTPRequestHandler):
                     logline("Filmstreifen: %s" % str(e)[-200:])
             self.send_json({"img": "/song/" + urllib.parse.quote(sid + ".strip2.jpg") if os.path.isfile(out) else "", "n": n, "cols": cols, "dur": dur, "ton": rec_ton(rec)})
         elif u.path == "/api/own":
-            d = own_inbox()
-            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": sorted(OWN_BUSY),
+            d, busy = own_inbox(), sorted(list(OWN_BUSY))    # erst busy lesen: was nicht mehr in Arbeit ist, steht sicher in der Liste
+            fehler = [OWN_FEHLER.pop(0) for _ in range(len(OWN_FEHLER))]
+            self.send_json({"clips": [own_clip(e) for e in own_list()], "busy": busy, "fehler": fehler,
                             "folder": d.replace(os.path.expanduser("~"), "~", 1)})
         elif u.path.startswith("/own/"):
             path = os.path.join(OWN, os.path.basename(urllib.parse.unquote(u.path[5:])))
@@ -713,7 +714,7 @@ class H(BaseHTTPRequestHandler):
             e = next((x for x in lst if x["id"] == cid), None)
             return self.send_json({"clip": own_clip(e)} if e else {"error": "Clip nicht gefunden."})
         if u.path == "/api/own_ziehen":                  # v2.65: reingezogenes Original verschieben statt kopieren
-            return self.send_json(own_ziehen(str(b.get("name") or ""), int(b.get("size") or 0)))
+            return self.send_json(own_ziehen([(str(x.get("name") or ""), int(x.get("size") or 0)) for x in (b.get("files") or [])[:500]]))
         if u.path == "/api/own_del":
             return self.send_json({"ok": own_remove(str(b.get("id") or ""))})
         if u.path == "/api/own_rescan":                  # v2.43: „Knopf, um die Clips selber zu reloaden“
