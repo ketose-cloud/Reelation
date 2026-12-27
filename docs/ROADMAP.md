@@ -687,6 +687,11 @@
 - [x] `VideoFrame` ohne Füllbytes (`mmDicht`), Farbprobe mit krummer Breite, keine Look-Vorschau für Tech-Videos
 - [ ] Auf dem Mac: Tech-Video und Mini in 5:4 ansehen
 
+## v2.84 – Tech-Video von Grund auf neu (2026-12-27)
+- [x] Strom, Raum, Spur, Midi-Art (elf Formen), Regler je Stil, Würfeln, eigene Farbe, mehrere Clips; alte Stile entfernt
+- [ ] Auf dem Mac: läuft die Vorschau flüssig, stimmt das Bild in WebKit
+- [ ] Einzelne Tonspuren vom Mac lesen (Pfade stehen in der Projektdatei), damit Stimme, 808 und Hats getrennt reagieren
+
 ## v2.83 – Tech-Video: Figur zum Songtext (2026-12-26)
 - [x] 45 Figuren, Wahl aus Ausschnitt, dann ganzem Song und Titel, sonst Kristall je Song; Auswahl, Aus, Low-Poly/ASCII
 - [ ] An seinen echten Songtexten prüfen, ob die Wortwahl passt, fehlende Wörter in `ST_FIG` ergänzen

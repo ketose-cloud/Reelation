@@ -1,9 +1,9 @@
-# Stand 26.12.2026 – v2.83
+# Stand 27.12.2026 – v2.84
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.83 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.84 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -16,6 +16,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Bild-Effekte aus seinen Beispielen (`55_wirkung.py`): Riss, Lichtpunkte, Zeichen, Gravur (Gravur nur im Mini). Auswahl „Effekt“ neben dem fertigen Video, im Mini je Stück.
 - Untertitel „Kursiv fein“ (`filmfein`).
 - Auf dem Mac ansehen: Rechenzeit, Riss an seinen eigenen Himmeln, Gravur mit ihm nah vor der Kamera (im Test waren nur kleine Personen).
+
+## Neu in v2.84
+- Tech-Video von Grund auf neu, alle sechs alten Stile sind raus: Strom, Raum, Spur (Gabriel hat die Proben am 27.12. freigegeben) und Midi-Art mit elf Formen. Jeder Stil hat eigene Regler, dazu „Würfeln“ und eigene Farbe.
+- Dateien: `83_tech_gl.js` (gemeinsame WebGL2-Bühne), `83_tech_strom.js`, `83_tech_raum.js`, `83_tech_spur.js`, `83_tech_midi.js`.
+- Auf dem Mac noch nicht gesehen: Tempo der Vorschau, Safari/WebKit überhaupt (braucht `EXT_color_buffer_float`).
+- Nächster Schritt: die einzelnen Tonspuren vom Mac lesen (Pfade stehen in der Projektdatei), damit Stimme, 808 und Hats getrennt reagieren.
 
 ## Neu in v2.83
 - Tech-Video: Figur zum Songtext in allen sechs Stilen (`83_studio_figuren.js`, `83_studio_motiv.js`), 45 Figuren, Low-Poly oder ASCII. Mit eigenem Clip in „Wellen“/„Code“ gibt es keine Figur.

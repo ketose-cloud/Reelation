@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.84", ["Tech-Video ist komplett neu: vier neue Stile statt der sechs alten, und jeder hat eigene Einstellungen",
+              "„Strom“: Deine Tonspuren sind leuchtende Teilchen, aus denen auch der Text entsteht. Du wählst Richtung und Form. „Raum“: Eine Figur steht vor einer Lichtwand, auf der die gesungenen Wörter stehen. Du wählst Figur, Platz und Blickrichtung",
+              "„Spur“: Deine eigenen Clips sind das Bild, jeder Ton reißt ein Fenster auf. Mehrere Clips wechseln sich im Takt ab. „Midi-Art“: Deine Noten in elf Formen, zum Beispiel Kreis, Spirale, Tunnel, Kugel oder Helix, auf Schwarz oder Weiß",
+              "„Würfeln“ mischt alle Einstellungen neu, unter Farben kannst du deine eigene wählen, und ⌘Z holt den Stand davor zurück"]),
     ("2.83", ["Tech-Video: Jedes Video bekommt seine eigene Figur. Reelation sucht im Songtext ein Wort heraus und stellt die passende kleine 3D-Figur ins Bild, zum Beispiel Auto, Mond, Krone, Herz oder Geist",
               "Die Figur gehört zum Bild jedes Stils, leuchtet mit den Tönen, geht mit der Kick mit und dreht sich einmal ganz herum, wenn ihr Wort gesungen wird",
               "Im Schritt „Stil“ wählst du unter „Figur zum Text“ eine von 45 selbst aus, schaltest sie aus oder wechselst zwischen Low-Poly und ASCII. Passt kein Wort, wächst ein Kristall, den nur dieser Song hat"]),

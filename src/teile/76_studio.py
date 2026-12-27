@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------- Tech-Video (v2.68)
 # Bericht 25.12. 22:37 + Beispielbild: „ich arbeite in Ableton und in FL Studio … damit du mir solche Ansichten bauen kannst“.
 # Hier: Projektdateien lesen (.als = gepacktes XML, .flp = Ereignis-Strom), Spuren Rollen geben (Kick, Bass, Melodie …), das Projekt
-# auf den fertigen Song legen und am Ende Bild + Ton packen. Gezeichnet wird im Fenster (skript/83_studio_bild.js).
+# auf den fertigen Song legen und am Ende Bild + Ton packen. Gezeichnet wird im Fenster (skript/83_….js).
 # Alle Zeiten sind Sekunden ab Projekt-Anfang; Songzeit = Projektzeit · k + off.
 STUDIO = os.path.join(HOME, "studio")
 STUDIO_VER = 1                 # hochzählen, wenn die Leser mehr können: gespeicherte Projekte werden dann neu gelesen
@@ -605,7 +605,7 @@ def studio_bauen(job):
     run_ff(["-r", str(fps), "-f", "h264", "-i", roh, "-ss", "%.3f" % s0, "-t", "%.3f" % L, "-i", sp, "-map", "0:v", "-map", "1:a", "-af", mini_ton(L),
             *studio_bild(o), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.3f" % L, "-movflags", "+faststart", out])
     os.remove(roh)
-    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clip", "motiv")}, "segs": [], "sources": []})
+    save_recipe(name, {"tech": {k: o.get(k) for k in ("song", "fmt", "ansicht", "farbe", "dreh", "text", "titel", "fps", "clips", "regler")}, "segs": [], "sources": []})
     save_json(base_paths(out)[1], {"tech": 1, "captions": o.get("captions") or [], "capstyle": {}, "lofi": "aus"})
     job.files.append({"file": name, "name": "Tech-Video", "label": str(o.get("ansicht") or "")})
     job.file = name
@@ -615,7 +615,7 @@ def studio_bauen(job):
 
 
 def studio_clip(cid):
-    """Eigenes Video für den Stil „Wellen“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
+    """Eigenes Video für den Stil „Spur“: Adresse und Bilder-Verzeichnis, damit das Fenster es Bild für Bild lesen kann."""
     p = own_path(str(cid or ""))
     if not p:
         return {"error": "Den Clip gibt es nicht mehr."}
@@ -627,6 +627,74 @@ def studio_clip(cid):
     if not ix or not ix["desc"]:
         return {"error": "Dieses Video lässt sich nicht direkt lesen."}
     return {"url": "/own/" + urllib.parse.quote(os.path.basename(p)), "ix": ix}
+
+
+PUNKTE_VER = 1
+
+
+def studio_punkte(cid):
+    """v2.84: Markante Stellen (Ecken) im Clip, von Bild zu Bild verfolgt: {F: [je Bild [[Nummer, x, y] …]]}, x und y 0 … 1. Höchstens die ersten 60 s.
+    Gleiche Nummer = gleiche Stelle. Harris-Ecken auf 240 Punkten Breite, zugeordnet wird die nächste Ecke; einmal je Clip, danach aus der Datei."""
+    p = own_path(str(cid or ""))
+    if not p:
+        return {"error": "Den Clip gibt es nicht mehr."}
+    ziel = os.path.join(STUDIO, "punkte_%s_%d.json" % (re.sub(r"\W", "", str(cid)), PUNKTE_VER))
+    alt = load_json(ziel, None)
+    if alt:
+        return alt
+    np = lazy_import("numpy", ["numpy"])
+    t0, probe = time.time(), media_probe(p)
+    bw, bh = probe[0], probe[1]
+    if probe[4] in (90, 270, -90):
+        bw, bh = bh, bw
+    k = 240.0 / max(bw, bh)
+    w, h = max(48, int(bw * k) // 2 * 2), max(48, int(bh * k) // 2 * 2)
+    pr = subprocess.Popen([FFMPEG, "-hide_banner", "-loglevel", "error", "-t", "60", "-i", p, "-an", "-vsync", "0", "-vf", "scale=%d:%d:flags=area,format=gray" % (w, h),
+                           "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    Z, F, alt, nr = 10, [], [], 2181000
+    gw, gh = w // Z, h // Z
+
+    def weich(a):                                          # Mittel über 5 × 5
+        for ax in (0, 1):
+            c = np.cumsum(np.pad(a, [(3, 2) if i == ax else (0, 0) for i in (0, 1)], mode="edge"), axis=ax)
+            a = (np.take(c, range(5, c.shape[ax]), ax) - np.take(c, range(0, c.shape[ax] - 5), ax)) / 5
+        return a
+    try:
+        while True:
+            roh = pr.stdout.read(w * h)
+            if len(roh) < w * h:
+                break
+            a = np.frombuffer(roh, np.uint8).reshape(h, w).astype(np.float32)
+            gy, gx = np.gradient(a)
+            A, B, C = weich(gx * gx), weich(gy * gy), weich(gx * gy)
+            r = A * B - C * C - .05 * (A + B) ** 2
+            r[:6], r[-6:], r[:, :6], r[:, -6:] = 0, 0, 0, 0
+            # beste Ecke je Feld, die 60 stärksten zählen
+            q = r[:gh * Z, :gw * Z].reshape(gh, Z, gw, Z).transpose(0, 2, 1, 3).reshape(-1, Z * Z)
+            i, v = q.argmax(1), q.max(1)
+            frei = [(float(f % gw * Z + i[f] % Z), float(f // gw * Z + i[f] // Z)) for f in np.argsort(-v)[:60] if v[f] > 50]
+            neu = []
+            for n, x, y in alt:
+                if not frei:
+                    break
+                j = min(range(len(frei)), key=lambda j: (frei[j][0] - x) ** 2 + (frei[j][1] - y) ** 2)
+                if (frei[j][0] - x) ** 2 + (frei[j][1] - y) ** 2 < 36:
+                    e = frei.pop(j)
+                    neu.append((n, x + (e[0] - x) * .5, y + (e[1] - y) * .5))
+            for e in frei:
+                nr += 1
+                neu.append((nr, e[0], e[1]))
+            alt = neu
+            F.append([[n, round((x + .5) / w, 4), round((y + .5) / h, 4)] for n, x, y in neu])
+    finally:
+        pr.stdout.close()
+        pr.kill()
+        pr.wait()
+    r = {"F": F}
+    os.makedirs(STUDIO, exist_ok=True)
+    save_json(ziel, r)
+    logline("TECH-VIDEO: %d Bilder verfolgt in %.1f s" % (len(F), time.time() - t0))
+    return r
 
 
 def run_studio(job):

@@ -117,12 +117,13 @@
 <details class="more" id="tvLage"><summary>Verschieben <small id="tvOff"></small></summary><div class="btns"><button type="button" data-d="-1T">− Takt</button><button type="button" data-d="-1S">− Schlag</button><button type="button" data-d="-0.01">− 10 ms</button><button type="button" data-d="1T">＋ Takt</button><button type="button" data-d="1S">＋ Schlag</button><button type="button" data-d="0.01">＋ 10 ms</button></div><button type="button" class="chip" data-d="auto" style="margin-top:8px">Automatisch</button></details>
 <details class="more"><summary>Spuren <small>was ist was</small></summary><div id="tvSp"></div></details></div>
 <h3>Stil</h3><div id="tvAns"></div>
-<div id="tvClipBox" hidden><h3>Dein Clip im Bild</h3><div id="tvClips"></div><label class="filebtn">Video wählen<input type="file" id="tvClipF" accept="video/*"></label></div>
-<div id="tvMoBox"><h3>Figur zum Text</h3><select id="tvMo" aria-label="Figur zum Text"></select><div class="seg seg2" id="tvMst"><button type="button" data-v="flaechen">Low-Poly</button><button type="button" data-v="zeichen">ASCII</button></div></div>
+<button type="button" id="tvWurf" title="Neue Farben, neue Einstellungen, neue Bewegung. Text, Clips und Format bleiben."><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/></svg>Würfeln</button>
+<div id="tvClipBox" hidden><h3>Deine Clips</h3><div id="tvClips"></div><p class="hint" id="tvClipH">Such dir einen oder mehrere aus, am besten mit viel Bewegung.</p><label class="filebtn">Video wählen<input type="file" id="tvClipF" accept="video/*"></label></div>
+<div id="tvReg"></div>
+<h3>Farben</h3><div id="tvFarbe"></div><input type="color" id="tvEigen" aria-label="Eigene Farbe" hidden><button type="button" id="tvTausch">Hell und Dunkel tauschen</button>
+<h3>Bewegung</h3><div class="seg seg3" id="tvVib"><button type="button" data-v="0">Ruhig</button><button type="button" data-v="1">Normal</button><button type="button" data-v="2">Stark</button></div>
 <h3>Text</h3><div class="seg seg2" id="tvText"><button type="button" data-v="1">An</button><button type="button" data-v="0">Aus</button></div><p class="hint" id="tvTh" hidden>Zu dieser Stelle gibt es noch keinen Text. <button type="button" class="link" id="tvThB" style="width:auto;margin:0;display:inline;padding:0;min-height:0">Text holen</button></p>
 <h3>Format</h3><div class="seg" id="tvFmt"></div>
-<h3>Farben</h3><div id="tvFarbe"></div><button type="button" id="tvTausch" title="Erst Hell und Dunkel tauschen, dann die nächste Akzentfarbe">Farben tauschen</button>
-<h3>Vibration</h3><div class="seg seg3" id="tvVib"><button type="button" data-v="0">Aus</button><button type="button" data-v="1">Leicht</button><button type="button" data-v="2">Stark</button></div>
 <div class="row"><div><label for="tvName">Name</label><input type="text" id="tvName" autocomplete="off" spellcheck="false"></div><div><label for="tvTitel">Titel</label><input type="text" id="tvTitel" autocomplete="off" spellcheck="false"></div></div>
 </aside></div></section>
 
