@@ -3,84 +3,122 @@ TIPP_NACHBAR = dict(zip("qwertzuiopüasdfghjklöäyxcvbnm", ("wa", "qes", "wrd",
                                                           "vng", "bmh", "nk")))
 
 
+def tipp_fehler(w, m, rnd):
+    """Ein Vertipper im Wort: (Stelle, was dort falsch steht). Nach dem Fehler laufen noch m Buchstaben richtig weiter, bevor er es merkt."""
+    for _ in range(12):
+        i = rnd.randint(1, max(1, len(w) - 1 - max(1, m)))
+        c, rest = w[i], w[i + 1:]
+        if not c.isalpha():
+            continue
+        art = rnd.random()
+        if art < 0.3 and rest:                           # Dreher („Hled“)
+            falsch = (rest[0] + c + rest[1:])[:m + 1]
+        elif art < 0.42 and rest:                        # Buchstabe verschluckt („Hld“)
+            falsch = rest[:m + 1]
+        elif art < 0.54:                                 # doppelt erwischt („Heeld“)
+            falsch = (w[i - 1] + c + rest)[:m + 1]
+        else:                                            # Taste daneben
+            falsch = (rnd.choice(TIPP_NACHBAR.get(c.lower(), "e")) + rest)[:m + 1]
+        if c.isupper() != falsch[0].isupper():
+            falsch = (falsch[0].upper() if c.isupper() else falsch[0].lower()) + falsch[1:]
+        if len(falsch) == m + 1 and falsch.isalpha() and not w[i:].lower().startswith(falsch.lower()):
+            return i, falsch
+    return None
+
+
 def tipp_plan(words, ts, dur, rnd):
-    """v2.57 – „mehr wie wenn jemand gerade in Echtzeit selber tippt, ein bisschen vor und zurück, auch mal verschreiben … bei schnellen
-    Passagen zu langsam“. words = gesetzte Wörter, ts = Einsätze ab Zeilenstart. Gibt [(Zeit, ("t", richtige Zeichen, falsche, Strich) oder None)].
-    Vorher begann jedes Wort erst mit seinem Einsatz und brauchte 0,05 s je Buchstabe → immer hinterher. Jetzt läuft die Hand etwas voraus: das
-    Wort ist fertig, während du es sagst; je schneller du rappst, desto mehr Buchstaben je Bild. Vertipper nur, wo Luft ist (höchstens einer
-    je Zeile, in langen zwei) – der Text ist dadurch nie später dran."""
+    """„mehr wie wenn jemand gerade in Echtzeit selber tippt, ein bisschen vor und zurück, auch mal verschreiben … bei schnellen Passagen zu
+    langsam“ (v2.57). words = gesetzte Wörter, ts = Einsätze ab Zeilenstart. Gibt [(Zeit, ("t", richtige Zeichen, falsche, Strich) oder None)].
+    v2.87 – „bissl hackelig, das Verschreiben könnt geiler sein“: Jedes Wort kam als Stoß (bis 4 Buchstaben in einem Bild), dann stand die Hand
+    ein Drittel der Zeit still, und bei seinem Tempo passte nie ein Vertipper hinein. Jetzt hat jeder Anschlag ein Zeitfenster um die Stimme, und
+    die Hand läuft so gleichmäßig hindurch, wie die Fenster es erlauben. Der Vertipper bekommt den Platz bis zum nächsten Wort: er schreibt
+    noch ein, zwei Buchstaben weiter, stutzt, löscht Taste für Taste und schreibt es richtig."""
     n = len(words)
+    BILD = 1 / 30.0
+    ts, dur = [round(t, 2) for t in ts], round(dur, 2)   # Vorschau und Video rechnen von verschiedenen Nullpunkten: sonst kippt mal ein Vertipper
     lue = [max(0.02, (ts[k + 1] if k + 1 < n else dur) - ts[k]) for k in range(n)]
-    ende = max(0.1, dur - min(0.3, 0.35 * dur))          # danach steht die Zeile fertig da
-    zu = [min(ende, ts[k] + min(0.24, 0.45 * lue[k])) for k in range(n)]                    # Wort k fertig
-    spaet = [min(ende, ts[k] + min(0.5, 0.62 * lue[k])) for k in range(n)]                  # so spät darf es mit Vertipper werden
-    for k in range(n - 2, -1, -1):
-        zu[k] = min(zu[k], zu[k + 1] - min(0.034, zu[k + 1] / (k + 2)))
-    ev, frei, off = [], 0.0, 0
-    offen = 2 if dur > 2.6 else 1
+    ende = max(0.1, dur - min(0.26, 0.3 * dur))          # danach steht die Zeile fertig da
+    # wo passt ein Vertipper? Platz = vom Ende des Worts davor bis kurz vor das nächste, mindestens ein Bild je Taste + Schrecksekunde
+    wahl = []
     for k, w in enumerate(words):
-        natur = 0.055 * len(w)
-        fehler = None
-        if offen and len(w) >= 4 and w.isalpha() and rnd.random() < 0.6:
-            los = max(frei, ts[k] - 0.2)
-            luft = spaet[k] - los - 0.04 * len(w)
-            m = 2 if luft > 0.42 else 1 if luft > 0.31 else 0 if luft > 0.2 else -1       # so viele Buchstaben tippt er noch weiter, bevor er es merkt
-            i = rnd.randint(1, len(w) - 2)
-            m = min(m, len(w) - i - 1)
-            if m >= 0:
-                if m and w[i].lower() != w[i + 1].lower() and rnd.random() < 0.4:
-                    falsch = w[i + 1] + w[i] + w[i + 2:i + 1 + m]                          # Dreher („Hled“)
-                    if w[i].isupper() != w[i + 1].isupper():
-                        falsch = falsch.lower()
-                else:
-                    c = rnd.choice(TIPP_NACHBAR.get(w[i].lower(), "e"))                    # Taste daneben
-                    falsch = (c.upper() if w[i].isupper() else c) + w[i + 1:i + 1 + m]
-                fehler, offen = (i, falsch), offen - 1
-        if fehler:
-            i, falsch = fehler
-            fin = min(spaet[k], max(zu[k], los + 0.04 * len(w) + 0.2 + 0.1 * (len(falsch) - 1)))
-            takt = [("z", j) for j in range(1, i + 1)] + [("f", j) for j in range(1, len(falsch) + 1)] + [("p", 0)] + \
-                   [("f", j) for j in range(len(falsch) - 1, -1, -1)] + [("z", j) for j in range(i + 1, len(w) + 1)]
+        von = max(0.0, ts[k] - 0.22, ts[k - 1] + 0.3 * lue[k - 1]) if k else 0.0
+        bis = min(ende + 0.06, ts[k] + 0.95 * lue[k], ts[k] + 0.75)
+        for m in (2, 1, 0):
+            if len(w) >= 3 + (m > 0) + (m > 1) and bis - von >= (len(w) + 2 * (m + 1)) * 1.08 * BILD + 0.1:
+                wahl.append((rnd.random() * (0.6 + 0.1 * min(6, len(w))) * (0.5, 0.9, 1.0)[m], k, m, bis))
+                break
+    fehler = {}
+    for _, k, m, bis in sorted(wahl, reverse=True):
+        if len(fehler) < (2 if dur > 2.6 else 1) and not any(abs(k - q) < 3 for q in fehler) and rnd.random() < (0.25 if fehler else (0.3, 0.55, 0.6)[m]):
+            f = tipp_fehler(words[k], m, rnd)
+            if f:
+                fehler[k] = f + (bis,)
+        elif not fehler:
+            break
+    # Anschläge: [Stand, Gewicht (Abstand zum Anschlag davor), frühestens, spätestens]
+    tasten, off = [], 0
+    for k, w in enumerate(words):
+        z = lambda j: ("t", off + j, "", 1)
+        zug = lambda g: g * math.exp(rnd.gauss(0, 0.16))  # jede Taste ein bisschen anders
+        wort = [[z(j), zug(1.35 if j == 1 else 0.8 if w[j - 1].lower() == w[j - 2].lower() else 1.0)] for j in range(1, len(w) + 1)]
+        if k in fehler:
+            i, falsch, bis = fehler[k]
+            f = lambda j: ("t", off + i, falsch[:j], 1)
+            wort = wort[:i] + [[f(j), zug(1.0)] for j in range(1, len(falsch) + 1)] + \
+                [[f(j) if j else z(i), 3.4 if j == len(falsch) - 1 else 0.95] for j in range(len(falsch) - 1, -1, -1)] + \
+                [[z(j), 1.5 if j == i + 1 else 0.95] for j in range(i + 1, len(w) + 1)]
         else:
-            fin = max(zu[k], frei + 0.001)
-            los = max(frei, min(ts[k], fin - 0.03), fin - natur) if k else 0.0
-            los = max(los, ts[k] - 0.15)
-            los = min(los, fin)
-            takt = [("z", j) for j in range(1, len(w) + 1)]
-        gew = []                                         # jede Taste anders lang: Wortanfang zögert, doppelte Buchstaben gehen schnell
-        for art, j in takt:
-            g = math.exp(rnd.gauss(0, 0.38))
-            if art == "z":
-                g *= 1.4 if j == 1 and k else 0.6 if j > 1 and w[j - 1].lower() == w[j - 2].lower() else 1.0
-            gew.append(2.6 if art == "p" else 0.75 if art == "f" and j < len(fehler[1]) and gew and takt[len(gew) - 1][0] in "pf"
-                       and takt[len(gew) - 1][1] != j - 1 else g)
-        summe, lauf = sum(gew), 0.0
-        steht = off
-        for (art, j), g in zip(takt, gew):
-            lauf += g
-            t = los + (fin - los) * lauf / summe
-            if art == "z":
-                steht = off + j
-                ev.append((t, ("t", steht, "", 1)))
-            elif art == "f":
-                ev.append((t, ("t", steht, fehler[1][:j], 1)))
-        frei = fin
+            bis = min(ende, ts[k] + min(0.32, 0.6 * lue[k]))
+        m = len(wort)
+        for j, x in enumerate(wort):
+            v = j / float(m - 1) if m > 1 else 1.0
+            tasten.append(x + [max(0.0, ts[k] - 0.25 + 0.2 * v), bis - (m - 1 - j) * BILD * 0.9])
         off += len(w) + 1
-    out = [(0.0, ("t", 0, "", 1))]
-    for t, r in ev:                                      # auf Bilder legen: der letzte Stand je Bild zählt
-        t = round(max(0.0, t) * 30) / 30.0
-        if t - out[-1][0] < 0.02:
-            out[-1] = (out[-1][0], r)
+    tasten[0][2] = tasten[0][3] = 0.0                    # nie mit einer leeren Zeile anfangen
+    for j in range(len(tasten) - 2, 0, -1):              # spätestens so, dass auch alles danach noch passt
+        tasten[j][3] = min(tasten[j][3], tasten[j + 1][3] - 0.012)
+    zeit, letzt = [], 0.0
+    for x in tasten:
+        x[3] = max(0.0, x[3])
+        x[2] = max(letzt, min(x[2], x[3]))
+        x[3] = max(x[3], x[2])
+        letzt = x[2]
+        zeit.append((x[2] + x[3]) / 2)
+    N = len(tasten)
+    for _ in range(60 + 6 * N):                          # Gummiband: jeder Anschlag rückt in die Mitte zwischen seine Nachbarn
+        weg = 0.0
+        for j in range(1, N):
+            g = tasten[j][1]
+            if j + 1 < N:
+                g2 = tasten[j + 1][1]
+                t = (zeit[j - 1] * g2 + zeit[j + 1] * g) / (g + g2)
+            else:
+                t = zeit[j - 1] + 0.05 * g
+            t = max(tasten[j][2], min(tasten[j][3], t))
+            weg, zeit[j] = max(weg, abs(t - zeit[j])), t
+        if weg < 0.0008:
+            break
+    # auf Bilder legen: jeder Anschlag ein eigenes Bild, solange Platz ist; sonst teilen sich höchstens so viele ein Bild wie nötig
+    b = [int(round(t * 30)) for t in zeit]
+    for j in range(1, N):
+        if b[j] <= b[j - 1]:
+            b[j] = b[j - 1] + (1 if (b[j - 1] + 1) * BILD <= max(zeit[j] + 0.05, tasten[j][3] if tasten[j][0][2] else 0) else 0)
+    out = []
+    for q, x in zip(b, tasten):
+        if out and out[-1][0] == q:
+            out[-1] = (q, x[0])
         else:
-            out.append((t, r))
-    if out[0][1][1] == 0 and len(out) > 1 and not out[0][1][2]:      # nie mit einer leeren Zeile anfangen
-        out[0] = (0.0, ("t", 1, "", 1))
-    t, an, voll = out[-1][0], False, out[-1][1]          # fertig: der Strich blinkt noch kurz, dann steht nur der Text
-    while t + 0.3 < min(dur - 0.12, out[-1][0] + 9) and len(out) and t < ev[-1][0] + 2.0:
+            out.append((q, x[0]))
+    out = [(q / 30.0, r) for q, r in out]
+    fertig = t = out[-1][0]
+    an, voll = False, out[-1][1]                         # fertig: der Strich blinkt noch kurz, dann steht nur der Text
+    while t + 0.3 < min(dur - 0.12, fertig + 2.0):
         t += 0.3
         out.append((t, voll if an else None))
         an = not an
-    if out[-1][1] is not None:
+    if out[-1][0] + 0.034 > dur - 0.05:                  # sehr kurze Zeile: ohne Strich fertig
+        out[-1] = (out[-1][0], None)
+    elif out[-1][1] is not None:
         out.append((min(max(out[-1][0] + 0.034, dur - 0.1), out[-1][0] + 0.3), None))
     return out
 
@@ -224,7 +262,7 @@ def _korn(seed, h, w, size, blur):
     return r
 
 
-def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0):
+def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0, ganz=None):
     """Masken → RGBA (float, nicht vormultipliziert) im Stil des Profils. rows = Zeilen-Rahmen aus cap_masks (Kasten)."""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image, ImageFilter
@@ -280,12 +318,14 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0)
         # die Schlieren bleiben stehen (sonst zappelt alles).
         lo, korn, loch, spritz = _korn(rnd.randrange(1 << 30) + 7919 * boil, h, w, size, blur)
         m = np.clip((blur(m, max(1.0, size * 0.02)) + 0.09 * lo - 0.5) * 9 + 0.5, 0, 1)
+        # v2.87: Die Schlieren liegen auf der fertigen Zeile – aus den gerade getippten Buchstaben gerechnet sprangen sie mitten im Tippen
+        tinte = m if ganz is None else np.clip((blur(ganz, max(1.0, size * 0.02)) + 0.09 * lo - 0.5) * 9 + 0.5, 0, 1)
         core = blur(m, max(1.0, size * 0.012))
         k = max(3, int(size * 0.1))
         cs = np.cumsum(np.pad(core, ((0, 0), (k, k)), mode="constant"), axis=1)
         smear = (cs[:, 2 * k:] - cs[:, :-2 * k])[:, :w] / (2 * k)
         a = np.maximum(core * 0.96, smear * 0.55)
-        ys, xs = np.nonzero(m > 0.5)
+        ys, xs = np.nonzero(tinte > 0.5)
         y_lo, y_hi = (int(ys.min()), int(ys.max())) if len(ys) else (0, h - 1)
         for _ in range(rnd.randint(3, 7)):              # einzelne Zeilen reißen weit aus (Scanner-Zug)
             y0 = rnd.randint(y_lo, max(y_lo + 1, y_hi - 2))
@@ -467,7 +507,8 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     full, meta = voll
     size = meta["main"]
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
-    rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil)
+    rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil,
+                  np.maximum.reduce(list(full.values())) if look == "copy" and masks is not full else None)
     ink = np.maximum.reduce([a for a in full.values()])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):

@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.87", ["„Tippen“ läuft flüssiger: Die Buchstaben kommen gleichmäßig nacheinander statt in Stößen, auch bei schnellen Zeilen",
+              "Verschreiben sieht echter aus: Er tippt manchmal kurz falsch weiter, stutzt, löscht Taste für Taste und schreibt es richtig. Das passiert jetzt auch in schnellen Songs",
+              "Kopierer: Die Schlieren springen beim Tippen nicht mehr"]),
     ("2.86", ["Videos bauen bleibt beim Text nicht mehr hängen: Reelation legt den Text jetzt selbst Bild für Bild auf, statt alles auf einmal an ffmpeg zu geben",
               "Die Text-Kontrolle hält kein Video mehr auf. Findet sie etwas, steht das nur als Hinweis dabei",
               "Bleibt das Bauen doch einmal stehen, steht im Bericht für Claude die genaue Stelle"]),
