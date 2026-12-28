@@ -10,6 +10,7 @@
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
+AKZ_WAHL = tuple(a for a in AKZ_ARTEN if a != "tafel")      # v2.97: „Schmal“ sah nach angeschnittenem Bild aus, das dann groß gezogen wird – rendert nur noch in alten Videos
 AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95}      # Sekunden nach dem Treffer
@@ -29,7 +30,7 @@ def akz_treffer(n, fps, schnitte, takt, mix, start=0):
             if t - letzt >= 2 * pause and b - t >= pause:      # höchstens alle zweieinhalb Sekunden
                 aus.append(int(round(t)))
                 letzt = t
-    return [(t, AKZ_ARTEN[(start + i) % len(AKZ_ARTEN)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
+    return [(t, AKZ_WAHL[(start + i) % len(AKZ_WAHL)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
 
 
 def akz_passt(art, m):
@@ -89,7 +90,7 @@ def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
         for t in T:
             m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
-            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if not arten or a != arten[-1]]
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL and (not arten or a != arten[-1])]
             gut = [a for a in reihe if akz_passt(a, m)]
             arten.append(min(gut or reihe, key=arten.count))
     else:

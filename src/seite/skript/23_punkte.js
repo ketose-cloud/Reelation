@@ -17,7 +17,7 @@ async function pkAuf(m){const me=ER;if(!me||me.pk||me.pkAuf)return;me.pkAuf=true
  let r;try{if(me.tausch.size){const e=await tsNehmen();if(e)return fertig(e);return fertig()}const e=await erBrennen(me);if(e)return fertig(e);r=await api('/api/punkte',{file:me.f})}catch(x){r={error:'Das hat nicht geklappt.'}}
  if(ER!==me)return fertig();if(r.error)return fertig(r.error);
  if(r.text)await erLive().catch(()=>false);if(ER!==me)return fertig();if(!await erSwap(me,r.klar+'?t='+Date.now()))return fertig('Die Vorschau lässt sich nicht öffnen.');
- fertig();me.istOhne=true;tsZu();me.pk=Object.assign(r,{sel:-1,film:new Map(),ov:new Map(),zur:[],nr:0});me.pk.war=pkStand(me.pk);$('post').classList.add('punkte');$('post').scrollTop=0;$('pkBox').hidden=false;$('spiel').classList.add('punkte');ev('punkte_auf',{n:r.p.length});
+ fertig();me.istOhne=true;tsZu();me.pk=Object.assign(r,{sel:-1,film:new Map(),kach:new Map(),ov:new Map(),zur:[],nr:0});me.pk.war=pkStand(me.pk);$('post').classList.add('punkte');$('post').scrollTop=0;$('pkBox').hidden=false;$('spiel').classList.add('punkte');ev('punkte_auf',{n:r.p.length});
  if(m!=null){const i=r.p.findIndex(q=>Math.abs(pkF(q)-m)<=6);if(i>=0)return pkWahl(i)}pkMal();pkRechne()}
 function pkZu(neu){const me=ER;if(!me||!me.pk)return;const t=me.v.currentTime;pkRaus();if(!neu)show(me.f,t)}
 function pkRaus(){$('pkBox').hidden=true;$('post').classList.remove('punkte');$('spiel').classList.remove('punkte');$('erShots').querySelectorAll('.pk').forEach(x=>x.remove());if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
@@ -28,12 +28,14 @@ function pkSetz(){const me=ER,P=me.pk,m0=Math.round(me.v.currentTime*30),da=P.p.
 function pkWeg(){const P=ER.pk;if(P.sel<0)return;pkMerk(P);const q=P.p.splice(P.sel,1)[0];P.sel=-1;ev('punkt_weg',{m:q.m,a:q.a});pkMal();pkRechne()}
 function pkNimm(a,c){const P=ER.pk,q=P.p[P.sel];if(!q||q.a===a&&(q.c||null)===(c||null))return;const war=Object.assign({},q),n=Object.assign({},q,{a,c});n.n=q.a!=='akzente'&&a!=='akzente'?q.n:pkLang(P,q.m,a,c);const i=P.sel,alt=P.p;P.p=alt.map((x,k)=>k===i?n:x);if(!pkPasst(P,n)){P.p=alt;$('pkMsg').textContent='Dafür ist bis zum nächsten Effekt zu wenig Platz.';return}
  P.p=alt;pkMerk(P);Object.assign(q,n);$('pkMsg').textContent='';ev('punkt_art',{m:q.m,von:war.a+'/'+war.c,a,c});const me=ER;me.v.currentTime=Math.max(0,(q.m-24)/30);if(!me.still)me.v.play().catch(()=>{});pkMal();pkRechne()}
-// ---- Rechnen: zuerst der gewählte Punkt, dann die anderen Punkte, dann die Kacheln
+// ---- Rechnen: zuerst der gewählte Punkt, dann die anderen; daneben die Kacheln (v2.97: klein und für sich, vorher je Kachel ein ganzes Video)
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:q}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
-function pkProbe(P,q,x){const n={m:q.m,a:x.a,c:x.a==='akzente'?x.c:x.a===q.a?q.c:null};n.n=q.a!=='akzente'&&x.a!=='akzente'?q.n:pkLang(P,q.m,x.a,x.c);const[,bis]=pkPlatz(P,q);if(x.a!=='akzente')n.n=Math.max(12,Math.min(n.n,bis-n.m));return n}
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
- P.warte=setTimeout(()=>{const L=[];if(q)L.push([q,1]);P.p.forEach(x=>{if(x!==q)L.push([x,1])});if(q)P.arten.forEach(x=>{const n=pkProbe(P,q,x);if(pkKey(n)!==pkKey(q))L.push([n,0])});
-  const los=async()=>{while(L.length&&ER===me&&P.nr===nr){const[x,echt]=L.shift(),k=pkKey(x),r=await pkHol(P,me,Object.assign({},x)).p;if(ER!==me||me.pk!==P)return;if(r.error&&echt&&x===q&&P.nr===nr)$('pkMsg').textContent=r.error;if(echt&&P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);pkKacheln()}};los();los()},P.film.size?160:0);pkKacheln()}
+ P.warte=setTimeout(()=>{const L=[];if(q)L.push([q,1]);P.p.forEach(x=>{if(x!==q)L.push([x,1])});
+  const los=async()=>{while(L.length&&ER===me&&P.nr===nr){const[x,echt]=L.shift(),k=pkKey(x),r=await pkHol(P,me,Object.assign({},x)).p;if(ER!==me||me.pk!==P)return;if(r.error&&echt&&x===q&&P.nr===nr)$('pkMsg').textContent=r.error;if(echt&&P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);pkKacheln()}};los();los();if(q)pkKlein(me,P,q.m)},P.film.size?160:0);pkKacheln()}
+function pkKlein(me,P,m){if(P.kach.has(m))return;const K={},T=[[],[],[]],da=()=>ER===me&&me.pk===P,hier=()=>da()&&P.p[P.sel]&&P.p[P.sel].m===m;P.kach.set(m,K);P.arten.forEach((x,i)=>T[i%3].push({a:x.a,c:x.c}));
+ T.forEach(async t=>{for(let i=0;i<t.length;i+=2){if(!hier()){if(P.kach.get(m)===K)P.kach.delete(m);return}
+  const s=t.slice(i,i+2),r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,arten:s}).catch(()=>null);s.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(da())pkKacheln()}})}
 function pkLeg(P,q,r){if(!r.vid)return;const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load()}
 // jedes Bild: den Punkt über das Video legen (aufgerufen aus erBild)
 function pkBild(me,t){const P=me.pk,q=P.p[P.sel],v=me.v;if(q&&!v.paused&&!me.zieh){const a=Math.max(0,(q.m-30)/30),b=Math.min(v.duration-.05,(pkB(q)+18)/30);if(v.currentTime>b||v.currentTime<a-.3)v.currentTime=a}
@@ -46,8 +48,8 @@ function pkMal(){const me=ER,P=me.pk,q=P.p[P.sel],d=$('erShots');d.querySelector
  if(!c.hidden)FXC[q.a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===q.c?' on':'');b.title=FXCN[k];b.setAttribute('aria-label',FXCN[k]);b.style.background=f;b.onclick=()=>pkNimm(q.a,k);c.append(b)});
  const neu=pkNeu(me);$('pkOk').hidden=$('pkX2').hidden=!neu;$('pkX').hidden=neu;$('pkDel').disabled=!q;$('pkUndo').disabled=!P.zur.length;pkKacheln()}
 function pkKacheln(){const me=ER,P=me&&me.pk,q=P&&P.p[P.sel],g=$('pkG');if(!q)return;g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.v.videoWidth/me.v.videoHeight||.8)));
- if(g.children.length!==P.arten.length){g.innerHTML='';P.arten.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.a==='akzente'?x.c:(b._c||null));g.append(b)})}
- P.arten.forEach((x,i)=>{const b=g.children[i],n=pkProbe(P,q,x),f=P.film.get(pkKey(n)),r=f&&f.r,u=r&&r.img?'url("'+r.img+'")':'';b._c=r&&r.c||null;b.classList.toggle('on',x.a===q.a&&(x.a!=='akzente'||x.c===q.c));b.classList.toggle('laedt',!r);if(b._u!==u){b._u=u;b.style.backgroundImage=u}});
+ if(g.children.length!==P.arten.length){g.innerHTML='';P.arten.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.a==='akzente'?x.c:null);g.append(b)})}
+ const K=P.kach.get(q.m)||{};P.arten.forEach((x,i)=>{const b=g.children[i],r=K[x.a+'|'+(x.c||'')],u=r?'url("'+r+'")':'';b.classList.toggle('on',x.a===q.a&&(x.a!=='akzente'||x.c===q.c));b.classList.toggle('laedt',r==null);if(b._u!==u){b._u=u;b.style.backgroundImage=u}});
  if(!q.c&&q.a!=='mosh'){const f=P.film.get(pkKey(q));if(f&&f.r&&f.r.c){const o=P.ov.get(pkKey(q));P.ov.delete(pkKey(q));q.c=f.r.c;P.film.set(pkKey(q),f);if(o)P.ov.set(pkKey(q),o);pkMal()}}}
 async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P)return'';if(!pkNeu(me)){pkZu();return''}if(me.baut)return me.baut;
  return me.baut=(async()=>{const m=$('pkMsg'),ok=$('pkOk');$('post').inert=true;$('spiel').inert=true;const frei=()=>{$('post').inert=false;$('spiel').inert=false;me.baut=null;ok.textContent='Übernehmen'};
