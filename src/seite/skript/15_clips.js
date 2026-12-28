@@ -139,7 +139,7 @@ function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  stand();sel.clear();upd();closeModal();ergLeer();
  if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
- $('songLib').value='';goStep('format');weiterUI()}
+ goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};

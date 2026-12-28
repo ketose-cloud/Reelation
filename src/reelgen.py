@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.95"
+VERSION = "2.96"
 
 
 CHANGELOG = [
+    ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
+              "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
+              "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),
     ("2.95", ["Effekte selbst setzen: Unter „Effekt“ kannst du jetzt bestimmen, wo welcher Effekt sitzt. Tippe auf einen in der Liste oder geh an eine Stelle und drück „＋ Effekt hier“",
               "Jeder Effekt läuft als kleine Vorschau mit genau deiner Stelle, und der gewählte ist sofort groß im Video zu sehen, mit Song und Text",
               "In der Leiste unter dem Video ziehst du Effekte an eine andere Stelle, sie rasten auf Schnitt und Schlag ein. Am rechten Rand machst du sie länger oder kürzer",
@@ -11234,6 +11237,8 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
         for l in new:       # angeschnittene Zeilen am Rand nicht doppelt speichern
             if not any(min(l["e"], k["e"]) - max(l["s"], k["s"]) > 0.5 * (l["e"] - l["s"]) for k in keep):
                 keep.append(l)
+        st = song_stellen(key, d)                         # vor dem Ersetzen: holt bei alten Songs die Stellen aus dem Log
+        d["stellen"] = stelle_dazu(st, start, end) if new and end > start else st
         d["lines"] = sorted(keep, key=lambda l: l["s"])
         d["covered"] = _merge_iv(d["covered"] + [[start, end]])
         if pasted is not None and len(pasted.strip()) > 20:
@@ -11243,6 +11248,108 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
         os.makedirs(LYRICS_DIR, exist_ok=True)
         save_json(os.path.join(LYRICS_DIR, key + ".json"), d)
     return key, len(new), len(d["lines"])
+
+
+# v2.96 – „ich will immer den letzten benutzten Song in der Liste und jeweils, wie viele Textstellen darin schon gesetzt sind“.
+# Jede Song-Stelle, zu der Text gespeichert wurde, steht als [von, bis] in „stellen“. „covered“ taugt dafür nicht: direkt
+# aneinander liegende Stellen verschmelzen dort zu einer.
+SONG_BENUTZT = os.path.join(HOME, "song_benutzt.json")
+_SB_LOCK = threading.Lock()
+_STELLEN_LOG = {}
+
+
+def stelle_dazu(stellen, a, b):
+    """Neue Stelle eintragen. Mehr als die Hälfte gemeinsam (vom längeren gerechnet) = dieselbe Stelle, nur nachgezogen."""
+    def gleich(x):
+        return min(x[1], b) - max(x[0], a) > 0.5 * max(x[1] - x[0], b - a)
+    return sorted([x for x in stellen if not gleich(x)] + [[round(a, 2), round(b, 2)]])
+
+
+def stellen_aus_log():
+    """{Song: Stellen} aus den Zeilen „TEXT GESPEICHERT“ – für alles, was vor v2.96 gesetzt wurde. Einmal je Start gelesen."""
+    if "da" not in _STELLEN_LOG:
+        out = {}
+        try:
+            with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+                for z in f:
+                    m = re.search(r"TEXT GESPEICHERT \((.+?), ([\d.]+)–([\d.]+) s, (\d+) Zeilen", z) if "TEXT GESPEICHERT (" in z else None
+                    if m and int(m.group(4)) and float(m.group(3)) > float(m.group(2)):
+                        out[m.group(1)] = stelle_dazu(out.get(m.group(1), []), float(m.group(2)), float(m.group(3)))
+        except OSError:
+            pass
+        _STELLEN_LOG["da"] = out
+    return _STELLEN_LOG["da"]
+
+
+def song_stellen(key, d):
+    """Alle Stellen eines Songs, in denen noch Text steht."""
+    st = d.get("stellen")
+    if st is None:
+        st = list(stellen_aus_log().get(key, []))
+        for a, b in d.get("covered") or []:              # Text ohne Eintrag im Log
+            if not any(min(b, y) - max(a, x) > 0 for x, y in st):
+                st.append([a, b])
+    mitten = [(l["s"] + l["e"]) / 2 for l in d.get("lines") or []]
+    return sorted([a, b] for a, b in st if any(a <= m <= b for m in mitten))
+
+
+def songs_benutzt():
+    """{Dateiname: wann zuletzt geöffnet}. Beim ersten Mal aus dem Lern-Log geholt."""
+    with _SB_LOCK:
+        d = load_json(SONG_BENUTZT, None)
+        if d is None:
+            d = {}
+            try:
+                with open(EVENTS, encoding="utf-8", errors="replace") as f:
+                    for z in f:
+                        if '"song"' not in z:
+                            continue
+                        try:
+                            e = json.loads(z)
+                            if e.get("type") == "song" and e.get("name"):
+                                d[e["name"]] = max(d.get(e["name"], 0), int(time.mktime(time.strptime(e["t"], "%Y-%m-%d %H:%M:%S"))))
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            pass
+            except OSError:
+                pass
+            save_json(SONG_BENUTZT, d)
+        return d
+
+
+def song_merken(sid):
+    """Song wurde gerade geöffnet → steht in der Liste oben."""
+    sid = os.path.basename(str(sid or ""))
+    meta = load_json(os.path.join(SONGS, sid + ".json"), {})
+    if not sid or meta.get("mini") or not os.path.isfile(os.path.join(SONGS, sid)):
+        return False
+    d = songs_benutzt()
+    with _SB_LOCK:
+        d[song_key(sid)[1]] = int(time.time())
+        save_json(SONG_BENUTZT, d)
+    return True
+
+
+def songs_liste():
+    """Songs für die Auswahl, zuletzt benutzter zuerst, mit den Stellen, die schon Text haben (Aufnahmen fürs Mini gehören nicht dazu)."""
+    benutzt, songs = songs_benutzt(), {}
+    for f in os.listdir(SONGS):
+        sid = f[:-len(".preview.wav")]
+        if not f.endswith(".preview.wav") or not os.path.isfile(os.path.join(SONGS, sid)) \
+                or load_json(os.path.join(SONGS, sid + ".json"), {}).get("mini"):
+            continue
+        t, name = os.path.getmtime(os.path.join(SONGS, f)), song_key(sid)[1]
+        if name not in songs or t > songs[name][0]:      # gleicher Name mehrmals geladen → der neueste
+            songs[name] = (t, sid)
+    out = []
+    for name, (t, sid) in songs.items():
+        key, d = lyrics_load(sid)
+        try:                                             # Text zuletzt gespeichert zählt auch als benutzt
+            t = max(t, time.mktime(time.strptime(d["updated"], "%Y-%m-%d %H:%M:%S")))
+        except (KeyError, ValueError, TypeError):
+            pass
+        out.append({"id": sid, "name": name, "preview": "/song/" + urllib.parse.quote(sid + ".preview.wav"),
+                    "t": int(max(t, benutzt.get(name, 0))), "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
+    return sorted(out, key=lambda x: -x["t"])
 
 
 def split_two(words):
@@ -18180,7 +18287,16 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .fxseg button{font-size:14px;white-space:nowrap}
 .recSvg{display:block;margin:0 auto}
 .recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
-#p-song .row{align-items:center}#p-song .row .filebtn{margin:0;min-height:44px}#p-song .row select{min-height:44px;margin:0}
+/* v2.96 Song-Liste */
+.slOben{display:flex;gap:12px;justify-content:flex-end}.slOben input[type=text]{flex:1;min-width:0;min-height:44px;margin:0}.slOben .filebtn{width:auto;flex:none;margin:0;min-height:44px;padding:0 18px}
+.slKopf{display:flex;align-items:center;gap:12px}.slKopf b{flex:1;min-width:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slKopf button{flex:none;min-height:40px;font-size:14px;margin:0}
+.slKopf+#songWahl{margin-top:12px}
+.slListe{display:flex;flex-direction:column;gap:4px;margin-top:12px;max-height:clamp(200px,100vh - 420px,530px);overflow:auto;overscroll-behavior:contain}
+.sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) 130px 104px;column-gap:16px;row-gap:8px;align-items:baseline;width:100%;margin:0;padding:11px 14px 12px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
+.sl:hover{background:rgba(255,255,255,.05)}.sl.on{border-color:var(--acc)}
+.sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px}.sl .slN.leer,.sl .slT{color:var(--mut)}.sl .slT{font-size:14px;text-align:right}
+.sl .slB{grid-column:1/-1;position:relative;height:4px;border-radius:2px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
+@media(max-width:700px){.sl{grid-template-columns:minmax(0,1fr) auto}.sl b{grid-column:1/-1}.slOben{flex-wrap:wrap}}
 #p-song .ownSnd{padding:0;border:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}#p-song .ownSnd button,#p-song .ownSnd .filebtn{width:100%;min-height:44px;font-size:15px}
 .tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
 .tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
@@ -18391,9 +18507,11 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
-<div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
-<div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
-<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div class="slKopf" id="slKopf" hidden><b id="slName"></b><button type="button" id="slAuf">Anderer Song</button></div>
+<div id="songWahl"><div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
+<label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div>
+<div class="slListe" id="songLib"></div>
+<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
 <div class="wave"><canvas id="wave"></canvas></div>
@@ -18828,7 +18946,7 @@ function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  stand();sel.clear();upd();closeModal();ergLeer();
  if(typeof song!=='undefined'&&song)$('sClear').onclick();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
- $('songLib').value='';goStep('format');weiterUI()}
+ goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
 $('mClose').onclick=closeModal;$('modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
@@ -19142,17 +19260,31 @@ async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade 
  try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm im Terminal noch?';return}
  if(j.error){w.textContent=j.error;return}
- await useSong(j,f.name);songLib()}
+ await useSong(j,f.name)}
 // v2.15 – „man sieht nicht, welcher Teil vom Song schon Text hat“: gespeicherte Zeilen als Balken über der Welle
 async function songLyr(){if(!song)return;const id=song.id;try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);
  if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);song.stimme=r.stimme||null;stimmeUI();draw()}}catch(e){}}
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
-  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();
+  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
-let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+// v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
+// Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
+let LIB=[],slOffen=false;
+async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
+function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
+ return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
+function songListe(){const zu=!!song&&!slOffen,w=$('songLib');$('songWahl').hidden=zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slAuf').textContent=zu?'Anderer Song':'Schließen';$('songUI').hidden=!zu;
+ $('slSuch').hidden=LIB.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=LIB.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),n=x.stellen.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><span class="slN"></span><span class="slT"></span><i class="slB" aria-hidden="true"></i>';const[nm,st,wa,ba]=b.children;nm.textContent=songKurz(x.name);wa.textContent=songWann(x.t);
+  st.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'noch kein Text';st.classList.toggle('leer',!n);
+  if(x.dur)x.stellen.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Kein Song mit „'+$('slSuch').value.trim()+'“.':'Noch keine Songs. Lade deinen ersten oben rechts.';w.appendChild(p)}}
+function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
 /* ---- v2.29 Mini-Musikvideo: Aufnahme = nur das Bild. Song + Stelle + Text wie im Reel, der Server legt den Song drunter */
 // v2.55 – mehrere Clips (Nachricht 25.12.: „mehrere Clips reinladen und daraus so ein Hin- und Herschneiden … ein kleiner, effektiver Editor“).
@@ -19671,7 +19803,7 @@ window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.re
  const pj=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/\.(als|flp|zip)$/i.test(f.name));if(pj){const au=[...e.dataTransfer.files].find(f=>/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(au){if(TAB!=='studio')setTab('studio');tvPend=pj;goStep('song');loadSong(au)}else tvDatei(pj);return}   // v2.68: Ableton/FL-Projekt
  const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){const n=RECS.length;goStep('rec');loadRecs(vs).then(()=>recNeuDa(n));return}if(vs.length){ownAdd(vs,true);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
-$('songLib').onchange=e=>{const x=LIB[+e.target.value];if(x){$('fSong').value='';useSong(x,x.name)}};songLib();ownLoad();$('ownMsg').textContent=ownHint();
+$('slAuf').onclick=()=>{slOffen=!slOffen;if(slOffen)stopSong();songListe();if(!slOffen)draw()};$('slSuch').oninput=()=>songListe();songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
  srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
@@ -19679,7 +19811,7 @@ function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNod
 $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
-$('sClear').onclick=()=>{stopSong();song=null;$('songUI').hidden=true;$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
+$('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
 $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});$('drop').addEventListener('change',()=>{if(song)uSync('song','Drop')});
 (()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
  cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
@@ -19796,6 +19928,7 @@ const TECH_STEPS=[['format','Format'],['song','Song'],['text','Text'],['studio',
 function steps(){return TAB==='mini'?MINI_STEPS:TAB==='studio'?TECH_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
  if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+ if(k==='song'){slOffen=false;songLib()}
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='studio')setTimeout(()=>tvSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
@@ -21829,26 +21962,15 @@ class H(BaseHTTPRequestHandler):
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
             self.send_json(related_terms(q, [], 6) if len(q) >= 3 else [])
         elif u.path == "/api/songs":
-            out = []
-            want_mini = "1" in urllib.parse.parse_qs(u.query).get("mini", [])
+            if "1" not in urllib.parse.parse_qs(u.query).get("mini", []):
+                return self.send_json(songs_liste())
+            out = []                                     # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
             for f in os.listdir(SONGS):
-                if want_mini and f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
+                if f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
                     meta = load_json(os.path.join(SONGS, f), {})     # v2.29: Aufnahmen haben keine Vorschau-Welle mehr
                     if meta.get("mini"):
                         out.append((os.path.getmtime(os.path.join(SONGS, f[:-5])), {"id": f[:-5], "name": meta.get("name") or f[:-5],
                                                                                     "prep": meta.get("prep") or ""}))
-                    continue
-                if not f.endswith(".preview.wav"):
-                    continue
-                sid = f[:-len(".preview.wav")]
-                if not os.path.isfile(os.path.join(SONGS, sid)):
-                    continue
-                meta = load_json(os.path.join(SONGS, sid + ".json"), {})
-                if bool(meta.get("mini")) != ("1" in urllib.parse.parse_qs(u.query).get("mini", [])):
-                    continue                             # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
-                name = meta.get("name") or re.sub(r"^\d{8}-\d{6}_", "", sid)
-                out.append((os.path.getmtime(os.path.join(SONGS, f)), {"id": sid, "name": name,
-                            "preview": "/song/" + urllib.parse.quote(f)}))
             seen, res = set(), []
             for _, d in sorted(out, key=lambda x: -x[0]):
                 if d["name"] not in seen:
@@ -22413,6 +22535,8 @@ class H(BaseHTTPRequestHandler):
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})
+        if u.path == "/api/song_benutzt":                # v2.96: Song geöffnet → in der Liste nach oben
+            return self.send_json({"ok": song_merken(b.get("id"))})
         if u.path == "/api/own_term":
             cid, t = str(b.get("id") or ""), re.sub(r"\s+", " ", str(b.get("term") or "")).strip()[:60]
             with OWN_LOCK:

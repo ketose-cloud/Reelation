@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.95
+# Stand 28.12.2026 – v2.96
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.95 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.96 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.96
+- Song-Auswahl als Liste: zuletzt benutzt oben, je Song die Zahl der Textstellen und ein Balken, wo sie liegen (`songs_liste()`, `songListe()`).
+- Auf dem Mac noch nicht gesehen: stimmen die Zahlen für seine alten Songs (kommen aus dem Log)?
 
 ## Neu in v2.95
 - Effekt-Punkte selbst setzen (`58_punkte.py`, `23_punkte.js`): 14 bewegte Vorschauen an der gewählten Stelle, in der Leiste ziehen, Farbe, löschen, ⌘Z. In voller Größe gerechnet wird erst bei „Übernehmen“ (oder beim Senden).

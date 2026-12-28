@@ -160,6 +160,8 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
         for l in new:       # angeschnittene Zeilen am Rand nicht doppelt speichern
             if not any(min(l["e"], k["e"]) - max(l["s"], k["s"]) > 0.5 * (l["e"] - l["s"]) for k in keep):
                 keep.append(l)
+        st = song_stellen(key, d)                         # vor dem Ersetzen: holt bei alten Songs die Stellen aus dem Log
+        d["stellen"] = stelle_dazu(st, start, end) if new and end > start else st
         d["lines"] = sorted(keep, key=lambda l: l["s"])
         d["covered"] = _merge_iv(d["covered"] + [[start, end]])
         if pasted is not None and len(pasted.strip()) > 20:
@@ -169,6 +171,108 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
         os.makedirs(LYRICS_DIR, exist_ok=True)
         save_json(os.path.join(LYRICS_DIR, key + ".json"), d)
     return key, len(new), len(d["lines"])
+
+
+# v2.96 – „ich will immer den letzten benutzten Song in der Liste und jeweils, wie viele Textstellen darin schon gesetzt sind“.
+# Jede Song-Stelle, zu der Text gespeichert wurde, steht als [von, bis] in „stellen“. „covered“ taugt dafür nicht: direkt
+# aneinander liegende Stellen verschmelzen dort zu einer.
+SONG_BENUTZT = os.path.join(HOME, "song_benutzt.json")
+_SB_LOCK = threading.Lock()
+_STELLEN_LOG = {}
+
+
+def stelle_dazu(stellen, a, b):
+    """Neue Stelle eintragen. Mehr als die Hälfte gemeinsam (vom längeren gerechnet) = dieselbe Stelle, nur nachgezogen."""
+    def gleich(x):
+        return min(x[1], b) - max(x[0], a) > 0.5 * max(x[1] - x[0], b - a)
+    return sorted([x for x in stellen if not gleich(x)] + [[round(a, 2), round(b, 2)]])
+
+
+def stellen_aus_log():
+    """{Song: Stellen} aus den Zeilen „TEXT GESPEICHERT“ – für alles, was vor v2.96 gesetzt wurde. Einmal je Start gelesen."""
+    if "da" not in _STELLEN_LOG:
+        out = {}
+        try:
+            with open(LOGFILE, encoding="utf-8", errors="replace") as f:
+                for z in f:
+                    m = re.search(r"TEXT GESPEICHERT \((.+?), ([\d.]+)–([\d.]+) s, (\d+) Zeilen", z) if "TEXT GESPEICHERT (" in z else None
+                    if m and int(m.group(4)) and float(m.group(3)) > float(m.group(2)):
+                        out[m.group(1)] = stelle_dazu(out.get(m.group(1), []), float(m.group(2)), float(m.group(3)))
+        except OSError:
+            pass
+        _STELLEN_LOG["da"] = out
+    return _STELLEN_LOG["da"]
+
+
+def song_stellen(key, d):
+    """Alle Stellen eines Songs, in denen noch Text steht."""
+    st = d.get("stellen")
+    if st is None:
+        st = list(stellen_aus_log().get(key, []))
+        for a, b in d.get("covered") or []:              # Text ohne Eintrag im Log
+            if not any(min(b, y) - max(a, x) > 0 for x, y in st):
+                st.append([a, b])
+    mitten = [(l["s"] + l["e"]) / 2 for l in d.get("lines") or []]
+    return sorted([a, b] for a, b in st if any(a <= m <= b for m in mitten))
+
+
+def songs_benutzt():
+    """{Dateiname: wann zuletzt geöffnet}. Beim ersten Mal aus dem Lern-Log geholt."""
+    with _SB_LOCK:
+        d = load_json(SONG_BENUTZT, None)
+        if d is None:
+            d = {}
+            try:
+                with open(EVENTS, encoding="utf-8", errors="replace") as f:
+                    for z in f:
+                        if '"song"' not in z:
+                            continue
+                        try:
+                            e = json.loads(z)
+                            if e.get("type") == "song" and e.get("name"):
+                                d[e["name"]] = max(d.get(e["name"], 0), int(time.mktime(time.strptime(e["t"], "%Y-%m-%d %H:%M:%S"))))
+                        except (ValueError, KeyError, TypeError, AttributeError):
+                            pass
+            except OSError:
+                pass
+            save_json(SONG_BENUTZT, d)
+        return d
+
+
+def song_merken(sid):
+    """Song wurde gerade geöffnet → steht in der Liste oben."""
+    sid = os.path.basename(str(sid or ""))
+    meta = load_json(os.path.join(SONGS, sid + ".json"), {})
+    if not sid or meta.get("mini") or not os.path.isfile(os.path.join(SONGS, sid)):
+        return False
+    d = songs_benutzt()
+    with _SB_LOCK:
+        d[song_key(sid)[1]] = int(time.time())
+        save_json(SONG_BENUTZT, d)
+    return True
+
+
+def songs_liste():
+    """Songs für die Auswahl, zuletzt benutzter zuerst, mit den Stellen, die schon Text haben (Aufnahmen fürs Mini gehören nicht dazu)."""
+    benutzt, songs = songs_benutzt(), {}
+    for f in os.listdir(SONGS):
+        sid = f[:-len(".preview.wav")]
+        if not f.endswith(".preview.wav") or not os.path.isfile(os.path.join(SONGS, sid)) \
+                or load_json(os.path.join(SONGS, sid + ".json"), {}).get("mini"):
+            continue
+        t, name = os.path.getmtime(os.path.join(SONGS, f)), song_key(sid)[1]
+        if name not in songs or t > songs[name][0]:      # gleicher Name mehrmals geladen → der neueste
+            songs[name] = (t, sid)
+    out = []
+    for name, (t, sid) in songs.items():
+        key, d = lyrics_load(sid)
+        try:                                             # Text zuletzt gespeichert zählt auch als benutzt
+            t = max(t, time.mktime(time.strptime(d["updated"], "%Y-%m-%d %H:%M:%S")))
+        except (KeyError, ValueError, TypeError):
+            pass
+        out.append({"id": sid, "name": name, "preview": "/song/" + urllib.parse.quote(sid + ".preview.wav"),
+                    "t": int(max(t, benutzt.get(name, 0))), "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
+    return sorted(out, key=lambda x: -x["t"])
 
 
 def split_two(words):

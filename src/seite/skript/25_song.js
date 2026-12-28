@@ -61,15 +61,29 @@ async function loadSong(f){stopSong();const w=$('songWait');w.textContent='Lade 
  try{const r=await fetch('/api/song',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f});j=await r.json()}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm im Terminal noch?';return}
  if(j.error){w.textContent=j.error;return}
- await useSong(j,f.name);songLib()}
+ await useSong(j,f.name)}
 // v2.15 – „man sieht nicht, welcher Teil vom Song schon Text hat“: gespeicherte Zeilen als Balken über der Welle
 async function songLyr(){if(!song)return;const id=song.id;try{const r=await api('/api/lyrics?id='+encodeURIComponent(id)+'&start=0&end='+song.an.dur);
  if(song&&song.id===id){song.lyr=(r.lines||[]).map(l=>[+l.s,+l.e]);song.stimme=r.stimme||null;stimmeUI();draw()}}catch(e){}}
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
-  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';$('songUI').hidden=false;
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();
+  song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
+  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
-let LIB=[];async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}const s=$('songLib');s.length=1;LIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+// v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
+// Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
+let LIB=[],slOffen=false;
+async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
+function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
+ return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
+function songListe(){const zu=!!song&&!slOffen,w=$('songLib');$('songWahl').hidden=zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slAuf').textContent=zu?'Anderer Song':'Schließen';$('songUI').hidden=!zu;
+ $('slSuch').hidden=LIB.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=LIB.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),n=x.stellen.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><span class="slN"></span><span class="slT"></span><i class="slB" aria-hidden="true"></i>';const[nm,st,wa,ba]=b.children;nm.textContent=songKurz(x.name);wa.textContent=songWann(x.t);
+  st.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'noch kein Text';st.classList.toggle('leer',!n);
+  if(x.dur)x.stellen.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Kein Song mit „'+$('slSuch').value.trim()+'“.':'Noch keine Songs. Lade deinen ersten oben rechts.';w.appendChild(p)}}
+function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}

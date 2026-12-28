@@ -120,26 +120,15 @@ class H(BaseHTTPRequestHandler):
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
             self.send_json(related_terms(q, [], 6) if len(q) >= 3 else [])
         elif u.path == "/api/songs":
-            out = []
-            want_mini = "1" in urllib.parse.parse_qs(u.query).get("mini", [])
+            if "1" not in urllib.parse.parse_qs(u.query).get("mini", []):
+                return self.send_json(songs_liste())
+            out = []                                     # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
             for f in os.listdir(SONGS):
-                if want_mini and f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
+                if f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
                     meta = load_json(os.path.join(SONGS, f), {})     # v2.29: Aufnahmen haben keine Vorschau-Welle mehr
                     if meta.get("mini"):
                         out.append((os.path.getmtime(os.path.join(SONGS, f[:-5])), {"id": f[:-5], "name": meta.get("name") or f[:-5],
                                                                                     "prep": meta.get("prep") or ""}))
-                    continue
-                if not f.endswith(".preview.wav"):
-                    continue
-                sid = f[:-len(".preview.wav")]
-                if not os.path.isfile(os.path.join(SONGS, sid)):
-                    continue
-                meta = load_json(os.path.join(SONGS, sid + ".json"), {})
-                if bool(meta.get("mini")) != ("1" in urllib.parse.parse_qs(u.query).get("mini", [])):
-                    continue                             # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
-                name = meta.get("name") or re.sub(r"^\d{8}-\d{6}_", "", sid)
-                out.append((os.path.getmtime(os.path.join(SONGS, f)), {"id": sid, "name": name,
-                            "preview": "/song/" + urllib.parse.quote(f)}))
             seen, res = set(), []
             for _, d in sorted(out, key=lambda x: -x[0]):
                 if d["name"] not in seen:
@@ -704,6 +693,8 @@ class H(BaseHTTPRequestHandler):
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})
+        if u.path == "/api/song_benutzt":                # v2.96: Song geöffnet → in der Liste nach oben
+            return self.send_json({"ok": song_merken(b.get("id"))})
         if u.path == "/api/own_term":
             cid, t = str(b.get("id") or ""), re.sub(r"\s+", " ", str(b.get("term") or "")).strip()[:60]
             with OWN_LOCK:

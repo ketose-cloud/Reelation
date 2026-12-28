@@ -49,9 +49,11 @@
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song &amp; Ausschnitt</h2>
-<div class="row"><div><select id="songLib"><option value="">Song aus deiner Bibliothek wählen …</option></select></div>
-<div><label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div></div>
-<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div class="slKopf" id="slKopf" hidden><b id="slName"></b><button type="button" id="slAuf">Anderer Song</button></div>
+<div id="songWahl"><div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
+<label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div>
+<div class="slListe" id="songLib"></div>
+<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
 <div class="wave"><canvas id="wave"></canvas></div>

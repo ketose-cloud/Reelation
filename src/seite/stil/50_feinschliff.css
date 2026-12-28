@@ -7,7 +7,16 @@
 .fxseg button{font-size:14px;white-space:nowrap}
 .recSvg{display:block;margin:0 auto}
 .recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
-#p-song .row{align-items:center}#p-song .row .filebtn{margin:0;min-height:44px}#p-song .row select{min-height:44px;margin:0}
+/* v2.96 Song-Liste */
+.slOben{display:flex;gap:12px;justify-content:flex-end}.slOben input[type=text]{flex:1;min-width:0;min-height:44px;margin:0}.slOben .filebtn{width:auto;flex:none;margin:0;min-height:44px;padding:0 18px}
+.slKopf{display:flex;align-items:center;gap:12px}.slKopf b{flex:1;min-width:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slKopf button{flex:none;min-height:40px;font-size:14px;margin:0}
+.slKopf+#songWahl{margin-top:12px}
+.slListe{display:flex;flex-direction:column;gap:4px;margin-top:12px;max-height:clamp(200px,100vh - 420px,530px);overflow:auto;overscroll-behavior:contain}
+.sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) 130px 104px;column-gap:16px;row-gap:8px;align-items:baseline;width:100%;margin:0;padding:11px 14px 12px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
+.sl:hover{background:rgba(255,255,255,.05)}.sl.on{border-color:var(--acc)}
+.sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px}.sl .slN.leer,.sl .slT{color:var(--mut)}.sl .slT{font-size:14px;text-align:right}
+.sl .slB{grid-column:1/-1;position:relative;height:4px;border-radius:2px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
+@media(max-width:700px){.sl{grid-template-columns:minmax(0,1fr) auto}.sl b{grid-column:1/-1}.slOben{flex-wrap:wrap}}
 #p-song .ownSnd{padding:0;border:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}#p-song .ownSnd button,#p-song .ownSnd .filebtn{width:100%;min-height:44px;font-size:15px}
 .tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
 .tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}

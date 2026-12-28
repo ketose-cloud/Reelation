@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
+              "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
+              "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),
     ("2.95", ["Effekte selbst setzen: Unter „Effekt“ kannst du jetzt bestimmen, wo welcher Effekt sitzt. Tippe auf einen in der Liste oder geh an eine Stelle und drück „＋ Effekt hier“",
               "Jeder Effekt läuft als kleine Vorschau mit genau deiner Stelle, und der gewählte ist sofort groß im Video zu sehen, mit Song und Text",
               "In der Leiste unter dem Video ziehst du Effekte an eine andere Stelle, sie rasten auf Schnitt und Schlag ein. Am rechten Rand machst du sie länger oder kürzer",
