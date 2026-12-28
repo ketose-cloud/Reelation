@@ -131,6 +131,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         look = rnd.choice(MIX_LOOKS)
     lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
     L = {
+        "orig": ["null"],                                   # v3.0: gar nichts drüber
         "clean": ["eq=saturation=1.08:contrast=1.03"],
         "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
                 "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],

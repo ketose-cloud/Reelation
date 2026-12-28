@@ -1,5 +1,7 @@
 def build(job):
     o, cfg = job.opts, load_json(CFG, {})
+    if o.get("fertig"):
+        return build_fertig(job)
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(job.say)
         msg = {"ready": "Bild-KI aktiv: Texttafeln, Abspann und Logos werden gemieden, der Hook passt zum Begriff",
@@ -265,7 +267,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom")
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom") and not p.get("keep")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -338,7 +340,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
             nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
                                                      {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
-                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
+                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0") or p.get("keep")})
             for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
                 idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
                 rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
@@ -370,7 +372,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                     v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
                     if abs(v) >= 0.05:
                         trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
-        if not seed_given and vi == 0:
+        if not seed_given and vi == 0 and not o.get("fertig"):
             h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
             acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
             remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
@@ -406,6 +408,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             grades, ng = match_grades(picks)
             if ng:
                 job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
+        for i, p in enumerate(picks):                        # v3.0: behaltene Clips sehen genauso aus wie vorher
+            if p.get("keep") and "kgr" in p:
+                grades[i], pans[i] = p["kgr"], p.get("kpan") or 0
     ntr = sum(1 for t in trans if t)
     if ntr:
         tt = cut_times(picks)

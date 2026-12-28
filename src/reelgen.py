@@ -3604,6 +3604,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         look = rnd.choice(MIX_LOOKS)
     lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
     L = {
+        "orig": ["null"],                                   # v3.0: gar nichts drüber
         "clean": ["eq=saturation=1.08:contrast=1.03"],
         "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
                 "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],
@@ -4735,7 +4736,9 @@ def hook_lengths(lengths, bar, drop=0):
 # RHYTHMUS (die Takt-Schnitte bleiben, werden aber zu Ranschnitten im selben Clip – scene_split() beim Rendern, Zeit läuft weiter).
 SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
 READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
-SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
+SPLIT_P = {"mid": 0.55, "flow": 0.12, "burst": 0.85}
+SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.0: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
+SCENE_MIN = {"burst": 1.0}                               # „Schnell“ darf nach dem ersten Auftritt unter READ_MIN
 
 
 def song_kraft(path, start, total):
@@ -4765,7 +4768,7 @@ def song_kraft(path, start, total):
 def scene_faktor(n, total, style):
     """v2.97 – viele Clips: Szenen so weit kürzen, dass (fast) jeder Clip einmal drankommt, bevor einer wiederkommt."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
-    return min(1.0, max(0.6, total / (1.2 * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
+    return min(1.0, max(0.6, total / (SCENE_JE.get(style, 1.2) * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
 
 
 def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
@@ -4786,7 +4789,7 @@ def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
             cur = []
         if not cur:
             t0 = T
-            target = max(READ_MIN, tgt(t0))
+            target = max(SCENE_MIN.get(style, READ_MIN) if len(out) > 2 else READ_MIN, tgt(t0))
         cur.append(L)
         T += L
     if cur:
@@ -5506,7 +5509,7 @@ def plan_score(picks, style="mid", nclips=0):
     return sc
 
 
-def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None):
+def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None, alt=None):
     """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
     Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
     Cutter bewertet (`plan_score`). Nur der beste geht weiter in Hook-Suche, Feinschliff und Rendern. Neu mischen = neue
@@ -5514,10 +5517,11 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     t0, cands = time.time(), []
     for k in range(n):
         r_ = random.Random(rnd.random())
-        pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
+        reihe = mix_reihe(sources, r_) if alt else sources       # v3.0: Neu mischen führt die Clips in anderer Reihenfolge ein
+        pk = snap_to_beats(plan_picks(reihe, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
-            sc = plan_score(test, style, len(sources))
+            sc = plan_score(test, style, len(sources)) - (MIX_ANDERS * mix_gleich(test, alt) if alt else 0)
         except Exception as e:                           # Bewertung darf nie das Video kosten
             logline("plan_score: %r" % e)
             sc = -50.0
@@ -5678,7 +5682,7 @@ FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus
 CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
 CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
 MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
-LOOK_NAMES = {"roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
+LOOK_NAMES = {"orig": "Original", "roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
               "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
               "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
 
@@ -6591,8 +6595,188 @@ def accent_filters(cur, acc, W, H, total, look):
     return fc, out
 
 
+# ---------------------------------------------------------------- Neu mischen (v3.0)
+# „Neu mischen“ soll deutlich etwas anderes bringen, und was du behalten willst, bleibt genau da stehen, wo es ist. Bis v2.98 führte jeder Entwurf die
+# Clips in derselben Reihenfolge ein; bei „Ruhig“ lag deshalb in 80 % der Zeit wieder derselbe Clip an derselben Stelle.
+MIX_ANDERS = 6.0
+
+
+def mix_reihe(sources, rnd):
+    """Neue Reihenfolge ab Clip 2. Clip 1 macht weiter den Anfang, den hast du dir ausgesucht."""
+    kopf, rest = [s for s in sources if s.get("first")], [s for s in sources if not s.get("first")]
+    rnd.shuffle(rest)
+    return kopf + rest
+
+
+def mix_folge(picks):
+    """[(von, bis, Clip-Pfad, Start im Clip, Tempo)] über die Zeit."""
+    out, t = [], 0.0
+    for p in picks:
+        out.append((t, t + p["L"], p["path"], p["start"], p["speed"]))
+        t += p["L"]
+    return out
+
+
+def mix_gleich(picks, alt):
+    """Wie viel vom Video genauso aussieht wie vorher: gleicher Clip zur gleichen Zeit zählt 1, gleiche Stelle darin doppelt."""
+    neu, ges, n = mix_folge(picks), sum(p["L"] for p in picks), 0.0
+    for a, b, pf, st, sp in neu:
+        for a2, b2, pf2, st2, sp2 in alt:
+            u = min(b, b2) - max(a, a2)
+            if u > 0 and pf == pf2:
+                m = max(a, a2)
+                n += u * (2.0 if abs(st + (m - a) * sp - st2 - (m - a2) * sp2) < 0.5 else 1.0)
+    return n / max(0.1, ges)
+
+
+def mix_behalten(rec, ks):
+    """Die behaltenen Einstellungen (Nummern wie in der Leiste) mit allem, was ihr Aussehen ausmacht: [(von, bis, [Einstellungen])]."""
+    G, plan, t, zeit = tausch_gruppen(rec["picks"]), rec.get("plan") or {}, 0.0, []
+    for p in rec["picks"]:
+        zeit.append(t)
+        t += p["L"]
+    out = []
+    for k in sorted({int(x) for x in ks if isinstance(x, (int, float)) and 0 <= int(x) < len(G)}):
+        g, ps = G[k], []
+        for i in range(*g):
+            p = dict(rec["picks"][i], c=rec["sources"][rec["picks"][i]["c"]], keep=1, rzi=i)
+            p.pop("grid", None)
+            p.setdefault("tight", False)
+            p.setdefault("rz", [rec.get("seed") or 0, i])
+            for q, w in (("kgr", "grades"), ("kpan", "pans")):
+                if len(plan.get(w) or []) == len(rec["picks"]):
+                    p[q] = plan[w][i]
+            ps.append(p)
+        out.append((zeit[g[0]], zeit[g[1] - 1] + ps[-1]["L"], ps))
+    return out
+
+
+def _mix_stueck(p, a, b):
+    """Einstellung p, aber nur von a bis b (Sekunden ab ihrem Anfang)."""
+    q = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "wished")}
+    q.update(L=round(b - a, 4), start=round(p["start"] + a * p["speed"], 3))
+    q["need"] = round(q["L"] * q["speed"] + 0.3, 3)
+    if p.get("grid"):
+        q["grid"] = [round(x - a, 3) for x in p["grid"] if a + 0.55 <= x <= b - 0.55]
+    return q
+
+
+MIX_KURZ = 0.75
+
+
+def mix_einsetzen(picks, fest, sources, rnd):
+    """Der neue Plan läuft um die behaltenen Einstellungen herum. Die bleiben auf ihre Zeit und ihre Stelle im Clip genau, der neue Schnitt wird an ihren
+    Rändern gekürzt; was dabei zu kurz würde, geht an die Nachbarin. Keine Stelle aus einem behaltenen Clip kommt nochmal vor."""
+    if not fest:
+        return picks
+    ende, T, frei, t = sum(p["L"] for p in picks), [], [], 0.0
+    for a, b, _ in fest:
+        if a - t > 0.02:
+            frei.append((t, a))
+        t = b
+    if ende - t > 0.02:
+        frei.append((t, ende))
+    for x, y in frei:
+        teile, u = [], 0.0
+        for p in picks:
+            a, b = max(x, u), min(y, u + p["L"])
+            if b - a > 1e-3:
+                teile.append([p, a - u, b - u])
+            u += p["L"]
+        while len(teile) > 1:                            # Reste an die Nachbarin geben
+            k = min(range(len(teile)), key=lambda i: teile[i][2] - teile[i][1])
+            w = teile[k][2] - teile[k][1]
+            if w >= MIX_KURZ:
+                break
+            j = k - 1 if k and (k + 1 == len(teile) or teile[k - 1][2] - teile[k - 1][1] <= teile[k + 1][2] - teile[k + 1][1]) else k + 1
+            teile[j][2 if j < k else 1] += w if j < k else -w
+            del teile[k]
+        T.append((x, [_mix_stueck(p, a, b) for p, a, b in teile]))
+    T += [(a, ps) for a, _, ps in fest]
+    out = [p for _, ps in sorted(T, key=lambda z: z[0]) for p in ps]
+    return _mix_verteilen(out, sources, rnd)
+
+
+def _mix_plaetze(p, s_, act):
+    """Stellen, an denen Einstellung p im Clip s_ ohne harten Schnitt Platz hat: [(Güte 0…1, Start, Tempo)]. Langsamer nur, wenn der Clip sonst nicht reicht."""
+    dur, out = float(s_.get("dur") or 0) - 0.03, []
+    for sp in (p["speed"], 0.8 * p["speed"], 0.62 * p["speed"]):
+        w = p["L"] * sp
+        if dur >= w:
+            schritt = max(0.2, (dur - w) / 40.0)
+            xs = [round(k * schritt, 3) for k in range(int((dur - w) / schritt) + 1)] + [round(dur - w, 3)]
+            xs = [x for x in xs if not crosses_cut(s_, x, w)]
+            g = [window_activity(act, x, max(0.5, w)) if act else 0.0 for x in xs]
+            m = max(g + [1e-6])
+            out += [(v / m, x, sp) for v, x in zip(g, xs)]
+        if sp < 0.7:
+            break
+    return out
+
+
+def _mix_verteilen(out, sources, rnd, versuche=30):
+    """Clips für die neuen Einstellungen zwischen den behaltenen. Mehrere Durchgänge, der beste gewinnt: keine Stelle doppelt, kein Sprung im selben Clip,
+    keiner kommt zu früh wieder. Reicht das Material nicht, läuft ein Clip lieber nahtlos weiter als dieselbe Stelle nochmal zu zeigen."""
+    n = len(sources)
+    neu = [i for i, p in enumerate(out) if not p.get("keep")]
+    platz = {(i, k): _mix_plaetze(out[i], s_, s_.get("act")) for i in neu for k, s_ in enumerate(sources)}
+    ende = lambda q: q["start"] + q["L"] * q["speed"]
+    best = None
+    for v in range(versuche):
+        cur, summe = [p if p.get("keep") else None for p in out], 0.0
+        for i in neu:
+            p, wahl = out[i], []
+            vor, nach = cur[i - 1] if i else None, cur[i + 1] if i + 1 < len(out) else None
+            for k, s_ in enumerate(sources):
+                pf = s_["path"]
+                belegt = [(q["start"], ende(q)) for q in cur if q and q["path"] == pf]
+                xs = [(g, x, sp, 0) for g, x, sp in platz[i, k]]
+                w = p["L"] * p["speed"]
+                if vor and vor["path"] == pf:                # nahtlos weiter bzw. nahtlos in die behaltene hinein
+                    w_ = p["L"] * vor["speed"]
+                    if ende(vor) + w_ <= float(s_.get("dur") or 0) - 0.03 and not crosses_cut(s_, ende(vor), w_):
+                        xs.append((0.5, round(ende(vor), 3), vor["speed"], 1))
+                if nach and nach["path"] == pf:
+                    w_ = p["L"] * nach["speed"]
+                    if nach["start"] >= w_ and not crosses_cut(s_, nach["start"] - w_, w_):
+                        xs.append((0.5, round(nach["start"] - w_, 3), nach["speed"], 2))
+                frueh = zu_frueh([q["path"] for q in cur[:i] if q] + [pf] + ([nach["path"]] if nach else []), n)
+                for g, x, sp, naht in xs:
+                    w = p["L"] * sp
+                    ko = 0.6 * (1 - g) + 6.0 * (1 - sp / p["speed"] if not naht and sp < p["speed"] else 0) + frueh + rnd.uniform(0, 0.8)
+                    doppelt = sum(max(0.0, min(x + w, b) - max(x, a)) for a, b in belegt)
+                    if doppelt > 0.02:
+                        ko += 25.0 + 10.0 * doppelt
+                    elif not naht and any(x < b + 0.1 and x + w > a - 0.1 for a, b in belegt):
+                        ko += 0.5
+                    if vor and vor["path"] == pf and n > 1:
+                        ko += 2.0 if naht == 1 else 8.0
+                    if nach and nach["path"] == pf and n > 1:
+                        ko += 2.0 if naht == 2 else 8.0
+                    if pf == p["path"]:
+                        ko -= 0.5
+                        if abs(x - p["start"]) < 0.3:
+                            ko -= 0.5
+                    wahl.append((ko, k, x, sp))
+            if not wahl:
+                cur[i] = p
+                summe += 60.0
+                continue
+            ko, k, x, sp = min(wahl)
+            s_, summe = sources[k], summe + ko
+            cur[i] = dict(p, c=s_, path=s_["path"], start=x, speed=sp, need=round(min(p["L"] * sp + 0.3, float(s_.get("dur") or 0) - x), 3))
+            if s_["path"] != p["path"] or abs(x - p["start"]) > 0.01:
+                for q in ("pin0", "zoom", "ab0"):
+                    cur[i].pop(q, None)
+        if best is None or summe < best[0]:
+            best = (summe, cur)
+    return best[1]
+
+
 def build(job):
     o, cfg = job.opts, load_json(CFG, {})
+    if o.get("fertig"):
+        return build_fertig(job)
     if os.environ.get("REELGEN_NO_CLIP") != "1":
         clip_start(job.say)
         msg = {"ready": "Bild-KI aktiv: Texttafeln, Abspann und Logos werden gemieden, der Hook passt zum Begriff",
@@ -6858,7 +7042,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom")
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom") and not p.get("keep")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -6931,7 +7115,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             # (gleicher Seed, aber ohne Tauschen) und Übergänge/Akzente waren nach dem ersten Look-Wechsel andere
             nsw = 0 if seed_given else match_order(picks, random.Random(seed ^ 0x5EED), lock=set(range(h + 1)) |
                                                      {j for i, p in enumerate(picks) if p.get("punch") for j in (i - 1, i)} |
-                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0")})
+                                                     {i for i, p in enumerate(picks) if p.get("wished") or p.get("pin0") or p.get("keep")})
             for _ in range(int(o.get("_pre") or 0) if seed_given else 0):
                 idx = [i for i in range(len(picks)) if i > h]     # v2.12: Video von vor v2.10 – Zufall wie beim ersten
                 rnd.shuffle(idx)                                  # Rendern verbrauchen (dort mischte match_order mit rnd)
@@ -6963,7 +7147,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                     v = ((picks[i - 1].get("mot") or {}).get("e") or (0.0, 0.0))[0]
                     if abs(v) >= 0.05:
                         trans[i] = (t[0], t[1], t[2], "l" if v > 0 else "r")
-        if not seed_given and vi == 0:
+        if not seed_given and vi == 0 and not o.get("fertig"):
             h = next((i for i, p in enumerate(picks) if p.get("hookat")), 0)
             acc = plan_accents(picks, trans, grid, drop, style, chaos, level, rnd, hand, recent)
             remember_intro({"intro": picks[h].get("intro"), "cam": picks[h].get("hookcam"),
@@ -6999,6 +7183,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             grades, ng = match_grades(picks)
             if ng:
                 job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
+        for i, p in enumerate(picks):                        # v3.0: behaltene Clips sehen genauso aus wie vorher
+            if p.get("keep") and "kgr" in p:
+                grades[i], pans[i] = p["kgr"], p.get("kpan") or 0
     ntr = sum(1 for t in trans if t)
     if ntr:
         tt = cut_times(picks)
@@ -7312,7 +7499,7 @@ def relook(job):
         ent = next((e for e in hist if e.get("id") == want), None)
         if not ent:
             raise UserError("Diese Fassung ist nicht mehr gespeichert.")
-    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix")
+    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix") and not job.opts.get("keep")
           and rec["o"].get("mode") != "eins"):
         ent = next((e for e in reversed(hist) if ((e.get("rec") or {}).get("cut") or "normal") == job.opts["cut"]), None)
     if ent:                                              # alte Fassung: ihre Schnitte, ihr Seed (= ihre Übergänge/Kamera)
@@ -7372,9 +7559,20 @@ def relook(job):
     if remix and newcut not in CUTS:
         newcut = cut if cut in CUTS else "normal"
     fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
-    if fresh and o.get("mode") != "eins":
-        style, fx = CUTS[newcut]
+    fest = []
+    if fresh and not o.get("fertig"):
+        einer = o.get("mode") == "eins"                  # v3.0: ein Clip = andere Stelle daraus
+        if einer:
+            fx = "off"
+        else:
+            style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
+        fest = [] if einer else mix_behalten(rec, job.opts.get("keep") or [])
+        for q in rec["picks"]:
+            q.pop("keep", None)
+        for _, _, ps in fest:                            # mix_frei() liest hier, auf welchen Clips Effekte stehen bleiben
+            for q in ps:
+                rec["picks"][q["rzi"]]["keep"] = 1
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
         mix_frei(o)
@@ -7389,10 +7587,14 @@ def relook(job):
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
         intro = pick_intro(rnd, total, style, len(sources))
+        vorher = mix_folge([dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
         picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
                           grid, cap_starts(o), job, kraft=song_kraft(os.path.join(SONGS, os.path.basename(str(o["song"]["id"]))),
-                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None)
+                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None, alt=vorher)
+        if fest:
+            picks = mix_einsetzen(picks, fest, sources, rnd)
+            job.say("  %d %s stehen" % (len(fest), "Clip bleibt" if len(fest) == 1 else "Clips bleiben"))
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     elif tausch:
@@ -7468,13 +7670,13 @@ def look_previews(name, bilder=True):
         vids[lk] = os.path.basename(v)
     if bilder:
         with ThreadPoolExecutor(4) as ex:
-            list(ex.map(one, PICK_LOOKS))
+            list(ex.map(one, ["orig"] + PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k] if k in out else "",
-                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out or not bilder]}
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in ["orig"] + PICK_LOOKS if k in out or not bilder]}
 
 
 def _finish_build(job, picks):
@@ -7781,7 +7983,12 @@ def stueck_rnd(seed, i):
 def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     """ffmpeg-Angaben für Einstellung i – dieselben fürs Video und für die Vorschläge."""
     trans, _, ramps, pans, grades = plan
-    rnd, L = stueck_rnd(seed, i), p["L"]
+    rnd, L = stueck_rnd(*(p.get("rz") or (seed, i))), p["L"]
+    if p.get("ganz"):                                    # v3.0: fertiges Video – kein Schnitt, keine Kamera, nur der Look
+        vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
+                      + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
+        return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
     mot = p.get("mot") or {}
     if p.get("hook") or p.get("zoom") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
@@ -7883,7 +8090,7 @@ def tausch_liste(name):
         L = sum(P[i]["L"] for i in range(*g))
         s_ = rec["sources"][P[g[0]]["c"]]
         out.append({"k": k, "a": round(t, 3), "b": round(t + L, 3), "term": s_.get("term") or "", "c": P[g[0]]["c"], "start": P[g[0]]["start"],
-                    "weg": round(tausch_weg(rec, g)[1], 3), "dur": round(float(s_.get("dur") or 0), 2)})
+                    "weg": round(tausch_weg(rec, g)[1], 3), "keep": bool(P[g[0]].get("keep")), "dur": round(float(s_.get("dur") or 0), 2)})
         t += L
     if v:
         with ThreadPoolExecutor(4) as ex:
@@ -10029,6 +10236,55 @@ def punkt_kacheln(name, schluessel, m, arten):
             P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
             aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
     return {"img": aus}
+
+
+# ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.0)
+# Für Aufnahmen, die schon fertig sind (Bildschirmaufnahme mit Webcam zum Beispiel): Bild, Ton und Länge bleiben, dazu kommen nur Text, Effekte und
+# Look. Das Rezept hat eine einzige Einstellung über das ganze Video, deshalb laufen Look, Effekte, Text und Verlauf wie bei jedem anderen Video.
+FERTIG_MAX = 600.0
+FERTIG_LANG = 1920
+
+
+def fertig_mass(w, h):
+    """Größe des Ergebnisses: wie das Original, höchstens 1920 auf der langen Seite, gerade Zahlen."""
+    k = min(1.0, FERTIG_LANG / float(max(w, h)))
+    return even(w * k), even(h * k)
+
+
+def build_fertig(job):
+    o = job.opts
+    sid = os.path.basename(str((o.get("fertig") or {}).get("id") or ""))
+    path = os.path.join(SONGS, sid)
+    if not sid or not os.path.isfile(path):
+        raise UserError("Dein Video ist nicht mehr da. Bitte nochmal reinziehen.")
+    m = media_probe(path)
+    if not m:
+        raise UserError("Das Video lässt sich nicht lesen.")
+    w, h, dur, _, rot = m
+    if rot in (90, 270):
+        w, h = h, w
+    crop, said = fix_chain(path, None)                   # verzerrte Pixel und Zeilensprung trotzdem richtigstellen
+    x = re.search(r"scale=trunc\(iw\*([\d.]+)", crop or "")
+    W, H = fertig_mass(w * float(x.group(1)) if x else w, h)
+    if dur > FERTIG_MAX:
+        raise UserError("Das Video ist länger als 10 Minuten.")
+    L = max(1, int(dur * 30 + 1e-3)) / 30.0
+    name = os.path.splitext(str((o.get("fertig") or {}).get("name") or load_json(path + ".json", {}).get("name") or "video"))[0]
+    job.say("Dein Video bleibt, wie es ist: %d × %d, %.1f s%s" % (W, H, L, " (%s)" % ", ".join(said) if said else ""), 20)
+    src = {"path": path, "dur": dur, "crop": crop, "act": None, "cuts": [], "zooms": [], "term": name, "src": "Eigenes Video", "page": "Datei: " + name,
+           "id": "fertig_" + re.sub(r"[^\w-]", "_", sid)[:60], "mixlook": "orig"}
+    o.update(mode="eins", match=False, trans="off", drop=0, cut="normal", song={"id": sid, "path": path, "start": 0.0, "end": L, "name": name} if hat_ton(path) else None)
+    pick = {"c": src, "path": path, "start": 0.0, "L": L, "need": round(L, 3), "speed": 1.0, "ganz": 1}
+    job.rec_sources, job.rec_sources_idx = [src], {id(src): 0}
+    job.rec_ctx = {"total": L, "bpm": 0, "drop": 0, "slowmo": False}
+    look = o.get("look") if o.get("look") in LOOK_NAMES else "orig"
+    o["lofi"] = o.get("lofi") if o.get("lofi") in LOFI else "aus"
+    render_variant(job, [pick], W, H, o, [name], 0, time.strftime("%Y%m%d-%H%M%S"), 0, 1, look, "calm")
+
+
+def hat_ton(path):
+    r = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return b"Audio:" in r.stderr
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)

@@ -160,7 +160,7 @@ def relook(job):
         ent = next((e for e in hist if e.get("id") == want), None)
         if not ent:
             raise UserError("Diese Fassung ist nicht mehr gespeichert.")
-    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix")
+    elif (job.opts.get("cut") in CUTS and job.opts.get("cut") != (rec.get("cut") or "normal") and not job.opts.get("remix") and not job.opts.get("keep")
           and rec["o"].get("mode") != "eins"):
         ent = next((e for e in reversed(hist) if ((e.get("rec") or {}).get("cut") or "normal") == job.opts["cut"]), None)
     if ent:                                              # alte Fassung: ihre Schnitte, ihr Seed (= ihre Übergänge/Kamera)
@@ -220,9 +220,20 @@ def relook(job):
     if remix and newcut not in CUTS:
         newcut = cut if cut in CUTS else "normal"
     fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
-    if fresh and o.get("mode") != "eins":
-        style, fx = CUTS[newcut]
+    fest = []
+    if fresh and not o.get("fertig"):
+        einer = o.get("mode") == "eins"                  # v3.0: ein Clip = andere Stelle daraus
+        if einer:
+            fx = "off"
+        else:
+            style, fx = CUTS[newcut]
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
+        fest = [] if einer else mix_behalten(rec, job.opts.get("keep") or [])
+        for q in rec["picks"]:
+            q.pop("keep", None)
+        for _, _, ps in fest:                            # mix_frei() liest hier, auf welchen Clips Effekte stehen bleiben
+            for q in ps:
+                rec["picks"][q["rzi"]]["keep"] = 1
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
         mix_frei(o)
@@ -237,10 +248,14 @@ def relook(job):
         bpm = grid["bpm"] if grid else (float(o.get("bpm") or 0) or 120)
         drop = float(o.get("drop") or 0) if str(o.get("drop") or "").replace(".", "", 1).isdigit() else 0
         intro = pick_intro(rnd, total, style, len(sources))
+        vorher = mix_folge([dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         say_wishes(job, sources, set_wishes(sources, clean_caps(m.get("captions"))), True)
         picks = plan_best(sources, total, style, bpm, bool(o.get("slowmo")), fx == "on", rnd, snap_drop(drop, grid), intro,
                           grid, cap_starts(o), job, kraft=song_kraft(os.path.join(SONGS, os.path.basename(str(o["song"]["id"]))),
-                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None)
+                                                                     float(o["song"].get("start") or 0), total) if (o.get("song") or {}).get("id") else None, alt=vorher)
+        if fest:
+            picks = mix_einsetzen(picks, fest, sources, rnd)
+            job.say("  %d %s stehen" % (len(fest), "Clip bleibt" if len(fest) == 1 else "Clips bleiben"))
         say_intro(job, picks)
         job.say("%s: %s · Look: %s" % ("Neu gemischt" if remix else "Neuer Schnitt", CUT_NAMES[cut], LOOK_NAMES.get(look, look)), 5)
     elif tausch:
@@ -316,13 +331,13 @@ def look_previews(name, bilder=True):
         vids[lk] = os.path.basename(v)
     if bilder:
         with ThreadPoolExecutor(4) as ex:
-            list(ex.map(one, PICK_LOOKS))
+            list(ex.map(one, ["orig"] + PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k] if k in out else "",
-                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out or not bilder]}
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in ["orig"] + PICK_LOOKS if k in out or not bilder]}
 
 
 def _finish_build(job, picks):

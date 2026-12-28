@@ -372,7 +372,7 @@ def plan_score(picks, style="mid", nclips=0):
     return sc
 
 
-def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None):
+def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None, alt=None):
     """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
     Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
     Cutter bewertet (`plan_score`). Nur der beste geht weiter in Hook-Suche, Feinschliff und Rendern. Neu mischen = neue
@@ -380,10 +380,11 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     t0, cands = time.time(), []
     for k in range(n):
         r_ = random.Random(rnd.random())
-        pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
+        reihe = mix_reihe(sources, r_) if alt else sources       # v3.0: Neu mischen führt die Clips in anderer Reihenfolge ein
+        pk = snap_to_beats(plan_picks(reihe, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
-            sc = plan_score(test, style, len(sources))
+            sc = plan_score(test, style, len(sources)) - (MIX_ANDERS * mix_gleich(test, alt) if alt else 0)
         except Exception as e:                           # Bewertung darf nie das Video kosten
             logline("plan_score: %r" % e)
             sc = -50.0
@@ -544,7 +545,7 @@ FX_KEY = lambda c: {"light": "leicht", "on": "stark", True: "stark"}.get(c, "aus
 CUTS = {"weich": ("flow", "off"), "normal": ("mid", "light"), "hart": ("burst", "on")}
 CUT_NAMES = {"weich": "Weich", "normal": "Normal", "hart": "Hart"}
 MODES = {"eins": ("roh", "calm", "off"), "signature": ("vhs", "mid", "light"), "hart": ("vhs", "burst", "on"), "dreamy": ("dusk", "flow", "off")}
-LOOK_NAMES = {"roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
+LOOK_NAMES = {"orig": "Original", "roh": "VHS dezent", "organic": "Super 8", "dream": "Traum", "vhs": "VHS", "film": "Film", "night": "Nacht", "dusk": "Dusk", "clean": "Clean", "mix": "Mix",
               "kino": "Kino-Print", "portrait": "Portrait-Film", "kunstlicht": "Kunstlicht 800", "bleich": "Bleichbad",
               "neonnoir": "Neon Noir", "sw": "Schwarzweiß hart", "infrarot": "Infrarot", "y2k": "Digicam 2003"}
 

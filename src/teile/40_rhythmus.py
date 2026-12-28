@@ -198,7 +198,9 @@ def hook_lengths(lengths, bar, drop=0):
 # RHYTHMUS (die Takt-Schnitte bleiben, werden aber zu Ranschnitten im selben Clip – scene_split() beim Rendern, Zeit läuft weiter).
 SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
 READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
-SPLIT_P = {"mid": 0.55, "flow": 0.3, "burst": 0.8}
+SPLIT_P = {"mid": 0.55, "flow": 0.12, "burst": 0.85}
+SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.0: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
+SCENE_MIN = {"burst": 1.0}                               # „Schnell“ darf nach dem ersten Auftritt unter READ_MIN
 
 
 def song_kraft(path, start, total):
@@ -228,7 +230,7 @@ def song_kraft(path, start, total):
 def scene_faktor(n, total, style):
     """v2.97 – viele Clips: Szenen so weit kürzen, dass (fast) jeder Clip einmal drankommt, bevor einer wiederkommt."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
-    return min(1.0, max(0.6, total / (1.2 * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
+    return min(1.0, max(0.6, total / (SCENE_JE.get(style, 1.2) * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
 
 
 def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
@@ -249,7 +251,7 @@ def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
             cur = []
         if not cur:
             t0 = T
-            target = max(READ_MIN, tgt(t0))
+            target = max(SCENE_MIN.get(style, READ_MIN) if len(out) > 2 else READ_MIN, tgt(t0))
         cur.append(L)
         T += L
     if cur:

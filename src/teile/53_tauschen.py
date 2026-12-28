@@ -76,7 +76,12 @@ def stueck_rnd(seed, i):
 def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     """ffmpeg-Angaben für Einstellung i – dieselben fürs Video und für die Vorschläge."""
     trans, _, ramps, pans, grades = plan
-    rnd, L = stueck_rnd(seed, i), p["L"]
+    rnd, L = stueck_rnd(*(p.get("rz") or (seed, i))), p["L"]
+    if p.get("ganz"):                                    # v3.0: fertiges Video – kein Schnitt, keine Kamera, nur der Look
+        vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
+                      + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
+        return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
     mot = p.get("mot") or {}
     if p.get("hook") or p.get("zoom") or p.get("tight") is not None or ramps[i] or max(abs(v) for v in tuple(mot.get("a") or (0, 0)) + tuple(mot.get("e") or (0, 0))) >= 0.04:
@@ -178,7 +183,7 @@ def tausch_liste(name):
         L = sum(P[i]["L"] for i in range(*g))
         s_ = rec["sources"][P[g[0]]["c"]]
         out.append({"k": k, "a": round(t, 3), "b": round(t + L, 3), "term": s_.get("term") or "", "c": P[g[0]]["c"], "start": P[g[0]]["start"],
-                    "weg": round(tausch_weg(rec, g)[1], 3), "dur": round(float(s_.get("dur") or 0), 2)})
+                    "weg": round(tausch_weg(rec, g)[1], 3), "keep": bool(P[g[0]].get("keep")), "dur": round(float(s_.get("dur") or 0), 2)})
         t += L
     if v:
         with ThreadPoolExecutor(4) as ex:
