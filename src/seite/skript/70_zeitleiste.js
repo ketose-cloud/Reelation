@@ -13,7 +13,7 @@ function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;cons
  CAPS.forEach((c,i)=>{const x0=X(c.s+sh),x1=X(c.e+sh),y=66,h=H-y-8,on=i===tlSel||(t!=null&&t>=c.s+sh&&t<c.e+sh);
   g.fillStyle=on?'rgba(255,214,10,.9)':'rgba(139,123,255,.30)';g.beginPath();g.roundRect?g.roundRect(x0,y,Math.max(2,x1-x0),h,5):g.rect(x0,y,Math.max(2,x1-x0),h);g.fill();
   g.fillStyle=capColor(i);g.fillRect(x0,y,2,h);
-  if(c.a===1&&c.w&&c.w.length>1&&x1-x0>26){g.fillStyle=on?'rgba(20,18,31,.45)':'rgba(255,255,255,.35)';for(let k=1;k<c.w.length;k++)g.fillRect(X(+c.w[k].s+sh),y+h-6,1.5,6)}
+  if(c.a&1&&c.w&&c.w.length>1&&x1-x0>26){g.fillStyle=on?'rgba(20,18,31,.45)':'rgba(255,255,255,.35)';for(let k=1;k<c.w.length;k++)g.fillRect(X(+c.w[k].s+sh),y+h-6,1.5,6)}
   if(x1-x0>18){g.save();g.beginPath();g.rect(x0+5,y,x1-x0-8,h);g.clip();g.fillStyle=on?'#14121f':'#f3f4fa';g.font='600 12px -apple-system,sans-serif';g.fillText(c.t.replace(/\s*\/\s*/g,' '),x0+6,y+h/2+4);g.restore()}});
  for(let i=0;i+1<CAPS.length;i++){const a=CAPS[i],b=CAPS[i+1];if(b.s-a.e>TL_JOIN||i===tlSel||i+1===tlSel)continue;const xb=X((a.e+b.s)/2+sh),y=66,h=H-y-8;
   g.fillStyle='rgba(255,255,255,.85)';g.beginPath();g.roundRect?g.roundRect(xb-3,y+h*0.22,6,h*0.56,3):g.rect(xb-3,y+h*0.22,6,h*0.56);g.fill()}   // v2.38: breiter Griff = beide
@@ -78,7 +78,7 @@ let HOLD=null;function holdEnded(){}
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
 $('capAdd').onclick=()=>{uSync('text');UNDO.text.lab='Neue Zeile';const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
 $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=CAPS.length&&CAPS.every(c=>c.w)?CAPS.flatMap(c=>c.w):WORDS.length?WORDS:null;if(!src)return;
- if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? (⌘Z holt deine Zeilen zurück)'))return;uSync('text');UNDO.text.lab='Neu aufgeteilt';const al=!CAPS.length||CAPS.every(c=>c.a===1);CAPS=group(src,wpcN());if(al)CAPS.forEach(c=>c.a=1);else retimeSoon(null,300);capsUI();memSoon(false)};
+ if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? (⌘Z holt deine Zeilen zurück)'))return;uSync('text');UNDO.text.lab='Neu aufgeteilt';const al=!CAPS.length||CAPS.every(c=>c.a&1),av=Math.min(3,...CAPS.map(c=>c.a||WGEN));CAPS=group(src,wpcN());if(al)CAPS.forEach(c=>c.a=av);else retimeSoon(null,300);capsUI();memSoon(false)};
 try{if(!localStorage.getItem('wpc49')){localStorage.setItem('wpc49','1');localStorage.removeItem('wpc')}const w=localStorage.getItem('wpc');if(w&&[...$('wpc').options].some(o=>o.value===w))$('wpc').value=w}catch(e){}
 $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
  if(regKey()!==capsFor)await memLoad();
@@ -92,11 +92,11 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
   txRein(st.result,key,full)};tp()};
-function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];
+function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];WGEN=res.genau?3:1;
   const P=WORDS.map(w=>w.p).filter(p=>p!=null).sort((a,b)=>a-b),gr=P.length?Math.min(0.4,P[Math.floor(P.length*0.2)]+1e-9):0;WORDS.forEach(w=>{if(w.p!=null&&w.p<=gr&&gr>0&&w.p<0.4)w.q=1});   // höchstens das unsicherste Fünftel
   const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
-  if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
+  if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=WGEN);if(rtOffen().length)retimeSoon(null,300);
   capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='Text aus dem Ausschnitt erkennen';
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}

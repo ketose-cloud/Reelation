@@ -10,7 +10,7 @@ function spaceKey(){
  if(song)playSong()}
 
 /* ---------- Abteile: Squash / Reel + Text ---------- */
-const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
+const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],WGEN=1,capsFor='',capFont='anton';
 function setTab(t){const was=TAB;TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  if((was==='mini')!==(t==='mini')&&typeof capLoad==='function')capLoad();
  $('textCard').hidden=t==='squash';if($('ownSnd'))$('ownSnd').hidden=t!=='mini';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}

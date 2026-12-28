@@ -1,4 +1,5 @@
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
+HALLU_GANZ = re.compile(r"^\W*(musik|music|applaus|applause|instrumental)\W*$", re.I)   # v2.97: steht so allein da, wenn kaum Stimme zu hören ist
 WHISPER_MODELS = {}
 
 
@@ -574,7 +575,7 @@ def _asr_words(model, audio, lang, prompt, kw, length):
                                   condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
-        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+        if HALLU.search(sg.text or "") or HALLU_GANZ.match(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
             continue
         sw = [w for w in (sg.words or []) if (w.word or "").strip()]
         if sw and sum(junk_word(w.word) for w in sw) > 0.4 * len(sw):
@@ -813,16 +814,15 @@ def drop_loops(words):
 
 
 def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
-    """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nur, wenn das Sprachmodell
+    """Zeilen aus dem Editor [{t, s, e, w?}] → {lines: je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …], genau: v2.97, vom Timing-Modell}. only_loaded: nur, wenn das Sprachmodell
     schon auf dem Mac liegt (kein Download von selbst). m = Anfang und Ende stehen fest, nur die Wörter darin suchen ihren Platz."""
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
     if not os.path.isfile(path):
         raise UserError("Song nicht gefunden.")
     name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS and whisper_wahl() != GROSS else next(iter(WHISPER_MODELS), GROSS)
-    if only_loaded and not whisper_da(name):
-        return None
+    if only_loaded and not whisper_da(name) and not wann_da():
+        return {"lines": None}
     t0 = time.time()
-    fw = lazy_import("faster_whisper", ["faster-whisper"])
     length, words, cnt = end - start, [], []
     for l in lines:
         ws = [w for w in str(l.get("t") or "").replace("/", " ").split() if w]
@@ -831,9 +831,34 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
         words += [{"w": w, "s": a + k * step, "e": a + (k + 1) * step} for k, w in enumerate(ws)]
         cnt.append(len(ws))
     if not words:
-        return []
+        return {"lines": []}
     audio = asr_audio(path, start, end)
-    model = get_whisper(fw, name, lambda *a: None)
+    k = 0
+    for l, n in zip(lines, cnt):                          # selbst gesetzte Zeile: ihre Wörter dürfen nur darin liegen
+        if l.get("m"):
+            for w in words[k:k + n]:
+                w["von"], w["bis"] = float(l.get("s") or 0) - 0.1, float(l.get("e") or 0)
+        k += n
+    genau = wann_woerter(audio, words, length)
+    if genau:
+        out, k = [], 0
+        sh = timing_shift(neu=True)
+        fest = [i for i, l in enumerate(lines) for _ in range(cnt[i]) if l.get("m")]
+        frei = shift_words(genau, sh, length) if sh else genau
+        for i, n in enumerate(cnt):
+            g = genau[k:k + n] if lines[i].get("m") else frei[k:k + n]
+            if lines[i].get("m") and g and sum(w["p"] for w in g) < 0.2 * n:   # steht nicht auf der Stimme → gleichmäßig nach Wortlänge
+                g = zeile_gleich(g, float(lines[i]["s"]), float(lines[i]["e"]))
+            out.append([{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3), "p": w.get("p", 0)} for w in g])
+            k += n
+        logline("TIMING NEU (genau%s): %d Zeilen, %d Wörter in %.1f s%s – %s" % (", von selbst" if only_loaded else "", len(lines), len(words), time.time() - t0,
+                ", %d selbst gesetzt" % len(set(fest)) if fest else "", " ".join("%s@%.2f" % (w["w"], w["s"]) for g in out for w in g)[:900]))
+        return {"lines": out, "genau": True}
+    if only_loaded and not whisper_da(name):
+        return {"lines": None}
+    for w in words:
+        w.pop("von", None), w.pop("bis", None)
+    model = get_whisper(lazy_import("faster_whisper", ["faster-whisper"]), name, lambda *a: None)
     words = onset_fix(align_words(model, audio, words, length, lang), voice_curve(audio))
     sh = timing_shift()
     if sh:
@@ -861,7 +886,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
             out[i] = g
     logline("TIMING NEU%s: %d Zeilen, %d Wörter in %.1f s – %s" % (" (von selbst%s)" % (", %d Zeilen in sich" % len(nah) if nah else "") if only_loaded else "", len(lines), len(words), time.time() - t0,
             " ".join("%s@%.2f" % (w["w"], w["s"]) for g in out for w in g)[:900]))
-    return out
+    return {"lines": out}
 
 
 def whisper_ort(name):
@@ -876,6 +901,16 @@ def whisper_ort(name):
 
 def whisper_da(name):
     return name in WHISPER_MODELS or bool(whisper_ort(name))
+
+
+def zeile_gleich(words, s, e):
+    """Wörter gleichmäßig nach ihrer Länge über die Zeile verteilt."""
+    ln = [len(w["w"]) + 2.0 for w in words]
+    t, k, out = s, (e - s) / max(1.0, sum(ln)), []
+    for w, n in zip(words, ln):
+        out.append({"w": w["w"], "s": round(t, 3), "e": round(t + n * k, 3), "p": max(0.2, w.get("p", 0))})
+        t += n * k
+    return out
 
 
 def align_inside(model, audio, items, lang=None):
@@ -991,17 +1026,19 @@ def transcribe(job):
         n0 = len(words)
         words = align_lyrics(tidy_words(gate_words(words, voice) if voice else words), lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
+    genau = None
     try:                                                  # v2.49/v2.52: echte Zeit je Wort, Pausen gehören nicht zum nächsten Wort
         if words:
             p_ = [w.get("p") for w in words]
-            words = onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
+            genau = wann_woerter(audio, words, end - start)
+            words = genau or onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
             for w, p in zip(words, p_):
                 if p is not None:
                     w["p"] = p
     except Exception as e:  # noqa
         logline("Ausrichten ging nicht: %r" % e)
         words = tidy_words(gate_words(words, voice) if voice else words)
-    sh = timing_shift(learn_now=True)
+    sh = timing_shift(learn_now=True, neu=bool(genau))
     if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
@@ -1013,7 +1050,7 @@ def transcribe(job):
                 % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
     logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
-    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
+    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or [], "genau": bool(genau)}
 
 
 # v2.22 – Bericht 10.12. 21:58: „die Texterkennung trifft nicht richtig, wann ich das sage“. Im Log: fast jede von Hand
@@ -1022,17 +1059,23 @@ def transcribe(job):
 _TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
 
 
-def timing_shift(learn_now=False):
+def timing_shift(learn_now=False, neu=False):
     """Was du nach der Erkennung noch verschiebst → Vorlauf für die nächste. v2.52: neu ab dem Stand, seit dem die Anfänge selbst stimmen
     (ASR_BIAS); vorher wurden alte Korrekturen aus der Zeit der zu frühen Wörter immer wieder mitgezählt, und die gemeinsame Grenze zweier
-    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu."""
+    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu.
+    neu (v2.97): Zeiten aus dem Timing-Modell – die haben ihren eigenen, zuerst leeren Vorlauf."""
+    fach = "tshift3" if neu else "tshift2"
     c = load_json(CFG, {})
-    t = c.get("tshift2")
+    t = c.get(fach)
     now = time.strftime("%Y-%m-%d %H:%M:%S")          # gleiches Format wie die Zeit im Lern-Log → als Text vergleichbar
-    if not t:
+    if not t and neu:
+        t = {"start": 0.0, "tail": (c.get("tshift2") or {}).get("tail", 0), "ab": now, "n": 0}
+        c[fach] = t
+        save_json(CFG, c)
+    elif not t:
         old = timing_shift_alt() or {"start": 0, "tail": 0}
         t = {"start": round(max(0.0, old["start"] - ASR_BIAS), 3), "tail": old["tail"], "ab": now, "n": 0}
-        c["tshift2"] = t
+        c[fach] = t
         save_json(CFG, c)
     elif learn_now:
         first, last = {}, {}
@@ -1050,7 +1093,7 @@ def timing_shift(learn_now=False):
         d = sorted(last[k] - first[k] for k in first if abs(last[k] - first[k]) < 1.0)
         if len(d) >= 6:
             t = dict(t, start=round(max(-0.2, min(0.3, t["start"] + 0.5 * d[len(d) // 2])), 3), ab=now, n=t.get("n", 0) + len(d))
-            c["tshift2"] = t
+            c[fach] = t
             save_json(CFG, c)
             logline("TIMING GELERNT: %d Korrekturen, Mitte %+.2f s → Vorlauf %+.2f s" % (len(d), d[len(d) // 2], t["start"]))
     return None if abs(t["start"]) < 0.02 and t["tail"] < 0.05 else {"start": t["start"], "tail": t["tail"], "n": t.get("n", 0)}

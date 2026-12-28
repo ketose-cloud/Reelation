@@ -115,6 +115,7 @@ class H(BaseHTTPRequestHandler):
                 a, e = 0.0, 0.0
             r = lyrics_region(sid, a, e) if sid and e > a else {"lines": [], "covered": [], "frac": 0, "text": ""}
             r["learn"] = lyrics_bonds()
+            r["wann"] = wann_da()
             self.send_json(r)
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
@@ -904,7 +905,9 @@ class H(BaseHTTPRequestHandler):
             try:
                 r = align_lines(sg.get("id"), float(sg.get("start") or 0), float(sg.get("end") or 0), (b.get("lines") or [])[:200],
                                 b.get("lang") or None, bool(b.get("quiet")))
-                self.send_json({"lines": r})
+                if not b.get("quiet") and not wann_da():
+                    wann_start()
+                self.send_json(dict(r, wann=wann_da(), laedt=WANN["pct"] if WANN["state"] == "laedt" else None))
             except UserError as e:
                 self.send_json({"error": str(e)})
             except Exception as e:  # noqa
@@ -1000,7 +1003,11 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
+            if b.get("timing") in ("auto", "alt"):       # v2.97: genaues Timing an/aus
+                c["timing"] = b["timing"]
+                save_json(CFG, c)
+                wann_start()
+            self.send_json({"timing": c.get("timing") or "auto", "wann": dict(WANN, da=wann_da()), "mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
                             "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
         elif u.path == "/api/stimme_weg":
             stimme_weg(b.get("id") or "")
