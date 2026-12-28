@@ -225,7 +225,7 @@ def relook(job):
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
-        mix_frei(o)
+        mix_frei(o, picks)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg

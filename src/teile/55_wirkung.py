@@ -15,7 +15,7 @@ WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeic
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "blitz")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
@@ -150,7 +150,7 @@ class WirkFlaeche:
 class Wirkung:
     """Ein Effekt über ein Stück: vor() der Reihe nach (merkt sich die Bilder davor), mal() darf nebeneinander laufen."""
 
-    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0, kraft=""):
+    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0, kraft="", ende=False, hin=0, look=""):
         self.sanft, self.krass = kraft == "sanft", kraft == "krass"
         self.art, self.W, self.H, self.fps = art, W, H, fps
         self.farbe = farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
@@ -159,7 +159,7 @@ class Wirkung:
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = Matte(say) if art == "gravur" else None
         self.z = None
-        self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft) if art == "akzente" else None
+        self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft, ende, hin, look) if art == "akzente" else None
         self.glas = self.glas_laden(glas) if art == "brechung" and glas else None      # [(ffmpeg-Eingabe, Filter)] des zweiten Clips
 
     def schlag(self, k):

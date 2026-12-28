@@ -10,12 +10,19 @@
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
-AKZ_WAHL = ("schwenk", "stoss", "blitz", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
+AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "stoss", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
 AKZ_HALTEN = ("negativ", "roehre")      # auf einem ganzen Clip durchgehend, die anderen dort alle paar Schläge
-AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Zoom", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Schwenk", "blitz": "Blitz"}
+AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Zoom", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Reißschwenk", "unscharf": "Unschärfe",
+             "blitz": "Blitz", "glitch": "Glitch", "punch": "Zoom-Punch", "leck": "Licht-Leck"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
-AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95, "schwenk": .3, "blitz": .4}      # Sekunden nach dem Treffer
+AKZ_VORN = {"leck": 14}       # Ausnahmen: Das Licht zieht schon vorher auf
+AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95, "schwenk": .36, "unscharf": .5,
+            "blitz": .24, "glitch": .3, "punch": .4, "leck": .5}      # Sekunden nach dem Treffer
 AKZ_PAUSE = 1.25              # Sekunden bis zum nächsten Treffer mitten in einer Einstellung
+
+
+def akz_vor(art):
+    return AKZ_VORN.get(art, AKZ_VOR)
 
 
 def akz_treffer(n, fps, schnitte, takt, mix, start=0):
@@ -129,17 +136,17 @@ def _akz_netz(img, f, kachel=18):
     return np.asarray(Image.fromarray(q).transform((W, H), Image.MESH, netz, Image.BILINEAR))
 
 
-def _akz_wisch(img, cx, cy, zoom, dx=0.0, dy=0.0):
-    """Bewegungsunschärfe auf halber Größe: zoom = Fahrt in die Tiefe, dx/dy = Reißen (Anteile). → uint8 in voller Größe"""
+def _akz_wisch(img, cx, cy, zoom, dx=0.0, dy=0.0, weg=0.0):
+    """weg = so weit ist das Bild dabei zur Seite gefahren. Bewegungsunschärfe auf halber Größe: zoom = Fahrt in die Tiefe, dx/dy = Reißen (Anteile). → uint8 in voller Größe"""
     np = lazy_import("numpy", ["numpy"])
     from PIL import Image
     H, W = img.shape[:2]
-    w, h, n = W // 2, H // 2, 22 if dx or dy else 14
+    w, h, n = W // 2, H // 2, 36 if weg else 22 if dx or dy else 14
     im, s = Image.fromarray(img).resize((w, h), Image.BOX), np.zeros((h, w, 3), np.uint16)
     for i in range(n):
         t = i / (n - 1.0)
         z = 1 / (1 + zoom * t)
-        x0, y0 = cx * w * (1 - z) + dx * w * (t - .5), cy * h * (1 - z) + dy * h * (t - .5)
+        x0, y0 = cx * w * (1 - z) + (dx * (t - .5) + weg) * w, cy * h * (1 - z) + dy * h * (t - .5)
         x0, y0 = min(max(x0, 0), w * (1 - z)) if z < 1 and not dx else x0, min(max(y0, 0), h * (1 - z)) if z < 1 and not dy else y0
         s += np.asarray(im.transform((w, h), Image.AFFINE, (z, 0, x0, 0, z, y0), Image.BILINEAR)) if not (dx or dy) else _akz_rand(im, z, x0, y0)
     return np.asarray(Image.fromarray((s // n).astype(np.uint8)).resize((W, H), Image.BICUBIC))
@@ -165,13 +172,17 @@ def _akz_licht(img, a):
 class Akzente:
     """Eigener Teil von `Wirkung`: rechnet nur um die Treffer herum, sonst geht das Bild unverändert durch."""
 
-    def __init__(self, art, W, H, fps, n, schnitte, takt, start=0, kraft=""):
+    def __init__(self, art, W, H, fps, n, schnitte, takt, start=0, kraft="", ende=False, hin=0, look=""):
         self.W, self.H, self.fps = W, H, float(fps)
         self.s = {"sanft": .5, "krass": 1.6}.get(kraft, 1.0)
         self.T = akz_treffer(n, self.fps, schnitte, takt, art, start)
+        self.look, self.start = look, start
+        self.ende, self.n, self.hin = ende, n, hin or 1        # ende = baut sich bis zum letzten Bild auf; hin = Richtung des Reißschwenks
+        if ende:
+            self.T = [(n, art)]
         self.bis = 0                                             # Sekunden, die der Akzent gehalten wird (ganzer Clip)
         t0 = self.T[0][0] if self.T else 0
-        if len(self.T) and kraft is not None and art != "mix" and (n - t0) / self.fps > AKZ_LANG[art] + .4 and len(schnitte) == 1:
+        if self.T and not ende and art != "mix" and (n - t0) / self.fps > AKZ_LANG[art] + .4 and len(schnitte) == 1:
             if art in AKZ_HALTEN:
                 self.T, self.bis = self.T[:1], (n - t0) / self.fps
             else:                                                # alle paar Schläge wieder
@@ -198,10 +209,12 @@ class Akzente:
 
     def lage(self, k):
         """(Art, Sekunden seit dem Treffer, Nummer) – negativ = holt gerade aus. None = sauberes Bild."""
-        v = AKZ_VOR / 30.0 * self.fps
+        if self.ende:                                            # derselbe Ablauf wie am Anfang, nur rückwärts: in der Schleife geht eins ins andere über
+            u, art = (self.n - 1 - k) / self.fps, self.T[0][1]
+            return (art, u, 0) if u < AKZ_LANG[art] else None
         for i in range(len(self.T) - 1, -1, -1):
             t, art = self.T[i]
-            if k >= t - v:
+            if k >= t - akz_vor(art) / 30.0 * self.fps:
                 u = (k - t) / self.fps
                 if self.bis:                                     # Anfang und Ende wie sonst, dazwischen bleibt er stehen
                     mitte, rest = AKZ_LANG[art] * .5, self.bis - u
@@ -284,13 +297,75 @@ class Akzente:
         return _akz_licht(x, .95 * e * min(1.0, self.s) * (1 if self.misch else .5))
 
     def _schwenk(self, img, c, u, an, i):
-        """v2.98: Reißschwenk über den Schnitt."""
-        e = (an ** 1.5 if u < 0 else max(0.0, 1 - u / .27) ** 2.6) * self.s
-        return _akz_wisch(img, .5, .5, .1 * e, (.5 if i % 2 == 0 else -.5) * e) if e > .02 else img
+        """Reißschwenk: Das alte Bild fährt weg, das neue kommt aus derselben Richtung an."""
+        e = (an ** 1.7 if u < 0 else max(0.0, 1 - u / .34) ** 2.4)
+        q = e * min(1.25, .45 + .55 * self.s) * self.hin
+        return _akz_wisch(img, .5, .5, .06 * e, .5 * q, 0, (.42 if u < 0 or self.ende else -.42) * q) if e > .015 else img
+
+    def _unscharf(self, img, c, u, an, i):
+        """Schärfe geht weg und kommt im neuen Bild wieder, dazu ein Hauch näher."""
+        np = lazy_import("numpy", ["numpy"])
+        from PIL import Image, ImageFilter
+        W, H = self.W, self.H
+        e = an if u < 0 else max(0.0, 1 - u / .46) ** 1.6
+        r = e * min(W, H) * .03 * self.s
+        if r < .6:
+            return img
+        k = max(1, int(r / 5))                                   # große Unschärfe auf kleinem Bild rechnen
+        z = 1 - .05 * e * min(1.0, self.s)
+        x = Image.fromarray(img).resize((W // k, H // k), Image.BOX).filter(ImageFilter.GaussianBlur(r / k))
+        w, h = x.size
+        return np.asarray(x.resize((W, H), Image.BICUBIC, (w * (1 - z) / 2, h * (1 - z) / 2, w * (1 + z) / 2, h * (1 + z) / 2)))
+
+    def _glitch(self, img, c, u, an, i):
+        """Streifen verrutschen, die Farben gehen auseinander; springt alle zwei Bilder um."""
+        np = lazy_import("numpy", ["numpy"])
+        W, H = self.W, self.H
+        e = (an if u < 0 else max(0.0, 1 - u / .3) ** .8) * self.s
+        if e < .08:
+            return img
+        r = np.random.default_rng(1000 + int(round((u + 1) * 15)) + 31 * i)
+        d = np.zeros(H, np.int32)
+        for _ in range(int(3 + 7 * min(1.5, e))):
+            y, h = int(r.integers(0, H)), int(H * r.uniform(.012, .09))
+            d[y:y + h] = int(W * r.normal(0, .075) * e)
+        xx, f = np.arange(W)[None, :], int(W * .013 * e)
+        q = lambda v: np.take_along_axis(img[..., v[1]], (xx - d[:, None] + v[0]) % W, 1)
+        return np.stack([q((f, 0)), q((0, 1)), q((-f, 2))], -1)
 
     def _blitz(self, img, c, u, an, i):
-        e = an ** 2 * .5 if u < 0 else max(0.0, 1 - u / AKZ_LANG["blitz"]) ** 2.2
-        return _akz_licht(img, 1.5 * e * self.s) if e > .01 else img
+        """Blitz-Schnitt, dieselbe Kurve wie in edge_filters(): kurz vorher hell, danach schnell zurück."""
+        np = lazy_import("numpy", ["numpy"])
+        e = .75 * max(0.0, 1 + u / .07) ** 1.5 if u < 0 else .55 * max(0.0, 1 - u / .22) ** 2.5
+        e *= {.5: .5, 1.6: 1.3}.get(self.s, 1.0) * 296.0       # Helligkeit wie eq=brightness auf Y (219 Stufen)
+        return np.clip(np.arange(256) + e, 0, 255).astype(np.uint8)[img] if e > 1 else img
+
+    def _punch(self, img, c, u, an, i):
+        """Zoom-Punch, dieselbe Kurve wie in accent_filters(): springt auf dem Schnitt ein Stück näher und federt zurück."""
+        z = 1 + {.5: .05, 1.6: .13}.get(self.s, .09) * math.exp(-11 * u) if u >= 0 else 1.0
+        if z < 1.0015:
+            return img
+        np = lazy_import("numpy", ["numpy"])
+        from PIL import Image
+        W, H = self.W, self.H
+        x, y = W * (1 - 1 / z) / 2, H * (1 - 1 / z) / 2
+        return np.asarray(Image.fromarray(img).resize((W, H), Image.BICUBIC, (x, y, W - x, H - y)))
+
+    def _leck(self, img, c, u, an, i):
+        """Licht-Leck, dieselbe Rechnung wie in accent_filters(): weiches Licht in der Farbe des Looks zieht einmal durchs Bild."""
+        np = lazy_import("numpy", ["numpy"])
+        from PIL import Image
+        q = {.5: .18, 1.6: .4}.get(self.s, .28) * math.exp(-(u / .22) ** 2)
+        if q < .004:
+            return img
+        T = self.start / self.fps + u                          # wo es herkommt, hängt an der Stelle im Video
+        y, x = np.mgrid[0:64, 0:36].astype(np.float32)
+        g = np.exp(-((x / 36 - .5 - .55 * math.sin(T * 1.3)) ** 2 * 2.2 + (y / 64 - .35 + .25 * math.cos(T * .9)) ** 2 * 1.6)) * q
+        aus = np.empty_like(img)
+        for k, f in enumerate(LEAK_COLORS.get(self.look, LEAK_COLORS["dusk"])):
+            m = np.asarray(Image.fromarray(g * f).resize((self.W, self.H), Image.BILINEAR))
+            aus[..., k] = (255 - (255 - img[..., k]) * (1 - m / 255.0) + .5).astype(np.uint8)
+        return aus
 
     def _negativ(self, img, c, u, an, i):
         np = lazy_import("numpy", ["numpy"])

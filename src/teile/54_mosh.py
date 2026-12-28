@@ -202,6 +202,46 @@ class MoshHeilen:
         return b"".join(aus)
 
 
+def mosh_rueck(src, n):
+    """Die ersten Bilder eines Videos rückwärts als kleine Datei: Läuft das Ende darüber aus, kommt es genau beim Anfang an → Pfad."""
+    ziel = os.path.join(TMP, "rueck_%s.mp4" % hashlib.sha1(json.dumps([os.path.abspath(src), os.path.getmtime(src), os.path.getsize(src), n]).encode()).hexdigest()[:16])
+    if not os.path.isfile(ziel):
+        neu = "%s.%x.mp4" % (ziel[:-4], threading.get_ident())
+        run_ff(["-i", src, "-an", "-vf", "trim=start_frame=1:end_frame=%d,reverse,setpts=N/30/TB" % (n + 1), "-r", "30", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-g", "1", "-pix_fmt", "yuv420p", neu])
+        os.replace(neu, ziel)
+    return ziel
+
+
+class MoshSchleife:
+    """Datamosh am Ende: Der Anfang des Videos malt sich in das letzte Bild und wird sauber, dann springt die Schleife nicht. Benutzt wie ein Dekoder."""
+
+    def __init__(self, src, basis, n, W, H, w, h, fps, grob):
+        r = ["-i", mosh_rueck(src, n)]
+        self.dek = mosh_dekoder(mosh_strom((basis, ""), [(r, "", n)], "malen", w, h, fps[1], malen=True, grob=grob), W, H, fps[0])
+        self.rd = subprocess.Popen([FFMPEG, "-v", "error"] + r + ["-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+        z = min(MOSH_HEILEN + 4, n // 2)
+        self.k, self.ab, self.heil, self.stdout = 0, n - z, MoshHeilen(W, H, z - 1), self
+
+    def read(self, gr):
+        a, b = self.dek.stdout.read(gr), self.rd.stdout.read(gr)
+        k, self.k = self.k, self.k + 1
+        if len(a) < gr or len(b) < gr:
+            return b
+        return a if k < self.ab else b if k - self.ab >= self.heil.n else self.heil(a, b, k - self.ab)
+
+    def poll(self):
+        return None
+
+    def kill(self):
+        for p in (self.dek, self.rd):
+            if p.poll() is None:
+                p.kill()
+
+    def wait(self):
+        self.dek.wait()
+        self.rd.wait()
+
+
 def farb_angaben(path):
     """Farb-Kennzeichnung eines Videos als ffmpeg-Angaben – durch den Rohbild-Umweg geht sie sonst verloren."""
     t = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).stderr.decode("utf-8", "ignore")
@@ -218,7 +258,7 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look=""):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
@@ -235,10 +275,15 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             von, n_ = (max(0, a - 90), min(90, a)) if a >= 15 else ((a + b) // 2, 90)
             glas = (ab(von), "trim=end_frame=%d" % n_)
         if not isinstance(art, str):                      # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
-            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a, kraft=art[2] if len(art) > 2 else ""), farbe))
+            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a, kraft=art[2] if len(art) > 2 else "",
+                                                                                                             ende="ende" in art, hin=-1 if "links" in art else 1, look=look), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
         art, _, kraft = art.partition(":")
+        if art == "schleife":
+            ev[a] = (b, lambda a=a, b=b, kraft=kraft: MoshSchleife(src, ab(a - 1), b - a, W, H, w, h, fps, MOSH_KRAFT.get(kraft, 30)))
+            say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
+            continue
         if art == "malen" and b not in gz:                # endet es auf einem Schnitt, ist der Schnitt selbst der sauberste Schluss
             z = min(MOSH_HEILEN, (b - a) // 3)
             heil[a] = (b - z, MoshHeilen(W, H, z))
