@@ -30,7 +30,7 @@ def wirk_titel(o, davor=""):
     m = o.get("mosh")
     if m not in MOSH_STUFEN:
         return ""
-    return davor + ("Mix" if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
+    return davor + (("Eigene Effekte" if (o.get("wirk") or {}).get("hand") else "Mix") if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
 
 
 def hist_sig(rec):
@@ -174,6 +174,7 @@ def relook(job):
             for k in ("mosh", "wirk", "_passt"):
                 rec["o"][k] = (er.get("o") or {}).get(k)
         else:
+            mix_frei(rec["o"])
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
@@ -185,6 +186,8 @@ def relook(job):
         if rec["o"]["mosh"] == "mix":                    # v2.94: „alt“ = was die Vorschläge davor hatten
             x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
             rec["o"]["wirk"] = dict({k: v for k, v in (vorher or {}).items() if k in ("sig", "alt")}, auto=max(0, int(x.get("auto") or 0)))
+            if x.get("p"):                               # v2.95: selbst gesetzte Punkte
+                rec["o"]["wirk"].update(hand=1, sig=None, p=punkt_rezept(x["p"], sum(int(round(p["L"] * 30)) for p in rec["picks"])))
         if rec["o"]["mosh"] == "passt":
             x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
             n = max(0, int(x.get("auto") or 0))
@@ -222,6 +225,7 @@ def relook(job):
         chaos = {"on": "on", "light": "light"}.get(fx, 0)
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
+        mix_frei(o)
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg

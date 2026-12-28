@@ -750,7 +750,8 @@
 ## v2.94 – Mix und neuer Datamosh (2026-12-28)
 - [x] „Mix“ setzt mehrere passende Effekte kurz hintereinander, einzelne Effekte eingeklappt
 - [x] Datamosh: Motiv sofort in alten Farben, kurz, heilt Block für Block aus, Probe-Rechnung je Stelle
-- [ ] Punkte im fertigen Video selbst setzen, verschieben, löschen, ändern – mit kleiner Vorschau je Effekt
+- [x] Punkte im fertigen Video selbst setzen, verschieben, löschen, ändern – mit kleiner Vorschau je Effekt (v2.95)
+- [ ] Vorschau beim Setzen zeigt kein Lo-Fi und an frisch gesetzten Stellen noch den Kamera-Übergang, den das fertige Video dort weglässt
 - [ ] An seinen Clips prüfen (`MIX` im Log), Rechenzeit der Proben auf dem Mac
 
 ## v2.92 – Akzente (2026-12-28)

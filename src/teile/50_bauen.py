@@ -416,16 +416,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
-    note, o["_wo"] = None, []
-    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+    wo_alt, note, o["_wo"] = o.get("_wo") or [], None, []
+    fest_ = o.get("mosh") == "mix" and bool((o.get("wirk") or {}).get("p"))       # v2.95: die Punkte stehen schon (neuer Look, selbst gesetzt)
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt") and not fest_:  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
         job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
         note = passt_mass(picks, grid, drop, o)
         if o["_passt"] >= 2:                              # v2.94: Datamosh rechnet jede Stelle erst klein vor
             note = mix_note(picks, note)
-    if note and o["mosh"] == "mix":
+    if fest_ or note and o["mosh"] == "mix":
         o["wirk"], stellen = mix_plan(picks, grid, drop, note, o.get("wirk") or {})
         wahl, o["_wo"] = None, mix_wo(o["wirk"]["p"], stellen, note)
-        job.say("  Mix: %s%s" % (", ".join("%.1f s %s" % (x["a"], x["n"]) for x in o["_wo"]) or "keine Stelle gefunden", tag))
+        for x in o["_wo"] if fest_ else []:              # der Grund von damals gilt weiter
+            x["t"] = next((y.get("t") or "" for y in wo_alt if y.get("n") == x["n"] and y.get("a") == x["a"]), "")
+        job.say("  %s: %s%s" % ("Deine Effekte" if o["wirk"].get("hand") else "Mix", ", ".join("%.1f s %s" % (x["a"], x["n"]) for x in o["_wo"]) or "keine Stelle gefunden", tag))
     elif note and o["mosh"] == "passt":
         o["wirk"], stellen = passt_plan(picks, grid, drop, note, o.get("wirk") or {})
         wahl = wirk_wahl(o["wirk"])
@@ -434,15 +437,17 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         if note and o["_passt"] >= 2:
             stellen = mix_kurz(stellen, picks, grid)
     if note and o["mosh"] != "mix":
-        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else akz_grund(w_, note, g) if w_[0] == "akzente" else note(wahl[0] if wahl else "mosh", a)[2]}
+        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else akz_grund(w_, note, g) if w_[0] == "akzente" else note(wahl[0] if wahl else "mosh", a)[2],
+                     **({"k": w_[1]} if w_[0] == "akzente" else {})}
                     for a, b, w_, g in stellen]
     if stellen and o["mosh"] != "mix":
         def dazu(k, w_):
             t = o["_wo"][k]["t"] if o["_wo"] else AKZ_NAMEN.get(w_[1], "") if w_[0] == "akzente" else ""
             return " (%s)" % t if t else ""
         job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, dazu(k, w_)) for k, (a, b, w_, _) in enumerate(stellen)), tag))
+    acc_ = acc
     if o.get("mosh") == "mix":                            # was der Mix trägt, braucht keine Kamera-Akzente obendrauf
-        acc = [x for x in acc if not any(a - 8 <= x[0] * 30 <= b + 8 for a, b, _, _ in stellen)]
+        acc_ = mix_ohne_akzente(acc, stellen)
     fahrt = trans if wahl and wahl[0] != "akzente" else mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
@@ -450,7 +455,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     for i, p in enumerate(picks):
         job.say("Schnitt %d/%d (%s)%s" % (i + 1, len(picks), p["c"]["term"], tag), p0 + pw * i / len(picks))
         if eigen:                                        # v2.56: je Einstellung eigener Zufall, fertige Stücke werden wiederverwendet
-            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (fahrt, acc, ramps, pans, grades)))
+            out = stueck(stueck_args(p, i, len(picks), W, H, look, chaos, seed, (fahrt, acc_, ramps, pans, grades)))
             segs.append(out)
             job.credits.append("%s · %s" % (p["c"]["src"], p["c"]["page"]))
             continue
@@ -496,7 +501,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
     fc = []
     args, cur = ["-f", "concat", "-safe", "0", "-i", lst], "[0:v]"     # Übergänge stecken schon in den Einstellungen
-    afc, cur = accent_filters(cur, acc, W, H, total, look if look != "mix" else "dusk")
+    afc, cur = accent_filters(cur, acc_, W, H, total, look if look != "mix" else "dusk")
     fc += afc
     if padf:
         fc.append("%s%s[xp]" % (cur, padf))

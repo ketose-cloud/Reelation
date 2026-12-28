@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.95", ["Effekte selbst setzen: Unter „Effekt“ kannst du jetzt bestimmen, wo welcher Effekt sitzt. Tippe auf einen in der Liste oder geh an eine Stelle und drück „＋ Effekt hier“",
+              "Jeder Effekt läuft als kleine Vorschau mit genau deiner Stelle, und der gewählte ist sofort groß im Video zu sehen, mit Song und Text",
+              "In der Leiste unter dem Video ziehst du Effekte an eine andere Stelle, sie rasten auf Schnitt und Schlag ein. Am rechten Rand machst du sie länger oder kürzer",
+              "Dazu Farbe wählen, löschen und mit ⌘Z zurück. Deine Effekte bleiben, wenn du den Look wechselst, einen Clip tauschst oder neu mischst"]),
     ("2.94", ["Neu bei Effekt: „Mix“. Ein Tipp, und Reelation setzt mehrere passende Effekte in dein Video, jeden nur kurz, mit sauberem Bild dazwischen. Nochmal tippen = andere Idee",
               "Datamosh ist neu gemacht: Das neue Motiv taucht sofort in den Farben des alten Bilds auf, bleibt etwa anderthalb Sekunden und wird dann Block für Block sauber",
               "Reelation rechnet jeden Datamosh erst klein zur Probe. Wird es nur Matsch oder passiert nichts, kommt im Mix dort kein Datamosh hin",

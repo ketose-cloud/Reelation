@@ -218,10 +218,11 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
-    filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen."""
+    filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
+    nur = (von, bis): schreibt nur diese Bilder, ohne Ton (Vorschau eines Punkts)."""
     pr = media_probe(src)
     W, H = pr[0], pr[1]
     w, h = mosh_mass(W, H)
@@ -246,16 +247,16 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
         say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
     fc, cur = filt or ([], "[0:v]")
     tmp = dst + ".mosh.mp4"
-    rd = subprocess.Popen([FFMPEG, "-v", "error", "-i", src, "-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+    rd = subprocess.Popen([FFMPEG, "-v", "error"] + (ab(nur[0]) if nur else ["-i", src]) + ["-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", fps[0]] + farbe +
-                          ["-i", "-", "-i", src] + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
-                          ["-map", "1:a?", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
+                          ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
+                          ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
                           + farbe + ["-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
-    n, bis, dek, fehlt, hl = 0, -1, None, 0, None
+    n, bis, dek, fehlt, hl = nur[0] if nur else 0, -1, None, 0, None
     try:
         while True:
             x = rd.stdout.read(gr)
-            if len(x) < gr:
+            if len(x) < gr or nur and n >= nur[1]:
                 break
             if n in ev:
                 if dek:
@@ -281,6 +282,8 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             if p:
                 p.wait()
     os.replace(tmp, dst)
+    if nur:
+        return n - nur[0]
     logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
                                    " · %d Bilder fehlten" % fehlt if fehlt else ""))
     return n

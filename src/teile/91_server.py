@@ -865,6 +865,16 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
+        elif u.path in ("/api/punkte", "/api/punkt"):    # v2.95: Effekt-Punkte selbst setzen
+            f = os.path.basename(str(b.get("file") or ""))
+            try:
+                r = punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p"))
+            except UserError as e:
+                r = {"error": str(e)}
+            except Exception as e:
+                logline("PUNKTE FEHLER: %r" % e)
+                r = {"error": "Die Vorschau hat nicht geklappt."}
+            self.send_json(r)
         elif u.path in ("/api/ideen", "/api/stueck", "/api/streifen", "/api/standbild"):   # v2.56: eine Einstellung tauschen
             f = os.path.basename(str(b.get("file") or ""))
             try:

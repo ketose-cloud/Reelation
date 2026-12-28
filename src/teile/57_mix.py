@@ -77,6 +77,18 @@ def mix_bis(f, F, fremd, beats, lang=MIX_LANG):
     return N if N - e < 10 else e
 
 
+def mix_ohne_akzente(acc, stellen):
+    """Was ein Punkt trägt, braucht keine Kamera-Akzente obendrauf. Der volle Plan bleibt im Rezept, falls der Punkt später weg ist."""
+    return [x for x in acc if not any(a - 8 <= x[0] * 30 <= b + 8 for a, b, _, _ in stellen)]
+
+
+def mix_frei(o):
+    """Andere Schnitte: Der Mix sucht seine Stellen neu. Von dir gesetzte Punkte bleiben (mix_plan() rückt sie an die neuen Schnitte)."""
+    w = o.get("wirk")
+    if o.get("mosh") == "mix" and isinstance(w, dict) and not w.get("hand"):
+        o["wirk"] = {k: v for k, v in w.items() if k != "p"}
+
+
 def mix_kurz(stellen, picks, grid):
     """„Drop“ und „Öfter“ mit einem einzelnen Effekt: gleich kurz wie im Mix; Datamosh malt und heilt aus."""
     F, fremd, beats, _ = mix_raster(picks, grid)
@@ -108,13 +120,21 @@ def mix_note(picks, note):
 
 
 def mix_plan(picks, grid, drop, note, w):
-    """→ (Wahl fürs Rezept, Stellen wie mosh_stellen()). w["auto"] = wievielter Vorschlag: jeder verteilt anders. Steht der Mix für genau diese
-    Schnitte schon fest, bleibt er (neuer Look = gleicher Mix)."""
+    """→ (Wahl fürs Rezept, Stellen wie mosh_stellen()). w["auto"] = wievielter Vorschlag: jeder verteilt anders. Steht der Mix schon
+    fest, bleibt er (neuer Look = gleicher Mix)."""
     F, fremd, beats, downs = mix_raster(picks, grid)
     N, auto = F[-1], int(w.get("auto") or 0)
     sig = zlib.crc32(json.dumps([[os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 3)] for p in picks]).encode())
-    if w.get("sig") == sig and w.get("p"):
-        return w, mix_stellen(w["p"], picks)
+    if w.get("p"):                                        # neuer Look, Einstellung getauscht, selbst gesetzt: Punkte bleiben (weg sind sie nach mix_frei())
+        P = w["p"]
+        if w.get("hand") and w.get("sig") not in (None, sig):       # v2.95: selbst gesetzt, danach neu gemischt → auf den nächsten Schnitt in der Nähe
+            Q = punkt_fenster(P)
+            for q in Q:
+                s = min(F[1:-1] or [q["m"]], key=lambda x: abs(x - q["m"]))
+                q["m"] = s if abs(s - q["m"]) <= 15 else q["m"]
+            P = punkt_rezept(Q, N)
+        w = dict(w, sig=sig, p=P)
+        return w, mix_stellen(P, picks)
     r = random.Random(sig + 7919 * auto)
     alt = [q for q in w.get("alt") or [] if isinstance(q, list)] if w.get("sig") == sig else []      # was die Vorschläge davor schon hatten: [Bild, Effekt]
     zuletzt = [x for x in (load_json(CFG, {}).get("last") or {}).get("passt") or [] if x in MIX_GROSS][-4:]

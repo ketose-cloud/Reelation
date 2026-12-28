@@ -8,7 +8,7 @@ function erVideo(src){const v=document.createElement('video');v.src=src;v.loop=t
 const erUhr=t=>{t=Math.max(0,t||0);return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')};
 function erZeig(f,t0){const st=$('stage');freeIn(st);st.innerHTML='<div id="vb"><div id="erOv"></div><canvas id="erT"></canvas></div>';const v=erVideo(erUrl(f)),me=ER={f,v,tausch:new Map(),ov:new Map(),ideen:new Map(),k:-1,shots:[],eb:null,ohne:false,istOhne:false,t:0,schmutz:null};
  $('vb').prepend(v);v.addEventListener('loadedmetadata',()=>{if(t0)v.currentTime=Math.min(t0,v.duration-.05);vbLayout()},{once:true});v.addEventListener('error',()=>{if(ER===me&&v.error)erMsg('Das Video lässt sich nicht öffnen.')});
- erTon(me);tsZu();$('erShots').querySelectorAll('.sh').forEach(x=>x.remove());$('spiel').hidden=false;$('post').inert=false;
+ erTon(me);pkRaus();tsZu();$('erShots').querySelectorAll('.sh').forEach(x=>x.remove());$('spiel').hidden=false;$('post').inert=false;
  me.info=api('/api/finish_info?file='+encodeURIComponent(f)).then(r=>{if(r&&r.lofi&&ER===me)finUI(r.lofi);me.ohne=!!(r&&r.ohne);me.lines=r&&r.lines;return r}).catch(()=>{});
  api('/api/shots?file='+encodeURIComponent(f)).then(r=>{if(ER!==me||!r)return;me.shots=r.shots||[];me.ratio=r.ratio;erLeiste()}).catch(()=>{});
  requestAnimationFrame(function lauf(){if(ER!==me)return;requestAnimationFrame(lauf);if(STEP==='result')erBild(me)});return v}
@@ -28,7 +28,7 @@ function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking
  if(me.k>=0&&!v.paused&&!me.zieh){const s=me.shots[me.k];if(s&&(v.currentTime>Math.min(D-.04,s.b+.7)||v.currentTime<s.a-1.2))v.currentTime=Math.max(0,s.a-.7)}   // Auswahl läuft mit etwas Umgebung im Kreis
  const k=me.istOhne?erShot(t):-1;for(const[i,o]of me.ov){const s=me.shots[i],an=i===k&&me.tausch.has(i);if(!an){o.style.visibility='hidden';if(!o.paused)o.pause();if(s&&o.currentTime>.05&&!o.seeking)o.currentTime=0;continue}
   const x=t-s.a;if(Math.abs(o.currentTime-x)>(v.paused?.02:.1)&&!o.seeking)o.currentTime=Math.max(0,x+(v.paused?0:.03));if(o.paused!==v.paused)v.paused?o.pause():o.play().catch(()=>{});o.style.visibility=o.readyState>=2?'visible':'hidden'}
- erTextMal(me,t)}
+ if(me.pk)pkBild(me,t);erTextMal(me,t)}
 function erTextMal(me,t){const c=$('erT');if(!me.istOhne||!me.eb){if(c.dataset.s){c.dataset.s='';c.getContext('2d').clearRect(0,0,c.width,c.height)}return}
  const E=me.eb.filter(x=>t>=x.a-5e-4&&t<x.b-5e-4&&!x.offs.some(o=>t>=o[0]&&t<=o[1])).map(x=>{const s=mmStufe(x,t),im=MM.bilder.get(s[1]);if(!im)mmBild(s[1]).catch(()=>{});return[x,s,im,x.sway?me.h*.0045*Math.sin(2*Math.PI*.45*(t-x.a)):0]});
  for(const x of me.eb)if(x.a>t&&x.a<t+1.2)mmBild(x.st[0][1]).catch(()=>{});for(const[x]of E){const j=x.st.indexOf(mmStufe(x,t));for(let q=j+1;q<Math.min(x.st.length,j+8);q++)mmBild(x.st[q][1]).catch(()=>{})}
@@ -39,9 +39,11 @@ async function erLive(neu){const me=ER;if(!me)return false;await me.info;if(!me.
  const r=await api('/api/textlive',Object.assign({file:me.f},me.schmutz,neu));if(ER!==me||nr!==me.nr)return null;if(!r||!r.live)return false;
  const t=me.v.currentTime;await Promise.race([Promise.all(r.eb.filter(x=>x.b>t&&x.a<t+1).map(x=>mmBild(mmStufe(x,Math.max(t,x.a))[1]).catch(()=>{}))),new Promise(q=>setTimeout(q,1500))]);if(ER!==me||nr!==me.nr)return null;
  me.w=r.w;me.h=r.h;
- if(!me.istOhne){const alt=me.v,v=erVideo(erUrl(me.f,1));v.muted=true;await new Promise((ok,x)=>{v.onloadeddata=ok;v.onerror=()=>x(Error('ohne Text fehlt'))}).catch(()=>{v.weg=1});if(ER!==me)return null;if(v.weg)return false;
-  v.currentTime=alt.currentTime;await new Promise(ok=>{v.onseeked=ok;setTimeout(ok,1500)});if(ER!==me)return null;const lief=!alt.paused;if(lief)v.currentTime=alt.currentTime+.05;v.muted=alt.muted;alt.pause();$('vb').replaceChild(v,alt);alt.removeAttribute('src');alt.load();me.v=v;me.istOhne=true;erTon(me);if(lief)v.play().catch(()=>{});v.addEventListener('error',()=>{if(ER===me)erMsg('Das Video lässt sich nicht öffnen.')})}
+ if(!me.istOhne){const ok=await erSwap(me,erUrl(me.f,1));if(!ok)return ok;me.istOhne=true}
  me.eb=r.eb;$('erT').dataset.s='';return true}
+// anderes Video an dieselbe Stelle setzen, ohne dass Ton oder Bild springen (null = inzwischen läuft ein anderes Ergebnis)
+async function erSwap(me,src){const alt=me.v,v=erVideo(src);v.muted=true;await new Promise((ok,x)=>{v.onloadeddata=ok;v.onerror=()=>x(Error('fehlt'))}).catch(()=>{v.weg=1});if(ER!==me)return null;if(v.weg)return false;
+  v.currentTime=alt.currentTime;await new Promise(ok=>{v.onseeked=ok;setTimeout(ok,1500)});if(ER!==me)return null;const lief=!alt.paused;if(lief)v.currentTime=alt.currentTime+.05;v.muted=alt.muted;alt.pause();$('vb').replaceChild(v,alt);alt.removeAttribute('src');alt.load();me.v=v;erTon(me);if(lief)v.play().catch(()=>{});v.addEventListener('error',()=>{if(ER===me)erMsg('Das Video lässt sich nicht öffnen.')});return true}
 // ---- Text ändern: sofort zu sehen, eingebrannt wird im Hintergrund; Senden wartet darauf
 let erBrenn=null;
 // v2.66 – Bericht 25.12. 22:05: „dann ging gar nichts mehr“: Das alte Video lief weiter, unten stand nur klein „Setzt den Text …“, 22 s lang. Jetzt steht es im Bild, mit Stand
@@ -60,7 +62,7 @@ async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=
 function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.schmutz)return Promise.resolve('');
  return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
   me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
-async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}return erBrennen(ER)}
+async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}if(me.pk&&pkNeu(me)){const e=await pkNehmen();if(e)return e}return erBrennen(ER)}
 // ---- Einstellung tauschen
 function tsZu(){$('tsBox').hidden=true;$('post').classList.remove('tausch');if(ER)ER.k=-1;document.querySelectorAll('#erShots .sh.on').forEach(b=>b.classList.remove('on'))}
 async function tsAuf(k){const me=ER,s=me&&me.shots[k];if(!s)return;me.k=k;document.querySelectorAll('#erShots .sh').forEach(b=>b.classList.toggle('on',+b.dataset.k===k));$('post').classList.add('tausch');$('post').scrollTop=0;$('tsBox').hidden=false;$('tsH').textContent='Einstellung '+(k+1);ev('tausch_auf',{k});
@@ -93,7 +95,7 @@ $('erPlay').onclick=()=>{if(ER){if(ER.v.paused){ER.still=false;ER.v.play().catch
 (()=>{const d=$('erShots');let z=null;const hin=e=>{const R=d.getBoundingClientRect(),v=ER.v;if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-.04,(e.clientX-R.left)/R.width*v.duration))};
  d.addEventListener('pointerdown',e=>{if(!ER||e.button)return;d.setPointerCapture(e.pointerId);z={x:e.clientX,k:e.target.dataset&&e.target.dataset.k};ER.zieh=true;hin(e)});
  d.addEventListener('pointermove',e=>{if(!z)return;if(Math.abs(e.clientX-z.x)>5)z.zug=true;if(z.zug)hin(e)});
- const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(!q.zug&&q.k!=null&&+q.k!==ER.k)tsAuf(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
+ const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk){if(ER.pk.sel>=0)pkWahl(-1);return}if(!q.zug&&q.k!=null&&+q.k!==ER.k)tsAuf(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
  d.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.sh');if(b&&e.key==='Enter'){e.preventDefault();ER.v.currentTime=ER.shots[+b.dataset.k].a;tsAuf(+b.dataset.k)}})})();
 {const b=$('erVoll'),kann=document.fullscreenEnabled||document.webkitFullscreenEnabled;b.hidden=!kann;b.onclick=()=>{const v=$('stage');if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);else(v.requestFullscreen||v.webkitRequestFullscreen).call(v)}}
 document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidden||e.metaKey||e.ctrlKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;
