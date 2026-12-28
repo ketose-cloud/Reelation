@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.97
+# Stand 28.12.2026 – v2.99
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.97 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.99 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,10 +12,18 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
-## Neu in v2.97
+## Neu in v2.99
 - Kasten in der Welle: Antippen verschiebt ihn, nur die Griffe ändern die Länge (`moveRegion()`, `34_effekte.js`), Zurück ab dem ersten Klick.
 - Drop-Strich, `findDrop()` und das Feld `drop` sind raus. Neue Videos haben keinen Drop, alte Rezepte behalten ihren.
 - Offen: umgebaute Song-Auswahl liegt nur als Entwurf auf dem Zweig, erst nach Gabriels OK.
+
+## Neu in v2.98
+- Datamosh endet ohne Klötzchen, Effekt-Bilder beim Setzen viel schneller, Neu mischen fängt ohne alte Effekte an, Akzent „Schmal“ raus.
+- Neue Bedienung zum Effekte-Setzen: Prototyp fertig, wartet auf Gabriels Wahl unter den Entwürfen (Thread „Ablauf vom Clip zum Video umbauen“).
+
+## Neu in v2.97
+- Schnitt mit 5 und mehr Clips: Szenen-Planung wie bei 2 bis 4 Clips, kein Clip kommt zu früh wieder (`zu_frueh()`, `scene_faktor()`).
+- Von ihm erfahren: Gefällt der Basis-Schnitt ohne Effekte, sind die Szenen lang oder kurz genug?
 
 ## Neu in v2.96
 - Song-Auswahl als Liste: zuletzt benutzt oben, je Song die Zahl der Textstellen und ein Balken, wo sie liegen (`songs_liste()`, `songListe()`).
