@@ -131,11 +131,12 @@
 
 <section class="pane" id="p-result" hidden><div class="lay">
 <div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
-<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erShots"><i id="erKopf"></i></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
+<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erSpur"><div id="erShots"><i id="erKopf"></i></div><div id="erZl" hidden></div></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
-<div id="tsBox" hidden><div class="tsK"><h3 id="tsH">Einstellung</h3><button type="button" id="tsX" title="Fertig (Esc)" aria-label="Schließen">✕</button></div><div id="tsG"></div>
+<div id="ebTabs" role="tablist" aria-label="Ebene"><button type="button" role="tab" data-e="schnitt">Schnitt</button><button type="button" role="tab" data-e="effekte">Effekte</button><button type="button" role="tab" data-e="look">Look</button><button type="button" role="tab" data-e="text">Text</button></div>
+<div id="tsBox" hidden><div class="tsK"><h3 id="tsH">Einstellung</h3><button type="button" id="tsX" title="Fertig (Esc)" aria-label="Schließen">✕</button></div><div id="tsG"></div><div class="pkR" id="tsRuck"><button type="button" id="tsL">← Früher</button><button type="button" id="tsR">Später →</button></div>
 <div id="tsSl"><h3>Inhalt verschieben</h3><div id="tsS" tabindex="0" role="slider" aria-label="Stelle im Clip"><div id="tsW"></div></div></div>
 <p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button></div>
 <div id="pkBox" hidden><div class="tsK"><h3 id="pkH">Effekte setzen</h3><button type="button" id="pkX" title="Schließen" aria-label="Schließen">✕</button></div>
@@ -143,24 +144,26 @@
 <div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><div class="fxcols" id="pkCol"></div></div><p class="hint" id="pkMsg"></p>
 <div class="pkFuss"><button type="button" id="pkPlus" class="ghost" title="Setzt an der Stelle, die du gerade siehst, einen Effekt">＋ Effekt hier</button><div class="pkR"><button type="button" id="pkDel" title="Effekt entfernen (⌫)">Löschen</button><button type="button" id="pkUndo" title="Rückgängig (⌘Z)">Rückgängig</button></div>
 <div class="pkR"><button type="button" id="pkX2" hidden>Verwerfen</button><button type="button" id="pkOk" class="pri" hidden>Übernehmen</button></div></div></div>
-<div id="txtBox" hidden><h3 id="txtH">Text</h3><div class="presets" id="txtChips"></div>
-<label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
-<div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
-<div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="moshBox" hidden><h3>Effekt</h3><div class="seg" id="mixBtns"><button type="button" data-a="aus">Aus</button><button type="button" data-a="mix" title="Sucht sich Effekte und Stellen nach deinen Clips und dem Song. Nochmal tippen = andere Idee">Mix</button></div><div id="wirkWo" hidden></div><button type="button" id="wirkSetz" class="ghost" title="Du bestimmst, wo welcher Effekt sitzt">＋ Effekte selbst setzen</button><p class="hint" id="wirkMsg"></p>
-<details class="more" id="wirkMehr"><summary>Einzelne Effekte</summary><div class="seg fxseg" id="wirkBtns"><button type="button" data-a="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-a="mosh" title="Das Bild zerfließt in die nächste Einstellung">Datamosh</button><button type="button" data-a="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-a="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-a="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-a="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-a="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-a="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div><div class="fxcols" id="wirkCol"></div><div class="seg seg3" id="moshBtns"><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Das ganze Video">Immer</button></div></details></div>
+<div class="ebS"><p class="hint" id="ebTipp">Tippe unten auf eine Einstellung, um sie zu tauschen oder zu verschieben.</p>
+<div id="cutBox" hidden><h3>Tempo</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>schnell, Salven</small></button></div><button type="button" class="ghost" id="remix" title="Gleiche Clips, neu geschnitten">🎲 Neu mischen</button><p class="hint" id="ebMisch" hidden>Deine Effekte gehen dabei raus, weil sie zum alten Schnitt gehören. Unter „Frühere Fassungen“ kommt alles zurück.</p></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
+</div>
+<div class="ebE"><button type="button" id="wirkSetz" class="ghost">Effekte öffnen</button><p class="hint" id="wirkMsg"></p></div>
+<div class="ebL"><div id="lookBox" hidden><div class="looks" id="looks"></div></div>
 <div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p></div>
 <div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
 <label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
 <label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
 <div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
-<button id="recap" hidden style="width:100%;margin-top:12px">Text-Änderungen übernehmen</button>
-<button id="nextPart" hidden style="width:100%;margin-top:8px">Gleicher Song, nächste Stelle</button>
-<div class="btns"><button id="reveal" class="link" style="width:auto;margin:0">Im Finder zeigen</button></div>
-<h3>Feedback</h3><div class="btns" style="margin-top:4px"><button id="up">👍</button><button id="down">👎</button><span class="hint" id="rMsg" style="align-self:center"></span></div>
-<div class="row" style="grid-template-columns:1fr auto;margin-top:8px"><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div>
+</div>
+<div class="ebT"><div id="txtBox" hidden><div class="presets" id="txtChips"></div>
+<label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p>
+<button type="button" class="ghost" id="ebZeilen" hidden>Zeilen und Timing ändern</button></div>
+<button id="recap" hidden style="width:100%;margin-top:12px">Text-Änderungen übernehmen</button></div>
+<div id="ebFuss"><button id="nextPart" hidden>Gleicher Song, nächste Stelle</button>
+<div class="ebFb"><button id="up" aria-label="Gefällt mir">👍</button><button id="down" aria-label="Gefällt mir nicht">👎</button><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div><span class="hint" id="rMsg"></span>
+<button id="reveal" class="link">Im Finder zeigen</button></div>
 </aside></div></section>
 
 <div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button><button id="newVid" hidden title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button><button id="exportBtn" class="pri" hidden>An Clip Transfer senden</button></div>
@@ -187,8 +190,7 @@
 <label for="kPex">Pexels-API-Schlüssel (optional)</label><input type="text" id="kPex" autocomplete="off" placeholder="leer lassen, wenn du keinen hast">
 <div class="btns"><button id="saveKeys">Speichern</button><span class="hint" id="keyMsg"></span></div>
 <h3>Feintuning</h3>
-<div class="row"><div><label for="trans">Übergänge</label><select id="trans"><option value="dezent" selected>Dezent</option><option value="viel">Viele</option><option value="off">Keine</option></select></div>
-<div><label for="length">Länge ohne Song</label><select id="length"><option value="auto" selected>Organisch (15–40 s)</option><option>15</option><option>30</option><option>45</option><option>60</option><option>90</option></select></div></div>
+<div class="row"><div><label for="length">Länge ohne Song</label><select id="length"><option value="auto" selected>Organisch (15–40 s)</option><option>15</option><option>30</option><option>45</option><option>60</option><option>90</option></select></div></div>
 <div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
 <div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>

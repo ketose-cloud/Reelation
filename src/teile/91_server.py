@@ -213,7 +213,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/lookprev":
             f = os.path.basename(urllib.parse.parse_qs(u.query).get("file", [""])[0])
             try:
-                r = look_previews(f if os.path.isfile(recipe_path(f)) else rec_name(f))
+                r = look_previews(f if os.path.isfile(recipe_path(f)) else rec_name(f), bilder="nur=1" not in u.query)
             except Exception as e:
                 logline("Look-Vorschau Fehler: %r" % e)
                 r = None

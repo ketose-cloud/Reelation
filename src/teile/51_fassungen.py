@@ -169,7 +169,7 @@ def relook(job):
             raise UserError("Die Clips dieser Fassung sind nicht mehr da.")
         o_keep = rec["o"]
         rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
-                              **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
+                              **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch", "trans")}))
         if want:
             for k in ("mosh", "wirk", "_passt"):
                 rec["o"][k] = (er.get("o") or {}).get(k)
@@ -274,9 +274,10 @@ def relook(job):
     logline("NEU GERENDERT: %s → Look %s, Schnitt %s%s" % (name, look, cut, " (%d getauscht)" % len(tausch) if tausch else " (erste Fassung, nachgebaut)" if first else " (frühere Fassung)" if want else " (gemerkter Schnitt)" if ent else ""))
 
 
-def look_previews(name):
+def look_previews(name, bilder=True):
     """Dein Material in jedem Look – zum Ausprobieren, bevor neu gerendert wird. v2.9: neben dem Standbild ein kurzer
-    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann."""
+    bewegter Ausschnitt (2,5 s, Viertel-Auflösung), weil man Korn, Flackern und Unschärfe nur in Bewegung beurteilen kann.
+    v2.97: bilder=False = nur die Angaben zum Video, sofort. Gerechnet wird erst, wenn der Reiter „Look“ aufgeht."""
     rec = load_json(recipe_path(name), None)
     if not rec or "W" not in rec:                            # v2.78: Tech-Videos haben ein Rezept ohne Schnitte und Looks
         return None
@@ -284,7 +285,7 @@ def look_previews(name):
     w, h = (W // 4) // 2 * 2, (H // 4) // 2 * 2
     p = max(rec["picks"], key=lambda q: q["L"])
     src = rec["sources"][p["c"]]
-    if not os.path.isfile(src["path"]):
+    if bilder and not os.path.isfile(src["path"]):
         return None
     t = p["start"] + min(p["L"] * p["speed"] * 0.4, 2.0)
     key = zlib.crc32((name + str(t)).encode()) % 10 ** 8
@@ -313,14 +314,15 @@ def look_previews(name):
                 logline("Look-Vorschau (bewegt) %s: %s" % (lk, str(e)[-200:]))
                 return
         vids[lk] = os.path.basename(v)
-    with ThreadPoolExecutor(4) as ex:
-        list(ex.map(one, PICK_LOOKS))
+    if bilder:
+        with ThreadPoolExecutor(4) as ex:
+            list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [],
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
-            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
-                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out]}
+            "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k] if k in out else "",
+                       "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in PICK_LOOKS if k in out or not bilder]}
 
 
 def _finish_build(job, picks):

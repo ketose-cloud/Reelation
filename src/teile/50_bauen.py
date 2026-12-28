@@ -294,6 +294,10 @@ def punch_split(picks, style, grid, bpm, rnd):
 def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream", style="mid", vname="", seed=None, dry=False, plan=None):
     # Seed wird im Rezept gemerkt: „neuer Look“ = gleiche Übergänge (fairer Vergleich), „neuer Schnitt“ = neuer Seed
     seed_given = seed is not None
+    if not seed_given:                                    # v2.97: ein neuer Schnitt ist nur Schnitt – Übergänge, Blitze und Chaos setzt du selbst als Effekt
+        o["trans"], chaos = "off", 0
+        o.pop("_fx", None)
+        o.pop("_fxr", None)
     seed = seed if seed_given else zlib.crc32(stamp.encode()) + vi + random.randrange(1 << 20)
     rnd = random.Random(seed)
     work = os.path.join(TMP, "%s_%d" % (job.id, vi))
