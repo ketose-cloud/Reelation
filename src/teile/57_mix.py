@@ -83,10 +83,11 @@ def mix_ohne_akzente(acc, stellen):
 
 
 def mix_frei(o):
-    """Andere Schnitte: Der Mix sucht seine Stellen neu. Von dir gesetzte Punkte bleiben (mix_plan() rückt sie an die neuen Schnitte)."""
+    """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.98). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
+    Fassung über „Frühere Fassungen“ zurück."""
     w = o.get("wirk")
-    if o.get("mosh") == "mix" and isinstance(w, dict) and not w.get("hand"):
-        o["wirk"] = {k: v for k, v in w.items() if k != "p"}
+    if o.get("mosh") == "mix" and isinstance(w, dict):
+        o["mosh"], o["wirk"] = "aus", None
 
 
 def mix_kurz(stellen, picks, grid):
@@ -194,11 +195,12 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh":
-            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:-1]))
+            aus.append((a, b, ("malen" if a in fremd else "ziehen") + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), F[1:]))
             continue
         w = wirk_wahl({"a": q.get("a"), "c": q.get("c")})
         if w:
-            aus.append((a, b, w, [min(b - 1, a + (AKZ_VOR if a else 0))] if w[0] == "akzente" else []))
+            w = w + (q["s"],) if q.get("s") in WIRK_KRAFT else w
+            aus.append((a, b, w, [a if q.get("g") is not None else min(b - 1, a + (AKZ_VOR if a else 0))] if w[0] == "akzente" else []))
     return aus
 
 
