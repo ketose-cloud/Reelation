@@ -49,13 +49,17 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.91"
+VERSION = "2.92"
 
 
 CHANGELOG = [
-    ("2.91", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
+    ("2.92", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
               "„Im Wechsel“ nimmt jedes Mal eine andere Art und lässt weg, was zum Bild nicht passt. „Öfter“ setzt alle paar Sekunden einen Akzent, du kannst auch eine Art fest wählen",
-              "Akzente gibt es auch im Mini-Musikvideo, je Stück"]),
+              "Akzente gibt es auch im Mini-Musikvideo, je Stück, und „Passend“ kann sie vorschlagen"]),
+    ("2.91", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
+              "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
+              "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",
+              "Auch „Drop“ und „Öfter“ achten jetzt darauf, ob das Bild den Effekt trägt"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
@@ -6939,9 +6943,23 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
-    stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
+    note, o["_wo"] = None, []
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+        job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
+        note = passt_mass(picks, grid, drop, o)
+    if note and o["mosh"] == "passt":
+        o["wirk"], stellen = passt_plan(picks, grid, drop, note, o.get("wirk") or {})
+        wahl = wirk_wahl(o["wirk"])
+    else:
+        stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl, note and (lambda f: note(wahl[0] if wahl else "mosh", f)))   # v2.71: Datamosh
+    if note:
+        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else akz_grund(w_, note, g) if w_[0] == "akzente" else note(wahl[0] if wahl else "mosh", a)[2]}
+                    for a, b, w_, g in stellen]
     if stellen:
-        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, " " + w_[1] if w_[0] == "akzente" else "") for a, b, w_, _ in stellen), tag))
+        def dazu(k, w_):
+            t = o["_wo"][k]["t"] if o["_wo"] else AKZ_NAMEN.get(w_[1], "") if w_[0] == "akzente" else ""
+            return " (%s)" % t if t else ""
+        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, dazu(k, w_)) for k, (a, b, w_, _) in enumerate(stellen)), tag))
     fahrt = trans if wahl and wahl[0] != "akzente" else mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
@@ -7212,14 +7230,21 @@ def relook(job):
         rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
                               **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
         if want:
-            rec["o"]["mosh"], rec["o"]["wirk"] = (er.get("o") or {}).get("mosh"), (er.get("o") or {}).get("wirk")
+            for k in ("mosh", "wirk", "_passt"):
+                rec["o"][k] = (er.get("o") or {}).get(k)
         else:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
+        vorher = rec["o"].get("wirk") if rec["o"].get("mosh") == "passt" else None
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
+        rec["o"]["_passt"] = 1                           # v2.91: ab hier zählen Bild und Song
+        if rec["o"]["mosh"] == "passt":
+            x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
+            n = max(0, int(x.get("auto") or 0))
+            rec["o"]["wirk"] = dict({k: v for k, v in (vorher or {}).items() if k in ("sig", "reihe")} if n else {}, auto=n)
     tausch = job.opts.get("tausch") or []
     if tausch:
         if not _tausch_rez(name):
@@ -7343,7 +7368,7 @@ def look_previews(name):
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None,
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
@@ -7904,7 +7929,7 @@ def tausch_anwenden(rec, liste):
 # floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
 # Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
 MOSH_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
@@ -8136,17 +8161,18 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     return n
 
 
-def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
+def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
-    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
+    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.91): Bild und Song
+    entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
     if wahl_ and wahl_[0] == "akzente":
-        return akz_stellen(picks, grid, drop, stufe, wahl_[1])
+        return akz_stellen(picks, grid, drop, stufe, wahl_[1], note)
     if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
-        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
+        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe, None, note)]
     F, S = [0], []                                        # S = Schnitte zu einem anderen Clip: ein Video, das in sich selbst fließt, sieht nach nichts aus
     for i, p in enumerate(picks):
         if i and p.get("path") != picks[i - 1].get("path"):
@@ -8170,6 +8196,8 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         von = [f for f in S if N - f >= 24 and f not in dunkel] or S
     D = int(round(drop * 30)) if drop else 0
     haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else None
+    if note and (haupt is None or stufe == "passt"):
+        haupt = max(von, key=lambda f: note(f)[0] * (1.0 if 20 <= f <= N - 40 else .5))
     if haupt is None:                                     # kein Drop: der Schnitt am Taktanfang, der am nächsten an der Mitte liegt
         takt = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
         haupt = min(von, key=lambda f: abs(f - 0.45 * N) + (0 if takt(f) else 45))
@@ -8182,7 +8210,15 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         return N if N - x < 12 else x
     aus = [(haupt, ende(haupt, 80 if S else 50), "beides" if S else "ziehen", innen)]
     if stufe != "drop":
-        for f in sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1):
+        reihe = sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1)
+        if note:                                          # die besten zuerst; wo das Bild den Effekt nicht trägt, bleibt es sauber
+            reihe = sorted(von, key=lambda f: -note(f)[0])
+        viel = max(1, int(round(N / 210.0)))              # „passend“: höchstens alle 7 s einer, sonst nutzt er sich ab
+        for f in reihe:
+            if stufe == "passt" and len(aus) >= viel:
+                break
+            if note and note(f)[1] < PASST_AB and (stufe == "passt" or len(aus) >= max(2, viel)):      # „öfter“ heißt aber mindestens so oft
+                continue
             e = ende(f, 50 if S else 40)
             if f >= 20 and all(e + 30 <= a or f >= b + 30 for a, b, _, _ in aus):       # dazwischen ist das Bild kurz sauber
                 aus.append((f, e, "schmelzen" if S else "ziehen", innen))
@@ -8324,7 +8360,7 @@ WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeic
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.91: 56_akzente.py, statt einer Farbe die Art
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
 _RISS_RAMPE = {"blau": ((0, 0, .02), (0, .02, .30), (.02, .10, 1.), (.35, .72, 1.), (1, 1, 1)), "rot": ((.02, 0, .01), (.34, 0, .06), (1., .06, .22), (1., .42, .62), (1, 1, 1)),
@@ -8887,7 +8923,7 @@ def wirk_bild(frames, art, farbe, text=""):
     return bio.getvalue()
 
 
-# ---------------------------------------------------------------- Akzente (v2.91)
+# ---------------------------------------------------------------- Akzente (v2.92)
 # Nachricht 27.12. + Aufnahme: „so subtle … von der Unterschiedlichkeit, was man so machen kann“. Im Beispiel läuft das Bild fast immer sauber, nur auf
 # einem Schnitt oder Schlag passiert für eine halbe Sekunde etwas, und jedes Mal etwas anderes. Genau das ist hier ein „Akzent“:
 #   zug     – das Bild reißt am Motiv auf und zieht es in die Breite (aus dem Auto wird eine Stretchlimo), dann federt es zurück
@@ -8899,6 +8935,7 @@ def wirk_bild(frames, art, farbe, text=""):
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
+AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95}      # Sekunden nach dem Treffer
 AKZ_PAUSE = 1.25              # Sekunden bis zum nächsten Treffer mitten in einer Einstellung
@@ -8935,9 +8972,19 @@ def akz_passt(art, m):
     return True
 
 
-def akz_stellen(picks, grid, drop, stufe, art, fps=30):
+def akz_bild(m, vor):
+    """Für „Passend“: Akzente sitzen auf jedem Schnitt ganz gut, aber nie so gut wie ein Effekt, der genau zum Bild passt. → (Punkte, Grund)"""
+    return (.55 if vor else .38), ""
+
+
+def akz_grund(w_, note, g):
+    return " · ".join(x for x in (AKZ_NAMEN[w_[1]], note("akzente", g[0])[2]) if x)
+
+
+def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
     """Video + Text, Squash: jeder Treffer ist eine eigene kurze Stelle [(erstes Bild, Ende-Bild, ("akzente", Art), [Schnitt])] wie bei mosh_stellen().
-    Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt."""
+    Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt,
+    Passend = wie Öfter, aber nur, wo auch der Song einen Grund gibt (note = passt_mass())."""
     F = [0]
     for p in picks:
         F.append(F[-1] + int(round(p["L"] * fps)))
@@ -8952,10 +8999,14 @@ def akz_stellen(picks, grid, drop, stufe, art, fps=30):
     eins = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
     D = int(round(drop * fps)) if drop else 0
     haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else min(von, key=lambda f: abs(f - .45 * N) + (0 if eins(f) else 45))
+    if note and (stufe == "passt" or not D):
+        haupt = max(von, key=lambda f: note(f)[0] * (1.0 if 20 <= f <= N - 40 else .5))
     T = [haupt]
     if stufe != "drop":
-        luft = (4.0 if stufe == "oft" else 1.3) * fps
-        for f in sorted(von, key=lambda f: (not eins(f), f)) if stufe == "oft" else von:
+        luft = (1.3 if stufe == "voll" else 4.0) * fps
+        for f in von if stufe == "voll" else sorted(von, key=(lambda f: (-note(f)[0], f)) if note else lambda f: (not eins(f), f)):
+            if stufe == "passt" and note(f)[0] < .55 * note(f)[1]:
+                continue
             if all(abs(f - t) >= luft for t in T):
                 T.append(f)
     T.sort()
@@ -9196,6 +9247,187 @@ class Akzente:
         if e < 1:
             x = (x * e + img * (1 - e)).astype(np.uint8)
         return _akz_licht(x, .9 * math.exp(-u / .045)) if u < .2 else x
+
+
+# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.91)
+# Nachricht 27.12.: „man hat noch das Gefühl, dass der einfach irgendwas macht“ – selbst setzen will er die Stellen aber nicht. Bisher zählte nur der
+# Takt: Das Bild spielte weder bei der Stelle noch beim Effekt eine Rolle. Jetzt wird jede Einstellung gemessen (was bewegt sich, wie viel vom Bild, wie viele
+# Umrisse, ruhige Flächen, Haut, Farben) und der Song an jedem Schnitt (Drop, Taktanfang, wird es lauter). Eine Stelle braucht beides.
+# Sein gutes Beispiel ist Wasser, das ins nächste Bild fließt: überall Bewegung und Struktur → Datamosh.
+PASST_ARTEN = ("mosh", "riss", "punkte", "zeichen", "brechung", "bewegung", "dreiton", "akzente")
+# Neue Effekte anhängen: Schlüssel in PASST_ARTEN und hier eine Regel fn(m, vor) → (Punkte 0…1, Grund in ein paar Worten); m/vor = bild_mass()
+PASST_REGEL = {"akzente": lambda m, vor: akz_bild(m, vor)}
+PASST_AB = 0.34             # so gut muss ein Bild zum Effekt passen, sonst bleibt die Stelle frei
+
+
+def bild_mass(p):
+    """Eine Einstellung in Zahlen (alle 0…1), steht danach im Rezept. None, wenn sie sich nicht lesen lässt."""
+    at = [os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 2)]
+    if (p.get("mass") or {}).get("at") == at:
+        return p["mass"]
+    np = lazy_import("numpy", ["numpy"])
+    crop, S, fps = p["c"].get("crop"), 96, 10
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, S, S)
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0.0, p["start"]), "-t", "%.2f" % min(3.0, max(0.5, p["L"] * p.get("speed", 1.0))), "-i", p["path"],
+                        "-an", "-vf", vf, "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    n = len(r) // (S * S * 3)
+    if n < 3:
+        return None
+    a = np.frombuffer(r[:n * S * S * 3], np.uint8).reshape(n, S, S, 3).astype(np.float32) / 255.0
+    y = a @ np.array((.299, .587, .114), np.float32)
+    lo, hi = np.percentile(y, 4), np.percentile(y, 96)
+    y = np.clip((y - lo) / max(.18, hi - lo), 0, 1)          # der Look zieht den Kontrast später ohnehin auf
+    k = lambda x: x.reshape(x.shape[0], 12, 8, 12, 8).mean((2, 4))
+    d = k(np.abs(np.diff(y, axis=0)))                        # Bewegung je Kachel (12×12)
+    wo = np.clip((d - .012) / .03, 0, 1)
+    gx, gy = np.abs(np.diff(y, axis=2))[:, :-1], np.abs(np.diff(y, axis=1))[:, :, :-1]
+    g = np.pad(gx + gy, ((0, 0), (0, 1), (0, 1)))
+    st = k(g)
+    m = a[n // 2]
+    satt = m.max(-1) - m.min(-1)
+    haut = float(_skin_mask((m * 255).astype(np.uint8)).mean())
+    ymid = y[n // 2]
+    hoch = np.clip((np.abs(ymid - .5) - .2) / .2, 0, 1)
+    bunt = m.reshape(-1, 3)[satt.ravel() > .18]
+    p["mass"] = {"at": at, "breit": round(float(wo.mean()), 3), "stark": round(float(np.clip(np.percentile(d, 92) / .12, 0, 1)), 3),
+                 "struktur": round(float(np.clip(st.mean() / .11, 0, 1)), 3), "ruhig": round(float((st[n // 2] < .022).mean()), 3),
+                 "haut": round(haut if .02 < haut < .5 else 0.0, 3), "umriss": round(float(hoch.mean() * min(1.0, 3.2 * min((ymid < .5).mean(), (ymid >= .5).mean()))), 3),
+                 "hell": round(float(m.mean()), 3), "farbe": [round(float(v), 3) for v in (bunt.mean(0) if len(bunt) > 180 else m.mean((0, 1)))],
+                 "satt": round(float(satt.mean()), 3), "ende": [round(float(v), 3) for v in a[-1].mean((0, 1))], "anfang": [round(float(v), 3) for v in a[0].mean((0, 1))]}
+    return p["mass"]
+
+
+def passt_bild(art, m, vor=None):
+    """Wie gut trägt dieses Bild den Effekt (0…1)? vor = Maße der Einstellung davor. → (Punkte, warum)"""
+    if not m:
+        return 0.3, ""
+    halb = lambda x, a, b: min(1.0, max(0.0, (x - a) / float(b - a)))
+    if art in PASST_REGEL:
+        return PASST_REGEL[art](m, vor)
+    if art == "mosh":                                     # das neue Bild malt mit den Farben des alten: es muss sich viel bewegen, das alte braucht Struktur
+        fluss = .75 * halb(m["breit"], .08, .6) + .25 * m["stark"]
+        if not vor:
+            return fluss * .8, "viel Bewegung"
+        kontrast = halb(sum(abs(x - z) for x, z in zip(m["anfang"], vor["ende"])), .06, .5)
+        x = (.45 * fluss + .3 * halb(vor["struktur"], .15, .7) + .25 * kontrast) * (.35 + .65 * halb(vor["hell"], .05, .16))
+        return x * (.6 + .4 * halb(fluss, .1, .4)), "viel Bewegung" if fluss > .5 else "ganz andere Farben" if kontrast > .5 else "viele Details"
+    if art == "riss":                                     # braucht eine große ruhige Fläche UND etwas, das davor stehen bleibt
+        r = m["ruhig"]
+        return halb(r, .12, .38) * (1 - .8 * halb(r, .72, .95)) * (1 - .4 * m["breit"]), "große ruhige Fläche"
+    if art == "bewegung":                                 # etwas bewegt sich vor einem ruhigen Bild; wackelt alles, leuchtet alles
+        return m["stark"] * (1 - .85 * halb(m["breit"], .35, .8)) * halb(m["breit"], .02, .12), "bewegt sich vor ruhigem Bild"
+    if art == "brechung":
+        g = halb(m["haut"], .03, .15) * (1 - .7 * halb(m["struktur"], .6, .95))     # warme Hauswände und Holz haben auch Hautfarbe, aber überall Kanten
+        return (.25 + .75 * g) * (.6 + .4 * halb((vor or m)["struktur"], .15, .6)) * (1 - .5 * halb(m["breit"], .5, .9)), "Haut im Bild" if g > .4 else ""
+    if art == "dreiton":
+        return halb(m["umriss"], .12, .5) * (1 - .4 * halb(m["struktur"], .5, 1)), "klare Umrisse"
+    if art == "zeichen":
+        return .72 * halb(m["struktur"], .3, .9) * (.6 + .4 * halb(m["hell"], .1, .4)), "viele Details"
+    return .85 * halb(m["umriss"], .08, .4) * halb(m["struktur"], .12, .4) * (1 - .6 * halb(m["hell"], .45, .8)), "Licht vor dunklem Grund"      # punkte
+
+
+def song_schub(path, start, total):
+    """→ Funktion Bildnummer → wie viel lauter der Song genau dort wird (0…1; Bass zählt doppelt)."""
+    try:
+        np = lazy_import("numpy", ["numpy"])
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % start, "-t", "%.3f" % (total + 1), "-i", path, "-vn", "-ac", "1", "-ar", "6000", "-f", "f32le", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        x = np.frombuffer(r[:len(r) // 800 * 800], np.float32)
+        if len(x) < 12000:
+            return lambda f: 0.0
+        bass = np.convolve(x, np.ones(40) / 40, "same")
+        e = np.cumsum(np.concatenate(([0.0], (x.astype(np.float64) ** 2 + 2 * bass.astype(np.float64) ** 2))))
+
+        def schub(f):
+            i = int(f * 200)
+            u = lambda a, b: (e[min(len(e) - 1, max(0, b))] - e[min(len(e) - 1, max(0, a))]) / 7200.0 + 1e-6
+            return min(1.0, max(0.0, 10 * math.log10(u(i, i + 7200) / u(i - 7200, i)) / 6.0)) if 7200 <= i < len(x) - 3000 else 0.0
+        return schub
+    except Exception as e:  # noqa
+        logline("Song-Schub: %r" % e)
+        return lambda f: 0.0
+
+
+def passt_mass(picks, grid, drop, o):
+    """Alles, was bild- und songseitig zählt → note(art, f) = (Punkte, Bild-Punkte, warum) für einen Einsatz auf Bild f."""
+    with ThreadPoolExecutor(4) as ex:
+        M = list(ex.map(bild_mass, picks))
+    F = [0]
+    for p in picks:
+        F.append(F[-1] + int(round(p["L"] * 30)))
+    song, downs = o.get("song") or {}, [b * 30 for b in (grid or {}).get("downs") or []]
+    schub = song_schub(song["path"], float(song.get("start") or 0), F[-1] / 30.0) if song.get("path") else lambda f: 0.0
+    D = float(drop or 0) * 30
+
+    def note(art, f):
+        i = next((k for k in range(len(picks)) if F[k] <= f < F[k + 1]), len(picks) - 1)
+        if F[i + 1] - F[i] < 14 and i + 1 < len(picks):       # nur ein Blitz lang zu sehen: es zählt, was danach kommt
+            i += 1
+        neu = i and picks[i]["path"] != picks[i - 1]["path"]
+        b, warum = passt_bild(art, M[i], M[i - 1] if neu else None)
+        s = schub(f)
+        takt = bool(downs) and min(abs(f - d) for d in downs) <= 4
+        am = D > 0 and abs(f - D) <= 12
+        song_ = min(1.0, .45 + .15 * takt + .45 * am + .4 * s)
+        grund = ["am Drop" if am else "Song wird lauter" if s > .4 else "Taktanfang" if takt else "", warum]
+        return b * song_, b, " · ".join(x for x in grund if x)
+    return note
+
+
+def passt_farbe(art, picks, f):
+    """Dreiton nimmt die Farbe, die im Clip steckt; die anderen haben mit „Szene“ schon ihre passende."""
+    if art != "dreiton":
+        return WIRK_FARBEN[art][0] if art in WIRK_FARBEN else None
+    t = 0
+    for p in picks:
+        t += int(round(p["L"] * 30))
+        if f < t:
+            c, s = (p.get("mass") or {}).get("farbe") or (0, 0, 0), (p.get("mass") or {}).get("satt") or 0
+            if s < .06:
+                return "rot"
+            import colorsys
+            h = colorsys.rgb_to_hsv(*c)[0] * 360
+            return "rot" if h < 14 or h >= 345 else "gold" if h < 65 else "gruen" if h < 165 else "blau" if h < 265 else "pink"
+    return "rot"
+
+
+def passt_plan(picks, grid, drop, note, w):
+    """Ein Effekt fürs ganze Video, gesetzt nur, wo Bild und Song ihn tragen. w = {"auto": wievielter Vorschlag, …}; steht der Effekt für genau
+    diese Schnitte schon fest, bleibt er (neuer Look = gleicher Effekt). → (Wahl fürs Rezept, Stellen)"""
+    sig = zlib.crc32(json.dumps([[os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 3)] for p in picks]).encode())
+    if w.get("sig") == sig and w.get("a") in PASST_ARTEN:
+        art = w["a"]
+    elif w.get("sig") == sig and w.get("reihe"):             # nochmal antippen = der nächstbeste; nach vieren wieder von vorn
+        art = w["reihe"][int(w.get("auto") or 0) % len(w["reihe"])]
+    else:
+        zuletzt = [x for x in (load_json(CFG, {}).get("last") or {}).get("passt") or [] if x in PASST_ARTEN][-2:]
+        L = []
+        for a in PASST_ARTEN:
+            st = mosh_stellen(picks, grid, drop, "passt", None if a == "mosh" else (a, WIRK_FARBEN[a][0]), lambda f, a=a: note(a, f))
+            v = [note(a, s[3][0] if a == "akzente" else s[0])[0] for s in st]
+            L.append((max(v or [0]) + .25 * sum(sorted(v)[:-1]) / max(1, len(v) - 1) - .05 * zuletzt.count(a), a))
+        L.sort(reverse=True)
+        logline("PASSEND: " + ", ".join("%s %.2f" % (a, x) for x, a in L))
+        w = {"auto": 0, "reihe": [a for _, a in L[:4]]}
+        art = w["reihe"][0]
+        try:                                                 # die letzten beiden zählen beim nächsten Video etwas weniger, sonst sieht jedes gleich aus
+            c = load_json(CFG, {})
+            c.setdefault("last", {})["passt"] = (zuletzt + [art])[-2:]
+            save_json(CFG, c)
+        except Exception:
+            pass
+    wahl = None if art == "mosh" else (art, WIRK_FARBEN[art][0])
+    st = mosh_stellen(picks, grid, drop, "passt", wahl, lambda f: note(art, f))
+    farbe = passt_farbe(art, picks, st[0][0]) if st else None
+    if wahl and art != "akzente":                            # Akzente enden von selbst nach einer halben Sekunde
+        F = [0]
+        for p in picks:
+            F.append(F[-1] + int(round(p["L"] * 30)))
+
+        def bis(a, b):                                       # an einem Schnitt aufhören, wenn der nächste Clip den Effekt nicht mehr trägt
+            return next((f for f in F if a + 40 <= f < b and note(art, f)[1] < PASST_AB), b)
+        st = [(a, bis(a, b), (art, farbe), g) for a, b, _, g in st]
+    return {"a": art, "c": farbe, "auto": int(w.get("auto") or 0), "sig": sig, "reihe": w.get("reihe") or [art]}, st
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
@@ -17395,6 +17627,11 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
 #p-result:has(#spiel:not([hidden])) .bar{display:none}
 #capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+/* ===== v2.91 Effekt: wo er sitzt und warum ===== */
+#erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
+#wirkWo{display:flex;flex-direction:column;gap:6px;margin-top:10px}#wirkWo[hidden]{display:none}#wirkWo>b{font-size:14px}
+#wirkWo button{width:100%;min-height:36px;margin:0;padding:6px 10px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;text-align:left;justify-content:flex-start}
+#wirkWo i{flex:none;font:600 12px/1 ui-monospace,Menlo,monospace;color:var(--acc)}
 /* v2.68: Tech-Video – vierte Kachel und Schritt „Stil“ */
 .tabs.big{grid-template-columns:repeat(4,minmax(0,1fr))!important}.tabs.big button{padding:24px}
 .tabs.big em.fr .tk{position:absolute;border:0;border-radius:2px;background:var(--acc);height:9%;width:var(--b);left:var(--x);top:var(--y);opacity:var(--o,1)}
@@ -17604,7 +17841,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="moshBox" hidden><h3>Effekt</h3><div class="seg fxseg" id="wirkBtns"><button type="button" data-a="aus">Aus</button><button type="button" data-a="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-a="mosh" title="Das Bild zerfließt in die nächste Einstellung">Datamosh</button><button type="button" data-a="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-a="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-a="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-a="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-a="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-a="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div><div class="fxcols" id="wirkCol"></div><div class="seg seg3" id="moshBtns"><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Das ganze Video">Immer</button></div></div>
+<div id="moshBox" hidden><h3>Effekt</h3><div class="seg fxseg" id="wirkBtns"><button type="button" data-a="aus">Aus</button><button type="button" data-a="passend" title="Sucht sich den Effekt und die Stellen nach deinen Clips und dem Song. Nochmal tippen = andere Idee">Passend</button><button type="button" data-a="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-a="mosh" title="Das Bild zerfließt in die nächste Einstellung">Datamosh</button><button type="button" data-a="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-a="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-a="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-a="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-a="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-a="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div><div class="fxcols" id="wirkCol"></div><div class="seg seg3" id="moshBtns"><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Das ganze Video">Immer</button></div><div id="wirkWo" hidden></div></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p></div>
@@ -17988,13 +18225,21 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER){if((x.look||x.mosh)&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt den Effekt raus …':x.wirk?'Setzt den Effekt …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt den Effekt raus …':x.mosh==='passt'?'Sucht, welcher Effekt wohin passt …':x.wirk?'Setzt den Effekt …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');wirkHin=x.mosh&&x.mosh!=="aus";jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 // v2.73 – erst welcher Effekt, dann wann und in welcher Farbe
-const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.wirk?r.wirk.a:'mosh';
-function wirkUI(r){const a=wirkArt(r),c=$('wirkCol');document.querySelectorAll('#wirkBtns button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===r.mosh));
- $('moshBtns').hidden=a==='aus';c.hidden=!r.wirk||a==='aus'||FXC[a].length<2;c.className=fxArten(a)?'seg fxseg':'fxcols';c.innerHTML='';if(!c.hidden)FXC[a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className=(f?'fxc':'')+(k===r.wirk.c?' on':'');if(f){b.title=FXCN[k];b.style.background=f}else b.textContent=FXCN[k];b.onclick=()=>{if(curInfo&&k!==curInfo.wirk.c)relook({mosh:curInfo.mosh,wirk:{a,c:k}})};c.appendChild(b)})}
-document.querySelectorAll('#wirkBtns button').forEach(b=>b.onclick=()=>{const a=b.dataset.a,m=curInfo&&curInfo.mosh||'aus';if(!curInfo||a===wirkArt(curInfo))return;relook(a==='aus'?{mosh:'aus'}:{mosh:m==='aus'?a==='akzente'?'oft':'drop':m,wirk:a==='mosh'?null:{a}})});
+const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.mosh==='passt'?'passend':r.wirk?r.wirk.a:'mosh';
+// v2.91 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
+let wirkHin=null;
+function wirkSpring(a){const me=ER;if(!me)return;const los=()=>{if(ER!==me)return;me.v.currentTime=Math.max(0,a-1.2);me.v.play().catch(()=>{})};me.v.readyState>=1?los():me.v.addEventListener('loadedmetadata',los,{once:true})}
+function wirkWoUI(r){const d=$('wirkWo'),w=r.mosh==='voll'?[]:r.wo||[],an=(r.mosh||'aus')!=='aus';d.innerHTML='';d.hidden=!an||!w.length;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(d.hidden){wirkHin=null;return}
+ if(r.mosh==='passt'){const h=document.createElement('b');h.textContent=r.wirk&&FXN[r.wirk.a]||'Datamosh';d.append(h)}
+ w.forEach(x=>{const b=document.createElement('button');b.type='button';const z=document.createElement('i');z.textContent=erUhr(x.a+.05);b.append(z,x.t||'');b.title='Hier ansehen';b.onclick=()=>{wirkSpring(x.a)};d.append(b)});
+ wirkMarken(w);if(wirkHin)wirkSpring(w[0].a);wirkHin=null}
+function wirkMarken(w){const me=ER,mal=()=>{if(ER!==me)return;const D=me.v.duration;if(D)w.forEach(x=>{const m=document.createElement('span');m.className='fxw';m.style.left=100*x.a/D+'%';m.style.width=100*(x.b-x.a)/D+'%';$('erShots').append(m)})};if(!me)return;me.v.readyState>=1?mal():me.v.addEventListener('loadedmetadata',mal,{once:true})}
+function wirkUI(r){const a=wirkArt(r),c=$('wirkCol');document.querySelectorAll('#wirkBtns button').forEach(b=>{b.classList.toggle('on',b.dataset.a===a);if(b.dataset.a==='passend')b.textContent=a==='passend'?'Passend ↻':'Passend'});wirkWoUI(r);document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===r.mosh));
+ $('moshBtns').hidden=a==='aus'||a==='passend';c.hidden=!r.wirk||a==='aus'||a==='passend'||FXC[a].length<2;c.className=fxArten(a)?'seg fxseg':'fxcols';c.innerHTML='';if(!c.hidden)FXC[a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className=(f?'fxc':'')+(k===r.wirk.c?' on':'');if(f){b.title=FXCN[k];b.style.background=f}else b.textContent=FXCN[k];b.onclick=()=>{if(curInfo&&k!==curInfo.wirk.c)relook({mosh:curInfo.mosh,wirk:{a,c:k}})};c.appendChild(b)})}
+document.querySelectorAll('#wirkBtns button').forEach(b=>b.onclick=()=>{const a=b.dataset.a,m=curInfo&&curInfo.mosh||'aus';if(!curInfo)return;if(a==='passend')return relook({mosh:'passt',wirk:{auto:wirkArt(curInfo)===a?(curInfo.wirk&&curInfo.wirk.auto||0)+1:0}});if(a===wirkArt(curInfo))return;relook(a==='aus'?{mosh:'aus'}:{mosh:m==='aus'?a==='akzente'?'oft':'drop':m==='passt'?'oft':m,wirk:a==='mosh'?null:{a}})});
 document.querySelectorAll('#moshBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.m!==curInfo.mosh)relook({mosh:b.dataset.m,wirk:curInfo.wirk||null})});
 $('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;

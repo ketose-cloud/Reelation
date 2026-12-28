@@ -416,9 +416,23 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
-    stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
+    note, o["_wo"] = None, []
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+        job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
+        note = passt_mass(picks, grid, drop, o)
+    if note and o["mosh"] == "passt":
+        o["wirk"], stellen = passt_plan(picks, grid, drop, note, o.get("wirk") or {})
+        wahl = wirk_wahl(o["wirk"])
+    else:
+        stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl, note and (lambda f: note(wahl[0] if wahl else "mosh", f)))   # v2.71: Datamosh
+    if note:
+        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else akz_grund(w_, note, g) if w_[0] == "akzente" else note(wahl[0] if wahl else "mosh", a)[2]}
+                    for a, b, w_, g in stellen]
     if stellen:
-        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, " " + w_[1] if w_[0] == "akzente" else "") for a, b, w_, _ in stellen), tag))
+        def dazu(k, w_):
+            t = o["_wo"][k]["t"] if o["_wo"] else AKZ_NAMEN.get(w_[1], "") if w_[0] == "akzente" else ""
+            return " (%s)" % t if t else ""
+        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, dazu(k, w_)) for k, (a, b, w_, _) in enumerate(stellen)), tag))
     fahrt = trans if wahl and wahl[0] != "akzente" else mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals

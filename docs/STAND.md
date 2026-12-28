@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.91
+# Stand 28.12.2026 – v2.92
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.91 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.92 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,9 +12,13 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
-## Neu in v2.91
-- Bild-Effekt „Akzente“ aus Gabriels Aufnahme vom 27.12. (`56_akzente.py`): kurz auf dem Schnitt, sieben Arten im Wechsel. Knopf „Effekt“ neben dem Video, im Mini je Stück.
+## Neu in v2.92
+- Bild-Effekt „Akzente“ aus Gabriels Aufnahme vom 27.12. (`56_akzente.py`): kurz auf dem Schnitt, sieben Arten im Wechsel. Knopf „Effekt“ neben dem Video, im Mini je Stück; „Passend“ kann sie vorschlagen.
 - Von ihm erfahren: welche Arten bleiben, ob „Öfter“ dezent genug ist.
+
+## Neu in v2.91
+- Effekt „Passend“: sucht Effekt und Stellen nach Bild und Song aus, nochmal tippen = nächste Idee. Stellen stehen mit Grund darunter und sind anklickbar.
+- Offen: Urteil von ihm an echten Clips; die Schwellen in `passt_bild()` sind nur an Testclips abgestimmt (im Log steht „PASSEND: …“ mit allen Punkten).
 
 ## Neu in v2.90
 - Text-Stil „Sternchen“ nach Gabriels Bild, mit eigener Schrift (`schriften/`, gebaut mit `scripts/schrift_sternchen.py`). Auf dem Mac noch nicht gesehen.

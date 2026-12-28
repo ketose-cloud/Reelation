@@ -7,7 +7,7 @@
 # floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
 # Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
 MOSH_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
@@ -239,17 +239,18 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     return n
 
 
-def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
+def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
-    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
+    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.91): Bild und Song
+    entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
     if wahl_ and wahl_[0] == "akzente":
-        return akz_stellen(picks, grid, drop, stufe, wahl_[1])
+        return akz_stellen(picks, grid, drop, stufe, wahl_[1], note)
     if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
-        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
+        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe, None, note)]
     F, S = [0], []                                        # S = Schnitte zu einem anderen Clip: ein Video, das in sich selbst fließt, sieht nach nichts aus
     for i, p in enumerate(picks):
         if i and p.get("path") != picks[i - 1].get("path"):
@@ -273,6 +274,8 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         von = [f for f in S if N - f >= 24 and f not in dunkel] or S
     D = int(round(drop * 30)) if drop else 0
     haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else None
+    if note and (haupt is None or stufe == "passt"):
+        haupt = max(von, key=lambda f: note(f)[0] * (1.0 if 20 <= f <= N - 40 else .5))
     if haupt is None:                                     # kein Drop: der Schnitt am Taktanfang, der am nächsten an der Mitte liegt
         takt = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
         haupt = min(von, key=lambda f: abs(f - 0.45 * N) + (0 if takt(f) else 45))
@@ -285,7 +288,15 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         return N if N - x < 12 else x
     aus = [(haupt, ende(haupt, 80 if S else 50), "beides" if S else "ziehen", innen)]
     if stufe != "drop":
-        for f in sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1):
+        reihe = sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1)
+        if note:                                          # die besten zuerst; wo das Bild den Effekt nicht trägt, bleibt es sauber
+            reihe = sorted(von, key=lambda f: -note(f)[0])
+        viel = max(1, int(round(N / 210.0)))              # „passend“: höchstens alle 7 s einer, sonst nutzt er sich ab
+        for f in reihe:
+            if stufe == "passt" and len(aus) >= viel:
+                break
+            if note and note(f)[1] < PASST_AB and (stufe == "passt" or len(aus) >= max(2, viel)):      # „öfter“ heißt aber mindestens so oft
+                continue
             e = ende(f, 50 if S else 40)
             if f >= 20 and all(e + 30 <= a or f >= b + 30 for a, b, _, _ in aus):       # dazwischen ist das Bild kurz sauber
                 aus.append((f, e, "schmelzen" if S else "ziehen", innen))

@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Akzente (v2.91)
+# ---------------------------------------------------------------- Akzente (v2.92)
 # Nachricht 27.12. + Aufnahme: „so subtle … von der Unterschiedlichkeit, was man so machen kann“. Im Beispiel läuft das Bild fast immer sauber, nur auf
 # einem Schnitt oder Schlag passiert für eine halbe Sekunde etwas, und jedes Mal etwas anderes. Genau das ist hier ein „Akzent“:
 #   zug     – das Bild reißt am Motiv auf und zieht es in die Breite (aus dem Auto wird eine Stretchlimo), dann federt es zurück
@@ -10,6 +10,7 @@
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
+AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95}      # Sekunden nach dem Treffer
 AKZ_PAUSE = 1.25              # Sekunden bis zum nächsten Treffer mitten in einer Einstellung
@@ -46,9 +47,19 @@ def akz_passt(art, m):
     return True
 
 
-def akz_stellen(picks, grid, drop, stufe, art, fps=30):
+def akz_bild(m, vor):
+    """Für „Passend“: Akzente sitzen auf jedem Schnitt ganz gut, aber nie so gut wie ein Effekt, der genau zum Bild passt. → (Punkte, Grund)"""
+    return (.55 if vor else .38), ""
+
+
+def akz_grund(w_, note, g):
+    return " · ".join(x for x in (AKZ_NAMEN[w_[1]], note("akzente", g[0])[2]) if x)
+
+
+def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
     """Video + Text, Squash: jeder Treffer ist eine eigene kurze Stelle [(erstes Bild, Ende-Bild, ("akzente", Art), [Schnitt])] wie bei mosh_stellen().
-    Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt."""
+    Drop = einer, Öfter = alle paar Sekunden einer, Immer = auf jedem Schnitt, der Luft lässt,
+    Passend = wie Öfter, aber nur, wo auch der Song einen Grund gibt (note = passt_mass())."""
     F = [0]
     for p in picks:
         F.append(F[-1] + int(round(p["L"] * fps)))
@@ -63,10 +74,14 @@ def akz_stellen(picks, grid, drop, stufe, art, fps=30):
     eins = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
     D = int(round(drop * fps)) if drop else 0
     haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else min(von, key=lambda f: abs(f - .45 * N) + (0 if eins(f) else 45))
+    if note and (stufe == "passt" or not D):
+        haupt = max(von, key=lambda f: note(f)[0] * (1.0 if 20 <= f <= N - 40 else .5))
     T = [haupt]
     if stufe != "drop":
-        luft = (4.0 if stufe == "oft" else 1.3) * fps
-        for f in sorted(von, key=lambda f: (not eins(f), f)) if stufe == "oft" else von:
+        luft = (1.3 if stufe == "voll" else 4.0) * fps
+        for f in von if stufe == "voll" else sorted(von, key=(lambda f: (-note(f)[0], f)) if note else lambda f: (not eins(f), f)):
+            if stufe == "passt" and note(f)[0] < .55 * note(f)[1]:
+                continue
             if all(abs(f - t) >= luft for t in T):
                 T.append(f)
     T.sort()

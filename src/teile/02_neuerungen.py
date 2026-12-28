@@ -1,7 +1,11 @@
 CHANGELOG = [
-    ("2.91", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
+    ("2.92", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
               "„Im Wechsel“ nimmt jedes Mal eine andere Art und lässt weg, was zum Bild nicht passt. „Öfter“ setzt alle paar Sekunden einen Akzent, du kannst auch eine Art fest wählen",
-              "Akzente gibt es auch im Mini-Musikvideo, je Stück"]),
+              "Akzente gibt es auch im Mini-Musikvideo, je Stück, und „Passend“ kann sie vorschlagen"]),
+    ("2.91", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
+              "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
+              "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",
+              "Auch „Drop“ und „Öfter“ achten jetzt darauf, ob das Bild den Effekt trägt"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
