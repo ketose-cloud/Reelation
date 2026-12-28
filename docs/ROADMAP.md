@@ -747,6 +747,12 @@
 - [x] Effekte nach Bild und Song setzen statt nur nach Takt (v2.91, „Passend“)
 - [ ] „Passend“ an seinen Berichten nachstellen: Welche Vorschläge behält er, welche tippt er weg? (`PASSEND:` im Log)
 
+## v2.94 – Mix und neuer Datamosh (2026-12-28)
+- [x] „Mix“ setzt mehrere passende Effekte kurz hintereinander, einzelne Effekte eingeklappt
+- [x] Datamosh: Motiv sofort in alten Farben, kurz, heilt Block für Block aus, Probe-Rechnung je Stelle
+- [ ] Punkte im fertigen Video selbst setzen, verschieben, löschen, ändern – mit kleiner Vorschau je Effekt
+- [ ] An seinen Clips prüfen (`MIX` im Log), Rechenzeit der Proben auf dem Mac
+
 ## v2.92 – Akzente (2026-12-28)
 - [x] Sieben kurze Akzente auf Schnitten, im Wechsel und passend zu Helligkeit, Kontrast und Farbe
 - [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)

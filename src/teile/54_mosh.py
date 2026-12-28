@@ -7,10 +7,12 @@
 # floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
 # Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt"}
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt", "mix": "Mix"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
-MOSH_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_VER = 3                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_ZEICHNEN = 12          # v2.94: so viele Bilder lang zeichnet sich das neue Motiv ins alte Bild
+MOSH_HEILEN = 14            # v2.94: so viele Bilder lang setzt sich danach Block für Block das saubere Bild durch
 MOSH_X264 = ("ref=1:bframes=0:keyint=infinite:scenecut=0:weightp=0:threads=1:slices=1:sliced-threads=0:mbtree=0:rc-lookahead=0:"
              "me=umh:subme=7:merange=48:partitions=all")          # jedes Bild baut nur auf dem Bild direkt davor auf → Bilder lassen sich umhängen
 
@@ -97,7 +99,7 @@ def mosh_folge(n, art, regung, fps=30.0):
     """Welches Bewegungs-Bild an welcher Stelle steht. „Ziehen“ hält das bewegteste Bild fest und springt danach zurück in die Zeit –
     die Einstellung bleibt so synchron zum Song. Bei langen Einstellungen alle ~2,2 s wieder."""
     f = list(range(n))
-    if art == "schmelzen" or n < 8:
+    if art in ("schmelzen", "malen") or n < 8:
         return f
     t = 0
     while n - t >= 0.4 * fps or t == 0:
@@ -112,9 +114,11 @@ def mosh_folge(n, art, regung, fps=30.0):
     return f
 
 
-def mosh_strom(basis, szenen, art, w, h, fps=30.0):
+def mosh_strom(basis, szenen, art, w, h, fps=30.0, malen=False):
     """basis = (ffmpeg-Eingabe, Filter) des Bilds, das zerfließt; szenen = [(Eingabe, Filter, Bilder)]. → Rohstrom: erst das Ausgangsbild
-    (gehört nicht zum Ergebnis), dann genau so viele Bilder, wie die Szenen zusammen haben."""
+    (gehört nicht zum Ergebnis), dann genau so viele Bilder, wie die Szenen zusammen haben.
+    malen (v2.94): Bewegt sich im neuen Clip wenig, blieb das alte Bild einfach stehen. Jetzt fängt der neue
+    Clip unscharf an und wird scharf: Seine Umrisse stecken dadurch in der Bewegung und malen sich sofort in die alten Farben."""
     sps, pps, b0, bits = _mosh_bilder(_mosh_roh(basis[0], basis[1], w, h, 1, 12))
     aus, nr = [sps, pps, b0[0]], 0
 
@@ -123,10 +127,18 @@ def mosh_strom(basis, szenen, art, w, h, fps=30.0):
         reg = _mosh_regung(ein, vf, n)
         still = sum(reg) / max(1, len(reg)) < MOSH_STILL
         vf = (vf + "," if vf else "") + "hqdn3d=3:2:5:4"      # Korn weg: sonst hält der Encoder Rauschen für Bewegung und das Bild wird schmutzig
-        if still:                                         # steht fast still → es gibt nichts, was schieben könnte: eine Kamera schwankt mit,
+        if still and malen:                               # v2.94: Kamera fährt zurück und kommt genau im sauberen Bild an, dann passt am Ende alles aufeinander
+            e = max(8, min(n - MOSH_HEILEN, int(1.4 * fps)))
+            vf += (",scale=%d:%d,setsar=1,zoompan=z='1+0.24*pow(max(0,1-on/%d),1.4)':d=1:x='(iw-iw/zoom)*(0.5%s0.3*sin(on/%d*3))':y='(ih-ih/zoom)*0.45':s=%dx%d:fps=%.4f"
+                   % (w * 2, h * 2, e, "-+"[k % 2], e, w, h, fps))
+        elif still:                                       # steht fast still → es gibt nichts, was schieben könnte: eine Kamera schwankt mit,
             # so zeichnen sich die Umrisse des neuen Bilds ins alte
             vf += (",scale=%d:%d,setsar=1,zoompan=z=1.3:d=1:x='(iw-iw/zoom)*(0.5%s0.5*sin(on*2*PI/%.1f))':y='(ih-ih/zoom)*(0.5+0.2*sin(on*2*PI/%.1f))':s=%dx%d:fps=%.4f,gblur=sigma=%.2f"
                    % (w * 2, h * 2, "-+"[k % 2], 1.5 * fps, 2.4 * fps, w, h, fps, 3 * min(w, h) / 864.0))     # weich, sonst zeichnet jedes Blatt Schmutz ins alte Bild
+        if malen:
+            z = max(2, min(MOSH_ZEICHNEN, n // 2))
+            vf += (",scale=%d:%d:flags=area,setsar=1,format=yuv420p,split[scharf][x];[x]gblur=sigma=%.1f[weich];[scharf][weich]blend=all_expr='A+(B-A)*max(0,1-N/%d)':shortest=1"
+                   % (w, h, 18 * min(w, h) / 864.0, z))
         return reg, _mosh_bilder(_mosh_roh(ein, vf, w, h, n, 30))
     with ThreadPoolExecutor(4) as ex:
         fertig = list(ex.map(eine, range(len(szenen))))
@@ -159,6 +171,37 @@ def mosh_dekoder(strom, W, H, fps_txt="30"):
     return p
 
 
+class MoshHeilen:
+    """v2.94: Am Ende springt das Bild nicht mehr zurück, sondern das saubere setzt sich Block für Block durch – zuerst da, wo im neuen Bild etwas ist."""
+
+    def __init__(self, W, H, n):
+        self.W, self.H, self.n, self.rang = W, H, n, None
+
+    def __call__(self, zer, klar, k):
+        """k = 0 … n−1; beide Bilder yuv420p als Bytes."""
+        np = lazy_import("numpy", ["numpy"])
+        W, H = self.W, self.H
+        q = max(8, int(round(min(W, H) / 108.0)) * 2)     # Blöcke so groß wie beim Rechnen
+        a, b = np.frombuffer(zer, np.uint8).copy(), np.frombuffer(klar, np.uint8)
+        yi, xi = np.arange(H) // q, np.arange(W) // q
+        if self.rang is None:
+            y = b[:W * H].reshape(H, W)[::4, ::4].astype(np.float32)
+            d = np.zeros_like(y)
+            d[:, 1:] += np.abs(np.diff(y, axis=1))
+            d[1:] += np.abs(np.diff(y, axis=0))
+            h, w = yi[-1] + 1, xi[-1] + 1
+            d = _w_weich(_fx_resize(d, w, h), 2)
+            r = np.argsort(np.argsort(d.ravel())).reshape(h, w) / float(h * w)
+            z = _w_feld(h, w, 7, 7, W + H) * .6 + np.random.default_rng(5).random((h, w)) * .4
+            z = .55 * (1 - r) + .45 * z
+            self.rang = np.argsort(np.argsort(z.ravel())).reshape(h, w) / float(h * w)
+        an = self.rang < ((k + 1.0) / (self.n + 1)) ** 1.3
+        for von, (h, w), m in ((0, (H, W), an[yi][:, xi]), (W * H, (H // 2, W // 2), an[yi[::2]][:, xi[::2]]), (W * H * 5 // 4, (H // 2, W // 2), an[yi[::2]][:, xi[::2]])):
+            t = slice(von, von + h * w)
+            a[t] = np.where(m[:h, :w].ravel(), b[t], a[t])
+        return a.tobytes()
+
+
 def farb_angaben(path):
     """Farb-Kennzeichnung eines Videos als ffmpeg-Angaben – durch den Rohbild-Umweg geht sie sonst verloren."""
     t = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).stderr.decode("utf-8", "ignore")
@@ -175,7 +218,7 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text=""):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen."""
@@ -184,7 +227,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     w, h = mosh_mass(W, H)
     gr = W * H * 3 // 2
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / fps[1]), "-i", src]
-    ev, farbe = {}, farb_angaben(src)
+    ev, heil, farbe = {}, {}, farb_angaben(src)
     for k, (a, b, art, gz) in enumerate(ereignisse):
         glas = None
         if art[0] == "brechung":                          # v2.75: das Glas ist der Clip davor, sonst eine Stelle weit weg im Video
@@ -194,8 +237,11 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
+        if art == "malen":                                # v2.94: heilt von selbst aus, außer am Ende steht ohnehin ein Schnitt
+            z = min(MOSH_HEILEN, (b - a) // 3)
+            heil[a] = (b - z, MoshHeilen(W, H, z))
         basis = a - 1 if a > 0 else 0
-        strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1])
+        strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1], malen=art == "malen" or malen and art != "ziehen")
         ev[a] = (b, lambda strom=strom: mosh_dekoder(strom, W, H, fps[0]))
         say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
     fc, cur = filt or ([], "[0:v]")
@@ -205,7 +251,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
                           ["-i", "-", "-i", src] + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
                           ["-map", "1:a?", "-c:a", "copy", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
                           + farbe + ["-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
-    n, bis, dek, fehlt = 0, -1, None, 0
+    n, bis, dek, fehlt, hl = 0, -1, None, 0, None
     try:
         while True:
             x = rd.stdout.read(gr)
@@ -215,11 +261,12 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
                 if dek:
                     dek.kill()
                 bis = ev[n][0]
+                hl = heil.get(n)
                 dek = ev.pop(n)[1]()
             if n < bis:
                 y = dek.stdout.read(gr)
                 if len(y) == gr:
-                    x = y
+                    x = hl[1](y, x, n - hl[0]) if hl and n >= hl[0] else y
                 else:
                     fehlt += 1
             wr.stdin.write(x)
@@ -399,7 +446,7 @@ def mosh_stueck(t):
     else:
         basis = _mosh_ein(t["vor"] or t["q"], 1, t["fpsT"])
     art = t["art"] if t["vor"] else "ziehen"              # nichts davor (erstes Stück, gleicher Clip läuft weiter) → nur ziehen
-    mosh_datei(t, mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"]), W, H, t["fpsT"]), art, t0)
+    mosh_datei(t, mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"], malen=art != "ziehen"), W, H, t["fpsT"]), art, t0)
 
 
 def mosh_datei(t, dek, art, t0):

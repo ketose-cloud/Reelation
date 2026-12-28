@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("2.94", ["Neu bei Effekt: „Mix“. Ein Tipp, und Reelation setzt mehrere passende Effekte in dein Video, jeden nur kurz, mit sauberem Bild dazwischen. Nochmal tippen = andere Idee",
+              "Datamosh ist neu gemacht: Das neue Motiv taucht sofort in den Farben des alten Bilds auf, bleibt etwa anderthalb Sekunden und wird dann Block für Block sauber",
+              "Reelation rechnet jeden Datamosh erst klein zur Probe. Wird es nur Matsch oder passiert nichts, kommt im Mix dort kein Datamosh hin",
+              "Aufgeräumt: Vorn stehen nur noch „Aus“ und „Mix“, alles andere findest du unter „Einzelne Effekte“. In der Liste steht jetzt, welcher Effekt wo sitzt"]),
     ("2.93", ["„Sternchen“ ist jetzt gotisch: eigene spitze Pixel-Schrift statt der Serifen, etwas größer und gut lesbar",
               "Neben Sternen sitzen jetzt auch Kreuze, Monde, Herzen, Fledermäuse, Falter und Rauten an den Buchstaben, bei jeder Zeile anders verteilt",
               "Die Symbole flackern leicht, jedes für sich. Die Schrift selbst bleibt ruhig stehen"]),

@@ -41,4 +41,5 @@
 #erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
 #wirkWo{display:flex;flex-direction:column;gap:6px;margin-top:10px}#wirkWo[hidden]{display:none}#wirkWo>b{font-size:14px}
 #wirkWo button{width:100%;min-height:36px;margin:0;padding:6px 10px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;text-align:left;justify-content:flex-start}
+#wirkWo em{flex:none;font-style:normal;font-weight:650}#wirkWo s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;color:var(--mut)}#mixBtns{grid-template-columns:1fr 1fr}#wirkMehr{margin-top:12px}#wirkMehr[open]>summary{margin-bottom:10px}
 #wirkWo i{flex:none;font:600 12px/1 ui-monospace,Menlo,monospace;color:var(--acc)}

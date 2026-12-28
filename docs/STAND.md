@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.93
+# Stand 28.12.2026 – v2.94
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.93 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.94 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.94
+- Knopf „Mix“ (`57_mix.py`): je 9 s höchstens ein großer Effekt (jeder nur einmal), dazwischen Akzente, dazwischen sauberes Bild. Nochmal tippen = andere Idee. Ersetzt „Passend“; alte Videos damit bleiben, wie sie sind. Einzelne Effekte sind eingeklappt.
+- Datamosh neu (`mosh_strom(malen=True)`, `MoshHeilen`) und je Stelle vorher klein zur Probe gerechnet (`mosh_probe()`).
+- Als Nächstes: Punkte im fertigen Video selbst setzen, verschieben, löschen, mit kleiner Vorschau je Effekt. Die Punkte stehen dafür schon einzeln im Rezept (`o.wirk.p`).
+- Von ihm erfahren: passt die Auswahl an seinen Clips? Im Log steht „MIX n: …“ mit den Punktzahlen.
 
 ## Neu in v2.93
 - „Sternchen“ gotisch, mit acht Symbolen, die leicht flackern (nur die Symbole). Auf dem Mac noch nicht gesehen.

@@ -12,7 +12,7 @@ PASST_AB = 0.34             # so gut muss ein Bild zum Effekt passen, sonst blei
 def bild_mass(p):
     """Eine Einstellung in Zahlen (alle 0…1), steht danach im Rezept. None, wenn sie sich nicht lesen lässt."""
     at = [os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 2)]
-    if (p.get("mass") or {}).get("at") == at:
+    if (p.get("mass") or {}).get("at") == at and "frueh" in p["mass"]:
         return p["mass"]
     np = lazy_import("numpy", ["numpy"])
     crop, S, fps = p["c"].get("crop"), 96, 10
@@ -41,7 +41,7 @@ def bild_mass(p):
     p["mass"] = {"at": at, "breit": round(float(wo.mean()), 3), "stark": round(float(np.clip(np.percentile(d, 92) / .12, 0, 1)), 3),
                  "struktur": round(float(np.clip(st.mean() / .11, 0, 1)), 3), "ruhig": round(float((st[n // 2] < .022).mean()), 3),
                  "haut": round(haut if .02 < haut < .5 else 0.0, 3), "umriss": round(float(hoch.mean() * min(1.0, 3.2 * min((ymid < .5).mean(), (ymid >= .5).mean()))), 3),
-                 "hell": round(float(m.mean()), 3), "farbe": [round(float(v), 3) for v in (bunt.mean(0) if len(bunt) > 180 else m.mean((0, 1)))],
+                 "hell": round(float(m.mean()), 3), "frueh": round(float(np.clip((np.percentile(d[:14], 92, axis=(1, 2)) - .01) / .03, 0, 1).mean()), 3), "farbe": [round(float(v), 3) for v in (bunt.mean(0) if len(bunt) > 180 else m.mean((0, 1)))],
                  "satt": round(float(satt.mean()), 3), "ende": [round(float(v), 3) for v in a[-1].mean((0, 1))], "anfang": [round(float(v), 3) for v in a[0].mean((0, 1))]}
     return p["mass"]
 

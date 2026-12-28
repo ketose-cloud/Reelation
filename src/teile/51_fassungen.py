@@ -25,11 +25,19 @@ def hist_path(name):
     return os.path.join(TMP, "hist_" + os.path.basename(name)[:-4] + ".json")
 
 
+def wirk_titel(o, davor=""):
+    """„Datamosh am Drop“, „Mix“ oder nichts – für Verlauf und Meldungen."""
+    m = o.get("mosh")
+    if m not in MOSH_STUFEN:
+        return ""
+    return davor + ("Mix" if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
+
+
 def hist_sig(rec):
     t = (rec.get("o") or {}).get("_tausch")              # v2.56: getauschte Einstellungen sind eine eigene Fassung
     m = (rec.get("o") or {}).get("mosh")                 # v2.71: Datamosh auch
     w = wirk_wahl((rec.get("o") or {}).get("wirk"))
-    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else []) + (["mosh " + m + (" %s/%s" % w if w else "")] if m else [])
+    return [rec.get("seed"), rec.get("look"), rec.get("cut") or "normal"] + ([t] if t else []) + (["mosh " + m + (" %s/%s" % w if w else " %s" % zlib.crc32(json.dumps(((rec.get("o") or {}).get("wirk") or {}).get("p") or []).encode()) if m == "mix" else "")] if m else [])
 
 
 def hist_id(rec):
@@ -119,7 +127,7 @@ def hist_list(name):
         r = e.get("rec") or {}
         if cur and hist_sig(r) == hist_sig(cur):
             continue
-        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")) + (" · " + WIRK_NAMEN[(wirk_wahl((r.get("o") or {}).get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[(r.get("o") or {}).get("mosh")] if (r.get("o") or {}).get("mosh") in MOSH_STUFEN else ""),
+        out.append({"id": e.get("id"), "look": LOOK_NAMES.get(r.get("look"), r.get("look")) + wirk_titel(r.get("o") or {}, " · "),
                     "cut": CUT_NAMES.get(r.get("cut") or "normal", r.get("cut")), "t": time.strftime("%H:%M", time.localtime(e.get("t") or 0)),
                     "n": len(r.get("picks") or [])})
     return out
@@ -169,11 +177,14 @@ def relook(job):
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
-        vorher = rec["o"].get("wirk") if rec["o"].get("mosh") == "passt" else None
+        vorher = rec["o"].get("wirk") if rec["o"].get("mosh") in ("passt", "mix") and rec["o"].get("mosh") == mosh else None
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
-        rec["o"]["_passt"] = 1                           # v2.91: ab hier zählen Bild und Song
+        rec["o"]["_passt"] = 2                           # v2.91: ab hier zählen Bild und Song
+        if rec["o"]["mosh"] == "mix":                    # v2.94: „alt“ = was die Vorschläge davor hatten
+            x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
+            rec["o"]["wirk"] = dict({k: v for k, v in (vorher or {}).items() if k in ("sig", "alt")}, auto=max(0, int(x.get("auto") or 0)))
         if rec["o"]["mosh"] == "passt":
             x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
             n = max(0, int(x.get("auto") or 0))
@@ -231,7 +242,7 @@ def relook(job):
     elif tausch:
         job.say("%d %s getauscht – der Rest bleibt" % (len(tausch), "Einstellung" if len(tausch) == 1 else "Einstellungen"), 5)
     elif mosh is not None and not want and not ent and not first and look == old["look"]:
-        job.say("%s %s (gleiche Schnitte)" % (WIRK_NAMEN[(wirk_wahl(rec["o"].get("wirk")) or ("mosh",))[0]] if rec["o"].get("mosh") else "Effekt", MOSH_STUFEN.get(mosh, "aus")), 5)
+        job.say("%s (gleiche Schnitte)" % (wirk_titel(rec["o"]) or "Effekt aus"), 5)
     elif first:
         job.say("Erste Fassung zurück (aus dem Protokoll nachgebaut): %s · %s" % (CUT_NAMES.get(cut, cut), LOOK_NAMES.get(look, look)), 5)
     elif want:
