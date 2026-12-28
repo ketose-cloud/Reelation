@@ -49,10 +49,17 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.90"
+VERSION = "2.92"
 
 
 CHANGELOG = [
+    ("2.92", ["„Sternchen“ ist jetzt gotisch: eigene spitze Pixel-Schrift statt der Serifen, etwas größer und gut lesbar",
+              "Neben Sternen sitzen jetzt auch Kreuze, Monde, Herzen, Fledermäuse, Falter und Rauten an den Buchstaben, bei jeder Zeile anders verteilt",
+              "Die Symbole flackern leicht, jedes für sich. Die Schrift selbst bleibt ruhig stehen"]),
+    ("2.91", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
+              "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
+              "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",
+              "Auch „Drop“ und „Öfter“ achten jetzt darauf, ob das Bild den Effekt trägt"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),
@@ -6936,9 +6943,19 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if dry:
         return
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
-    stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl)   # v2.71: Datamosh
+    note, o["_wo"] = None, []
+    if o.get("mosh") in MOSH_STUFEN and o.get("_passt"):  # v2.91: Bild und Song entscheiden, wo es passt (Rezepte von früher: wie damals)
+        job.say("  Sucht, wo der Effekt hinpasst …%s" % tag)
+        note = passt_mass(picks, grid, drop, o)
+    if note and o["mosh"] == "passt":
+        o["wirk"], stellen = passt_plan(picks, grid, drop, note, o.get("wirk") or {})
+        wahl = wirk_wahl(o["wirk"])
+    else:
+        stellen = mosh_stellen(picks, grid, drop, o.get("mosh"), wahl, note and (lambda f: note(wahl[0] if wahl else "mosh", f)))   # v2.71: Datamosh
+    if note:
+        o["_wo"] = [{"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "t": "" if o["mosh"] == "voll" else note(wahl[0] if wahl else "mosh", a)[2]} for a, b, _, _ in stellen]
     if stellen:
-        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s" % (a / 30.0, b / 30.0) for a, b, _, _ in stellen), tag))
+        job.say("  %s %s: %s%s" % (WIRK_NAMEN[wahl[0] if wahl else "mosh"], MOSH_STUFEN[o["mosh"]], ", ".join("%.1f–%.1f s%s" % (a / 30.0, b / 30.0, " (%s)" % o["_wo"][k]["t"] if o["_wo"] and o["_wo"][k]["t"] else "") for k, (a, b, _, _) in enumerate(stellen)), tag))
     fahrt = trans if wahl else mosh_ohne_fahrt(trans, picks, stellen)         # `trans` bleibt im Rezept, damit „Datamosh aus“ alles zurückbringt
     os.makedirs(work, exist_ok=True)
     eigen = bool(fest) or not seed_given                  # alte Rezepte (vor v2.56) rechnen weiter wie damals
@@ -7209,14 +7226,21 @@ def relook(job):
         rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
                               **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
         if want:
-            rec["o"]["mosh"], rec["o"]["wirk"] = (er.get("o") or {}).get("mosh"), (er.get("o") or {}).get("wirk")
+            for k in ("mosh", "wirk", "_passt"):
+                rec["o"][k] = (er.get("o") or {}).get(k)
         else:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
+        vorher = rec["o"].get("wirk") if rec["o"].get("mosh") == "passt" else None
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
+        rec["o"]["_passt"] = 1                           # v2.91: ab hier zählen Bild und Song
+        if rec["o"]["mosh"] == "passt":
+            x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
+            n = max(0, int(x.get("auto") or 0))
+            rec["o"]["wirk"] = dict({k: v for k, v in (vorher or {}).items() if k in ("sig", "reihe")} if n else {}, auto=n)
     tausch = job.opts.get("tausch") or []
     if tausch:
         if not _tausch_rez(name):
@@ -7340,7 +7364,7 @@ def look_previews(name):
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None,
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],
@@ -7901,7 +7925,7 @@ def tausch_anwenden(rec, liste):
 # floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
 # Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
-MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer"}
+MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
 MOSH_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
@@ -8133,15 +8157,16 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     return n
 
 
-def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
+def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     """Wo es im geschnittenen Video zerfließt → [(erstes Bild, Ende-Bild, Art, Szenengrenzen)]. Beginnt immer auf einem Schnitt mit neuem
-    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück."""
+    Clip und endet auf einem Schnitt oder Schlag: das saubere Bild springt dann im Takt zurück. note = passt_mass() (v2.91): Bild und Song
+    entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
     if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
-        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe)]
+        return [(a, b, wahl_, []) for a, b, _, _ in mosh_stellen(picks, grid, drop, stufe, None, note)]
     F, S = [0], []                                        # S = Schnitte zu einem anderen Clip: ein Video, das in sich selbst fließt, sieht nach nichts aus
     for i, p in enumerate(picks):
         if i and p.get("path") != picks[i - 1].get("path"):
@@ -8165,6 +8190,8 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         von = [f for f in S if N - f >= 24 and f not in dunkel] or S
     D = int(round(drop * 30)) if drop else 0
     haupt = min(von, key=lambda f: abs(f - D)) if D and min(abs(f - D) for f in von) <= 45 else None
+    if note and (haupt is None or stufe == "passt"):
+        haupt = max(von, key=lambda f: note(f)[0] * (1.0 if 20 <= f <= N - 40 else .5))
     if haupt is None:                                     # kein Drop: der Schnitt am Taktanfang, der am nächsten an der Mitte liegt
         takt = lambda f: bool(downs) and min(abs(f - d) for d in downs) <= 4
         haupt = min(von, key=lambda f: abs(f - 0.45 * N) + (0 if takt(f) else 45))
@@ -8177,7 +8204,15 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None):
         return N if N - x < 12 else x
     aus = [(haupt, ende(haupt, 80 if S else 50), "beides" if S else "ziehen", innen)]
     if stufe != "drop":
-        for f in sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1):
+        reihe = sorted(von, key=lambda f: 0 if downs and min(abs(f - d) for d in downs) <= 4 else 1)
+        if note:                                          # die besten zuerst; wo das Bild den Effekt nicht trägt, bleibt es sauber
+            reihe = sorted(von, key=lambda f: -note(f)[0])
+        viel = max(1, int(round(N / 210.0)))              # „passend“: höchstens alle 7 s einer, sonst nutzt er sich ab
+        for f in reihe:
+            if stufe == "passt" and len(aus) >= viel:
+                break
+            if note and note(f)[1] < PASST_AB and (stufe == "passt" or len(aus) >= max(2, viel)):      # „öfter“ heißt aber mindestens so oft
+                continue
             e = ende(f, 50 if S else 40)
             if f >= 20 and all(e + 30 <= a or f >= b + 30 for a, b, _, _ in aus):       # dazwischen ist das Bild kurz sauber
                 aus.append((f, e, "schmelzen" if S else "ziehen", innen))
@@ -8872,6 +8907,187 @@ def wirk_bild(frames, art, farbe, text=""):
     bio = io.BytesIO()
     Image.fromarray((w.mal(frames[-1], x, 7) * 255 + .5).astype(np.uint8)).save(bio, "JPEG", quality=88)
     return bio.getvalue()
+
+
+# ---------------------------------------------------------------- Welcher Effekt passt wohin? (v2.91)
+# Nachricht 27.12.: „man hat noch das Gefühl, dass der einfach irgendwas macht“ – selbst setzen will er die Stellen aber nicht. Bisher zählte nur der
+# Takt: Das Bild spielte weder bei der Stelle noch beim Effekt eine Rolle. Jetzt wird jede Einstellung gemessen (was bewegt sich, wie viel vom Bild, wie viele
+# Umrisse, ruhige Flächen, Haut, Farben) und der Song an jedem Schnitt (Drop, Taktanfang, wird es lauter). Eine Stelle braucht beides.
+# Sein gutes Beispiel ist Wasser, das ins nächste Bild fließt: überall Bewegung und Struktur → Datamosh.
+PASST_ARTEN = ("mosh", "riss", "punkte", "zeichen", "brechung", "bewegung", "dreiton")
+# Neue Effekte anhängen: Schlüssel in PASST_ARTEN und hier eine Regel fn(m, vor) → (Punkte 0…1, Grund in ein paar Worten); m/vor = bild_mass()
+PASST_REGEL = {}
+PASST_AB = 0.34             # so gut muss ein Bild zum Effekt passen, sonst bleibt die Stelle frei
+
+
+def bild_mass(p):
+    """Eine Einstellung in Zahlen (alle 0…1), steht danach im Rezept. None, wenn sie sich nicht lesen lässt."""
+    at = [os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 2)]
+    if (p.get("mass") or {}).get("at") == at:
+        return p["mass"]
+    np = lazy_import("numpy", ["numpy"])
+    crop, S, fps = p["c"].get("crop"), 96, 10
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=rgb24" % (fps, S, S)
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0.0, p["start"]), "-t", "%.2f" % min(3.0, max(0.5, p["L"] * p.get("speed", 1.0))), "-i", p["path"],
+                        "-an", "-vf", vf, "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    n = len(r) // (S * S * 3)
+    if n < 3:
+        return None
+    a = np.frombuffer(r[:n * S * S * 3], np.uint8).reshape(n, S, S, 3).astype(np.float32) / 255.0
+    y = a @ np.array((.299, .587, .114), np.float32)
+    lo, hi = np.percentile(y, 4), np.percentile(y, 96)
+    y = np.clip((y - lo) / max(.18, hi - lo), 0, 1)          # der Look zieht den Kontrast später ohnehin auf
+    k = lambda x: x.reshape(x.shape[0], 12, 8, 12, 8).mean((2, 4))
+    d = k(np.abs(np.diff(y, axis=0)))                        # Bewegung je Kachel (12×12)
+    wo = np.clip((d - .012) / .03, 0, 1)
+    gx, gy = np.abs(np.diff(y, axis=2))[:, :-1], np.abs(np.diff(y, axis=1))[:, :, :-1]
+    g = np.pad(gx + gy, ((0, 0), (0, 1), (0, 1)))
+    st = k(g)
+    m = a[n // 2]
+    satt = m.max(-1) - m.min(-1)
+    haut = float(_skin_mask((m * 255).astype(np.uint8)).mean())
+    ymid = y[n // 2]
+    hoch = np.clip((np.abs(ymid - .5) - .2) / .2, 0, 1)
+    bunt = m.reshape(-1, 3)[satt.ravel() > .18]
+    p["mass"] = {"at": at, "breit": round(float(wo.mean()), 3), "stark": round(float(np.clip(np.percentile(d, 92) / .12, 0, 1)), 3),
+                 "struktur": round(float(np.clip(st.mean() / .11, 0, 1)), 3), "ruhig": round(float((st[n // 2] < .022).mean()), 3),
+                 "haut": round(haut if .02 < haut < .5 else 0.0, 3), "umriss": round(float(hoch.mean() * min(1.0, 3.2 * min((ymid < .5).mean(), (ymid >= .5).mean()))), 3),
+                 "hell": round(float(m.mean()), 3), "farbe": [round(float(v), 3) for v in (bunt.mean(0) if len(bunt) > 180 else m.mean((0, 1)))],
+                 "satt": round(float(satt.mean()), 3), "ende": [round(float(v), 3) for v in a[-1].mean((0, 1))], "anfang": [round(float(v), 3) for v in a[0].mean((0, 1))]}
+    return p["mass"]
+
+
+def passt_bild(art, m, vor=None):
+    """Wie gut trägt dieses Bild den Effekt (0…1)? vor = Maße der Einstellung davor. → (Punkte, warum)"""
+    if not m:
+        return 0.3, ""
+    halb = lambda x, a, b: min(1.0, max(0.0, (x - a) / float(b - a)))
+    if art in PASST_REGEL:
+        return PASST_REGEL[art](m, vor)
+    if art == "mosh":                                     # das neue Bild malt mit den Farben des alten: es muss sich viel bewegen, das alte braucht Struktur
+        fluss = .75 * halb(m["breit"], .08, .6) + .25 * m["stark"]
+        if not vor:
+            return fluss * .8, "viel Bewegung"
+        kontrast = halb(sum(abs(x - z) for x, z in zip(m["anfang"], vor["ende"])), .06, .5)
+        x = (.45 * fluss + .3 * halb(vor["struktur"], .15, .7) + .25 * kontrast) * (.35 + .65 * halb(vor["hell"], .05, .16))
+        return x * (.6 + .4 * halb(fluss, .1, .4)), "viel Bewegung" if fluss > .5 else "ganz andere Farben" if kontrast > .5 else "viele Details"
+    if art == "riss":                                     # braucht eine große ruhige Fläche UND etwas, das davor stehen bleibt
+        r = m["ruhig"]
+        return halb(r, .12, .38) * (1 - .8 * halb(r, .72, .95)) * (1 - .4 * m["breit"]), "große ruhige Fläche"
+    if art == "bewegung":                                 # etwas bewegt sich vor einem ruhigen Bild; wackelt alles, leuchtet alles
+        return m["stark"] * (1 - .85 * halb(m["breit"], .35, .8)) * halb(m["breit"], .02, .12), "bewegt sich vor ruhigem Bild"
+    if art == "brechung":
+        g = halb(m["haut"], .03, .15) * (1 - .7 * halb(m["struktur"], .6, .95))     # warme Hauswände und Holz haben auch Hautfarbe, aber überall Kanten
+        return (.25 + .75 * g) * (.6 + .4 * halb((vor or m)["struktur"], .15, .6)) * (1 - .5 * halb(m["breit"], .5, .9)), "Haut im Bild" if g > .4 else ""
+    if art == "dreiton":
+        return halb(m["umriss"], .12, .5) * (1 - .4 * halb(m["struktur"], .5, 1)), "klare Umrisse"
+    if art == "zeichen":
+        return .72 * halb(m["struktur"], .3, .9) * (.6 + .4 * halb(m["hell"], .1, .4)), "viele Details"
+    return .85 * halb(m["umriss"], .08, .4) * halb(m["struktur"], .12, .4) * (1 - .6 * halb(m["hell"], .45, .8)), "Licht vor dunklem Grund"      # punkte
+
+
+def song_schub(path, start, total):
+    """→ Funktion Bildnummer → wie viel lauter der Song genau dort wird (0…1; Bass zählt doppelt)."""
+    try:
+        np = lazy_import("numpy", ["numpy"])
+        r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % start, "-t", "%.3f" % (total + 1), "-i", path, "-vn", "-ac", "1", "-ar", "6000", "-f", "f32le", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        x = np.frombuffer(r[:len(r) // 800 * 800], np.float32)
+        if len(x) < 12000:
+            return lambda f: 0.0
+        bass = np.convolve(x, np.ones(40) / 40, "same")
+        e = np.cumsum(np.concatenate(([0.0], (x.astype(np.float64) ** 2 + 2 * bass.astype(np.float64) ** 2))))
+
+        def schub(f):
+            i = int(f * 200)
+            u = lambda a, b: (e[min(len(e) - 1, max(0, b))] - e[min(len(e) - 1, max(0, a))]) / 7200.0 + 1e-6
+            return min(1.0, max(0.0, 10 * math.log10(u(i, i + 7200) / u(i - 7200, i)) / 6.0)) if 7200 <= i < len(x) - 3000 else 0.0
+        return schub
+    except Exception as e:  # noqa
+        logline("Song-Schub: %r" % e)
+        return lambda f: 0.0
+
+
+def passt_mass(picks, grid, drop, o):
+    """Alles, was bild- und songseitig zählt → note(art, f) = (Punkte, Bild-Punkte, warum) für einen Einsatz auf Bild f."""
+    with ThreadPoolExecutor(4) as ex:
+        M = list(ex.map(bild_mass, picks))
+    F = [0]
+    for p in picks:
+        F.append(F[-1] + int(round(p["L"] * 30)))
+    song, downs = o.get("song") or {}, [b * 30 for b in (grid or {}).get("downs") or []]
+    schub = song_schub(song["path"], float(song.get("start") or 0), F[-1] / 30.0) if song.get("path") else lambda f: 0.0
+    D = float(drop or 0) * 30
+
+    def note(art, f):
+        i = next((k for k in range(len(picks)) if F[k] <= f < F[k + 1]), len(picks) - 1)
+        if F[i + 1] - F[i] < 14 and i + 1 < len(picks):       # nur ein Blitz lang zu sehen: es zählt, was danach kommt
+            i += 1
+        neu = i and picks[i]["path"] != picks[i - 1]["path"]
+        b, warum = passt_bild(art, M[i], M[i - 1] if neu else None)
+        s = schub(f)
+        takt = bool(downs) and min(abs(f - d) for d in downs) <= 4
+        am = D > 0 and abs(f - D) <= 12
+        song_ = min(1.0, .45 + .15 * takt + .45 * am + .4 * s)
+        grund = ["am Drop" if am else "Song wird lauter" if s > .4 else "Taktanfang" if takt else "", warum]
+        return b * song_, b, " · ".join(x for x in grund if x)
+    return note
+
+
+def passt_farbe(art, picks, f):
+    """Dreiton nimmt die Farbe, die im Clip steckt; die anderen haben mit „Szene“ schon ihre passende."""
+    if art != "dreiton":
+        return WIRK_FARBEN[art][0] if art in WIRK_FARBEN else None
+    t = 0
+    for p in picks:
+        t += int(round(p["L"] * 30))
+        if f < t:
+            c, s = (p.get("mass") or {}).get("farbe") or (0, 0, 0), (p.get("mass") or {}).get("satt") or 0
+            if s < .06:
+                return "rot"
+            import colorsys
+            h = colorsys.rgb_to_hsv(*c)[0] * 360
+            return "rot" if h < 14 or h >= 345 else "gold" if h < 65 else "gruen" if h < 165 else "blau" if h < 265 else "pink"
+    return "rot"
+
+
+def passt_plan(picks, grid, drop, note, w):
+    """Ein Effekt fürs ganze Video, gesetzt nur, wo Bild und Song ihn tragen. w = {"auto": wievielter Vorschlag, …}; steht der Effekt für genau
+    diese Schnitte schon fest, bleibt er (neuer Look = gleicher Effekt). → (Wahl fürs Rezept, Stellen)"""
+    sig = zlib.crc32(json.dumps([[os.path.basename(p["path"]), round(p["start"], 2), round(p["L"], 3)] for p in picks]).encode())
+    if w.get("sig") == sig and w.get("a") in PASST_ARTEN:
+        art = w["a"]
+    elif w.get("sig") == sig and w.get("reihe"):             # nochmal antippen = der nächstbeste; nach vieren wieder von vorn
+        art = w["reihe"][int(w.get("auto") or 0) % len(w["reihe"])]
+    else:
+        zuletzt = [x for x in (load_json(CFG, {}).get("last") or {}).get("passt") or [] if x in PASST_ARTEN][-2:]
+        L = []
+        for a in PASST_ARTEN:
+            st = mosh_stellen(picks, grid, drop, "passt", None if a == "mosh" else (a, WIRK_FARBEN[a][0]), lambda f, a=a: note(a, f))
+            v = [note(a, s[0])[0] for s in st]
+            L.append((max(v or [0]) + .25 * sum(sorted(v)[:-1]) / max(1, len(v) - 1) - .05 * zuletzt.count(a), a))
+        L.sort(reverse=True)
+        logline("PASSEND: " + ", ".join("%s %.2f" % (a, x) for x, a in L))
+        w = {"auto": 0, "reihe": [a for _, a in L[:4]]}
+        art = w["reihe"][0]
+        try:                                                 # die letzten beiden zählen beim nächsten Video etwas weniger, sonst sieht jedes gleich aus
+            c = load_json(CFG, {})
+            c.setdefault("last", {})["passt"] = (zuletzt + [art])[-2:]
+            save_json(CFG, c)
+        except Exception:
+            pass
+    wahl = None if art == "mosh" else (art, WIRK_FARBEN[art][0])
+    st = mosh_stellen(picks, grid, drop, "passt", wahl, lambda f: note(art, f))
+    farbe = passt_farbe(art, picks, st[0][0]) if st else None
+    if wahl:
+        F = [0]
+        for p in picks:
+            F.append(F[-1] + int(round(p["L"] * 30)))
+
+        def bis(a, b):                                       # an einem Schnitt aufhören, wenn der nächste Clip den Effekt nicht mehr trägt
+            return next((f for f in F if a + 40 <= f < b and note(art, f)[1] < PASST_AB), b)
+        st = [(a, bis(a, b), (art, farbe), g) for a, b, _, g in st]
+    return {"a": art, "c": farbe, "auto": int(w.get("auto") or 0), "sig": sig, "reihe": w.get("reihe") or [art]}, st
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
@@ -10260,8 +10476,8 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "geistmono": ("Geist Mono", "ofl/geistmono/GeistMono[wght].ttf", 1.0, 400, 1.0),
     # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
     "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
-    # v2.90 Sternchen (Beispielbild 28.12. „normalize glazing …“): eigene Schrift, gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
-    "stern":   ("Reelation Sternchen", "schriften/ReelationSternchen.ttf", 1.0, 0, 1.0),
+    # v2.92 Sternchen, gotisch: eigene Pixel-Schrift samt Symbolen (ab U+E000), gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
+    "stern":   ("Reelation Gotisch", "schriften/ReelationGotisch.ttf", 1.0, 0, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
 FONT_FALLBACK = ["/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -10308,8 +10524,8 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.90 Sternchen: Pixel-Serifen mit kleinen Sternen, klein geschrieben, kurze Reihen mit viel Luft dazwischen
-    "stern":   {"font": "stern", "case": "lower", "per": (3, 16), "maxw": 0.75, "cap": 0.155, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75},
+    # v2.90/v2.92 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen mit viel Luft dazwischen
+    "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
     "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
@@ -10317,6 +10533,9 @@ CAP_PROF = {
 }
 CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2), "filmvhs": (6, 0.1)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
+CAP_FLIMMER = {"stern": (12, 0.1)}                 # v2.92: (Bilder, Sekunden je Bild) – nur die Symbole flackern, auch während die Wörter noch kommen
+ZIER = ("stern", "funke", "kreuz", "mond", "herz", "fledermaus", "falter", "raute")      # Nummer in der Schrift, siehe scripts/schrift_sternchen.py
+ZIER_RASTER = 42                                  # so groß gesetzt ist ein Pixel der Schrift genau ein Bildpunkt
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
 CAP_AUTO_LOOK = {"crt": ("#6cf3ff", "#111111"), "sticker": ("#f4f4f0",), "film": ("#f4f4f0",),
                  "filmgelb": ("#f5d142",), "filmfein": ("#fbf8f1",), "filmclean": ("#f4f4f0",), "filmbox": ("#f4f4f0",), "filmmono": ("#f1e8d6",), "filmvhs": ("#bb20a0",), "turm": ("#fdf7b8",), "stern": ("#f4f4f0",)}   # Röhre leuchtet cyan, Sticker ist immer lesbar
@@ -10326,7 +10545,16 @@ CAP_ACCENTS = {"rot": "#ff2a3a", "pink": "#ff3cf0", "gelb": "#ffd400", "cyan": "
 CAP_ANIMS = ("aus", "flacker", "wort", "mit", "tippen", "pop")
 
 
+_FONT_LOCKS = {}
+
+
 def font_path(key):
+    """Pfad der Schriftdatei, beim ersten Mal wird sie geladen. v2.92: je Datei nur einer – sonst liest ein zweiter Auftrag die halbe Datei."""
+    with _FONT_LOCKS.setdefault(FONTS.get(key, FONTS["anton"])[1], threading.Lock()):
+        return _font_laden(key)
+
+
+def _font_laden(key):
     name, rel = FONTS.get(key, FONTS["anton"])[:2]
     os.makedirs(FONTS_DIR, exist_ok=True)
     dst = os.path.join(FONTS_DIR, os.path.basename(rel))
@@ -10690,6 +10918,94 @@ def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0), rand=0):
     return out, (wi, ci), (m + asc) * sy
 
 
+_ZIER = {}
+
+
+def zier_orte(zeile):
+    """v2.92 – „nicht nur Sternchen, sondern noch andere Symbole irgendwie so einarbeiten“: wo an einer Zeile welche Symbole sitzen.
+    Gerechnet auf dem Pixel-Raster der Schrift: An den Spitzen der Buchstaben (oben, unten, seitlich) wird die Stelle gesucht, an der das Symbol den
+    eigenen Buchstaben gerade berührt und keinen anderen verdeckt. Zufall nur aus dem Text, also in Vorschau und Video gleich.
+    Gibt [(Zeichen, Nummer in ZIER, x, y, Gruppe)] zurück – x ab Zeilenanfang, y ab Grundlinie nach unten, in Pixeln der Schrift."""
+    if zeile in _ZIER:
+        return _ZIER[zeile]
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageDraw
+    f, R, G = font_load("stern", ZIER_RASTER), 24, 64    # Rand, Zeile der Grundlinie
+    rnd = random.Random(zlib.crc32(("zier" + zeile).encode("utf-8", "ignore")))
+    breit = int(f.getlength(zeile)) + 2 * R
+
+    def bild(t, x, b=breit, y=G):
+        im = Image.new("L", (b, 104), 0)
+        ImageDraw.Draw(im).text((x, y), t, font=f, fill=255, anchor="ls")
+        return np.asarray(im) > 127
+    hoefe = [bild(chr(0xE001 + 2 * k), 12, 25)[G - 12:G + 13] for k in range(len(ZIER))]
+    halb = [(int(np.ptp(np.nonzero(h)[1])) / 2, int(np.ptp(np.nonzero(h)[0])) / 2) for h in hoefe]
+    alles, belegt, out = bild(zeile, R), np.zeros((104, breit), bool), []
+    beutel, zuletzt = [], None
+    stellen = [i for i, z in enumerate(zeile) if z.isalnum()]
+    rnd.shuffle(stellen)
+    voll = {}                                            # je Wort höchstens so viele Symbole, damit man es noch lesen kann
+    for i in stellen:
+        wort = zeile[:i].count(" ")
+        n = len(zeile.split(" ")[wort])
+        if voll.get(wort, 0) >= max(1, int(round(0.55 * n))):
+            continue
+        if not beutel:
+            beutel = [k for k, wie in enumerate((3, 2, 2, 1, 1, 1, 1, 2)) for _ in range(wie)]
+            rnd.shuffle(beutel)
+        beutel.sort(key=lambda k: k == zuletzt)          # nicht zweimal dasselbe hintereinander
+        x0 = R + int(round(f.getlength(zeile[:i])))
+        eigen = bild(zeile[i], x0)
+        ys, xs = np.nonzero(eigen)
+        if not len(xs):
+            continue
+        best = None
+        for k in beutel[:3]:
+            hof, (hw, hh) = hoefe[k], halb[k]
+            for dx, dy in ((-1, -1), (1, -1), (0.15, -1), (-1, 1), (1, 1), (-1, 0.1), (1, 0.1)):
+                q = int(np.argmax(xs * dx + ys * dy))    # die Spitze in dieser Richtung
+                for ab in (0.55, 0.8, 1.05):
+                    x, y = int(round(xs[q] + dx * hw * ab)), int(round(ys[q] + dy * hh * ab))
+                    if not (12 <= x < breit - 12 and 14 <= y < 90):
+                        continue
+                    feld = (slice(y - 12, y + 13), slice(x - 12, x + 13))
+                    if (belegt[feld] & hof).any():
+                        continue
+                    selbst = (eigen[feld] & hof).sum() / hof.sum()
+                    fremd = (alles[feld] & hof & ~eigen[feld]).sum() / hof.sum()
+                    innen = (eigen[feld] & hof).sum() / eigen.sum()
+                    klein = ZIER[k] in ("raute", "funke")
+                    if klein and (-6 < y - G < 5 or zeile[i] in "aouAOU" and y < G - 18):
+                        continue                         # sonst liest man einen Punkt am Satzende oder ein ä/ö/å
+                    if zeile[i] in "ijäöüÄÖÜ" and (eigen[feld] & hof)[:max(0, G - 21 - y + 12)].any():
+                        continue                         # die Punkte selbst bleiben ganz
+                    luecke = 0 < x - R < breit - 2 * R and not alles[G - 32:G + 8, x - 2:x + 3].any() and y > G - 32
+                    kosten = 0.6 * luecke + abs(selbst - 0.12) * 2 + fremd * 4 + innen * 5 + (0.3 if selbst < 0.02 else 0) + rnd.random() * 0.35
+                    if best is None or kosten < best[0]:
+                        best = (kosten, k, x, y, feld)
+        if best and best[0] < 1.0:
+            _, k, x, y, feld = best
+            beutel.remove(k)
+            zuletzt = k
+            belegt[feld] |= hoefe[k]
+            voll[wort] = voll.get(wort, 0) + 1
+            out.append((i, k, x - R, y - G, len(out) % 12))
+    if len(_ZIER) > 500:
+        _ZIER.clear()
+    _ZIER[zeile] = out
+    return out
+
+
+def zier_sichtbar(i, zeile, reveal, start):
+    """Wie weit das Symbol am i-ten Zeichen der Zeile schon zu sehen ist (0–255) – es kommt mit seinem Buchstaben."""
+    if not reveal:
+        return 255
+    if reveal[0] == "w":
+        w = start[0] + zeile[:i].count(" ")
+        return 0 if w >= reveal[1] else 255 if len(reveal) < 3 or w < reveal[2] else 110
+    return 255 if start[1] + i < reveal[1] else 0
+
+
 def cap_masks(text, style, W, H, reveal=None):
     """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, meta) zurück.
     Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen.
@@ -10699,7 +11015,7 @@ def cap_masks(text, style, W, H, reveal=None):
     (2) Zeilen stehen auf einem Grundlinien-Raster (Abstand aus der Schrift, nicht aus der Tinte – „ja“ und „Hoch“ gleich).
     (3) meta: mid = Mitte des ganzen Blocks (Versalhöhe Zeile 1 bis Grundlinie der letzten, v2.64), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
     np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
+    from PIL import Image, ImageDraw
     look = style.get("look")
     P = CAP_PROF[look]
     sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
@@ -10806,6 +11122,8 @@ def cap_masks(text, style, W, H, reveal=None):
     cw, ch = int(BW + 2 * M + 0.2 * BW), int(yend + 2 * M + P.get("arch", 0) * BW)
     rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
     masks, rows = {}, []
+    if P.get("zier"):                                    # Symbole, ihre Höfe und welches wann flackert
+        zier, hof, gruppe = (Image.new("L", (cw, ch), 0) for _ in range(3))
     from PIL import ImageChops
     for li, (x, (px, py, base)) in enumerate(zip(rend, pos)):
         l, r, f, s, gaps, full, start, bl, (top, dsc) = x
@@ -10825,6 +11143,15 @@ def cap_masks(text, style, W, H, reveal=None):
         tmp.paste(im, (int(round(M + 0.1 * BW + px)), int(round(M + py))))
         rows.append((M + base - top * sy, M + base + dsc * sy))
         masks[r] = ImageChops.lighter(masks[r], tmp)
+        if P.get("zier") and not (reveal and reveal[0] == "l" and li >= reveal[1]):
+            t_, px_ = " ".join(l), s / float(ZIER_RASTER)
+            x_ = int(round(M + 0.1 * BW + px)) - f.getbbox(l[0])[0]
+            for i, k, zx, zy, g in zier_orte(t_):
+                v = zier_sichtbar(i, t_, None if reveal and reveal[0] == "l" else reveal, start)
+                if v:
+                    wo = (x_ + zx * px_, int(round(M + py)) + bl + zy * px_)
+                    for ziel, z_, fuell in ((zier, 0, v), (hof, 1, v), (gruppe, 1, 10 + 20 * g)):
+                        ImageDraw.Draw(ziel).text(wo, chr(0xE000 + 2 * k + z_), font=f, fill=fuell, anchor="ls")
     out = {}
     for r, im in masks.items():
         if P.get("tilt"):                               # Sticker: ganzer Block leicht schräg (je Text fest)
@@ -10840,6 +11167,9 @@ def cap_masks(text, style, W, H, reveal=None):
                 b[c:, cols] = a[:a.shape[0] - c, cols] if c > 0 else a[:, cols]
             a = b
         out[r] = a
+    if P.get("zier"):
+        out[0] = out[0] * (1 - np.asarray(hof, dtype=np.float32) / 255.0)
+        out["zier"], out["gruppe"] = np.asarray(zier, dtype=np.float32) / 255.0, np.asarray(gruppe)
     t0 = rend[0][8][0] * sy
     out_meta = {"main": main, "mid": M + (pos[0][2] - t0 + pos[-1][2]) / 2.0, "lines": len(rend), "rows": rows,
                 "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
@@ -11054,6 +11384,32 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     return [(0.0, None)]
 
 
+def flimmer_plan(plan, look, dur):
+    """v2.92 – „leicht flackerndes Zeug … nicht die Schrift, sondern die Symbolchen drumrum“: legt das Flackern über die Einblendung. Jede Stufe
+    wird zu ("z", Bildnummer, Stufe); die Buchstaben bleiben dabei genau, wie sie sind."""
+    n, takt = CAP_FLIMMER[look]
+    zeiten = [t for t, _ in plan]
+    zeiten += [k * takt for k in range(1, int(dur / takt) + 1) if all(abs(k * takt - t) > 0.034 for t in zeiten)]
+    out, j = [], 0
+    for t in sorted(zeiten):
+        while j + 1 < len(plan) and plan[j + 1][0] <= t + 1e-6:
+            j += 1
+        out.append((t, ("z", 1 + int(t / takt + 0.35) % n, plan[j][1])))
+    return out
+
+
+def flimmer_hell(g, bild, n):
+    """Wie hell das Symbol der Gruppe g in diesem Bild ist: jedes atmet in seinem eigenen Tempo und setzt einmal je Runde kurz aus. 0 = alles an."""
+    if not bild:
+        return 1.0
+    b = (bild - 1 + 5 * g) % n
+    if b == 0:
+        return 0.12
+    if b == 1:
+        return 0.5
+    return 0.86 + 0.14 * math.sin(2 * math.pi * (1 + g % 3) * b / n)
+
+
 def _hex(c):
     return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
 
@@ -11226,10 +11582,17 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0,
             put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
     elif fx == "stern":                                  # Sternchen: scharfe Pixel, nur ein kleiner weicher Schatten wie im Beispiel
-        shadow(m, 0.05, 0.3)
+        # v2.92: Buchstaben stehen ruhig, die Symbole flackern (boil = Bildnummer) und leuchten dabei leicht
+        z = masks["zier"] * np.array([flimmer_hell((i - 10) // 20, boil, CAP_FLIMMER[look][0]) if i >= 10 else 0 for i in range(256)],
+                                     dtype=np.float32)[masks["gruppe"]]
+        beide = np.maximum(m, z)
+        shadow(beide, 0.05, 0.3)
         if boost > 0.05:
-            put(blur(m, size * 0.2) * 0.55 * boost, (0, 0, 0) if not dark else (255, 255, 255))
+            put(blur(beide, size * 0.2) * 0.55 * boost, (0, 0, 0) if not dark else (255, 255, 255))
+        if not dark:
+            put(blur(z, size * 0.07) * 0.75, rgb)
         put(m, rgb)
+        put(z, rgb)
     elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
         fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
         if not dark and rgb != (244, 244, 240):
@@ -11347,6 +11710,8 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     if acc == "wechsel":
         acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
     boil = int(style.get("_boil") or 0)
+    if reveal and reveal[0] == "z":                      # Flackern über einer Stufe (flimmer_plan)
+        boil, reveal = reveal[1], reveal[2]
     wie = repr((text, W, H, look, style.get("size"), bool(style.get("upper"))))
     key = (wie, color, zufall, round(float(boost), 6), reveal, acc if look == "mix" else "", boil)
     with _CAPBILD_LOCK:
@@ -11369,7 +11734,7 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil,
                   np.maximum.reduce(list(full.values())) if look == "copy" and masks is not full else None)
-    ink = np.maximum.reduce([a for a in full.values()])
+    ink = np.maximum.reduce([a for r_, a in full.items() if r_ != "gruppe"])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
         ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
@@ -11387,6 +11752,9 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     y_a, y_b = max(0, ya - m), min(img.height, yb + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
     cxi = (xa + xb) / 2 - x_a                            # Mitte der echten Schrift
+    if "zier" in full:                                  # Symbole ragen mal links, mal rechts hinaus: nur nach den Buchstaben mitteln
+        xw = np.nonzero(full[0].max(axis=0) > 0.02)[0]
+        cxi = (xw.min() + xw.max()) / 2 - x_a if len(xw) else cxi
     if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
         al = np.asarray(img)[..., 3]
         xw = np.nonzero(al.max(axis=0) > 128)[0]
@@ -11508,6 +11876,8 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     from PIL import Image
     plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "mit", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
+    if look in CAP_FLIMMER:
+        plan = flimmer_plan(plan, look, float(dur))
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)
@@ -12719,6 +13089,8 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
             farben = list(autos) if col == "auto" else [c_]
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
                 if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
+            if look in CAP_FLIMMER:                      # nach einem Farbwechsel steht der Text schon da, nur das Flackern läuft weiter
+                plan = flimmer_plan(plan if a == s else [(0.0, None)], look, b - a)
             zeilen.append({"t": t, "s": s, "a": a, "b": b, "i": i, "flash": flash, "farben": farben, "plan": plan, "eine": len(parts) == 1})
 
     def messen(z, k, n, c2):
@@ -12769,7 +13141,7 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
                 tt += stp
                 n_ += 1
             x["ende"] = files[(n_ - 1) % n_v]
-        elif len(plan) > 1 and a == z["s"]:              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+        elif len(plan) > 1 and (a == z["s"] or look in CAP_FLIMMER):              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
             x["seq"], x["stufen"] = [], True
             schon = {None: png}
             for j, (t0, rv) in enumerate(plan):
@@ -17071,6 +17443,11 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #post>h3,#post>div>h3,#tsSl h3{margin-top:18px}#post #txtBox>h3,#post #txtBox[hidden]~#lookBox>h3{margin-top:0}
 #p-result:has(#spiel:not([hidden])) .bar{display:none}
 #capPrevV{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+/* ===== v2.91 Effekt: wo er sitzt und warum ===== */
+#erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
+#wirkWo{display:flex;flex-direction:column;gap:6px;margin-top:10px}#wirkWo[hidden]{display:none}#wirkWo>b{font-size:14px}
+#wirkWo button{width:100%;min-height:36px;margin:0;padding:6px 10px;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:500;text-align:left;justify-content:flex-start}
+#wirkWo i{flex:none;font:600 12px/1 ui-monospace,Menlo,monospace;color:var(--acc)}
 /* v2.68: Tech-Video – vierte Kachel und Schritt „Stil“ */
 .tabs.big{grid-template-columns:repeat(4,minmax(0,1fr))!important}.tabs.big button{padding:24px}
 .tabs.big em.fr .tk{position:absolute;border:0;border-radius:2px;background:var(--acc);height:9%;width:var(--b);left:var(--x);top:var(--y);opacity:var(--o,1)}
@@ -17280,7 +17657,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p></div>
 <div id="lookBox" hidden><h3 id="lookH">Look</h3><div class="looks" id="looks"></div></div>
 <div id="cutBox" hidden><h3>Schnitt</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>Salven + Chaos</small></button></div><button type="button" class="ghost" id="remix" title="Gleicher Stil, aber neue Clip-Stellen, neue Übergänge, neue Kamera">🎲 Neu mischen</button></div>
-<div id="moshBox" hidden><h3>Effekt</h3><div class="seg fxseg" id="wirkBtns"><button type="button" data-a="aus">Aus</button><button type="button" data-a="mosh" title="Das Bild zerfließt in die nächste Einstellung">Datamosh</button><button type="button" data-a="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-a="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-a="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-a="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-a="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-a="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div><div class="fxcols" id="wirkCol"></div><div class="seg seg3" id="moshBtns"><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Das ganze Video">Immer</button></div></div>
+<div id="moshBox" hidden><h3>Effekt</h3><div class="seg fxseg" id="wirkBtns"><button type="button" data-a="aus">Aus</button><button type="button" data-a="passend" title="Sucht sich den Effekt und die Stellen nach deinen Clips und dem Song. Nochmal tippen = andere Idee">Passend</button><button type="button" data-a="mosh" title="Das Bild zerfließt in die nächste Einstellung">Datamosh</button><button type="button" data-a="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-a="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-a="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-a="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-a="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-a="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div><div class="fxcols" id="wirkCol"></div><div class="seg seg3" id="moshBtns"><button type="button" data-m="drop" title="Einmal, am Drop">Drop</button><button type="button" data-m="oft" title="Mehrmals, immer im Takt">Öfter</button><button type="button" data-m="voll" title="Das ganze Video">Immer</button></div><div id="wirkWo" hidden></div></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 <div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p></div>
@@ -17664,13 +18041,21 @@ async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('
 async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER){if((x.look||x.mosh)&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x));if(r.error){$('finMsg').textContent=r.error;return}
- $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt den Effekt raus …':x.wirk?'Setzt den Effekt …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');jobGo(r.id,1);ev('relook_ui',x)}
+ $('log').textContent='';$('barI').style.width='0';busyUI(x.restore?'Holt die frühere Fassung zurück …':x.mosh?(x.mosh==='aus'?'Nimmt den Effekt raus …':x.mosh==='passt'?'Sucht, welcher Effekt wohin passt …':x.wirk?'Setzt den Effekt …':'Lässt die Bilder zerfließen …'):x.look?'Rendert mit neuem Look …':x.remix?'Mischt neu …':'Rendert mit neuem Schnitt …');wirkHin=x.mosh&&x.mosh!=="aus";jobGo(r.id,1);ev('relook_ui',x)}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 // v2.73 – erst welcher Effekt, dann wann und in welcher Farbe
-const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.wirk?r.wirk.a:'mosh';
-function wirkUI(r){const a=wirkArt(r),c=$('wirkCol');document.querySelectorAll('#wirkBtns button').forEach(b=>b.classList.toggle('on',b.dataset.a===a));document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===r.mosh));
- $('moshBtns').hidden=a==='aus';c.hidden=!r.wirk||a==='aus'||FXC[a].length<2;c.innerHTML='';if(!c.hidden)FXC[a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===r.wirk.c?' on':'');b.title=FXCN[k];b.style.background=f;b.onclick=()=>{if(curInfo&&k!==curInfo.wirk.c)relook({mosh:curInfo.mosh,wirk:{a,c:k}})};c.appendChild(b)})}
-document.querySelectorAll('#wirkBtns button').forEach(b=>b.onclick=()=>{const a=b.dataset.a,m=curInfo&&curInfo.mosh||'aus';if(!curInfo||a===wirkArt(curInfo))return;relook(a==='aus'?{mosh:'aus'}:{mosh:m==='aus'?'drop':m,wirk:a==='mosh'?null:{a}})});
+const wirkArt=r=>(r.mosh||'aus')==='aus'?'aus':r.mosh==='passt'?'passend':r.wirk?r.wirk.a:'mosh';
+// v2.91 – wo der Effekt sitzt und warum; nach dem Rechnen springt der Spieler kurz davor (vorher lief das Video von vorn und man sah erst mal nichts)
+let wirkHin=null;
+function wirkSpring(a){const me=ER;if(!me)return;const los=()=>{if(ER!==me)return;me.v.currentTime=Math.max(0,a-1.2);me.v.play().catch(()=>{})};me.v.readyState>=1?los():me.v.addEventListener('loadedmetadata',los,{once:true})}
+function wirkWoUI(r){const d=$('wirkWo'),w=r.mosh==='voll'?[]:r.wo||[],an=(r.mosh||'aus')!=='aus';d.innerHTML='';d.hidden=!an||!w.length;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(d.hidden){wirkHin=null;return}
+ if(r.mosh==='passt'){const h=document.createElement('b');h.textContent=r.wirk&&FXN[r.wirk.a]||'Datamosh';d.append(h)}
+ w.forEach(x=>{const b=document.createElement('button');b.type='button';const z=document.createElement('i');z.textContent=erUhr(x.a+.05);b.append(z,x.t||'');b.title='Hier ansehen';b.onclick=()=>{wirkSpring(x.a)};d.append(b)});
+ wirkMarken(w);if(wirkHin)wirkSpring(w[0].a);wirkHin=null}
+function wirkMarken(w){const me=ER,mal=()=>{if(ER!==me)return;const D=me.v.duration;if(D)w.forEach(x=>{const m=document.createElement('span');m.className='fxw';m.style.left=100*x.a/D+'%';m.style.width=100*(x.b-x.a)/D+'%';$('erShots').append(m)})};if(!me)return;me.v.readyState>=1?mal():me.v.addEventListener('loadedmetadata',mal,{once:true})}
+function wirkUI(r){const a=wirkArt(r),c=$('wirkCol');document.querySelectorAll('#wirkBtns button').forEach(b=>{b.classList.toggle('on',b.dataset.a===a);if(b.dataset.a==='passend')b.textContent=a==='passend'?'Passend ↻':'Passend'});wirkWoUI(r);document.querySelectorAll('#moshBtns button').forEach(b=>b.classList.toggle('on',b.dataset.m===r.mosh));
+ $('moshBtns').hidden=a==='aus'||a==='passend';c.hidden=!r.wirk||a==='aus'||a==='passend'||FXC[a].length<2;c.innerHTML='';if(!c.hidden)FXC[a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===r.wirk.c?' on':'');b.title=FXCN[k];b.style.background=f;b.onclick=()=>{if(curInfo&&k!==curInfo.wirk.c)relook({mosh:curInfo.mosh,wirk:{a,c:k}})};c.appendChild(b)})}
+document.querySelectorAll('#wirkBtns button').forEach(b=>b.onclick=()=>{const a=b.dataset.a,m=curInfo&&curInfo.mosh||'aus';if(!curInfo)return;if(a==='passend')return relook({mosh:'passt',wirk:{auto:wirkArt(curInfo)===a?(curInfo.wirk&&curInfo.wirk.auto||0)+1:0}});if(a===wirkArt(curInfo))return;relook(a==='aus'?{mosh:'aus'}:{mosh:m==='aus'?'drop':m==='passt'?'oft':m,wirk:a==='mosh'?null:{a}})});
 document.querySelectorAll('#moshBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.m!==curInfo.mosh)relook({mosh:b.dataset.m,wirk:curInfo.wirk||null})});
 $('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;

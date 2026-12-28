@@ -163,14 +163,21 @@ def relook(job):
         rec = dict(er, o=dict(o_keep, cut=er.get("cut") or "normal",
                               **{k: (er.get("o") or {}).get(k) for k in ("_avoid", "_pre", "_fx", "_fxr", "_tausch")}))
         if want:
-            rec["o"]["mosh"], rec["o"]["wirk"] = (er.get("o") or {}).get("mosh"), (er.get("o") or {}).get("wirk")
+            for k in ("mosh", "wirk", "_passt"):
+                rec["o"][k] = (er.get("o") or {}).get(k)
         else:
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
+        vorher = rec["o"].get("wirk") if rec["o"].get("mosh") == "passt" else None
         rec["o"]["mosh"] = mosh if mosh in MOSH_STUFEN else None
         w = wirk_wahl(job.opts.get("wirk"))              # v2.73: welcher Effekt; nichts = Datamosh
         rec["o"]["wirk"] = {"a": w[0], "c": w[1]} if w and rec["o"]["mosh"] else None
+        rec["o"]["_passt"] = 1                           # v2.91: ab hier zählen Bild und Song
+        if rec["o"]["mosh"] == "passt":
+            x = job.opts.get("wirk") if isinstance(job.opts.get("wirk"), dict) else {}
+            n = max(0, int(x.get("auto") or 0))
+            rec["o"]["wirk"] = dict({k: v for k, v in (vorher or {}).items() if k in ("sig", "reihe")} if n else {}, auto=n)
     tausch = job.opts.get("tausch") or []
     if tausch:
         if not _tausch_rez(name):
@@ -294,7 +301,7 @@ def look_previews(name):
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(one, PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None,
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k],

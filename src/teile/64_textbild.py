@@ -207,7 +207,7 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
 
 
 def flimmer_plan(plan, look, dur):
-    """v2.91 – „leicht flackerndes Zeug … nicht die Schrift, sondern die Symbolchen drumrum“: legt das Flackern über die Einblendung. Jede Stufe
+    """v2.92 – „leicht flackerndes Zeug … nicht die Schrift, sondern die Symbolchen drumrum“: legt das Flackern über die Einblendung. Jede Stufe
     wird zu ("z", Bildnummer, Stufe); die Buchstaben bleiben dabei genau, wie sie sind."""
     n, takt = CAP_FLIMMER[look]
     zeiten = [t for t, _ in plan]
@@ -404,7 +404,7 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0,
             put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
     elif fx == "stern":                                  # Sternchen: scharfe Pixel, nur ein kleiner weicher Schatten wie im Beispiel
-        # v2.91: Buchstaben stehen ruhig, die Symbole flackern (boil = Bildnummer) und leuchten dabei leicht
+        # v2.92: Buchstaben stehen ruhig, die Symbole flackern (boil = Bildnummer) und leuchten dabei leicht
         z = masks["zier"] * np.array([flimmer_hell((i - 10) // 20, boil, CAP_FLIMMER[look][0]) if i >= 10 else 0 for i in range(256)],
                                      dtype=np.float32)[masks["gruppe"]]
         beide = np.maximum(m, z)

@@ -30,7 +30,7 @@ FONTS = {   # Name, Datei im Google-Fonts-Repo, Streckung (Höhe), Gewicht (vari
     "geistmono": ("Geist Mono", "ofl/geistmono/GeistMono[wght].ttf", 1.0, 400, 1.0),
     # v2.67 Untereinander (Beispielbild 25.12. „the time will pass …“): die Schrift aus dem TikTok-Editor selbst
     "tiktok":  ("TikTok Sans", "ofl/tiktoksans/TikTokSans[opsz,slnt,wdth,wght].ttf", 1.0, {"Weight": 600, "Width": 100, "Optical size": 36}, 1.0),
-    # v2.91 Sternchen, gotisch: eigene Pixel-Schrift samt Symbolen (ab U+E000), gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
+    # v2.92 Sternchen, gotisch: eigene Pixel-Schrift samt Symbolen (ab U+E000), gebaut mit scripts/schrift_sternchen.py, liegt in diesem Repo
     "stern":   ("Reelation Gotisch", "schriften/ReelationGotisch.ttf", 1.0, 0, 1.0),
     "archivow": ("Archivo Wide", "ofl/archivo/Archivo[wdth,wght].ttf", 1.0, {"Weight": 800, "Width": 125}, 1.0),
 }
@@ -78,7 +78,7 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.90/v2.91 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen mit viel Luft dazwischen
+    # v2.90/v2.92 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen mit viel Luft dazwischen
     "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
@@ -87,7 +87,7 @@ CAP_PROF = {
 }
 CAP_NEW = {k: v["font"] for k, v in CAP_PROF.items()}
 CAP_BOIL = {"copy": (3, 0.125), "gotik": (3, 0.2), "filmvhs": (6, 0.1)}   # v2.38: (Varianten, Sekunden je Bild) – lebendige Kopie / flimmernde Abnutzung
-CAP_FLIMMER = {"stern": (12, 0.1)}                 # v2.91: (Bilder, Sekunden je Bild) – nur die Symbole flackern, auch während die Wörter noch kommen
+CAP_FLIMMER = {"stern": (12, 0.1)}                 # v2.92: (Bilder, Sekunden je Bild) – nur die Symbole flackern, auch während die Wörter noch kommen
 ZIER = ("stern", "funke", "kreuz", "mond", "herz", "fledermaus", "falter", "raute")      # Nummer in der Schrift, siehe scripts/schrift_sternchen.py
 ZIER_RASTER = 42                                  # so groß gesetzt ist ein Pixel der Schrift genau ein Bildpunkt
 CAP_AUTO = ("#f4f4f0", "#111111")                 # v2.15 Farbe „Auto“: Weiß oder Schwarz je Zeile
@@ -103,7 +103,7 @@ _FONT_LOCKS = {}
 
 
 def font_path(key):
-    """Pfad der Schriftdatei, beim ersten Mal wird sie geladen. v2.91: je Datei nur einer – sonst liest ein zweiter Auftrag die halbe Datei."""
+    """Pfad der Schriftdatei, beim ersten Mal wird sie geladen. v2.92: je Datei nur einer – sonst liest ein zweiter Auftrag die halbe Datei."""
     with _FONT_LOCKS.setdefault(FONTS.get(key, FONTS["anton"])[1], threading.Lock()):
         return _font_laden(key)
 
