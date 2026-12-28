@@ -58,25 +58,26 @@ window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.re
 $('slAuf').onclick=()=>{slOffen=!slOffen;if(slOffen)stopSong();songListe();if(!slOffen)draw()};$('slSuch').oninput=()=>songListe();songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
- srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
+ srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;const n=srcNode;n.onended=()=>{if(srcNode===n){srcNode=null;stopSong()}};$('sPlay').textContent='■ Stopp';
  const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
 $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
 $('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
-$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});$('drop').addEventListener('change',()=>{if(song)uSync('song','Drop')});
-(()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
- cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
-  drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
- cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
-  cv.style.cursor=(Math.abs(t-song.start)<px||Math.abs(t-song.end)<px)?'ew-resize':(t>song.start&&t<song.end)?'grab':'crosshair'});
- window.addEventListener('mousemove',e=>{if(!drag||!song)return;const t=tAt(e);
-  const bar=barLen(),d=song.an.dur;
-  const f=e.shiftKey;dragFree=f;
-  if(drag==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,song.end-snapLen(song.end-st))}
-  else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
-  else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
-  else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
- window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});
+// v2.97: Antippen setzt den ganzen Kasten dorthin, Ziehen in der Fläche nimmt ihn mit, nur die Griffe an den Seiten ändern die Länge (Shift = frei)
+(()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
+ const griff=t=>{const px=song.an.dur/cv.clientWidth*9,a=Math.abs(t-song.start),b=Math.abs(t-song.end);return Math.min(a,b)>px?'':a<b?'s':'e'};
+ cv.addEventListener('mousedown',e=>{if(!song||e.button)return;e.preventDefault();const t=tAt(e),g=griff(t),lief=!!srcNode;stopSong();
+  drag={g,lief,x:e.clientX,zug:false,m:t-song.start,t,a:song.start,b:song.end};
+  if(!g&&(t<song.start||t>song.end)){moveRegion(t,e.shiftKey);drag.m=t-song.start;drag.t=null}});
+ cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e);cv.style.cursor=griff(t)?'ew-resize':t>song.start&&t<song.end?'grab':'pointer'});
+ window.addEventListener('mousemove',e=>{if(!drag||!song)return;if(!drag.zug&&Math.abs(e.clientX-drag.x)<4)return;drag.zug=true;const t=tAt(e),bar=barLen(),d=song.an.dur,f=drag.frei=e.shiftKey;
+  if(drag.g==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,f?st:song.end-snapLen(song.end-st))}
+  else if(drag.g==='e')song.end=Math.min(d,f?snapBar(Math.max(t,song.start+bar),f):song.start+snapLen(Math.max(t,song.start+bar)-song.start));
+  else{moveRegion(t-drag.m,f);return}info();draw()});
+ window.addEventListener('mouseup',()=>{if(!drag||!song){drag=null;return}const D=drag;drag=null;
+  if(!D.g&&!D.zug&&D.t!=null)moveRegion(D.t);else if(D.g&&D.zug)setRegion(song.start,song.end,D.frei);
+  if(song.start!==D.a||song.end!==D.b){uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})}if(D.lief)playSong()});
  window.addEventListener('resize',()=>song&&draw());
  document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();

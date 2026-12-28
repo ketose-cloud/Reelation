@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.97", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
+              "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
+              "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),
     ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
               "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
               "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),

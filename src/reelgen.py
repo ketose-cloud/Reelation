@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.96"
+VERSION = "2.97"
 
 
 CHANGELOG = [
+    ("2.97", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
+              "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
+              "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),
     ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
               "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
               "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),
@@ -17923,7 +17926,7 @@ button.pri{background:var(--acc);border-color:var(--acc);color:#14121f;width:100
 .err{color:#ff8080}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}.modes button{min-height:58px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 12px}
 .modes button b{font-size:15px}.modes button span{font-size:12px;color:var(--mut);font-weight:400}.modes button.on{border-color:var(--acc);background:#2a2610}
-.wave{position:relative;height:120px;background:#0d0f19;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:crosshair;margin-top:10px}
+.wave{position:relative;height:120px;background:#0d0f19;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;margin-top:10px}
 .wave canvas{position:absolute;inset:0;width:100%;height:100%}.info{font-size:14px;margin:8px 0 0}
 details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}details.more summary{color:var(--mut);font-weight:500;font-size:15px}
 #up.on,.vstar.on{background:#1f7a3a;border-color:#3fd36a}.vplay.on{border-color:var(--acc)}.vbar .btns{margin-top:6px}#down.on{background:#7a1f2a;border-color:#ff5a6a}
@@ -18514,7 +18517,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
-<div class="wave"><canvas id="wave"></canvas></div>
+<div class="wave" title="Antippen = Stelle dorthin setzen · Ränder ziehen = Länge ändern"><canvas id="wave"></canvas></div>
 <p class="info" id="songInfo"></p>
 <div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
 </div></div></section>
@@ -18647,8 +18650,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <h3>Feintuning</h3>
 <div class="row"><div><label for="trans">Übergänge</label><select id="trans"><option value="dezent" selected>Dezent</option><option value="viel">Viele</option><option value="off">Keine</option></select></div>
 <div><label for="length">Länge ohne Song</label><select id="length"><option value="auto" selected>Organisch (15–40 s)</option><option>15</option><option>30</option><option>45</option><option>60</option><option>90</option></select></div></div>
-<div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div>
-<div><label for="drop">Drop bei Sekunde</label><input type="number" id="drop" min="0" max="120" step="0.1" placeholder="automatisch"></div></div>
+<div class="row"><div><label for="bpm">BPM</label><input type="number" id="bpm" min="0" max="250" placeholder="kommt vom Song"></div></div>
 <label class="chk"><input type="checkbox" id="slowmo" checked> Zeitlupe bei manchen Clips</label>
 <label class="chk"><input type="checkbox" id="match" checked> Farben angleichen</label>
 <label class="chk"><input type="checkbox" id="lebAn" checked> Animationen</label>
@@ -18672,7 +18674,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 const TOKEN='__TOKEN__';{const f0=window.fetch.bind(window);window.fetch=(u,o)=>{o=Object.assign({},o||{});o.headers=Object.assign({},o.headers||{},{'X-RG-Token':TOKEN});return f0(u,o)}}
 const $=id=>document.getElementById(id);
 let cur=null,last=null;
-const fields=['terms','length','bpm','drop','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','match','pixabay','pexels','archive','wikimedia'];
+const fields=['terms','length','bpm','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','match','pixabay','pexels','archive','wikimedia'];
 function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};o.bpm_auto=!!$('bpm').dataset.auto;
  o.mode='auto';o.look=sel.size===1?o.lookEins:o.lookMulti;o.tab=TAB;o.format=TAB==='text'?VFMT:'squash';o.pad916=false;if(TAB==='text'){const c=capsOut();if(c.length){o.captions=c;o.capstyle=capStyle()}}return o}
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json();
@@ -19219,9 +19221,6 @@ function snapBeat(t){const b=song.an.beats;let m=b[0]||0;for(const x of b)if(Mat
 function curBpm(){const v=parseFloat($('bpm').value);return v>0?v:song.an.bpm}
 function phraseLen(len){const p=32*60/curBpm();return Math.max(p,Math.round(len/p)*p)}
 function loudest(len){const an=song.an,w=Math.max(1,Math.floor(len*an.fps)),f=an.full;if(w>=f.length)return 0;let s=0;for(let i=0;i<w;i++)s+=f[i];let best=s,bi=0;for(let i=w;i<f.length;i++){s+=f[i]-f[i-w];if(s>best){best=s;bi=i-w+1}}return snapBeat(bi/an.fps)}
-function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(t*an.fps),b=Math.floor((t+bar*2)*an.fps);let s=0,c=0;for(let i=a;i<b&&i<an.full.length;i++){s+=an.full[i];c++}return c?s/c:0};
- let best=1.3,drop=0;const ts=[];if(useDowns())song.an.downs.forEach(t=>{if(t>=song.start+bar*2-0.01&&t<song.end-bar*2)ts.push(t)});else for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar)ts.push(t);
- for(const t of ts){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
 function barLen(){return 4*60/curBpm()}
 function useDowns(){return !!(song&&song.an.downs&&song.an.downs.length>1&&$('bpm').dataset.auto)}
 function nearDown(t){const D=downsAll();let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
@@ -19239,11 +19238,15 @@ function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)
 function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min(song.an.dur,b);info();draw();return}
  if(useDowns()){const D=downsAll(),d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
   const s0=D[i],want=Math.max(0.5,b-a);let j=i+1;while(j+1<D.length&&Math.abs(D[j+1]-s0-want)<Math.abs(D[j]-s0-want))j++;
-  song.start=s0;song.end=Math.min(d,D[j]);const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();return}
+  song.start=s0;song.end=Math.min(d,D[j]);info();draw();return}
  const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
  while(song.start+len>d+0.05&&len>bar)len-=bar;song.end=Math.min(d,song.start+len);
- const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw()}
-function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
+ info();draw()}
+// v2.97 – „wenn ich irgendwo hinklicke, soll der ganze Kasten dahin“: neuer Anfang, die Länge bleibt immer gleich
+function moveRegion(a,free){const d=song.an.dur,len=Math.min(d,song.end-song.start),max=d-len;a=Math.max(0,Math.min(max,a));
+ if(!free&&max>0){if(useDowns()){let m=0;for(const x of downsAll())if(x<=max+0.02&&Math.abs(x-a)<Math.abs(m-a))m=x;a=m}else{a=snapBar(a);while(a>max+0.02)a-=barLen()}}
+ song.start=Math.max(0,Math.min(max,a));song.end=song.start+len;info();draw()}
+function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte';
  $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
 function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
  const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
@@ -19251,8 +19254,8 @@ function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)re
  for(let i=0;i<W;i++){let m=0;for(let j=Math.floor(i*per);j<Math.floor((i+1)*per);j++)m=Math.max(m,an.full[j]||0);const h=Math.max(1,m/mx*H*.9);const inR=i>=x(song.start)&&i<=x(song.end);c.fillStyle=inR?'#ffd60a':'#4a5070';c.fillRect(i,(H-h)/2,1,h)}
  const bar=barLen(),z=song.an.bar0||0;const line=(t,big)=>{c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)};
  if(useDowns())song.an.downs.forEach((t,i)=>line(t,i%4===0));else{let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++)line(t,bi%4===0)}
- c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
- const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
+ // Griffe: hier (und nur hier) ändert Ziehen die Länge
+ [x(song.start)+1,x(song.end)-1].forEach(X=>{c.fillStyle='#ffd60a';c.fillRect(X-1.5,0,3,H);c.beginPath();c.roundRect(X-5,H/2-17,10,34,5);c.fill();c.strokeStyle='#0d0f19';c.lineWidth=2;c.stroke();c.fillStyle='#14121f';c.fillRect(X-.75,H/2-7,1.5,14)});
  (song.lyr||[]).forEach(([a,b])=>{c.fillStyle='#4ade80';c.fillRect(x(a),2,Math.max(2,x(b)-x(a)-1),5)});
  if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.textAlign='right';c.strokeStyle='rgba(11,12,18,.85)';c.lineWidth=3;c.strokeText('schon Text',W-6,22);c.fillText('schon Text',W-6,22);c.textAlign='left'}
  if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
@@ -19267,7 +19270,8 @@ async function songLyr(){if(!song)return;const id=song.id;try{const r=await api(
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
+  setRegion(0,Math.min(song.an.dur,20));uBase('song');   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
+  w.textContent='Antippen setzt den Kasten, an den Rändern ziehst du die Länge.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
@@ -19725,7 +19729,7 @@ async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den T
  let r={};try{r=await api('/api/recaudio',{id:j.id})}catch(e){r={error:String(e)}}
  if(!r||r.error){w.textContent=(r&&r.error)||'Ging nicht.';return}
  if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});
- w.textContent='Ton aus deinem Video – zieh den Ausschnitt auf. Bild und Ton bleiben synchron.'}
+ w.textContent='Ton aus deinem Video – setz die Stelle. Bild und Ton bleiben synchron.'}
 $('ownSndB').onclick=()=>{if(RECF){recAsSong(RECS[0],RECS[0].name);return}let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}
  if(r&&r.id&&RECLIB.some(x=>x.id===r.id)){recAsSong(r,r.name);return}$('fRecA').click()};
 $('fRecA').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f);if(j&&j.id)recAsSong(j,f.name)};
@@ -19806,26 +19810,27 @@ window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.re
 $('slAuf').onclick=()=>{slOffen=!slOffen;if(slOffen)stopSong();songListe();if(!slOffen)draw()};$('slSuch').oninput=()=>songListe();songLib();ownLoad();$('ownMsg').textContent=ownHint();
 function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
- srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;srcNode.onended=()=>{srcNode=null;stopSong()};$('sPlay').textContent='■ Stopp';
+ srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;const n=srcNode;n.onended=()=>{if(srcNode===n){srcNode=null;stopSong()}};$('sPlay').textContent='■ Stopp';
  const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
 $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
 $('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
-$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});$('drop').addEventListener('input',()=>{if(song){info();draw()}});$('drop').addEventListener('change',()=>{if(song)uSync('song','Drop')});
-(()=>{let drag=null,dragFree=false;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
- cv.addEventListener('mousedown',e=>{if(!song)return;stopSong();const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
-  drag=Math.abs(t-song.start)<px?'s':Math.abs(t-song.end)<px?'e':(t>song.start&&t<song.end)?{m:t-song.start,len:song.end-song.start}:{a:t}});
- cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e),px=song.an.dur/cv.clientWidth*8;
-  cv.style.cursor=(Math.abs(t-song.start)<px||Math.abs(t-song.end)<px)?'ew-resize':(t>song.start&&t<song.end)?'grab':'crosshair'});
- window.addEventListener('mousemove',e=>{if(!drag||!song)return;const t=tAt(e);
-  const bar=barLen(),d=song.an.dur;
-  const f=e.shiftKey;dragFree=f;
-  if(drag==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,song.end-snapLen(song.end-st))}
-  else if(drag==='e'){song.end=Math.min(d,song.start+snapLen(Math.max(t,song.start+bar)-song.start))}
-  else if(drag.m!==undefined){const st=snapBar(Math.max(0,Math.min(t-drag.m,d-drag.len)),f);song.start=st;song.end=Math.min(d,st+drag.len)}
-  else{const a=Math.min(drag.a,t);song.start=snapBar(a,f);song.end=Math.min(d,song.start+snapLen(Math.abs(t-drag.a)))}info();draw()});
- window.addEventListener('mouseup',()=>{if(!drag||!song)return;const fr=dragFree;dragFree=false;drag=null;setRegion(song.start,song.end,fr);uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})});
+$('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});
+// v2.97: Antippen setzt den ganzen Kasten dorthin, Ziehen in der Fläche nimmt ihn mit, nur die Griffe an den Seiten ändern die Länge (Shift = frei)
+(()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
+ const griff=t=>{const px=song.an.dur/cv.clientWidth*9,a=Math.abs(t-song.start),b=Math.abs(t-song.end);return Math.min(a,b)>px?'':a<b?'s':'e'};
+ cv.addEventListener('mousedown',e=>{if(!song||e.button)return;e.preventDefault();const t=tAt(e),g=griff(t),lief=!!srcNode;stopSong();
+  drag={g,lief,x:e.clientX,zug:false,m:t-song.start,t,a:song.start,b:song.end};
+  if(!g&&(t<song.start||t>song.end)){moveRegion(t,e.shiftKey);drag.m=t-song.start;drag.t=null}});
+ cv.addEventListener('mousemove',e=>{if(drag||!song)return;const t=tAt(e);cv.style.cursor=griff(t)?'ew-resize':t>song.start&&t<song.end?'grab':'pointer'});
+ window.addEventListener('mousemove',e=>{if(!drag||!song)return;if(!drag.zug&&Math.abs(e.clientX-drag.x)<4)return;drag.zug=true;const t=tAt(e),bar=barLen(),d=song.an.dur,f=drag.frei=e.shiftKey;
+  if(drag.g==='s'){const st=snapBar(Math.min(t,song.end-bar),f);song.start=Math.max(0,f?st:song.end-snapLen(song.end-st))}
+  else if(drag.g==='e')song.end=Math.min(d,f?snapBar(Math.max(t,song.start+bar),f):song.start+snapLen(Math.max(t,song.start+bar)-song.start));
+  else{moveRegion(t-drag.m,f);return}info();draw()});
+ window.addEventListener('mouseup',()=>{if(!drag||!song){drag=null;return}const D=drag;drag=null;
+  if(!D.g&&!D.zug&&D.t!=null)moveRegion(D.t);else if(D.g&&D.zug)setRegion(song.start,song.end,D.frei);
+  if(song.start!==D.a||song.end!==D.b){uSync('song','Ausschnitt');$('songWait').textContent='';ev('song_region',{start:+song.start.toFixed(2),end:+song.end.toFixed(2)})}if(D.lief)playSong()});
  window.addEventListener('resize',()=>song&&draw());
  document.addEventListener('keydown',e=>{if(e.code!=='Space'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;e.preventDefault();if(e.repeat)return;spaceKey()})})();
 /* ---------- Clip-Leiste + Stellen raussuchen (v2.55) ----------
@@ -20238,8 +20243,8 @@ const UDOM={
   load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS.forEach(c=>c.a=c.a||2);CAPS_EDITED=true;capsUI();
    memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);
    const ins=$('caps').querySelectorAll('input[type=text]'),el=ins[Math.min(fi,ins.length-1)];if(fi>=0&&el){el.focus({preventScroll:true});el.setSelectionRange(el.value.length,el.value.length);capFollow(Math.min(fi,ins.length-1))}}},
- song:{key:()=>song?song.id:'',snap:()=>song?JSON.stringify([+song.start.toFixed(3),+song.end.toFixed(3),$('drop').value]):null,
-  load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];$('drop').value=o[2];info();draw()}},
+ song:{key:()=>song?song.id:'',snap:()=>song?JSON.stringify([+song.start.toFixed(3),+song.end.toFixed(3)]):null,
+  load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];info();draw()}},
  clips:{key:()=>TAB,snap:()=>{const a=[...sel.values()];a.forEach(c=>UCL.set(c.id,c));return JSON.stringify(a.map(c=>c.id+(c.from0?'^':'')))},
   load:s=>{sel.clear();JSON.parse(s).forEach(k=>{const f0=k.endsWith('^'),id=f0?k.slice(0,-1):k,c=UCL.get(id);if(c){c.from0=f0;sel.set(id,c)}});upd();renderTray(true)}},
  rec:{key:()=>RECS.length&&song?RECS[0].id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',
@@ -20637,7 +20642,7 @@ $('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=t
 setTimeout(weiterUI,300);
 // Gleicher Song, nächste Stelle: gleiche Länge, direkt dahinter; Clips und Video weg, Format/Stil bleiben
 $('nextPart').onclick=async()=>{if(!song||$('go').disabled)return;const L=song.end-song.start,D=song.an.dur;try{memSave(true)}catch(e){}ev('click',{label:'Nächste Stelle'});ergLeer();
- sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));$('drop').value='';const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();uBase('song');goStep('song')};
+ sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));uBase('song');goStep('song')};
 /* ---- Erkennung vorab: steht der Ausschnitt 4 s still und hat noch keinen Text, hört er schon zu (nur wenn das Modell auf dem Mac liegt) */
 let FR=null,frKey='',frAt=0,frNo=new Set();
 async function frLos(){if(!song||!['song','text'].includes(STEP)||TAB==='squash'||jobRun||$('txGo').disabled)return;const k=regKey();

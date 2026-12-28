@@ -21,7 +21,7 @@ $('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=t
 setTimeout(weiterUI,300);
 // Gleicher Song, nächste Stelle: gleiche Länge, direkt dahinter; Clips und Video weg, Format/Stil bleiben
 $('nextPart').onclick=async()=>{if(!song||$('go').disabled)return;const L=song.end-song.start,D=song.an.dur;try{memSave(true)}catch(e){}ev('click',{label:'Nächste Stelle'});ergLeer();
- sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));$('drop').value='';const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();uBase('song');goStep('song')};
+ sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));uBase('song');goStep('song')};
 /* ---- Erkennung vorab: steht der Ausschnitt 4 s still und hat noch keinen Text, hört er schon zu (nur wenn das Modell auf dem Mac liegt) */
 let FR=null,frKey='',frAt=0,frNo=new Set();
 async function frLos(){if(!song||!['song','text'].includes(STEP)||TAB==='squash'||jobRun||$('txGo').disabled)return;const k=regKey();
