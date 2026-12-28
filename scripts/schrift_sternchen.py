@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baut schriften/ReelationGotisch.ttf für den Text-Stil „Sternchen“: gotische Pixel-Schrift und dazu kleine Symbole als eigene Zeichen (v2.92).
+"""Baut schriften/ReelationGotisch.ttf für den Text-Stil „Sternchen“: gotische Pixel-Schrift und dazu kleine Symbole als eigene Zeichen (v2.93).
 
 Vorlage war Gabriels Bild vom 28.12. („normalize glazing / real / fucking talent“). v2.90 baute es nahe am Bild nach (EB Garamond, Sterne fest in den
 Buchstaben, Datei ReelationSternchen.ttf). Sein Wunsch danach: nicht 1:1, gotischer, mehr Symbole als Sternchen, und nur die Symbole flackern leicht.

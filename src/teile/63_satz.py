@@ -336,7 +336,7 @@ _ZIER = {}
 
 
 def zier_orte(zeile):
-    """v2.92 – „nicht nur Sternchen, sondern noch andere Symbole irgendwie so einarbeiten“: wo an einer Zeile welche Symbole sitzen.
+    """v2.93 – „nicht nur Sternchen, sondern noch andere Symbole irgendwie so einarbeiten“: wo an einer Zeile welche Symbole sitzen.
     Gerechnet auf dem Pixel-Raster der Schrift: An den Spitzen der Buchstaben (oben, unten, seitlich) wird die Stelle gesucht, an der das Symbol den
     eigenen Buchstaben gerade berührt und keinen anderen verdeckt. Zufall nur aus dem Text, also in Vorschau und Video gleich.
     Gibt [(Zeichen, Nummer in ZIER, x, y, Gruppe)] zurück – x ab Zeilenanfang, y ab Grundlinie nach unten, in Pixeln der Schrift."""
