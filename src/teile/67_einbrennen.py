@@ -316,6 +316,8 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
             farben = list(autos) if col == "auto" else [c_]
             plan = cap_reveal_plan(t, style, a, b, ws if len(parts) == 1 else None, row2 if len(parts) == 1 else None) \
                 if prof and (anim in ("wort", "mit", "tippen", "pop") or row2 is not None) else [(0.0, None)]
+            if look in CAP_FLIMMER:                      # nach einem Farbwechsel steht der Text schon da, nur das Flackern läuft weiter
+                plan = flimmer_plan(plan if a == s else [(0.0, None)], look, b - a)
             zeilen.append({"t": t, "s": s, "a": a, "b": b, "i": i, "flash": flash, "farben": farben, "plan": plan, "eine": len(parts) == 1})
 
     def messen(z, k, n, c2):
@@ -366,7 +368,7 @@ def text_ebenen(caps, style, W, H, seed, work, bg_von, stand=None):
                 tt += stp
                 n_ += 1
             x["ende"] = files[(n_ - 1) % n_v]
-        elif len(plan) > 1 and a == z["s"]:              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
+        elif len(plan) > 1 and (a == z["s"] or look in CAP_FLIMMER):              # Stufen nur am Zeilenanfang (bei Farbwechsel nicht nochmal)
             x["seq"], x["stufen"] = [], True
             schon = {None: png}
             for j, (t0, rv) in enumerate(plan):

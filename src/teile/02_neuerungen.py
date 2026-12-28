@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.91", ["„Sternchen“ ist jetzt gotisch: eigene spitze Pixel-Schrift statt der Serifen, etwas größer und gut lesbar",
+              "Neben Sternen sitzen jetzt auch Kreuze, Monde, Herzen, Fledermäuse, Falter und Rauten an den Buchstaben, bei jeder Zeile anders verteilt",
+              "Die Symbole flackern leicht, jedes für sich. Die Schrift selbst bleibt ruhig stehen"]),
     ("2.90", ["Neuer Text-Stil „Sternchen“: verpixelte Serifenschrift mit kleinen Sternen an den Buchstaben, auch bei ä, ö und ü"]),
     ("2.89", ["Mehrere Clips auf einmal reinziehen: Alle wandern sofort nach Reel-Clips und jeder hat gleich eine Kachel, statt nacheinander aufzutauchen",
               "Deine Clips sind schneller bereit, weil immer zwei gleichzeitig vorbereitet werden"]),

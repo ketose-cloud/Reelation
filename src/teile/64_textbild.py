@@ -206,6 +206,32 @@ def cap_reveal_plan(text, style, a, b, ws=None, r2=None):
     return [(0.0, None)]
 
 
+def flimmer_plan(plan, look, dur):
+    """v2.91 – „leicht flackerndes Zeug … nicht die Schrift, sondern die Symbolchen drumrum“: legt das Flackern über die Einblendung. Jede Stufe
+    wird zu ("z", Bildnummer, Stufe); die Buchstaben bleiben dabei genau, wie sie sind."""
+    n, takt = CAP_FLIMMER[look]
+    zeiten = [t for t, _ in plan]
+    zeiten += [k * takt for k in range(1, int(dur / takt) + 1) if all(abs(k * takt - t) > 0.034 for t in zeiten)]
+    out, j = [], 0
+    for t in sorted(zeiten):
+        while j + 1 < len(plan) and plan[j + 1][0] <= t + 1e-6:
+            j += 1
+        out.append((t, ("z", 1 + int(t / takt + 0.35) % n, plan[j][1])))
+    return out
+
+
+def flimmer_hell(g, bild, n):
+    """Wie hell das Symbol der Gruppe g in diesem Bild ist: jedes atmet in seinem eigenen Tempo und setzt einmal je Runde kurz aus. 0 = alles an."""
+    if not bild:
+        return 1.0
+    b = (bild - 1 + 5 * g) % n
+    if b == 0:
+        return 0.12
+    if b == 1:
+        return 0.5
+    return 0.86 + 0.14 * math.sin(2 * math.pi * (1 + g % 3) * b / n)
+
+
 def _hex(c):
     return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
 
@@ -378,10 +404,17 @@ def cap_fx(masks, look, size, color, boost, rnd, rows=None, accent=None, boil=0,
             put(np.clip(blur(m, size * 0.06) * 1.6, 0, 1) * 0.62 * boost, edge)
         put(m, rgb)
     elif fx == "stern":                                  # Sternchen: scharfe Pixel, nur ein kleiner weicher Schatten wie im Beispiel
-        shadow(m, 0.05, 0.3)
+        # v2.91: Buchstaben stehen ruhig, die Symbole flackern (boil = Bildnummer) und leuchten dabei leicht
+        z = masks["zier"] * np.array([flimmer_hell((i - 10) // 20, boil, CAP_FLIMMER[look][0]) if i >= 10 else 0 for i in range(256)],
+                                     dtype=np.float32)[masks["gruppe"]]
+        beide = np.maximum(m, z)
+        shadow(beide, 0.05, 0.3)
         if boost > 0.05:
-            put(blur(m, size * 0.2) * 0.55 * boost, (0, 0, 0) if not dark else (255, 255, 255))
+            put(blur(beide, size * 0.2) * 0.55 * boost, (0, 0, 0) if not dark else (255, 255, 255))
+        if not dark:
+            put(blur(z, size * 0.07) * 0.75, rgb)
         put(m, rgb)
+        put(z, rgb)
     elif fx == "sticker":                                # Sticker: dicke Kontur + Stanzrand + Schlagschatten
         fill, line = ((255, 255, 255), (12, 12, 14)) if not dark else ((14, 14, 16), (250, 250, 248))
         if not dark and rgb != (244, 244, 240):
@@ -499,6 +532,8 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     if acc == "wechsel":
         acc = sorted(CAP_ACCENTS)[zlib.crc32(text.encode("utf-8", "ignore")) % len(CAP_ACCENTS)]
     boil = int(style.get("_boil") or 0)
+    if reveal and reveal[0] == "z":                      # Flackern über einer Stufe (flimmer_plan)
+        boil, reveal = reveal[1], reveal[2]
     wie = repr((text, W, H, look, style.get("size"), bool(style.get("upper"))))
     key = (wie, color, zufall, round(float(boost), 6), reveal, acc if look == "mix" else "", boil)
     with _CAPBILD_LOCK:
@@ -521,7 +556,7 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     masks = cap_masks(text, style, W, H, reveal)[0] if reveal and not zoom else full
     rgba = cap_fx(masks, look, size, color, boost, random.Random(zufall), meta.get("rows"), CAP_ACCENTS.get(acc, CAP_ACCENT), boil,
                   np.maximum.reduce(list(full.values())) if look == "copy" and masks is not full else None)
-    ink = np.maximum.reduce([a for a in full.values()])
+    ink = np.maximum.reduce([a for r_, a in full.items() if r_ != "gruppe"])
     ys, xs = np.nonzero(ink > 0.02)
     if not len(xs):
         ys, xs = np.array([0, ink.shape[0] - 1]), np.array([0, ink.shape[1] - 1])
@@ -539,6 +574,9 @@ def _cap_bild(text, style, W, H, color, zufall, boost, reveal):
     y_a, y_b = max(0, ya - m), min(img.height, yb + m + 1)
     img = img.crop((x_a, y_a, x_b, y_b))
     cxi = (xa + xb) / 2 - x_a                            # Mitte der echten Schrift
+    if "zier" in full:                                  # Symbole ragen mal links, mal rechts hinaus: nur nach den Buchstaben mitteln
+        xw = np.nonzero(full[0].max(axis=0) > 0.02)[0]
+        cxi = (xw.min() + xw.max()) / 2 - x_a if len(xw) else cxi
     if look == "copy":                                  # v2.37: Kopierer-Schmiere läuft nur nach rechts → nach dem Gewicht mitteln
         al = np.asarray(img)[..., 3]
         xw = np.nonzero(al.max(axis=0) > 128)[0]
@@ -660,6 +698,8 @@ def cap_preview(text, style, pw, dur=2.0, ws=None, ar=0.5625, r2=None, seiten=No
     from PIL import Image
     plan = cap_reveal_plan(text, st, 0.0, float(dur), ws, r2) if st.get("anim") in ("wort", "mit", "tippen", "pop") or r2 is not None \
         else [(0.0, None)]
+    if look in CAP_FLIMMER:
+        plan = flimmer_plan(plan, look, float(dur))
     boil = CAP_BOIL.get(look) if len(plan) == 1 else None
     if boil:
         plan = [(j * boil[1], None) for j in range(boil[0])]     # die Varianten einmal, das Fenster lässt sie kreisen (loop)

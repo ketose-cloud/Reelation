@@ -1,87 +1,115 @@
 #!/usr/bin/env python3
-"""Baut schriften/ReelationSternchen.ttf: eine Pixel-Serifenschrift mit kleinen Sternchen an den Buchstaben (v2.90).
+"""Baut schriften/ReelationGotisch.ttf für den Text-Stil „Sternchen“: gotische Pixel-Schrift und dazu kleine Symbole als eigene Zeichen (v2.91).
 
-Vorlage ist Gabriels Bild vom 28.12. („normalize glazing / real / fucking talent“). Die Schrift darauf war nirgends zu finden, deshalb eine eigene:
-EB Garamond (OFL) schmal und fett auf ein grobes Raster gesetzt, dazu je Buchstabe feste Sterne mit offener Mitte. Wo und wie groß sie sitzen, ist
-für die Buchstaben aus dem Bild dort abgemessen, für die übrigen passend ergänzt. Die App lädt die fertige Datei aus diesem Repo (FONTS „stern“).
+Vorlage war Gabriels Bild vom 28.12. („normalize glazing / real / fucking talent“). v2.90 baute es nahe am Bild nach (EB Garamond, Sterne fest in den
+Buchstaben, Datei ReelationSternchen.ttf). Sein Wunsch danach: nicht 1:1, gotischer, mehr Symbole als Sternchen, und nur die Symbole flackern leicht.
+Buchstaben: New Rocker (OFL), etwas schmaler, auf ein grobes Raster gesetzt. Symbole liegen ab U+E000 im selben Raster, Mitte auf dem Nullpunkt:
+gerade Nummer = Symbol, ungerade = sein Hof (gefüllt, ein Pixel größer; dort weicht der Buchstabe zurück). Wo sie sitzen, rechnet 63_satz.py aus.
 
     pip install fonttools pillow numpy
-    python3 scripts/schrift_sternchen.py EBGaramond[wght].ttf
+    python3 scripts/schrift_sternchen.py NewRocker-Regular.ttf
 """
 import os
 import sys
-import unicodedata
 
 import numpy as np
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from PIL import Image, ImageDraw, ImageFont
 
-ZIEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schriften", "ReelationSternchen.ttf")
-RASTER = 45              # Pixel je Geviert – die kleinen Buchstaben sind 18 Pixel hoch
-SCHMAL = 0.63            # Breite gegenüber EB Garamond
-STAUCH = 0.8             # Oberlängen der kleinen Buchstaben kürzer, im Bild ragt das „l“ nur wenig hinaus
-P = 22                   # Einheiten je Pixel
+ZIEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schriften", "ReelationGotisch.ttf")
+RASTER = 42              # Pixel je Geviert
+SCHMAL = 0.82            # Breite gegenüber New Rocker
+P = 24                   # Einheiten je Pixel
 UPM = RASTER * P
-FASE = 0.3               # Ecken der Pixel leicht abgeschrägt (Anteil eines Pixels), im Bild sind sie auch nicht ganz hart
+FASE = 0.3               # Ecken der Pixel leicht abgeschrägt (Anteil eines Pixels)
 RAND, GRUND = 20, 60     # Platz um den Buchstaben, Zeile der Grundlinie im Raster
 
-# „#“ = Schrift, „o“ = ausgestanzt (offene Mitte), „.“ = unverändert
-STERNE = {
-    "gross": [".....#......",
-              "....###.....",
-              "...##o##....",
-              "####ooo###..",
-              "###ooooo####",
-              "..##ooo##...",
-              "...##o##....",
-              "....###.....",
-              ".....#......"],
-    "mittel": ["....#.....",
-               "...###....",
-               "###oo###..",
-               "##oooo####",
-               "..#oo##...",
-               "...###....",
-               "....#....."],
-    "klein": ["....#....",
+# Reihenfolge = Nummer in der Schrift, muss zu ZIER in 62_schriften.py passen
+SYMBOLE = [
+    ("stern", [".....#.....",
+               ".....#.....",
+               "....###....",
+               "...##.##...",
+               "####...####",
+               "...##.##...",
+               "....###....",
+               ".....#.....",
+               ".....#....."]),
+    ("funke", ["...#...",
+               "...#...",
+               "..###..",
+               "#######",
+               "..###..",
+               "...#...",
+               "...#..."]),
+    ("kreuz", ["....#....",
+               "...###...",
+               "....#....",
+               ".#..#..#.",
+               "#########",
+               ".#..#..#.",
+               "....#....",
+               "....#....",
+               "....#....",
+               "...###...",
+               "....#...."]),
+    ("mond", ["...###..",
+              ".###....",
+              "###.....",
+              "###.....",
+              "###.....",
+              "####...#",
+              ".#######",
+              "..#####."]),
+    ("herz", [".###.###.",
+              "##.###.##",
+              "#...#...#",
+              "#.......#",
+              "##.....##",
+              ".##...##.",
+              "..##.##..",
               "...###...",
-              "###oo####",
-              "..####...",
-              "....#...."],
-    "punkt": ["..#..",
-              ".###.",
-              "#####",
-              ".###.",
-              "..#.."],
-}
-# Buchstabe → [(Stern, x ab linker Kante, y über der Grundlinie)] = Mitte des Sterns, gemessen bei 20 Pixel hohen Buchstaben
-ORTE = {
-    # aus dem Bild abgemessen
-    "n": [("gross", 6, 27), ("mittel", 9, 8)], "o": [("klein", 5, 21)], "r": [("mittel", 5, 6)], "m": [("mittel", 5, 6)],
-    "a": [("mittel", 3, 14)], "l": [("klein", 7, 22)], "i": [("gross", 4, -3)], "z": [("gross", 8, 22)], "e": [("gross", 8, 21)],
-    "g": [("gross", 10, 22)], "f": [("mittel", 3, 5)], "u": [("gross", 4, 11)], "c": [("klein", 6, 23)], "k": [("mittel", 4, 9)], "t": [("klein", 4, 23)],
-    # ergänzt
-    "b": [("gross", 10, 24)], "d": [("klein", 6, 23), ("mittel", 3, 6)], "h": [("klein", 8, 24), ("mittel", 9, 7)], "j": [("klein", 4, 9)],
-    "p": [("mittel", 4, 4), ("klein", 11, 22)], "q": [("gross", 7, 22)], "s": [("mittel", 9, 20)], "v": [("gross", 8, -1)],
-    "w": [("mittel", 6, 1), ("klein", 17, 21)], "x": [("mittel", 7, 10)], "y": [("mittel", 12, 20)], "ß": [("mittel", 4, 7)],
-    "A": [("gross", 9, 31)], "B": [("mittel", 5, 8)], "C": [("gross", 13, 30)], "D": [("mittel", 5, 9)], "E": [("gross", 14, 31)], "F": [("mittel", 5, 8)],
-    "G": [("gross", 11, 31)], "H": [("mittel", 5, 9), ("klein", 19, 31)], "I": [("gross", 5, -2)], "J": [("klein", 6, 31)], "K": [("mittel", 5, 9)],
-    "L": [("gross", 6, 31)], "M": [("mittel", 5, 8), ("klein", 21, 31)], "N": [("gross", 6, 31)], "O": [("gross", 9, 31)], "P": [("mittel", 5, 7)],
-    "Q": [("gross", 9, 31)], "R": [("gross", 9, 31), ("mittel", 5, 7)], "S": [("mittel", 11, 28)], "T": [("gross", 10, -1)], "U": [("gross", 5, 17)],
-    "V": [("gross", 12, 0)], "W": [("mittel", 9, 1), ("klein", 23, 31)], "X": [("mittel", 11, 15)], "Y": [("mittel", 11, 6)], "Z": [("gross", 9, 31)],
-}
+              "....#...."]),
+    ("fledermaus", ["#....#.#....#",
+                    "##...###...##",
+                    "#############",
+                    "#############",
+                    ".##.#####.##.",
+                    ".#...###...#.",
+                    "......#......"]),
+    ("falter", ["##.......##",
+                "####.#.####",
+                "#.##.#.##.#",
+                "##.#####.##",
+                ".####.####.",
+                "..#######..",
+                ".##.#.#.##.",
+                ".####.####.",
+                "..##...##.."]),
+    ("raute", ["..#..",
+               ".###.",
+               "##.##",
+               ".###.",
+               "..#.."]),
+]
 ZEICHEN = [chr(c) for c in list(range(0x20, 0x7f)) + list(range(0xa0, 0x180)) if c != 0xad] + list("ȘșȚțẞ–—‘’‚“”„†•…‹›€™−")
 
 
-def stern(bild, art, x, y):
-    """Setzt einen Stern in das Pixelbild (True = Schrift), Mitte bei (x, y)."""
-    form = STERNE[art]
+def symbol(form):
+    """Symbol und sein Hof als Pixelbilder, Mitte bei (RAND, GRUND)."""
     h, w = len(form), len(form[0])
-    for j, zeile in enumerate(form):
-        for i, z in enumerate(zeile):
-            if z != ".":
-                bild[GRUND - 1 - y - h // 2 + j, x - w // 2 + i] = z == "#"
+    bild = np.zeros((90, 2 * RAND + w), bool)
+    bild[GRUND - h // 2 - 1:GRUND - h // 2 - 1 + h, RAND - w // 2:RAND - w // 2 + w] = [[z == "#" for z in zeile] for zeile in form]
+    hof = np.logical_or.reduce([np.roll(bild, (y, x), (0, 1)) for y, x in ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))])
+    aussen = np.zeros_like(hof)                          # was von außen erreichbar ist, gehört nicht zum Hof
+    aussen[0] = True
+    while True:
+        n = np.logical_or.reduce([np.roll(aussen, (y, x), (0, 1)) for y, x in ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))]) & ~hof
+        n[0] = True
+        if (n == aussen).all():
+            return bild, ~aussen
+        aussen = n
 
 
 def pixel(font, z):
@@ -91,16 +119,10 @@ def pixel(font, z):
     im = Image.new("L", (breit * f, 90 * f), 0)
     ImageDraw.Draw(im).text((RAND * f, GRUND * f), z, font=font, fill=255, anchor="ls")
     im = im.resize((int(breit * SCHMAL) * f, 90 * f), Image.LANCZOS)      # erst schmaler, dann rastern
-    if z.islower():                                      # alles über der Höhe des „x“ zusammenschieben
-        xh = -font.getbbox("x", anchor="ls")[1]
-        g, o = GRUND * f - xh, int(round((GRUND * f - xh) * STAUCH))
-        kopf = im.crop((0, 0, im.width, g)).resize((im.width, o), Image.LANCZOS)
-        im.paste(0, (0, 0, im.width, g))
-        im.paste(kopf, (0, g - o))
     a = np.asarray(im.resize((im.width // f, 90), Image.BOX))
     bild = np.zeros((90, a.shape[1] + 2 * RAND), bool)
     dx = RAND - int(round(RAND * SCHMAL))
-    bild[:, dx:dx + a.shape[1]] = a > 105
+    bild[:, dx:dx + a.shape[1]] = a > 110
     b = np.pad(bild, 1)
     allein = sum(np.roll(b, (y, x), (0, 1)).astype(int) for y in (-1, 0, 1) for x in (-1, 0, 1))[1:-1, 1:-1] == 1
     bild[allein] = False                                 # einzelne Krümel
@@ -156,35 +178,27 @@ def glyphe(bild):
 
 def bauen(quelle):
     font = ImageFont.truetype(quelle, RASTER * 8)
-    font.set_variation_by_axes([720])
     glyphen, breiten, karte = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": 300}, {}
     leer = font.getmask("\U0010ffff").getbbox()
     for z in ZEICHEN:
         if z not in "\u00a0 " and font.getmask(z).getbbox() == leer and font.getlength(z) == font.getlength("\U0010ffff"):
-            continue                                     # kennt EB Garamond nicht
-        teile = unicodedata.normalize("NFD", z)
-        umlaut = z in "äöüÄÖÜ"
-        bild = pixel(font, teile[0] if umlaut else z)
-        sp = np.nonzero(bild.any(axis=0))[0]
-        links = int(sp.min()) if len(sp) else RAND
-        if umlaut:                                       # die Punkte selbst sind Sternchen, sonst nichts – muss man als ä lesen
-            m, y = (links + int(sp.max())) // 2, 31 if z.isupper() else 22
-            stern(bild, "punkt", m - 3, y)
-            stern(bild, "punkt", m + 4, y)
-        elif len(teile) == 1 or z in "çşÇŞ":
-            for art, x, y in ORTE.get(teile[0], ()):
-                stern(bild, art, links + round(x * RASTER / 50), round((y + (1 if y > 18 else 0)) * RASTER / 50))
+            continue                                     # kennt New Rocker nicht
+        bild = pixel(font, z)
         n = "u%04X" % ord(z)
         glyphen[n], karte[ord(z)] = glyphe(bild), n
         breiten[n] = max(3, int(round(font.getlength(z) / 8 * SCHMAL))) * P
+    for k, (_, form) in enumerate(SYMBOLE):
+        for j, bild in enumerate(symbol(form)):
+            n = "u%04X" % (0xE000 + 2 * k + j)
+            glyphen[n], karte[0xE000 + 2 * k + j], breiten[n] = glyphe(bild), n, 0
     fb = FontBuilder(UPM, isTTF=True)
     fb.setupGlyphOrder(list(glyphen))
     fb.setupCharacterMap(karte)
     fb.setupGlyf(glyphen)
     fb.setupHorizontalMetrics({n: (b, getattr(glyphen[n], "xMin", 0) or 0) for n, b in breiten.items()})
     fb.setupHorizontalHeader(ascent=1000, descent=-300)
-    fb.setupNameTable({"familyName": "Reelation Sternchen", "styleName": "Regular", "version": "Version 1.0",
-                       "copyright": "Based on EB Garamond, Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)",
+    fb.setupNameTable({"familyName": "Reelation Gotisch", "styleName": "Regular", "version": "Version 1.0",
+                       "copyright": "Based on New Rocker, Copyright (c) 2011, Pablo Impallari, Brenda Gallo, Rodrigo Fuenzalida",
                        "licenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
                        "licenseInfoURL": "https://openfontlicense.org"})
     fb.setupOS2(sTypoAscender=1000, sTypoDescender=-300, usWinAscent=1050, usWinDescent=400)

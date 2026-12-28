@@ -332,6 +332,94 @@ def _cap_line_mask(words, f, gaps, sy=1.0, reveal=None, start=(0, 0), rand=0):
     return out, (wi, ci), (m + asc) * sy
 
 
+_ZIER = {}
+
+
+def zier_orte(zeile):
+    """v2.91 – „nicht nur Sternchen, sondern noch andere Symbole irgendwie so einarbeiten“: wo an einer Zeile welche Symbole sitzen.
+    Gerechnet auf dem Pixel-Raster der Schrift: An den Spitzen der Buchstaben (oben, unten, seitlich) wird die Stelle gesucht, an der das Symbol den
+    eigenen Buchstaben gerade berührt und keinen anderen verdeckt. Zufall nur aus dem Text, also in Vorschau und Video gleich.
+    Gibt [(Zeichen, Nummer in ZIER, x, y, Gruppe)] zurück – x ab Zeilenanfang, y ab Grundlinie nach unten, in Pixeln der Schrift."""
+    if zeile in _ZIER:
+        return _ZIER[zeile]
+    np = lazy_import("numpy", ["numpy"])
+    from PIL import Image, ImageDraw
+    f, R, G = font_load("stern", ZIER_RASTER), 24, 64    # Rand, Zeile der Grundlinie
+    rnd = random.Random(zlib.crc32(("zier" + zeile).encode("utf-8", "ignore")))
+    breit = int(f.getlength(zeile)) + 2 * R
+
+    def bild(t, x, b=breit, y=G):
+        im = Image.new("L", (b, 104), 0)
+        ImageDraw.Draw(im).text((x, y), t, font=f, fill=255, anchor="ls")
+        return np.asarray(im) > 127
+    hoefe = [bild(chr(0xE001 + 2 * k), 12, 25)[G - 12:G + 13] for k in range(len(ZIER))]
+    halb = [(int(np.ptp(np.nonzero(h)[1])) / 2, int(np.ptp(np.nonzero(h)[0])) / 2) for h in hoefe]
+    alles, belegt, out = bild(zeile, R), np.zeros((104, breit), bool), []
+    beutel, zuletzt = [], None
+    stellen = [i for i, z in enumerate(zeile) if z.isalnum()]
+    rnd.shuffle(stellen)
+    voll = {}                                            # je Wort höchstens so viele Symbole, damit man es noch lesen kann
+    for i in stellen:
+        wort = zeile[:i].count(" ")
+        n = len(zeile.split(" ")[wort])
+        if voll.get(wort, 0) >= max(1, int(round(0.55 * n))):
+            continue
+        if not beutel:
+            beutel = [k for k, wie in enumerate((3, 2, 2, 1, 1, 1, 1, 2)) for _ in range(wie)]
+            rnd.shuffle(beutel)
+        beutel.sort(key=lambda k: k == zuletzt)          # nicht zweimal dasselbe hintereinander
+        x0 = R + int(round(f.getlength(zeile[:i])))
+        eigen = bild(zeile[i], x0)
+        ys, xs = np.nonzero(eigen)
+        if not len(xs):
+            continue
+        best = None
+        for k in beutel[:3]:
+            hof, (hw, hh) = hoefe[k], halb[k]
+            for dx, dy in ((-1, -1), (1, -1), (0.15, -1), (-1, 1), (1, 1), (-1, 0.1), (1, 0.1)):
+                q = int(np.argmax(xs * dx + ys * dy))    # die Spitze in dieser Richtung
+                for ab in (0.55, 0.8, 1.05):
+                    x, y = int(round(xs[q] + dx * hw * ab)), int(round(ys[q] + dy * hh * ab))
+                    if not (12 <= x < breit - 12 and 14 <= y < 90):
+                        continue
+                    feld = (slice(y - 12, y + 13), slice(x - 12, x + 13))
+                    if (belegt[feld] & hof).any():
+                        continue
+                    selbst = (eigen[feld] & hof).sum() / hof.sum()
+                    fremd = (alles[feld] & hof & ~eigen[feld]).sum() / hof.sum()
+                    innen = (eigen[feld] & hof).sum() / eigen.sum()
+                    klein = ZIER[k] in ("raute", "funke")
+                    if klein and (-6 < y - G < 5 or zeile[i] in "aouAOU" and y < G - 18):
+                        continue                         # sonst liest man einen Punkt am Satzende oder ein ä/ö/å
+                    if zeile[i] in "ijäöüÄÖÜ" and (eigen[feld] & hof)[:max(0, G - 21 - y + 12)].any():
+                        continue                         # die Punkte selbst bleiben ganz
+                    luecke = 0 < x - R < breit - 2 * R and not alles[G - 32:G + 8, x - 2:x + 3].any() and y > G - 32
+                    kosten = 0.6 * luecke + abs(selbst - 0.12) * 2 + fremd * 4 + innen * 5 + (0.3 if selbst < 0.02 else 0) + rnd.random() * 0.35
+                    if best is None or kosten < best[0]:
+                        best = (kosten, k, x, y, feld)
+        if best and best[0] < 1.0:
+            _, k, x, y, feld = best
+            beutel.remove(k)
+            zuletzt = k
+            belegt[feld] |= hoefe[k]
+            voll[wort] = voll.get(wort, 0) + 1
+            out.append((i, k, x - R, y - G, len(out) % 12))
+    if len(_ZIER) > 500:
+        _ZIER.clear()
+    _ZIER[zeile] = out
+    return out
+
+
+def zier_sichtbar(i, zeile, reveal, start):
+    """Wie weit das Symbol am i-ten Zeichen der Zeile schon zu sehen ist (0–255) – es kommt mit seinem Buchstaben."""
+    if not reveal:
+        return 255
+    if reveal[0] == "w":
+        w = start[0] + zeile[:i].count(" ")
+        return 0 if w >= reveal[1] else 255 if len(reveal) < 3 or w < reveal[2] else 110
+    return 255 if start[1] + i < reveal[1] else 0
+
+
 def cap_masks(text, style, W, H, reveal=None):
     """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, meta) zurück.
     Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen.
@@ -341,7 +429,7 @@ def cap_masks(text, style, W, H, reveal=None):
     (2) Zeilen stehen auf einem Grundlinien-Raster (Abstand aus der Schrift, nicht aus der Tinte – „ja“ und „Hoch“ gleich).
     (3) meta: mid = Mitte des ganzen Blocks (Versalhöhe Zeile 1 bis Grundlinie der letzten, v2.64), rows = Zeilen-Rahmen (Kasten), tref = Satzbreite."""
     np = lazy_import("numpy", ["numpy"])
-    from PIL import Image
+    from PIL import Image, ImageDraw
     look = style.get("look")
     P = CAP_PROF[look]
     sz_f = max(0.4, min(2.0, float(style.get("size") or 1.0)))
@@ -448,6 +536,8 @@ def cap_masks(text, style, W, H, reveal=None):
     cw, ch = int(BW + 2 * M + 0.2 * BW), int(yend + 2 * M + P.get("arch", 0) * BW)
     rnd_t = random.Random(zlib.crc32(text.encode("utf-8", "ignore")))
     masks, rows = {}, []
+    if P.get("zier"):                                    # Symbole, ihre Höfe und welches wann flackert
+        zier, hof, gruppe = (Image.new("L", (cw, ch), 0) for _ in range(3))
     from PIL import ImageChops
     for li, (x, (px, py, base)) in enumerate(zip(rend, pos)):
         l, r, f, s, gaps, full, start, bl, (top, dsc) = x
@@ -467,6 +557,15 @@ def cap_masks(text, style, W, H, reveal=None):
         tmp.paste(im, (int(round(M + 0.1 * BW + px)), int(round(M + py))))
         rows.append((M + base - top * sy, M + base + dsc * sy))
         masks[r] = ImageChops.lighter(masks[r], tmp)
+        if P.get("zier") and not (reveal and reveal[0] == "l" and li >= reveal[1]):
+            t_, px_ = " ".join(l), s / float(ZIER_RASTER)
+            x_ = int(round(M + 0.1 * BW + px)) - f.getbbox(l[0])[0]
+            for i, k, zx, zy, g in zier_orte(t_):
+                v = zier_sichtbar(i, t_, None if reveal and reveal[0] == "l" else reveal, start)
+                if v:
+                    wo = (x_ + zx * px_, int(round(M + py)) + bl + zy * px_)
+                    for ziel, z_, fuell in ((zier, 0, v), (hof, 1, v), (gruppe, 1, 10 + 20 * g)):
+                        ImageDraw.Draw(ziel).text(wo, chr(0xE000 + 2 * k + z_), font=f, fill=fuell, anchor="ls")
     out = {}
     for r, im in masks.items():
         if P.get("tilt"):                               # Sticker: ganzer Block leicht schräg (je Text fest)
@@ -482,6 +581,9 @@ def cap_masks(text, style, W, H, reveal=None):
                 b[c:, cols] = a[:a.shape[0] - c, cols] if c > 0 else a[:, cols]
             a = b
         out[r] = a
+    if P.get("zier"):
+        out[0] = out[0] * (1 - np.asarray(hof, dtype=np.float32) / 255.0)
+        out["zier"], out["gruppe"] = np.asarray(zier, dtype=np.float32) / 255.0, np.asarray(gruppe)
     t0 = rend[0][8][0] * sy
     out_meta = {"main": main, "mid": M + (pos[0][2] - t0 + pos[-1][2]) / 2.0, "lines": len(rend), "rows": rows,
                 "lh": (rend[0][8][1] * sy + gap_f * rend[0][3] + t0), "tref": tref}
