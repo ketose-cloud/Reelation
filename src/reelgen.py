@@ -11322,8 +11322,7 @@ def songs_benutzt():
 def song_merken(sid):
     """Song wurde gerade geöffnet → steht in der Liste oben."""
     sid = os.path.basename(str(sid or ""))
-    meta = load_json(os.path.join(SONGS, sid + ".json"), {})
-    if not sid or meta.get("mini") or not os.path.isfile(os.path.join(SONGS, sid)):
+    if not sid or not os.path.isfile(os.path.join(SONGS, sid)):
         return False
     d = songs_benutzt()
     with _SB_LOCK:
@@ -11352,6 +11351,31 @@ def songs_liste():
             pass
         out.append({"id": sid, "name": name, "preview": "/song/" + urllib.parse.quote(sid + ".preview.wav"),
                     "t": int(max(t, benutzt.get(name, 0))), "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
+    return sorted(out, key=lambda x: -x["t"])
+
+
+def aufnahmen_liste():
+    """Eigene Aufnahmen (Mini) wie die Songs: zuletzt benutzte zuerst, mit Länge und Textstellen."""
+    benutzt, aus = songs_benutzt(), {}
+    for f in os.listdir(SONGS):
+        sid = f[:-5]
+        rec = os.path.join(SONGS, sid)
+        if not f.endswith(".json") or f.endswith(".beats.json") or not os.path.isfile(rec):
+            continue
+        meta = load_json(rec + ".json", {})
+        if not meta.get("mini"):
+            continue
+        if "dur" not in meta:                            # einmal messen, dann steht es in der Meta
+            meta["dur"] = round(float((media_probe(rec) or (0, 0, 0))[2] or 0), 1)
+            save_json(rec + ".json", meta)
+        name, t = meta.get("name") or sid, os.path.getmtime(rec)
+        if name not in aus or t > aus[name][0]:
+            aus[name] = (t, sid, meta)
+    out = []
+    for name, (t, sid, meta) in aus.items():
+        key, d = lyrics_load(sid)
+        out.append({"id": sid, "name": name, "prep": meta.get("prep") or "", "t": int(max(t, benutzt.get(name, 0))),
+                    "dur": meta["dur"], "stellen": song_stellen(key, d)})
     return sorted(out, key=lambda x: -x["t"])
 
 
@@ -17986,7 +18010,7 @@ button.link{background:none;border:0;color:var(--mut);font-weight:500;font-size:
 .st.on{border-color:var(--acc);color:var(--acc)}.st.on i{background:var(--acc);color:#14121f}.st.done i{background:#2f6b3f}
 .accSeg button i{display:inline-block;width:18px;height:18px;border-radius:50%;vertical-align:middle;box-shadow:0 0 0 1px #0006}.accSeg button.on i{box-shadow:0 0 0 2px var(--ink)}
 details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}details.more>summary{cursor:pointer;font-weight:600;font-size:14px;list-style:none;display:flex;gap:8px;align-items:baseline}details.more>summary::before{content:'▸';transition:transform .15s}details.more[open]>summary::before{transform:rotate(90deg)}details.more>summary small{color:var(--mut);font-weight:400;font-size:12px}
-.recPick{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.ownSnd{margin:12px 0 4px;padding:12px 14px;border:1px dashed var(--line);border-radius:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ownSnd button,.ownSnd .filebtn{width:auto;margin:0}
+.recPick{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .recStrip .rx{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,rgba(255,60,80,.55) 0 6px,rgba(255,60,80,.25) 6px 12px);border-left:2px solid #ff3c50;border-right:2px solid #ff3c50;pointer-events:none;z-index:3}.recStrip .cin{position:absolute;top:-4px;bottom:-4px;width:3px;background:#ff3c50;pointer-events:none;z-index:4}#recCutB.on{border-color:#ff3c50;color:#ff3c50}
 .tools{display:flex;gap:8px}.undoGrp{display:flex;gap:0;margin-right:6px}.undoGrp button{min-width:42px;font-size:18px!important;padding:0 10px!important}.undoGrp button:first-child{border-radius:10px 0 0 10px}.undoGrp button:last-child{border-radius:0 10px 10px 0;border-left:0}.undoGrp button:disabled{opacity:.35}
 #uToast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(8px);background:#1c1f2e;border:1px solid #3a3f5c;color:var(--ink);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}#uToast.on{opacity:1;transform:translateX(-50%)}.tools button{min-height:38px;font-size:14px;padding:0 12px}
@@ -18290,17 +18314,20 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .fxseg button{font-size:14px;white-space:nowrap}
 .recSvg{display:block;margin:0 auto}
 .recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
-/* v2.96 Song-Liste */
-.slOben{display:flex;gap:12px;justify-content:flex-end}.slOben input[type=text]{flex:1;min-width:0;min-height:44px;margin:0}.slOben .filebtn{width:auto;flex:none;margin:0;min-height:44px;padding:0 18px}
-.slKopf{display:flex;align-items:center;gap:12px}.slKopf b{flex:1;min-width:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slKopf button{flex:none;min-height:40px;font-size:14px;margin:0}
-.slKopf+#songWahl{margin-top:12px}
-.slListe{display:flex;flex-direction:column;gap:4px;margin-top:12px;max-height:clamp(200px,100vh - 420px,530px);overflow:auto;overscroll-behavior:contain}
-.sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) 130px 104px;column-gap:16px;row-gap:8px;align-items:baseline;width:100%;margin:0;padding:11px 14px 12px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
+/* v2.96/v2.97 Song-Liste */
+#p-song #slArt{max-width:420px;margin:0 0 16px}#p-song #slArt button{min-height:40px;font-size:15px}
+.slOben{display:flex;gap:12px}.slOben input[type=text]{flex:1;min-width:0;min-height:44px;margin:0}.slOben .filebtn{width:auto;flex:none;margin:0;min-height:44px;padding:0 18px}.slOben input[hidden]+.filebtn,.slOben input[hidden]+.filebtn+.filebtn{margin-left:auto}
+.slKopf{display:flex;align-items:center;gap:12px}.slKopf b{flex:0 1 auto;min-width:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slKopf button{flex:none;width:auto;min-height:40px;font-size:14px;margin:0}
+.slKopf #slVon{flex:none;font-size:13px;color:var(--acc);border:1px solid currentColor;border-radius:999px;padding:3px 10px}.slKopf #sClear{margin-left:auto}.slKopf #sClear[hidden]+#slAuf{margin-left:auto}
+.slKopf+#songWahl{margin-top:16px}
+.slListe{display:flex;flex-direction:column;gap:2px;margin-top:12px;max-height:clamp(200px,100vh - 400px,560px);overflow:auto;overscroll-behavior:contain}
+.sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) clamp(90px,16vw,220px) 112px 92px;gap:20px;align-items:center;width:100%;min-height:46px;margin:0;padding:6px 14px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
+.sl.vid{grid-template-columns:64px minmax(0,1fr) clamp(90px,16vw,220px) 112px 92px;min-height:56px}.sl img{width:64px;height:40px;object-fit:cover;border-radius:6px;background:#20243a}
 .sl:hover{background:rgba(255,255,255,.05)}.sl.on{border-color:var(--acc)}
-.sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px}.sl .slN.leer,.sl .slT{color:var(--mut)}.sl .slT{font-size:14px;text-align:right}
-.sl .slB{grid-column:1/-1;position:relative;height:4px;border-radius:2px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
-@media(max-width:700px){.sl{grid-template-columns:minmax(0,1fr) auto}.sl b{grid-column:1/-1}.slOben{flex-wrap:wrap}}
-#p-song .ownSnd{padding:0;border:0;display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}#p-song .ownSnd button,#p-song .ownSnd .filebtn{width:100%;min-height:44px;font-size:15px}
+.sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px;white-space:nowrap}.sl .slT{color:var(--mut);font-size:14px;text-align:right;white-space:nowrap}
+.sl .slB{position:relative;height:5px;border-radius:3px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
+@media(max-width:760px){.sl{grid-template-columns:minmax(0,1fr) 104px 84px;gap:12px}.sl.vid{grid-template-columns:64px minmax(0,1fr) 104px 84px}.sl .slB{display:none}.slOben{flex-wrap:wrap}}
+#songUI .info{margin:0 0 0 6px;font-size:15px;font-variant-numeric:tabular-nums}
 .tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
 .tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
 .tabs.big .vfmts .vf{padding:0;gap:0;justify-content:center}.tabs.big .vfmts .vf .bx{display:flex;align-items:center;justify-content:center;height:30px;margin-bottom:5px}.tabs.big .vfmts .vf i{margin:0}.tabs.big .vfmts .vf small{margin-top:4px}
@@ -18509,17 +18536,16 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 </aside></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
-<h2>Song &amp; Ausschnitt</h2>
-<div class="slKopf" id="slKopf" hidden><b id="slName"></b><button type="button" id="slAuf">Anderer Song</button></div>
-<div id="songWahl"><div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
-<label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div>
-<div class="slListe" id="songLib"></div>
-<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<h2>Song</h2>
+<div class="slKopf" id="slKopf" hidden><b id="slName"></b><span id="slVon" hidden>Ton aus dem Video</span><button type="button" class="ghost" id="sClear" hidden>Ohne Song</button><button type="button" id="slAuf">Wechseln</button></div>
+<div id="songWahl"><div class="seg seg2" id="slArt" hidden><button type="button" data-a="song">Song</button><button type="button" data-a="video">Ton aus dem Video</button></div>
+<div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
+<label class="filebtn" id="slNeuS">+ Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV" hidden>+ Neues Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div class="slListe" id="songLib"></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
 <div class="wave" title="Antippen = Stelle dorthin setzen · Ränder ziehen = Länge ändern"><canvas id="wave"></canvas></div>
-<p class="info" id="songInfo"></p>
-<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
+<div class="btns"><button id="sPlay">▶ Anhören</button><p class="info" id="songInfo"></p><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
 </div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
@@ -19230,7 +19256,7 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(!song||song.id!==id)return;
   if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
    if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
-   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+   w.textContent='';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
   if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
@@ -19246,7 +19272,7 @@ function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min
 function moveRegion(a,free){const d=song.an.dur,len=Math.min(d,song.end-song.start),max=d-len;a=Math.max(0,Math.min(max,a));
  if(!free&&max>0){if(useDowns()){let m=0;for(const x of downsAll())if(x<=max+0.02&&Math.abs(x-a)<Math.abs(m-a))m=x;a=m}else{a=snapBar(a);while(a>max+0.02)a-=barLen()}}
  song.start=Math.max(0,Math.min(max,a));song.end=song.start+len;info();draw()}
-function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte';
+function info(){const len=song.end-song.start;$('songInfo').textContent=fmt(song.start).replace('.',',')+' – '+fmt(song.end).replace('.',',')+' · '+len.toFixed(1).replace('.',',')+' s · '+Math.round(curBpm())+' BPM';
  $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
 function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
  const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
@@ -19270,24 +19296,28 @@ async function songLyr(){if(!song)return;const id=song.id;try{const r=await api(
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
-  setRegion(0,Math.min(song.an.dur,20));uBase('song');   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
-  w.textContent='Antippen setzt den Kasten, an den Rändern ziehst du die Länge.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
+  setRegion(0,Math.min(song.an.dur,20));uBase('song');w.textContent='';   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
+  $('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
-let LIB=[],slOffen=false;
+// v2.97 – „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: im Mini oben die Wahl Song / Ton aus dem Video, beides dieselbe Liste
+let LIB=[],slOffen=false,slArt='song';
 async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
-function songListe(){const zu=!!song&&!slOffen,w=$('songLib');$('songWahl').hidden=zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slAuf').textContent=zu?'Anderer Song':'Schließen';$('songUI').hidden=!zu;
- $('slSuch').hidden=LIB.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=LIB.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),n=x.stellen.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
-  b.innerHTML='<b></b><span class="slN"></span><span class="slT"></span><i class="slB" aria-hidden="true"></i>';const[nm,st,wa,ba]=b.children;nm.textContent=songKurz(x.name);wa.textContent=songWann(x.t);
-  st.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'noch kein Text';st.classList.toggle('leer',!n);
-  if(x.dur)x.stellen.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
-  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
- if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Kein Song mit „'+$('slSuch').value.trim()+'“.':'Noch keine Songs. Lade deinen ersten oben rechts.';w.appendChild(p)}}
+function songListe(){const zu=!!song&&!slOffen,mini=TAB==='mini',vid=mini&&slArt==='video',A=vid?RECLIB:LIB,w=$('songLib');
+ $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!ownSound();$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
+ $('slArt').hidden=!mini;document.querySelectorAll('#slArt button').forEach(b=>b.classList.toggle('on',b.dataset.a===(vid?'video':'song')));$('slNeuS').hidden=vid;$('slNeuV').hidden=!vid;
+ $('slSuch').hidden=A.length<8;$('slSuch').placeholder=vid?'Video suchen':'Song suchen';const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(vid?' vid':'')+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
+  tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
+  if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
+  if(vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};b.prepend(im)}
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(vid){recTonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':vid?'Noch keine Videos.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
 /* ---- v2.29 Mini-Musikvideo: Aufnahme = nur das Bild. Song + Stelle + Text wie im Reel, der Server legt den Song drunter */
@@ -19300,17 +19330,17 @@ const srcVon=q=>q&&(RECS.find(s=>s.id===q)||RECALL.get(q))||RECS[0]||null,srcOf=
 const SRC_FARBE=['#4fd6ff','#ff7ab8','#7ee787','#ffa94d','#b197fc','#f1f3f5'],srcFarbe=S=>SRC_FARBE[Math.max(0,RECS.indexOf(S))%6];
 // Ein Clip: das ganze Video mit Rahmen, wie bisher. Ab zwei Clips zeigt der Schnitt nur das fertige Bild (sonst spränge die Ansicht bei jedem Wechsel)
 const recNurBild=()=>RECS.length>1&&!recOffen;
-async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
+async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)});if(TAB==='mini'&&STEP==='song'&&slArt==='video')songListe()}
 // v2.28: große Dateien (ProRes 4K = mehrere GB) – Fortschritt zeigen, danach wird umgewandelt (dauert je nach Länge ½–2 min)
 function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
  Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
  x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
-async function loadRec(f){const w=RECS.length?$('recLadt'):$('recWait'),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+async function loadRec(f,wo){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
  const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
  try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
- if(j.error){w.textContent=j.error;return}w.textContent=w===$('recLadt')?'':'ProRes, 4K, iPhone';await useRec(j,f.name);recLib();return j}
+ if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';await useRec(j,f.name);recLib();return j}
 async function loadRecs(fs){for(const f of fs)await loadRec(f)}
 // v2.47 – Schnittplatz als echte Timeline (Bericht 22.12.: „muss funktionieren wie bei Premiere: schneiden, Stelle rausnehmen, das Video läuft
 // weiter, Teile nach vorne ziehen, wieder einfügen, länger/kürzer – und warum ist da ein ausgegrauter Bereich?“).
@@ -19728,11 +19758,11 @@ let OWNSND=false;const ownSound=()=>OWNSND&&song&&RECF&&RECS.some(s=>s.id===song
 async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den Ton aus „'+name+'“ …';
  let r={};try{r=await api('/api/recaudio',{id:j.id})}catch(e){r={error:String(e)}}
  if(!r||r.error){w.textContent=(r&&r.error)||'Ging nicht.';return}
- if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});
- w.textContent='Ton aus deinem Video – setz die Stelle. Bild und Ton bleiben synchron.'}
-$('ownSndB').onclick=()=>{if(RECF){recAsSong(RECS[0],RECS[0].name);return}let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}
- if(r&&r.id&&RECLIB.some(x=>x.id===r.id)){recAsSong(r,r.name);return}$('fRecA').click()};
-$('fRecA').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f);if(j&&j.id)recAsSong(j,f.name)};
+ if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
+// v2.97: Video aus der Liste. Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu
+async function recTonVon(j,name){if(RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0],w=$('songWait');if(!f)return;el.value='';w.textContent='Lade „'+f.name+'“ …';if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f,w);if(j&&j.id)recAsSong(j,f.name)};
+document.querySelectorAll('#slArt button').forEach(b=>b.onclick=()=>{slArt=b.dataset.a;$('slSuch').value='';songListe();if(slArt==='video')recLib()});
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();
@@ -19808,14 +19838,14 @@ window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.re
  const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){const n=RECS.length;goStep('rec');loadRecs(vs).then(()=>recNeuDa(n));return}if(vs.length){ownAdd(vs,true);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
 $('slAuf').onclick=()=>{slOffen=!slOffen;if(slOffen)stopSong();songListe();if(!slOffen)draw()};$('slSuch').oninput=()=>songListe();songLib();ownLoad();$('ownMsg').textContent=ownHint();
-function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
+function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
  srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;const n=srcNode;n.onended=()=>{if(srcNode===n){srcNode=null;stopSong()}};$('sPlay').textContent='■ Stopp';
  const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
 $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
-$('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
+$('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto;renderStepper()};
 $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});
 // v2.97: Antippen setzt den ganzen Kasten dorthin, Ziehen in der Fläche nimmt ihn mit, nur die Griffe an den Seiten ändern die Länge (Shift = frei)
 (()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};
@@ -19922,7 +19952,7 @@ function spaceKey(){
 const FONTS=__FONTS__;let TAB='squash',CAPS=[],WORDS=[],capsFor='',capFont='anton';
 function setTab(t){const was=TAB;TAB=t;try{localStorage.setItem('tab',t)}catch(e){}document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
  if((was==='mini')!==(t==='mini')&&typeof capLoad==='function')capLoad();
- $('textCard').hidden=t==='squash';if($('ownSnd'))$('ownSnd').hidden=t!=='mini';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}
+ $('textCard').hidden=t==='squash';$('recap').hidden=t!=='text'||!last;document.body.dataset.tab=t;renderStepper();if(typeof buildLabel==='function')buildLabel()}
 /* ---------- Schritte ---------- */
 const STEPS=[['format','Format'],['rec','Aufnahme'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 // v2.27: Mini-Musikvideo = Format → Aufnahme → Text → Video (kein Song, keine Stock-Clips)
@@ -19933,7 +19963,7 @@ const TECH_STEPS=[['format','Format'],['song','Song'],['text','Text'],['studio',
 function steps(){return TAB==='mini'?MINI_STEPS:TAB==='studio'?TECH_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
  if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
- if(k==='song'){slOffen=false;songLib()}
+ if(k==='song'){slOffen=false;slArt=song&&ownSound()?'video':'song';songLib();if(TAB==='mini')recLib()}
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='studio')setTimeout(()=>tvSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
@@ -21969,19 +21999,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/songs":
             if "1" not in urllib.parse.parse_qs(u.query).get("mini", []):
                 return self.send_json(songs_liste())
-            out = []                                     # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
-            for f in os.listdir(SONGS):
-                if f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
-                    meta = load_json(os.path.join(SONGS, f), {})     # v2.29: Aufnahmen haben keine Vorschau-Welle mehr
-                    if meta.get("mini"):
-                        out.append((os.path.getmtime(os.path.join(SONGS, f[:-5])), {"id": f[:-5], "name": meta.get("name") or f[:-5],
-                                                                                    "prep": meta.get("prep") or ""}))
-            seen, res = set(), []
-            for _, d in sorted(out, key=lambda x: -x[0]):
-                if d["name"] not in seen:
-                    seen.add(d["name"])
-                    res.append(d)
-            self.send_json(res)
+            self.send_json(aufnahmen_liste())                # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
         elif u.path == "/api/recstrip":                  # v2.30: Filmstreifen der Aufnahme (zum Stelle-Wählen)
             sid = os.path.basename(urllib.parse.parse_qs(u.query).get("id", [""])[0])
             rec = os.path.join(SONGS, sid)

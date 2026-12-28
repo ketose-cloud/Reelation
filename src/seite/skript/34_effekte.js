@@ -56,14 +56,14 @@ window.addEventListener('drop',e=>{e.preventDefault();document.body.classList.re
  const vs=[...(e.dataTransfer&&e.dataTransfer.files||[])].filter(isVid);if(vs.length&&TAB==='mini'){const n=RECS.length;goStep('rec');loadRecs(vs).then(()=>recNeuDa(n));return}if(vs.length){ownAdd(vs,true);return}
  const f=[...(e.dataTransfer&&e.dataTransfer.files||[])].find(f=>/^audio\//.test(f.type)||/\.(wav|mp3|m4a|aac|flac|aif|aiff|ogg)$/i.test(f.name));if(f)loadSong(f)});
 $('slAuf').onclick=()=>{slOffen=!slOffen;if(slOffen)stopSong();songListe();if(!slOffen)draw()};$('slSuch').oninput=()=>songListe();songLib();ownLoad();$('ownMsg').textContent=ownHint();
-function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Ausschnitt anhören';if(song)draw()}
+function stopSong(){try{srcNode&&srcNode.stop()}catch(e){}srcNode=null;cancelAnimationFrame(raf);if($('sPlay'))$('sPlay').textContent='▶ Anhören';if(song)draw()}
 function playSong(){if(srcNode){stopSong();return}const a=ac();a.resume();srcNode=a.createBufferSource();srcNode.buffer=song.buf;srcNode.connect(a.destination);
  srcNode.start(0,song.start,song.end-song.start);playT0=a.currentTime;const n=srcNode;n.onended=()=>{if(srcNode===n){srcNode=null;stopSong()}};$('sPlay').textContent='■ Stopp';
  const tick=()=>{if(!srcNode)return;draw(song.start+(a.currentTime-playT0));raf=requestAnimationFrame(tick)};tick()}
 $('fSong').onchange=e=>{const f=e.target.files[0];if(f)loadSong(f)};
 $('sPlay').onclick=playSong;
 
-$('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto};
+$('sClear').onclick=()=>{stopSong();song=null;slOffen=false;$('songWait').textContent='';songListe();$('fSong').value='';$('length').disabled=false;$('length').title='';delete $('bpm').dataset.auto;renderStepper()};
 $('bpm').addEventListener('change',()=>{delete $('bpm').dataset.auto;if(song)setRegion(song.start,song.end)});
 // v2.97: Antippen setzt den ganzen Kasten dorthin, Ziehen in der Fläche nimmt ihn mit, nur die Griffe an den Seiten ändern die Länge (Shift = frei)
 (()=>{let drag=null;const cv=$('wave');const tAt=e=>{const r=cv.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*song.an.dur};

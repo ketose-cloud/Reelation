@@ -48,17 +48,16 @@
 </aside></div></section>
 
 <section class="pane" id="p-song" hidden><div class="card main solo">
-<h2>Song &amp; Ausschnitt</h2>
-<div class="slKopf" id="slKopf" hidden><b id="slName"></b><button type="button" id="slAuf">Anderer Song</button></div>
-<div id="songWahl"><div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
-<label class="filebtn">+ Neuen Song laden<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label></div>
-<div class="slListe" id="songLib"></div>
-<div class="ownSnd" id="ownSnd" hidden><button type="button" id="ownSndB">Ton aus dem Video</button><label class="filebtn">Anderes Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<h2>Song</h2>
+<div class="slKopf" id="slKopf" hidden><b id="slName"></b><span id="slVon" hidden>Ton aus dem Video</span><button type="button" class="ghost" id="sClear" hidden>Ohne Song</button><button type="button" id="slAuf">Wechseln</button></div>
+<div id="songWahl"><div class="seg seg2" id="slArt" hidden><button type="button" data-a="song">Song</button><button type="button" data-a="video">Ton aus dem Video</button></div>
+<div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
+<label class="filebtn" id="slNeuS">+ Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV" hidden>+ Neues Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div class="slListe" id="songLib"></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
 <div class="wave" title="Antippen = Stelle dorthin setzen · Ränder ziehen = Länge ändern"><canvas id="wave"></canvas></div>
-<p class="info" id="songInfo"></p>
-<div class="btns"><button id="sPlay">▶ Ausschnitt anhören</button><button id="sClear">Entfernen</button><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
+<div class="btns"><button id="sPlay">▶ Anhören</button><p class="info" id="songInfo"></p><span class="tsp"></span><label class="filebtn" id="stB" title="Nur deine Stimme, aus dem Studio-Projekt exportiert. Erkennung und Timing hören dann nicht mehr auf den Beat.">＋ Gesangsspur<input type="file" id="fStimme" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><span class="stN" id="stN" hidden><span></span><button type="button" id="stX" title="Gesangsspur entfernen" aria-label="Gesangsspur entfernen">✕</button></span></div><p class="hint" id="stMsg"></p>
 </div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">

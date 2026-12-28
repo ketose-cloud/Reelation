@@ -242,8 +242,7 @@ def songs_benutzt():
 def song_merken(sid):
     """Song wurde gerade geöffnet → steht in der Liste oben."""
     sid = os.path.basename(str(sid or ""))
-    meta = load_json(os.path.join(SONGS, sid + ".json"), {})
-    if not sid or meta.get("mini") or not os.path.isfile(os.path.join(SONGS, sid)):
+    if not sid or not os.path.isfile(os.path.join(SONGS, sid)):
         return False
     d = songs_benutzt()
     with _SB_LOCK:
@@ -272,6 +271,31 @@ def songs_liste():
             pass
         out.append({"id": sid, "name": name, "preview": "/song/" + urllib.parse.quote(sid + ".preview.wav"),
                     "t": int(max(t, benutzt.get(name, 0))), "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
+    return sorted(out, key=lambda x: -x["t"])
+
+
+def aufnahmen_liste():
+    """Eigene Aufnahmen (Mini) wie die Songs: zuletzt benutzte zuerst, mit Länge und Textstellen."""
+    benutzt, aus = songs_benutzt(), {}
+    for f in os.listdir(SONGS):
+        sid = f[:-5]
+        rec = os.path.join(SONGS, sid)
+        if not f.endswith(".json") or f.endswith(".beats.json") or not os.path.isfile(rec):
+            continue
+        meta = load_json(rec + ".json", {})
+        if not meta.get("mini"):
+            continue
+        if "dur" not in meta:                            # einmal messen, dann steht es in der Meta
+            meta["dur"] = round(float((media_probe(rec) or (0, 0, 0))[2] or 0), 1)
+            save_json(rec + ".json", meta)
+        name, t = meta.get("name") or sid, os.path.getmtime(rec)
+        if name not in aus or t > aus[name][0]:
+            aus[name] = (t, sid, meta)
+    out = []
+    for name, (t, sid, meta) in aus.items():
+        key, d = lyrics_load(sid)
+        out.append({"id": sid, "name": name, "prep": meta.get("prep") or "", "t": int(max(t, benutzt.get(name, 0))),
+                    "dur": meta["dur"], "stellen": song_stellen(key, d)})
     return sorted(out, key=lambda x: -x["t"])
 
 

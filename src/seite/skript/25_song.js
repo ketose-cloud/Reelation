@@ -29,7 +29,7 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(!song||song.id!==id)return;
   if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
    if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
-   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+   w.textContent='';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
   if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
@@ -45,7 +45,7 @@ function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min
 function moveRegion(a,free){const d=song.an.dur,len=Math.min(d,song.end-song.start),max=d-len;a=Math.max(0,Math.min(max,a));
  if(!free&&max>0){if(useDowns()){let m=0;for(const x of downsAll())if(x<=max+0.02&&Math.abs(x-a)<Math.abs(m-a))m=x;a=m}else{a=snapBar(a);while(a>max+0.02)a-=barLen()}}
  song.start=Math.max(0,Math.min(max,a));song.end=song.start+len;info();draw()}
-function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte';
+function info(){const len=song.end-song.start;$('songInfo').textContent=fmt(song.start).replace('.',',')+' – '+fmt(song.end).replace('.',',')+' · '+len.toFixed(1).replace('.',',')+' s · '+Math.round(curBpm())+' BPM';
  $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
 function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
  const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
@@ -69,23 +69,27 @@ async function songLyr(){if(!song)return;const id=song.id;try{const r=await api(
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
-  setRegion(0,Math.min(song.an.dur,20));uBase('song');   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
-  w.textContent='Antippen setzt den Kasten, an den Rändern ziehst du die Länge.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
+  setRegion(0,Math.min(song.an.dur,20));uBase('song');w.textContent='';   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
+  $('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
-let LIB=[],slOffen=false;
+// v2.97 – „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: im Mini oben die Wahl Song / Ton aus dem Video, beides dieselbe Liste
+let LIB=[],slOffen=false,slArt='song';
 async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
-function songListe(){const zu=!!song&&!slOffen,w=$('songLib');$('songWahl').hidden=zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slAuf').textContent=zu?'Anderer Song':'Schließen';$('songUI').hidden=!zu;
- $('slSuch').hidden=LIB.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=LIB.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),n=x.stellen.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
-  b.innerHTML='<b></b><span class="slN"></span><span class="slT"></span><i class="slB" aria-hidden="true"></i>';const[nm,st,wa,ba]=b.children;nm.textContent=songKurz(x.name);wa.textContent=songWann(x.t);
-  st.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'noch kein Text';st.classList.toggle('leer',!n);
-  if(x.dur)x.stellen.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
-  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
- if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Kein Song mit „'+$('slSuch').value.trim()+'“.':'Noch keine Songs. Lade deinen ersten oben rechts.';w.appendChild(p)}}
+function songListe(){const zu=!!song&&!slOffen,mini=TAB==='mini',vid=mini&&slArt==='video',A=vid?RECLIB:LIB,w=$('songLib');
+ $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!ownSound();$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
+ $('slArt').hidden=!mini;document.querySelectorAll('#slArt button').forEach(b=>b.classList.toggle('on',b.dataset.a===(vid?'video':'song')));$('slNeuS').hidden=vid;$('slNeuV').hidden=!vid;
+ $('slSuch').hidden=A.length<8;$('slSuch').placeholder=vid?'Video suchen':'Song suchen';const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(vid?' vid':'')+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
+  tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
+  if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
+  if(vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};b.prepend(im)}
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(vid){recTonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':vid?'Noch keine Videos.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
