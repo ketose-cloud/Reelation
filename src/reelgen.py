@@ -49,10 +49,17 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.96"
+VERSION = "2.98"
 
 
 CHANGELOG = [
+    ("2.98", ["Datamosh endet jetzt sauber: Der pixelige Klötzchen-Übergang danach ist weg. Hört er auf einem Schnitt auf, ist der Schnitt der Schluss, sonst läuft er weich aus",
+              "Die kleinen Effekt-Bilder beim Setzen sind viel schneller da, weil sie klein und getrennt vom großen Bild gerechnet werden",
+              "Neu mischen und ein anderer Schnitt fangen ohne die alten Effekte an. Mit Effekten bekommst du die vorige Fassung über „Frühere Fassungen“ zurück",
+              "Der Akzent „Schmal“ ist raus (das Bild wurde angeschnitten und dann groß gezogen)"]),
+    ("2.97", ["Ab 5 Clips kommt nicht mehr dauernd derselbe Clip: Jeder läuft einmal, in deiner Reihenfolge, bevor einer wiederkommt",
+              "Der Anfang hat jetzt eine klare Idee: Das erste Bild steht länger und danach wird schneller geschnitten, oder es geht gleich mit verschiedenen Clips los",
+              "Auch bei „Neu mischen“ fängt das Video wieder mit deinem ersten Clip an"]),
     ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
               "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
               "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),
@@ -3850,7 +3857,9 @@ def match_order(picks, rnd, lock=()):
         pa, pb = picks[a], picks[b]
         picks[a] = dict(pb, L=La, need=round(La * pb["speed"], 3))
         picks[b] = dict(pa, L=Lb, need=round(Lb * pa["speed"], 3))
-    swaps = 0
+    clips = len({p["path"] for p in picks})
+    wieder = lambda: zu_frueh([p["path"] for p in picks], clips)     # v2.97: ein Tausch darf keinen Clip zu früh wiederbringen
+    swaps, nah = 0, wieder()
     for _ in range(3):
         changed = False
         idx = [i for i in range(n) if i not in lock]
@@ -3866,9 +3875,10 @@ def match_order(picks, rnd, lock=()):
                 bk = backs(pths)
                 swap(a, b)
                 after = local(a) + local(b) - (pair(a, b) if b == a + 1 else 0)
-                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk
+                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk or wieder() > nah
                 if after > before + 0.15 and not bad:
                     swaps += 1
+                    nah = wieder()
                     changed = True
                 else:
                     swap(a, b)
@@ -4752,14 +4762,22 @@ def song_kraft(path, start, total):
         return None
 
 
-def scene_blocks(lens, at, drop, style, rnd, kraft=None):
+def scene_faktor(n, total, style):
+    """v2.97 – viele Clips: Szenen so weit kürzen, dass (fast) jeder Clip einmal drankommt, bevor einer wiederkommt."""
+    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
+    return min(1.0, max(0.6, total / (1.2 * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
+
+
+def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
     """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
-    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
+    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop).
+    v2.97: Nach einem langen Anfangsbild sind die nächsten zwei Szenen kurz (erst halten, dann schneller)."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
     first = (at + 1) if at is not None else 0
     out = [(L, []) for L in lens[:first]]
     cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
+    halten = at == 0 and bool(lens) and lens[0] >= 2.2
+    tgt = lambda t: rnd.uniform(lo, hi) * faktor * (0.6 if (halten and len(out) in (1, 2)) or drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
     target, t0 = None, T
     for L in lens[first:]:
         at_drop = bool(drop) and abs(T - drop) < 0.06
@@ -5081,6 +5099,30 @@ def wish_score(picks):
     return sc
 
 
+# v2.97 – Bericht 28.12.: „ich habe 6 Videos reingezogen und er bringt dieses eine in den ersten 5, 6, 7 Sekunden 4-mal“. Ab 5 Clips
+# lief die Planung noch wie vor v2.23 (je Takt-Schnitt neu gewürfelt, nur nicht zweimal direkt hintereinander), und jede spätere
+# Reparatur nahm irgendeinen Clip mit Platz. Jetzt zählen alle Schritte gleich, was man sieht: Kommt ein Clip zu früh wieder?
+def zu_frueh(folge, n):
+    """folge = Clip je Einstellung (Pfade), n = Zahl der Clips. Höher = schlechter: 1 je Clip, der wiederkommt, obwohl noch einer fehlt,
+    1 je A-B-A, 0,5 je A-B-C-A ab 5 Clips. Bei zwei Clips immer 0 (dort geht nur Abwechseln)."""
+    if n < 3:
+        return 0.0
+    lauf = [x for i, x in enumerate(folge) if not i or folge[i - 1] != x]
+    zuletzt, sc = {}, 0.0
+    for i, x in enumerate(lauf):
+        if x in zuletzt:
+            d = i - zuletzt[x]
+            sc += (1.0 if len(zuletzt) < n else 0.0) + (1.0 if d == 2 else 0.5 if d == 3 and n >= 5 else 0.0)
+        zuletzt[x] = i
+    return sc
+
+
+def nach_abstand(sources, picks, i):
+    """Ersatz-Clips für Einstellung i: zuerst die, bei denen am wenigsten zu früh wiederkommt, dann die längsten."""
+    n, folge = len(sources), [p["path"] for p in picks]
+    return sorted(sources, key=lambda s_: (zu_frueh(folge[:i] + [s_["path"]] + folge[i + 1:], n), -float(s_.get("dur") or 0)))
+
+
 def mark_wished(picks):
     T = 0.0
     for p in picks:
@@ -5320,10 +5362,13 @@ def choose_hook(picks, sources, rnd):
     need = L * sp + 1.0
     best = None
     T_h = sum(p["L"] for p in picks[:h])                 # v2.19: Hook aus dem gewünschten Clip (dein Clip 1 / passt zum Text)
+    nah = {id(s_): zu_frueh([p["path"] for p in picks[:h]] + [s_["path"]] + [p["path"] for p in picks[h + 1:]], len(sources))
+           for s_ in sources}                            # v2.97: das schönste Bild, aber nicht aus einem Clip, der eben erst lief
+    gut = [s_ for s_ in sources if nah[id(s_)] <= min(nah.get(id(p0["c"]), 0.0), min(nah.values()) + 0.5)]
     want = [s_ for s_ in sources if wish_of(s_, T_h, L) >= 0.5 and float(s_.get("dur") or 0) >= need + 0.6]
     if T_h < 0.05 and any(s_.get("first") for s_ in want):
         want = [s_ for s_ in want if s_.get("first")]
-    for s_ in (want[:1] or sources):
+    for s_ in (want[:1] or gut or sources):
         dur = float(s_.get("dur") or 0)
         if dur < need + 0.6:
             continue
@@ -5415,7 +5460,7 @@ def remember_look(look, mode=None):
     save_json(CFG, c)
 
 
-def plan_score(picks, style="mid"):
+def plan_score(picks, style="mid", nclips=0):
     """v2.8 – Wie würde ein Cutter diesen Schnittplan finden? Höher = besser. Bewertet nur, was man sieht:
     Clip-Sprünge, ungleich gebremste Einstellungen, tote Stellen, Mini-Schnitte ohne Grund, doppelte Stellen, Rücksprünge."""
     n = len(picks)
@@ -5423,6 +5468,7 @@ def plan_score(picks, style="mid"):
         return -99.0
     sc = 1.2 * wish_score(picks)                         # v2.19: dein Clip 1 vorne, Bild passt zum Text
     sc -= 3.0 * sum(same_clip_jump(a, b) for a, b in zip(picks, picks[1:]))
+    sc -= 1.2 * zu_frueh([p["path"] for p in picks], nclips)       # v2.97: derselbe Clip kommt zu schnell wieder
     sp = [round(p["speed"], 2) for p in picks]
     base = max(set(sp), key=lambda v: (sum(1 for x in sp if abs(x - v) < 0.01), v))
     sc -= 0.5 * sum(max(0.0, base - x) / 0.1 for x in sp)          # einzelne gebremste Einstellungen sieht man
@@ -5471,7 +5517,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
-            sc = plan_score(test, style)
+            sc = plan_score(test, style, len(sources))
         except Exception as e:                           # Bewertung darf nie das Video kosten
             logline("plan_score: %r" % e)
             sc = -50.0
@@ -5488,7 +5534,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
-    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
+    """Ab 2 Clips (bis v2.96 nur bis 4): ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
     lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
@@ -5504,7 +5550,8 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, prev, T = [], None, 0.0
     solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
-    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft)   # v2.23: Szenen statt Einzelschnitte
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft,
+                          scene_faktor(len(sources), total, style))   # v2.23: Szenen statt Einzelschnitte
     first = (solo + 1) if solo is not None else 0
     seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
     for bi, (L, offs) in enumerate(blocks):
@@ -5546,7 +5593,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
 
 
 def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None, kraft=None):
-    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
+    if style in ("mid", "flow", "burst") and len(sources) >= 2:
         return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style, kraft)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""
@@ -5680,7 +5727,11 @@ def pack_all(picks, sources, rnd):
                 ok = False
                 break
             # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
-            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
+            folge = [p["path"] for p in picks]
+            for g_ in segs:
+                for k in g_[3]:
+                    folge[k] = g_[0]["path"]
+            g = min(fit, key=lambda g: (g[0]["path"] != home, zu_frueh(folge[:i] + [g[0]["path"]] + folge[i + 1:], len(sources)), (g[2] - g[1]) - sum(w[k] for k in g[3])))
             g[3].append(i)
         if not ok:
             continue
@@ -5851,7 +5902,8 @@ def relabel(picks, sources, rnd, locked, tries=80):  # noqa: C901
             cap[lab[i]] -= picks[i]["L"] * picks[i]["speed"] + 0.45
         cands.append(lab)
     best, seen = None, set()
-    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), sum(a != b for a, b in zip(lab, cur))), lab)
+    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), zu_frueh(lab, len(paths)),
+                     sum(a != b for a, b in zip(lab, cur))), lab)
                    for lab in cands)
     tries_left = 14                                      # Rechenzeit begrenzen (lange Archivfilme)
     for key, lab in keyed:
@@ -5940,7 +5992,7 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
                 used.setdefault(q["path"], []).append((q["start"], q["start"] + span(q)))
         nb_paths = {picks[k]["path"] for k in (t - 1, t + 1) if 0 <= k < n}
         moved = False
-        for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+        for s_ in nach_abstand(sources, picks, t):
             if s_["path"] in nb_paths:
                 continue
             x = place(s_, p, span(p), 0.0)
@@ -6144,7 +6196,7 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
             moved += 1
         else:
             alt = None
-            for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+            for s_ in nach_abstand(sources, picks, i):
                 if s_ is p["c"] or float(s_.get("dur") or 0) < w + 0.5:
                     continue
                 x = place(s_, p, w, 0.0)
@@ -9119,7 +9171,7 @@ def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
         for t in T:
             m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
-            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if not arten or a != arten[-1]]
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL and (not arten or a != arten[-1])]
             gut = [a for a in reihe if akz_passt(a, m)]
             arten.append(min(gut or reihe, key=arten.count))
     else:
@@ -9728,7 +9780,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = r.sample(AKZ_ARTEN, len(AKZ_ARTEN))
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)
