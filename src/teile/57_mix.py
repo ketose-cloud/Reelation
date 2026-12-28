@@ -83,10 +83,10 @@ def mix_ohne_akzente(acc, stellen):
 
 
 def mix_frei(o):
-    """Andere Schnitte: Der Mix sucht seine Stellen neu. Von dir gesetzte Punkte bleiben (mix_plan() rückt sie an die neuen Schnitte)."""
-    w = o.get("wirk")
-    if o.get("mosh") == "mix" and isinstance(w, dict) and not w.get("hand"):
-        o["wirk"] = {k: v for k, v in w.items() if k != "p"}
+    """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.98). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
+    Fassung über „Frühere Fassungen“ zurück."""
+    if o.get("mosh") == "mix":
+        o["mosh"], o["wirk"] = "aus", None
 
 
 def mix_kurz(stellen, picks, grid):
@@ -164,7 +164,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = r.sample(AKZ_ARTEN, len(AKZ_ARTEN))
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)
@@ -194,7 +194,7 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh":
-            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:-1]))
+            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:]))
             continue
         w = wirk_wahl({"a": q.get("a"), "c": q.get("c")})
         if w:
