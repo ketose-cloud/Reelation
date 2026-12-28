@@ -10,7 +10,7 @@
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
-AKZ_WAHL = tuple(a for a in AKZ_ARTEN if a != "tafel")      # v2.97: „Schmal“ sah nach angeschnittenem Bild aus, das dann groß gezogen wird – rendert nur noch in alten Videos
+AKZ_WAHL = tuple(a for a in AKZ_ARTEN if a != "tafel")      # v2.98: „Schmal“ sah nach angeschnittenem Bild aus, das dann groß gezogen wird – rendert nur noch in alten Videos
 AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95}      # Sekunden nach dem Treffer

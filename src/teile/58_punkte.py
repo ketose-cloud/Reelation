@@ -174,7 +174,7 @@ def kachel_bilder(klar, a):
 
 
 def punkt_kacheln(name, schluessel, m, arten):
-    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.97: Vorher war jede Kachel ein eigenes Video in voller
+    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.98: Vorher war jede Kachel ein eigenes Video in voller
     Vorschau-Größe, auf dem Mac standen nach Sekunden noch 12 von 14 leer. Hier wird klein und direkt im Speicher gerechnet."""
     np = lazy_import("numpy", ["numpy"])
     klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))

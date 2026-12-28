@@ -1,8 +1,11 @@
 CHANGELOG = [
-    ("2.97", ["Datamosh endet jetzt sauber: Der pixelige Klötzchen-Übergang danach ist weg. Hört er auf einem Schnitt auf, ist der Schnitt der Schluss, sonst läuft er weich aus",
+    ("2.98", ["Datamosh endet jetzt sauber: Der pixelige Klötzchen-Übergang danach ist weg. Hört er auf einem Schnitt auf, ist der Schnitt der Schluss, sonst läuft er weich aus",
               "Die kleinen Effekt-Bilder beim Setzen sind viel schneller da, weil sie klein und getrennt vom großen Bild gerechnet werden",
               "Neu mischen und ein anderer Schnitt fangen ohne die alten Effekte an. Mit Effekten bekommst du die vorige Fassung über „Frühere Fassungen“ zurück",
               "Der Akzent „Schmal“ ist raus (das Bild wurde angeschnitten und dann groß gezogen)"]),
+    ("2.97", ["Ab 5 Clips kommt nicht mehr dauernd derselbe Clip: Jeder läuft einmal, in deiner Reihenfolge, bevor einer wiederkommt",
+              "Der Anfang hat jetzt eine klare Idee: Das erste Bild steht länger und danach wird schneller geschnitten, oder es geht gleich mit verschiedenen Clips los",
+              "Auch bei „Neu mischen“ fängt das Video wieder mit deinem ersten Clip an"]),
     ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
               "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
               "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),

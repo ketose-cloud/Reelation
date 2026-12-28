@@ -83,7 +83,7 @@ def mix_ohne_akzente(acc, stellen):
 
 
 def mix_frei(o):
-    """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.97). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
+    """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.98). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
     Fassung über „Frühere Fassungen“ zurück."""
     if o.get("mosh") == "mix":
         o["mosh"], o["wirk"] = "aus", None
