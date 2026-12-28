@@ -1,7 +1,10 @@
 CHANGELOG = [
-    ("2.92", ["„Sternchen“ ist jetzt gotisch: eigene spitze Pixel-Schrift statt der Serifen, etwas größer und gut lesbar",
+    ("2.93", ["„Sternchen“ ist jetzt gotisch: eigene spitze Pixel-Schrift statt der Serifen, etwas größer und gut lesbar",
               "Neben Sternen sitzen jetzt auch Kreuze, Monde, Herzen, Fledermäuse, Falter und Rauten an den Buchstaben, bei jeder Zeile anders verteilt",
               "Die Symbole flackern leicht, jedes für sich. Die Schrift selbst bleibt ruhig stehen"]),
+    ("2.92", ["Neuer Effekt „Akzente“: Auf einem Schnitt passiert für eine halbe Sekunde etwas, dann ist das Bild wieder sauber. Sieben Arten: Dehnen, Linse, Stoß, Säulen, Negativ, Schmal, Bildschirm",
+              "„Im Wechsel“ nimmt jedes Mal eine andere Art und lässt weg, was zum Bild nicht passt. „Öfter“ setzt alle paar Sekunden einen Akzent, du kannst auch eine Art fest wählen",
+              "Akzente gibt es auch im Mini-Musikvideo, je Stück, und „Passend“ kann sie vorschlagen"]),
     ("2.91", ["Neu bei Effekt: „Passend“. Reelation schaut sich jede Einstellung und den Song an und sucht selbst aus, welcher Effekt passt und wo er hinkommt. Nochmal tippen = nächste Idee",
               "Unter dem Effekt steht, wo er sitzt und warum. Antippen springt hin, in der Leiste unter dem Video ist die Stelle markiert",
               "Nach dem Rechnen läuft das Video kurz vor dem ersten Effekt los statt ganz von vorn",

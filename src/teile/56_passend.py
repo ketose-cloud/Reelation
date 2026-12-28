@@ -3,9 +3,9 @@
 # Takt: Das Bild spielte weder bei der Stelle noch beim Effekt eine Rolle. Jetzt wird jede Einstellung gemessen (was bewegt sich, wie viel vom Bild, wie viele
 # Umrisse, ruhige Flächen, Haut, Farben) und der Song an jedem Schnitt (Drop, Taktanfang, wird es lauter). Eine Stelle braucht beides.
 # Sein gutes Beispiel ist Wasser, das ins nächste Bild fließt: überall Bewegung und Struktur → Datamosh.
-PASST_ARTEN = ("mosh", "riss", "punkte", "zeichen", "brechung", "bewegung", "dreiton")
+PASST_ARTEN = ("mosh", "riss", "punkte", "zeichen", "brechung", "bewegung", "dreiton", "akzente")
 # Neue Effekte anhängen: Schlüssel in PASST_ARTEN und hier eine Regel fn(m, vor) → (Punkte 0…1, Grund in ein paar Worten); m/vor = bild_mass()
-PASST_REGEL = {}
+PASST_REGEL = {"akzente": lambda m, vor: akz_bild(m, vor)}
 PASST_AB = 0.34             # so gut muss ein Bild zum Effekt passen, sonst bleibt die Stelle frei
 
 
@@ -153,7 +153,7 @@ def passt_plan(picks, grid, drop, note, w):
         L = []
         for a in PASST_ARTEN:
             st = mosh_stellen(picks, grid, drop, "passt", None if a == "mosh" else (a, WIRK_FARBEN[a][0]), lambda f, a=a: note(a, f))
-            v = [note(a, s[0])[0] for s in st]
+            v = [note(a, s[3][0] if a == "akzente" else s[0])[0] for s in st]
             L.append((max(v or [0]) + .25 * sum(sorted(v)[:-1]) / max(1, len(v) - 1) - .05 * zuletzt.count(a), a))
         L.sort(reverse=True)
         logline("PASSEND: " + ", ".join("%s %.2f" % (a, x) for x, a in L))
@@ -168,7 +168,7 @@ def passt_plan(picks, grid, drop, note, w):
     wahl = None if art == "mosh" else (art, WIRK_FARBEN[art][0])
     st = mosh_stellen(picks, grid, drop, "passt", wahl, lambda f: note(art, f))
     farbe = passt_farbe(art, picks, st[0][0]) if st else None
-    if wahl:
+    if wahl and art != "akzente":                            # Akzente enden von selbst nach einer halben Sekunde
         F = [0]
         for p in picks:
             F.append(F[-1] + int(round(p["L"] * 30)))

@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.92
+# Stand 28.12.2026 – v2.93
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.92 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.93 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,8 +12,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
-## Neu in v2.92
+## Neu in v2.93
 - „Sternchen“ gotisch, mit acht Symbolen, die leicht flackern (nur die Symbole). Auf dem Mac noch nicht gesehen.
+
+## Neu in v2.92
+- Bild-Effekt „Akzente“ aus Gabriels Aufnahme vom 27.12. (`56_akzente.py`): kurz auf dem Schnitt, sieben Arten im Wechsel. Knopf „Effekt“ neben dem Video, im Mini je Stück; „Passend“ kann sie vorschlagen.
+- Von ihm erfahren: welche Arten bleiben, ob „Öfter“ dezent genug ist.
 
 ## Neu in v2.91
 - Effekt „Passend“: sucht Effekt und Stellen nach Bild und Song aus, nochmal tippen = nächste Idee. Stellen stehen mit Grund darunter und sind anklickbar.

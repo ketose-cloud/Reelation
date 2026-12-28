@@ -191,7 +191,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             von, n_ = (max(0, a - 90), min(90, a)) if a >= 15 else ((a + b) // 2, 90)
             glas = (ab(von), "trim=end_frame=%d" % n_)
         if not isinstance(art, str):                      # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
-            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas), farbe))
+            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
         basis = a - 1 if a > 0 else 0
@@ -245,6 +245,8 @@ def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
     entscheiden, welche Schnitte es werden; ohne (ältere Rezepte) wie bisher nur der Takt."""
     if stufe not in MOSH_STUFEN or not picks:
         return []
+    if wahl_ and wahl_[0] == "akzente":
+        return akz_stellen(picks, grid, drop, stufe, wahl_[1], note)
     if wahl_:                                             # v2.73: braucht kein Bild davor, „immer“ heißt wirklich von Anfang bis Ende
         if stufe == "voll":
             return [(0, sum(int(round(p["L"] * 30)) for p in picks), wahl_, [])]
@@ -388,7 +390,7 @@ def mosh_stueck(t):
     W, H, t0 = t["W"], t["H"], time.time()
     if not isinstance(t["art"], str):                     # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
         ein, vf = _mosh_ein(t["q"], t["n"], t["fpsT"])
-        w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m), glas=_mosh_ein(t["glas"], 90, t["fpsT"]) if t.get("glas") else None)
+        w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m), glas=_mosh_ein(t["glas"], 90, t["fpsT"]) if t.get("glas") else None, n=t["n"], saat=int(t["q"][4] * 10))
         return mosh_datei(t, WirkBilder(ein, vf, t["n"], W, H, t["fpsT"], w, farb_angaben(t["q"][0])), t["art"][0], t0)
     w, h = mosh_mass(W, H)
     szene = _mosh_ein(t["q"], t["n"], t["fpsT"]) + (t["n"],)

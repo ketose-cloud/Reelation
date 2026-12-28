@@ -746,3 +746,8 @@
 
 - [x] Effekte nach Bild und Song setzen statt nur nach Takt (v2.91, „Passend“)
 - [ ] „Passend“ an seinen Berichten nachstellen: Welche Vorschläge behält er, welche tippt er weg? (`PASSEND:` im Log)
+
+## v2.92 – Akzente (2026-12-28)
+- [x] Sieben kurze Akzente auf Schnitten, im Wechsel und passend zu Helligkeit, Kontrast und Farbe
+- [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)
+- [x] „Passend“ kann sie vorschlagen

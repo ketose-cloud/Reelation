@@ -160,3 +160,7 @@ Auftrag: aus den Beispielen und aus der Arbeit bekannter Gestalter eigene Stile 
 ## Datamosh (v2.71, 25.12.2026)
 - **supermosh** (github.com/supermosh, GPL-3.0): Datamosh im Browser, von Nino Filiu. Seit v2.74 rechnet Reelation nach demselben Verfahren (x264 ohne B-Bilder, Vollbilder weg, Bewegungsbilder halten).
 - Umsetzung: ffmpeg `libx264`, Vollbilder aus dem Strom nehmen oder Bewegungsbilder wiederholen (`54_mosh.py`).
+
+## Akzente (v2.91, 28.12.2026)
+- Vorbild: kurzer Clip-Zusammenschnitt aus Gabriels Aufnahme. Gesehen: Auto wird zur Stretchlimousine, Säulen schmieren nach oben, Wölbung, Zoom-Unschärfe, Negativ für wenige Bilder, schmales Bild mit grauen Seiten, abgefilmter Bildschirm.
+- Übernommen ist das Prinzip (selten, kurz, jedes Mal anders, mit Ausholen und Zurückfedern), nicht das Material.
