@@ -225,14 +225,22 @@ def song_kraft(path, start, total):
         return None
 
 
-def scene_blocks(lens, at, drop, style, rnd, kraft=None):
+def scene_faktor(n, total, style):
+    """v2.97 – viele Clips: Szenen so weit kürzen, dass (fast) jeder Clip einmal drankommt, bevor einer wiederkommt."""
+    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
+    return min(1.0, max(0.6, total / (1.2 * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
+
+
+def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
     """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
-    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
+    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop).
+    v2.97: Nach einem langen Anfangsbild sind die nächsten zwei Szenen kurz (erst halten, dann schneller)."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
     first = (at + 1) if at is not None else 0
     out = [(L, []) for L in lens[:first]]
     cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
+    halten = at == 0 and bool(lens) and lens[0] >= 2.2
+    tgt = lambda t: rnd.uniform(lo, hi) * faktor * (0.6 if (halten and len(out) in (1, 2)) or drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
     target, t0 = None, T
     for L in lens[first:]:
         at_drop = bool(drop) and abs(T - drop) < 0.06

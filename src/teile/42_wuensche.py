@@ -163,6 +163,30 @@ def wish_score(picks):
     return sc
 
 
+# v2.97 – Bericht 28.12.: „ich habe 6 Videos reingezogen und er bringt dieses eine in den ersten 5, 6, 7 Sekunden 4-mal“. Ab 5 Clips
+# lief die Planung noch wie vor v2.23 (je Takt-Schnitt neu gewürfelt, nur nicht zweimal direkt hintereinander), und jede spätere
+# Reparatur nahm irgendeinen Clip mit Platz. Jetzt zählen alle Schritte gleich, was man sieht: Kommt ein Clip zu früh wieder?
+def zu_frueh(folge, n):
+    """folge = Clip je Einstellung (Pfade), n = Zahl der Clips. Höher = schlechter: 1 je Clip, der wiederkommt, obwohl noch einer fehlt,
+    1 je A-B-A, 0,5 je A-B-C-A ab 5 Clips. Bei zwei Clips immer 0 (dort geht nur Abwechseln)."""
+    if n < 3:
+        return 0.0
+    lauf = [x for i, x in enumerate(folge) if not i or folge[i - 1] != x]
+    zuletzt, sc = {}, 0.0
+    for i, x in enumerate(lauf):
+        if x in zuletzt:
+            d = i - zuletzt[x]
+            sc += (1.0 if len(zuletzt) < n else 0.0) + (1.0 if d == 2 else 0.5 if d == 3 and n >= 5 else 0.0)
+        zuletzt[x] = i
+    return sc
+
+
+def nach_abstand(sources, picks, i):
+    """Ersatz-Clips für Einstellung i: zuerst die, bei denen am wenigsten zu früh wiederkommt, dann die längsten."""
+    n, folge = len(sources), [p["path"] for p in picks]
+    return sorted(sources, key=lambda s_: (zu_frueh(folge[:i] + [s_["path"]] + folge[i + 1:], n), -float(s_.get("dur") or 0)))
+
+
 def mark_wished(picks):
     T = 0.0
     for p in picks:
