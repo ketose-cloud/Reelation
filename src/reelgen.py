@@ -23097,13 +23097,13 @@ class H(BaseHTTPRequestHandler):
                 name = rec_name(name)
             tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
             j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
-                     "restore": str(b.get("restore") or "")[:16]})
+                     "restore": str(b.get("restore") or "")[:16], "keep": [int(k) for k in (b.get("keep") or [])[:40]]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
             if b.get("look"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
-                          "restore": b.get("restore") or None, "tausch": tausch or None, "mosh": b.get("mosh"), "wirk": b.get("wirk"),
+                          "restore": b.get("restore") or None, "keep": b.get("keep") or None, "tausch": tausch or None, "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
