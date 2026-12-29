@@ -512,8 +512,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         cur = "[xp]"
     if stellen:                                          # zerfließen lassen und die Akzente im selben Durchgang; Song und Text kommen danach
         run_ff(args + ["-c", "copy", roh])
-        mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=lambda m, p=None: job.say(m + tag, p0 + pw),
-                   takt=[b * 30 for b in (grid or {}).get("beats") or []], text=wirk_text(o.get("captions")), look=look)
+        takt_, text_, sag = [b * 30 for b in (grid or {}).get("beats") or []], wirk_text(o.get("captions")), lambda m, p=None: job.say(m + tag, p0 + pw)
+        if fc or not eigen or not mosh_teile(segs, picks, stellen, roh, takt_, text_, look, sag):
+            mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=sag, takt=takt_, text=text_, look=look)
     elif fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
                        "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])
