@@ -98,12 +98,13 @@ def _mix_wer(p):
 
 
 def mix_halt(punkte, picks):
-    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben; Anfang und Ende immer."""
+    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben, einer am Anfang oder Ende mit dem ersten bzw. letzten Clip."""
     F, _, _, _ = mix_raster(picks, None)
     aus = []
     for q in punkt_fenster(punkte):
         if q.get("e") or q["m"] == 0 and q.get("g") is None:
-            aus.append([q, None, None, 0])
+            if picks and picks[-1 if q.get("e") else 0].get("keep"):
+                aus.append([q, None, None, 0])
             continue
         i = max(0, bisect.bisect_right(F, q["m"] + 2) - 1)
         if i >= len(picks) or not picks[i].get("keep"):
@@ -265,7 +266,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a != "tafel"]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)

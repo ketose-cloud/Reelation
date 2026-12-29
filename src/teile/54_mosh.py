@@ -295,8 +295,8 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     tmp = dst + ".mosh.mp4"
     rd = subprocess.Popen([FFMPEG, "-v", "error"] + (ab(nur[0]) if nur else ["-i", src]) + ["-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", fps[0]] + farbe +
-                          ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
-                          ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
+                          ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v", "-vf", "setsar=1"] if nur else ["-map", "0:v"]) +
+                          ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19" if nur else "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
                           + farbe + ["-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
     n, bis, dek, fehlt, hl = nur[0] if nur else 0, -1, None, 0, None
     try:
@@ -333,6 +333,68 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
                                    " · %d Bilder fehlten" % fehlt if fehlt else ""))
     return n
+
+
+def mosh_teile(segs, picks, stellen, roh, takt, text, look, say=lambda m, p=None: None):
+    """Wie mosh_video(), rechnet aber nur die Einstellungen neu, in denen ein Effekt steckt; alle anderen bleiben, wie sie sind (Kopie). Ein fertiges Teil
+    wird gemerkt: Kommt ein Effekt dazu, ist nur dessen Einstellung dran. roh = alle Einstellungen aneinander. → True, wenn es geklappt hat."""
+    F, _, _, _ = mix_raster(picks, None)
+    L, i = [], 0                                          # [Pfad] oder [(erste, letzte Einstellung), Stellen]
+    while i < len(segs):
+        k, S = i, []
+        while k < len(segs):                              # so viele Einstellungen zusammen, wie ein Effekt überspannt
+            neu = [e for e in stellen if e not in S and F[i] <= e[0] < F[k + 1]]
+            S += neu
+            if all(e[1] <= F[k + 1] for e in S):
+                break
+            k += 1
+        L.append(((i, min(k, len(segs) - 1)), S))
+        i = k + 1
+    namen, fertig = [os.path.basename(s) for s in segs], [0]
+
+    def teil(x):
+        (a, b), S = x
+        if not S:
+            return segs[a]
+        ziel = os.path.join(STUECKE, "fx_%s.mp4" % hashlib.sha1(json.dumps([VERSION, MOSH_VER, namen, a, b, S, takt, text, look]).encode()).hexdigest()[:20])
+        if not os.path.isfile(ziel):
+            t = ziel[:-4] + ".%s.mp4" % uuid.uuid4().hex[:8]
+            try:
+                if mosh_video(roh, t, S, takt=takt, text=text, look=look, nur=(F[a], F[b + 1])) != F[b + 1] - F[a]:
+                    raise RuntimeError("Bilder fehlen")
+                os.replace(t, ziel)
+            finally:
+                if os.path.exists(t):
+                    os.remove(t)
+        fertig[0] += 1
+        say("Effekte %d von %d …" % (fertig[0], sum(1 for y in L if y[1])))
+        return ziel
+    lst, neu = roh + ".txt", roh + ".teile.mp4"
+    try:
+        with ThreadPoolExecutor(2) as ex:
+            P = list(ex.map(teil, L))
+        def kopf(p):                                      # Bildmaße, Stufe und Grundqualität müssen gleich sein; Farb-Angaben dürfen abweichen wie bisher auch
+            d = base64.b64decode((mp4_index(p) or {}).get("desc") or "")
+            n = int.from_bytes(d[6:8], "big")
+            return d[8:19], d[8 + n:]
+        if len({kopf(p) for p in P}) != 1:
+            raise RuntimeError("Teile passen nicht zusammen")
+        with open(lst, "w", encoding="utf-8") as f:
+            f.writelines("file '%s'\n" % p.replace("'", "'\\''") for p in P)
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", neu])
+        n = len((mp4_index(neu) or {"s": []})["s"])
+        if n != F[-1]:
+            raise RuntimeError("%d statt %d Bilder" % (n, F[-1]))
+        os.replace(neu, roh)
+        logline("BILD-EFFEKT in %d von %d Einstellungen: %s" % (sum(b - a + 1 for (a, b), S in L if S), len(segs), ", ".join("%s %.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / 30.0) for e in stellen)))
+        return True
+    except (RuntimeError, OSError, ValueError, struct.error) as e:
+        logline("Effekt in Teilen ging nicht (%s) – rechnet das ganze Video" % str(e)[-200:])
+        return False
+    finally:
+        for p in (lst, neu):
+            if os.path.exists(p):
+                os.remove(p)
 
 
 def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):

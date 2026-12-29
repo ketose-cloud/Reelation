@@ -8,7 +8,7 @@ const pkVor=q=>{const x=ER&&ER.pk&&pkArt(ER.pk,q);return x&&x.vor||4},pkArt=(P,q
 const pkF=q=>q.a==='akzente'&&q.g==null&&!q.e&&q.m>=pkVor(q)?q.m-pkVor(q):q.m,pkB=q=>q.m+q.n,pkKey=q=>[q.m,q.n,q.a,q.c||'',q.s||'',q.g==null?'':q.g,q.e?1:''].join('|');
 const pkPack=({m,n,a,c,s,g,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},e?{e:1}:{},v?{v:1}:{});
 // was an welcher Stelle zuerst steht; der Rest kommt hinter „Mehr Effekte“
-const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','stoss','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
+const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','fahrt','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 function pkArten(P,z){const v=z.g!=null?PK_CLIP:PK_SCHNITT,A=P.arten.filter(x=>!(z.a&&x.a==='mosh')&&!(z.g!=null&&['schwenk','unscharf','blitz','leck'].includes(x.c))),i=x=>{const k=v.indexOf(pkWas(x));return k<0?99:k},S=[...A].sort((x,y)=>i(x)-i(y));return{L:S,n:S.filter(x=>i(x)<99).length}}
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?z.g:z.e?ER.pk.N-40:z.m;
@@ -71,7 +71,7 @@ function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused
  const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige
-const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:''};
+const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:FXCN[q.c]||FXN[q.a]||''};
 const pkOrtName=(P,z)=>{if(z.e)return'Ende';if(z.a||z.m===0)return'Anfang';if(z.g!=null){const G=[0,...P.fremd];return P.fremd.length?'Clip '+(G.indexOf(pkClip(P,z.g)[0])+1):'Ganzes Video'}const i=P.fremd.findIndex(m=>Math.abs(m-z.m)<=2);return i>=0?'Übergang zu Clip '+(i+2):'Stelle bei '+erUhr(z.m/30+.05)};
 function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>100*x/P.N+'%';d.querySelectorAll('.pk,.pks,.pkc,.fxw').forEach(x=>x.remove());
  if(z&&z.g!=null){const[a,b]=pkClip(P,z.g),c=document.createElement('span');c.className='pkc';c.style.left=pr(a);c.style.width=pr(b-a);d.append(c)}
@@ -80,8 +80,8 @@ function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>
  punkt({m:0,a:1},!!z&&!!z.a,P.p.find(x=>x.m===0&&x.g==null&&!x.e),' erst');P.fremd.forEach(m=>punkt({m},!!z&&z.g==null&&!z.e&&!z.a&&Math.abs(z.m-m)<=2,P.p.find(x=>x.g==null&&!x.e&&Math.abs(x.m-m)<=2),''));punkt({e:1},!!z&&!!z.e,P.p.find(x=>x.e),' letzt');
  $('pkH').textContent=z?pkOrtName(P,z):P.p.length?'Deine Effekte':'Noch keine Effekte';$('pkX').hidden=!z;$('pkUeber').hidden=!!z;$('pkLeer').hidden=!!z;$('pkPlus').hidden=!!z;
  $('pkLeer').textContent=P.fremd.length?'Tippe unten auf ein Plus für einen Übergang oder auf einen Clip für den ganzen Clip.':'Tippe unten auf das Plus am Anfang oder Ende oder auf das Video für das ganze Bild.';
- if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=!q;document.querySelectorAll('#pkKraft button').forEach(b=>b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s));
- const w=$('pkWarum');w.textContent=!z?'':q&&q.v?'Vorschlag der App. '+(PK_WARUM[q.c]||''):z.e?'Datamosh fließt hier zurück in den Anfang, dann läuft das Video in der Schleife weiter.':'';w.hidden=!w.textContent;
+ if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=$('pkWeg').hidden=!q;document.querySelectorAll('#pkKraft button').forEach(b=>b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s));
+ const w=$('pkWarum');w.textContent=!z?'':q&&q.v?'Vorschlag der App. '+(PK_WARUM[q.c]||''):z.e&&(!q||q.a==='mosh')?'Datamosh fließt hier zurück in den Anfang, dann läuft das Video in der Schleife weiter.':'';w.hidden=!w.textContent;
  const f=$('pkCol');f.innerHTML='';f.hidden=!q||q.a==='mosh'||q.a==='akzente'||(FXC[q.a]||[]).length<2;
  if(!f.hidden)FXC[q.a].forEach(([k,g])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===q.c?' on':'');b.title=FXCN[k];b.setAttribute('aria-label',FXCN[k]);b.style.background=g;b.onclick=()=>pkSetz('c',k);f.append(b)});
  const neu=pkNeu(me);$('pkOk').hidden=$('pkX2').hidden=!neu;$('pkUndo').hidden=!P.zur.length;pkKacheln()}
@@ -94,7 +94,7 @@ function pkTipp(me,P){if(P.tipp||P.fremd.length<1)return;P.tipp={};api('/api/tip
 function pkKacheln(){const me=ER,P=me&&me.pk,z=P&&P.ziel,q=P&&P.p[P.sel],g=$('pkG');if(!z)return;g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.v.videoWidth/me.v.videoHeight||.8)));
  const{L,n}=pkArten(P,z),drin=q&&L.findIndex(x=>x.a===q.a&&(q.a!=='akzente'||x.c===q.c))>=n;if(drin&&!P.mehr){P.mehr=true;pkKlein(me,P)}const A=P.mehr?L:L.slice(0,n),sig=A.map(pkWas).join();$('pkMehr').hidden=!!P.mehr||L.length<=n;
  if(g.dataset.sig!==sig){g.dataset.sig=sig;g.innerHTML='';A.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.c);g.append(b)})}
- $('pkWeg').hidden=!q;const K=Object.assign({},P.kach.get(pkOrt(z)),P.mehr&&P.kach.get(pkOrt(z)+'+'));A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c),k=x.a+'|'+(x.c||''),u=K[k]?'url("'+K[k]+'")':'';b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('leer',!(k in K));if(b._u!==u){b._u=u;b.style.backgroundImage=u}})}
+ const K=Object.assign({},P.kach.get(pkOrt(z)),P.mehr&&P.kach.get(pkOrt(z)+'+'));A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c),k=x.a+'|'+(x.c||''),u=K[k]?'url("'+K[k]+'")':'';b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('leer',!(k in K));if(b._u!==u){b._u=u;b.style.backgroundImage=u}})}
 async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P||!pkNeu(me))return'';if(me.baut)return me.baut;const auf=!P.zu;
  return me.baut=(async()=>{const m=$('pkMsg'),ok=$('pkOk');$('post').inert=true;$('spiel').inert=true;const frei=()=>{$('post').inert=false;$('spiel').inert=false;me.baut=null;ok.textContent='Einbauen'};
   let s;try{const r=await api('/api/relook',Object.assign({file:me.f},pkDazu()));s=r;

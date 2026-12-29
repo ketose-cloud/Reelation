@@ -7299,8 +7299,9 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         cur = "[xp]"
     if stellen:                                          # zerfließen lassen und die Akzente im selben Durchgang; Song und Text kommen danach
         run_ff(args + ["-c", "copy", roh])
-        mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=lambda m, p=None: job.say(m + tag, p0 + pw),
-                   takt=[b * 30 for b in (grid or {}).get("beats") or []], text=wirk_text(o.get("captions")), look=look)
+        takt_, text_, sag = [b * 30 for b in (grid or {}).get("beats") or []], wirk_text(o.get("captions")), lambda m, p=None: job.say(m + tag, p0 + pw)
+        if fc or not eigen or not mosh_teile(segs, picks, stellen, roh, takt_, text_, look, sag):
+            mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=sag, takt=takt_, text=text_, look=look)
     elif fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
                        "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])
@@ -7522,6 +7523,8 @@ def relook(job):
         else:
             mix_frei(rec["o"])
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    if job.opts.get("fxaus") is not None:                # „Keine Effekte“: der nächste neue Schnitt kommt ohne Vorschläge
+        rec["o"]["fxaus"] = 1 if job.opts["fxaus"] else 0
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         vorher = rec["o"].get("wirk") if rec["o"].get("mosh") in ("passt", "mix") and rec["o"].get("mosh") == mosh else None
@@ -7582,7 +7585,7 @@ def relook(job):
                 rec["picks"][q["rzi"]]["keep"] = 1
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
-        mix_frei(o, picks)
+        mix_frei(o, [dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
@@ -8541,8 +8544,8 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     tmp = dst + ".mosh.mp4"
     rd = subprocess.Popen([FFMPEG, "-v", "error"] + (ab(nur[0]) if nur else ["-i", src]) + ["-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
     wr = subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "%dx%d" % (W, H), "-r", fps[0]] + farbe +
-                          ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v"]) +
-                          ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
+                          ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v", "-vf", "setsar=1"] if nur else ["-map", "0:v"]) +
+                          ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19" if nur else "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
                           + farbe + ["-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
     n, bis, dek, fehlt, hl = nur[0] if nur else 0, -1, None, 0, None
     try:
@@ -8579,6 +8582,68 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
     logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
                                    " · %d Bilder fehlten" % fehlt if fehlt else ""))
     return n
+
+
+def mosh_teile(segs, picks, stellen, roh, takt, text, look, say=lambda m, p=None: None):
+    """Wie mosh_video(), rechnet aber nur die Einstellungen neu, in denen ein Effekt steckt; alle anderen bleiben, wie sie sind (Kopie). Ein fertiges Teil
+    wird gemerkt: Kommt ein Effekt dazu, ist nur dessen Einstellung dran. roh = alle Einstellungen aneinander. → True, wenn es geklappt hat."""
+    F, _, _, _ = mix_raster(picks, None)
+    L, i = [], 0                                          # [Pfad] oder [(erste, letzte Einstellung), Stellen]
+    while i < len(segs):
+        k, S = i, []
+        while k < len(segs):                              # so viele Einstellungen zusammen, wie ein Effekt überspannt
+            neu = [e for e in stellen if e not in S and F[i] <= e[0] < F[k + 1]]
+            S += neu
+            if all(e[1] <= F[k + 1] for e in S):
+                break
+            k += 1
+        L.append(((i, min(k, len(segs) - 1)), S))
+        i = k + 1
+    namen, fertig = [os.path.basename(s) for s in segs], [0]
+
+    def teil(x):
+        (a, b), S = x
+        if not S:
+            return segs[a]
+        ziel = os.path.join(STUECKE, "fx_%s.mp4" % hashlib.sha1(json.dumps([VERSION, MOSH_VER, namen, a, b, S, takt, text, look]).encode()).hexdigest()[:20])
+        if not os.path.isfile(ziel):
+            t = ziel[:-4] + ".%s.mp4" % uuid.uuid4().hex[:8]
+            try:
+                if mosh_video(roh, t, S, takt=takt, text=text, look=look, nur=(F[a], F[b + 1])) != F[b + 1] - F[a]:
+                    raise RuntimeError("Bilder fehlen")
+                os.replace(t, ziel)
+            finally:
+                if os.path.exists(t):
+                    os.remove(t)
+        fertig[0] += 1
+        say("Effekte %d von %d …" % (fertig[0], sum(1 for y in L if y[1])))
+        return ziel
+    lst, neu = roh + ".txt", roh + ".teile.mp4"
+    try:
+        with ThreadPoolExecutor(2) as ex:
+            P = list(ex.map(teil, L))
+        def kopf(p):                                      # Bildmaße, Stufe und Grundqualität müssen gleich sein; Farb-Angaben dürfen abweichen wie bisher auch
+            d = base64.b64decode((mp4_index(p) or {}).get("desc") or "")
+            n = int.from_bytes(d[6:8], "big")
+            return d[8:19], d[8 + n:]
+        if len({kopf(p) for p in P}) != 1:
+            raise RuntimeError("Teile passen nicht zusammen")
+        with open(lst, "w", encoding="utf-8") as f:
+            f.writelines("file '%s'\n" % p.replace("'", "'\\''") for p in P)
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", neu])
+        n = len((mp4_index(neu) or {"s": []})["s"])
+        if n != F[-1]:
+            raise RuntimeError("%d statt %d Bilder" % (n, F[-1]))
+        os.replace(neu, roh)
+        logline("BILD-EFFEKT in %d von %d Einstellungen: %s" % (sum(b - a + 1 for (a, b), S in L if S), len(segs), ", ".join("%s %.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / 30.0) for e in stellen)))
+        return True
+    except (RuntimeError, OSError, ValueError, struct.error) as e:
+        logline("Effekt in Teilen ging nicht (%s) – rechnet das ganze Video" % str(e)[-200:])
+        return False
+    finally:
+        for p in (lst, neu):
+            if os.path.exists(p):
+                os.remove(p)
 
 
 def mosh_stellen(picks, grid, drop, stufe, wahl_=None, note=None):
@@ -8780,7 +8845,7 @@ WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeic
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
@@ -9362,14 +9427,14 @@ def wirk_bild(frames, art, farbe, text=""):
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
-AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "stoss", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
+AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "fahrt", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
 AKZ_HALTEN = ("negativ", "roehre")      # auf einem ganzen Clip durchgehend, die anderen dort alle paar Schläge
-AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Zoom", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Reißschwenk", "unscharf": "Unschärfe",
-             "blitz": "Blitz", "glitch": "Glitch", "punch": "Zoom-Punch", "leck": "Licht-Leck"}
+AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Reißschwenk", "unscharf": "Unschärfe",
+             "blitz": "Blitz", "glitch": "Glitch", "punch": "Zoom-Punch", "fahrt": "Zoom", "leck": "Licht-Leck"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_VORN = {"leck": 14}       # Ausnahmen: Das Licht zieht schon vorher auf
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95, "schwenk": .36, "unscharf": .5,
-            "blitz": .24, "glitch": .3, "punch": .4, "leck": .5}      # Sekunden nach dem Treffer
+            "blitz": .24, "glitch": .3, "punch": .4, "fahrt": .3, "leck": .5}      # Sekunden nach dem Treffer
 AKZ_PAUSE = 1.25              # Sekunden bis zum nächsten Treffer mitten in einer Einstellung
 
 
@@ -9398,7 +9463,7 @@ def akz_passt(art, m):
     """Sieht die Art auf so einem Bild nach etwas aus? m = color_stats() der Einstellung (y Helligkeit, sy Kontrast, sat Farbigkeit)."""
     if not m:
         return True
-    if art == "stoss":
+    if art in ("stoss", "fahrt"):
         return m["y"] < .62                               # ein helles Bild wird nur eine weiße Fläche
     if art == "roehre":
         return m["y"] < .62 and m["sat"] > .05            # lebt von der Farbe
@@ -9451,7 +9516,7 @@ def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
         for t in T:
             m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
-            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL and (not arten or a != arten[-1])]
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a != "tafel" and (not arten or a != arten[-1])]
             gut = [a for a in reihe if akz_passt(a, m)]
             arten.append(min(gut or reihe, key=arten.count))
     else:
@@ -9542,7 +9607,7 @@ class Akzente:
                 for t in takt:
                     if t - self.T[-1][0] >= max(.9, AKZ_LANG[art] + .1) * self.fps and n - t >= AKZ_LANG[art] * .7 * self.fps:
                         self.T.append((int(round(t)), art))
-        self.c, self.alt, self.misch = None, None, art == "mix"
+        self.c, self.alt = None, None
 
     def mitte(self, rgb):
         """Schwerpunkt dessen, was auffällt (Kanten, Bewegung) – da greift der Zug an. Läuft der Reihe nach."""
@@ -9639,14 +9704,18 @@ class Akzente:
             return _akz_licht(_akz_wisch(img, c[0], c[1], .16 if u >= 0 else .3), .35)
         return img
 
-    def _stoss(self, img, c, u, an, i):
+    def _fahrt(self, img, c, u, an, i):
+        """Zoom über den Schnitt: wie der Stoß, aber nur halb so hell."""
+        return self._stoss(img, c, u, an, 0, .5)
+
+    def _stoss(self, img, c, u, an, i, licht=1.0):
         e = an ** 1.5 if u < 0 else max(0.0, 1 - u / .27) ** 2.6
         if e < .02:
             return img
-        art = i % 3 if self.misch else 0                         # hinein, seitlich, schräg
+        art = i % 3                                              # hinein, seitlich, schräg
         q = e * self.s
         x = _akz_wisch(img, c[0], c[1], .75 * q) if art == 0 else _akz_wisch(img, .5, .5, .12 * q, .42 * q, 0 if art == 1 else -.2 * q)
-        return _akz_licht(x, .95 * e * min(1.0, self.s) * (1 if self.misch else .5))
+        return _akz_licht(x, .95 * e * min(1.0, self.s) * licht)
 
     def _schwenk(self, img, c, u, an, i):
         """Reißschwenk: Das alte Bild fährt weg, das neue kommt aus derselben Richtung an."""
@@ -10061,12 +10130,13 @@ def _mix_wer(p):
 
 
 def mix_halt(punkte, picks):
-    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben; Anfang und Ende immer."""
+    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben, einer am Anfang oder Ende mit dem ersten bzw. letzten Clip."""
     F, _, _, _ = mix_raster(picks, None)
     aus = []
     for q in punkt_fenster(punkte):
         if q.get("e") or q["m"] == 0 and q.get("g") is None:
-            aus.append([q, None, None, 0])
+            if picks and picks[-1 if q.get("e") else 0].get("keep"):
+                aus.append([q, None, None, 0])
             continue
         i = max(0, bisect.bisect_right(F, q["m"] + 2) - 1)
         if i >= len(picks) or not picks[i].get("keep"):
@@ -10228,7 +10298,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a != "tafel"]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)
@@ -19068,7 +19138,7 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 /* ===== v2.95 Effekt-Punkte selbst setzen ===== */
 #post.punkte>*:not(#pkBox):not(#ebTabs){display:none!important}#wirkSetz{width:100%;margin-top:10px}#wirkMsg:empty,#pkMsg:empty{display:none}
 .pkFuss{position:sticky;bottom:calc(-1*var(--pad));z-index:3;margin-top:12px;padding:10px 0 var(--pad);background:var(--card);box-shadow:0 -12px 14px -4px var(--card)}.pkFuss>button{width:100%;margin:0}#pkG{grid-template-columns:repeat(3,1fr);gap:8px}#pkG .ts span{font-size:11.5px;padding:16px 4px 5px}.pkR{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.pkR button{margin:0}#pkCol{margin:12px 0 2px}
-#pkKraft{margin-top:12px}#pkMehr,#pkWeg,#pkUeber>.ghost{width:100%;margin-top:10px}#pkUeber{display:grid;gap:6px}#pkUeber h4{margin:14px 0 2px;font-size:13px;color:var(--mut);font-weight:600}.pkZ{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;text-align:left;border-left:4px solid #7c5cff}.pkZ.vor{border-left-style:dashed}.pkZ small{color:var(--mut);white-space:nowrap}.pkFuss>button+button{margin-top:8px}
+#pkKraft{margin:0}#pkWeg{margin-top:8px!important}#pkMehr,#pkUeber>.ghost{width:100%;margin-top:10px}#pkUeber{display:grid;gap:6px}#pkUeber h4{margin:14px 0 2px;font-size:13px;color:var(--mut);font-weight:600}.pkZ{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;text-align:left;border-left:4px solid #7c5cff}.pkZ.vor{border-left-style:dashed}.pkZ small{color:var(--mut);white-space:nowrap}.pkFuss>button+button{margin-top:8px}
 #pkG .ts.leer{background:linear-gradient(100deg,#1d2236 30%,#2a3150 50%,#1d2236 70%) 0 0/300% 100%;animation:pkL 1.4s linear infinite}@keyframes pkL{from{background-position:100% 0}to{background-position:-50% 0}}
 #spiel.punkte #erShots{height:60px;overflow:visible}#spiel.punkte #erShots .sh{height:44px;align-self:flex-end}#spiel.punkte #erShots .sh:hover{opacity:1}
 #erShots .pkc{position:absolute;bottom:0;height:44px;box-shadow:inset 0 0 0 2px var(--acc);border-radius:6px;pointer-events:none;z-index:2}
@@ -19335,8 +19405,8 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button><button type="button" class="ghost" id="tsFx">Effekt auf diesen Clip</button></div>
 <div id="pkBox" hidden><div class="tsK"><h3 id="pkH">Effekte</h3><button type="button" id="pkX" title="Zurück zu allen Effekten (Esc)" aria-label="Zurück zu allen Effekten">✕</button></div>
 <div id="pkUeber"></div><p class="hint" id="pkLeer"></p><p class="hint" id="pkWarum" hidden></p>
-<div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><button type="button" id="pkMehr" class="ghost">Mehr Effekte</button><div class="fxcols" id="pkCol"></div><div class="seg" id="pkKraft"><button type="button" data-s="sanft">Leicht</button><button type="button" data-s="">Mittel</button><button type="button" data-s="krass">Stark</button></div><button type="button" id="pkWeg" class="ghost" title="⌫">Effekt entfernen</button></div><p class="hint" id="pkMsg"></p>
-<div class="pkFuss"><button type="button" id="pkPlus" class="ghost" title="Effekt genau da, wo das Video gerade steht">Effekt an dieser Stelle</button><button type="button" id="pkUndo" class="ghost" title="⌘Z">Rückgängig</button>
+<div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><button type="button" id="pkMehr" class="ghost">Mehr Effekte</button><div class="fxcols" id="pkCol"></div></div><p class="hint" id="pkMsg"></p>
+<div class="pkFuss"><div class="seg" id="pkKraft" hidden><button type="button" data-s="sanft">Leicht</button><button type="button" data-s="">Mittel</button><button type="button" data-s="krass">Stark</button></div><button type="button" id="pkWeg" hidden class="ghost" title="⌫">Effekt entfernen</button><button type="button" id="pkPlus" class="ghost" title="Effekt genau da, wo das Video gerade steht">Effekt an dieser Stelle</button><button type="button" id="pkUndo" class="ghost" title="⌘Z">Rückgängig</button>
 <div class="pkR"><button type="button" id="pkX2" hidden>Verwerfen</button><button type="button" id="pkOk" class="pri" hidden title="Rechnet die Effekte in voller Größe ins Video. Beim Senden passiert das von selbst.">Einbauen</button></div></div></div>
 <div class="ebS"><p class="hint" id="ebTipp">Tippe unten auf einen Clip, um ihn zu behalten, zu tauschen oder zu verschieben.</p>
 <div id="cutBox" hidden><h3>Tempo</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Ruhig</button><button type="button" data-c="normal">Normal</button><button type="button" data-c="hart">Schnell</button></div></div>
@@ -19873,7 +19943,7 @@ const pkVor=q=>{const x=ER&&ER.pk&&pkArt(ER.pk,q);return x&&x.vor||4},pkArt=(P,q
 const pkF=q=>q.a==='akzente'&&q.g==null&&!q.e&&q.m>=pkVor(q)?q.m-pkVor(q):q.m,pkB=q=>q.m+q.n,pkKey=q=>[q.m,q.n,q.a,q.c||'',q.s||'',q.g==null?'':q.g,q.e?1:''].join('|');
 const pkPack=({m,n,a,c,s,g,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},e?{e:1}:{},v?{v:1}:{});
 // was an welcher Stelle zuerst steht; der Rest kommt hinter „Mehr Effekte“
-const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','stoss','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
+const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','fahrt','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 function pkArten(P,z){const v=z.g!=null?PK_CLIP:PK_SCHNITT,A=P.arten.filter(x=>!(z.a&&x.a==='mosh')&&!(z.g!=null&&['schwenk','unscharf','blitz','leck'].includes(x.c))),i=x=>{const k=v.indexOf(pkWas(x));return k<0?99:k},S=[...A].sort((x,y)=>i(x)-i(y));return{L:S,n:S.filter(x=>i(x)<99).length}}
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?z.g:z.e?ER.pk.N-40:z.m;
@@ -19936,7 +20006,7 @@ function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused
  const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige
-const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:''};
+const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:FXCN[q.c]||FXN[q.a]||''};
 const pkOrtName=(P,z)=>{if(z.e)return'Ende';if(z.a||z.m===0)return'Anfang';if(z.g!=null){const G=[0,...P.fremd];return P.fremd.length?'Clip '+(G.indexOf(pkClip(P,z.g)[0])+1):'Ganzes Video'}const i=P.fremd.findIndex(m=>Math.abs(m-z.m)<=2);return i>=0?'Übergang zu Clip '+(i+2):'Stelle bei '+erUhr(z.m/30+.05)};
 function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>100*x/P.N+'%';d.querySelectorAll('.pk,.pks,.pkc,.fxw').forEach(x=>x.remove());
  if(z&&z.g!=null){const[a,b]=pkClip(P,z.g),c=document.createElement('span');c.className='pkc';c.style.left=pr(a);c.style.width=pr(b-a);d.append(c)}
@@ -19945,8 +20015,8 @@ function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>
  punkt({m:0,a:1},!!z&&!!z.a,P.p.find(x=>x.m===0&&x.g==null&&!x.e),' erst');P.fremd.forEach(m=>punkt({m},!!z&&z.g==null&&!z.e&&!z.a&&Math.abs(z.m-m)<=2,P.p.find(x=>x.g==null&&!x.e&&Math.abs(x.m-m)<=2),''));punkt({e:1},!!z&&!!z.e,P.p.find(x=>x.e),' letzt');
  $('pkH').textContent=z?pkOrtName(P,z):P.p.length?'Deine Effekte':'Noch keine Effekte';$('pkX').hidden=!z;$('pkUeber').hidden=!!z;$('pkLeer').hidden=!!z;$('pkPlus').hidden=!!z;
  $('pkLeer').textContent=P.fremd.length?'Tippe unten auf ein Plus für einen Übergang oder auf einen Clip für den ganzen Clip.':'Tippe unten auf das Plus am Anfang oder Ende oder auf das Video für das ganze Bild.';
- if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=!q;document.querySelectorAll('#pkKraft button').forEach(b=>b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s));
- const w=$('pkWarum');w.textContent=!z?'':q&&q.v?'Vorschlag der App. '+(PK_WARUM[q.c]||''):z.e?'Datamosh fließt hier zurück in den Anfang, dann läuft das Video in der Schleife weiter.':'';w.hidden=!w.textContent;
+ if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=$('pkWeg').hidden=!q;document.querySelectorAll('#pkKraft button').forEach(b=>b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s));
+ const w=$('pkWarum');w.textContent=!z?'':q&&q.v?'Vorschlag der App. '+(PK_WARUM[q.c]||''):z.e&&(!q||q.a==='mosh')?'Datamosh fließt hier zurück in den Anfang, dann läuft das Video in der Schleife weiter.':'';w.hidden=!w.textContent;
  const f=$('pkCol');f.innerHTML='';f.hidden=!q||q.a==='mosh'||q.a==='akzente'||(FXC[q.a]||[]).length<2;
  if(!f.hidden)FXC[q.a].forEach(([k,g])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===q.c?' on':'');b.title=FXCN[k];b.setAttribute('aria-label',FXCN[k]);b.style.background=g;b.onclick=()=>pkSetz('c',k);f.append(b)});
  const neu=pkNeu(me);$('pkOk').hidden=$('pkX2').hidden=!neu;$('pkUndo').hidden=!P.zur.length;pkKacheln()}
@@ -19959,7 +20029,7 @@ function pkTipp(me,P){if(P.tipp||P.fremd.length<1)return;P.tipp={};api('/api/tip
 function pkKacheln(){const me=ER,P=me&&me.pk,z=P&&P.ziel,q=P&&P.p[P.sel],g=$('pkG');if(!z)return;g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.v.videoWidth/me.v.videoHeight||.8)));
  const{L,n}=pkArten(P,z),drin=q&&L.findIndex(x=>x.a===q.a&&(q.a!=='akzente'||x.c===q.c))>=n;if(drin&&!P.mehr){P.mehr=true;pkKlein(me,P)}const A=P.mehr?L:L.slice(0,n),sig=A.map(pkWas).join();$('pkMehr').hidden=!!P.mehr||L.length<=n;
  if(g.dataset.sig!==sig){g.dataset.sig=sig;g.innerHTML='';A.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.c);g.append(b)})}
- $('pkWeg').hidden=!q;const K=Object.assign({},P.kach.get(pkOrt(z)),P.mehr&&P.kach.get(pkOrt(z)+'+'));A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c),k=x.a+'|'+(x.c||''),u=K[k]?'url("'+K[k]+'")':'';b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('leer',!(k in K));if(b._u!==u){b._u=u;b.style.backgroundImage=u}})}
+ const K=Object.assign({},P.kach.get(pkOrt(z)),P.mehr&&P.kach.get(pkOrt(z)+'+'));A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c),k=x.a+'|'+(x.c||''),u=K[k]?'url("'+K[k]+'")':'';b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('leer',!(k in K));if(b._u!==u){b._u=u;b.style.backgroundImage=u}})}
 async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P||!pkNeu(me))return'';if(me.baut)return me.baut;const auf=!P.zu;
  return me.baut=(async()=>{const m=$('pkMsg'),ok=$('pkOk');$('post').inert=true;$('spiel').inert=true;const frei=()=>{$('post').inert=false;$('spiel').inert=false;me.baut=null;ok.textContent='Einbauen'};
   let s;try{const r=await api('/api/relook',Object.assign({file:me.f},pkDazu()));s=r;
@@ -20619,10 +20689,10 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  brechung:[['splitter','#9db8dc']],
  bewegung:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['weiss','#fff2e0'],['gruen','#40ff66']],
  dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
- akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre'],['punch'],['blitz'],['leck'],['schwenk']],
+ akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre'],['punch'],['blitz'],['leck'],['schwenk'],['fahrt']],
  mosh:[['beides'],['schmelzen'],['ziehen']]};   // v2.71: statt Farben die Art
 const fxArten=m=>(FXC[m]||[]).length>1&&FXC[m][0].length<2;   // Knöpfe mit Namen statt Farbpunkten
-const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Zoom',schwenk:'Schwenk',blitz:'Blitz',punch:'Zoom-Punch',leck:'Licht-Leck',hoch:'Säulen',negativ:'Negativ',tafel:'Schmal',roehre:'Bildschirm',blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
+const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',fahrt:'Zoom',schwenk:'Schwenk',blitz:'Blitz',punch:'Zoom-Punch',leck:'Licht-Leck',hoch:'Säulen',negativ:'Negativ',tafel:'Schmal',roehre:'Bildschirm',blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
@@ -23581,7 +23651,7 @@ class H(BaseHTTPRequestHandler):
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
             tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
-            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "fxaus": b.get("fxaus"), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                      "restore": str(b.get("restore") or "")[:16], "keep": [int(k) for k in (b.get("keep") or [])[:40]]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}

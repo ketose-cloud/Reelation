@@ -176,6 +176,8 @@ def relook(job):
         else:
             mix_frei(rec["o"])
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    if job.opts.get("fxaus") is not None:                # „Keine Effekte“: der nächste neue Schnitt kommt ohne Vorschläge
+        rec["o"]["fxaus"] = 1 if job.opts["fxaus"] else 0
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         vorher = rec["o"].get("wirk") if rec["o"].get("mosh") in ("passt", "mix") and rec["o"].get("mosh") == mosh else None
@@ -236,7 +238,7 @@ def relook(job):
                 rec["picks"][q["rzi"]]["keep"] = 1
         cut = o["cut"] = newcut
         o.pop("_tausch", None)
-        mix_frei(o, picks)
+        mix_frei(o, [dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         total = sum(p["L"] for p in picks)
         for s_ in sources:
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
