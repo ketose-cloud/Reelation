@@ -135,14 +135,29 @@ def tausch_weg(rec, g):
     return off, o
 
 
+def tausch_voll(rec, g):
+    """Einstellungen, die für einen kurzen Clip gebremst wurden, laufen wieder im eigenen Tempo."""
+    for i in range(*g):
+        if "sp0" in rec["picks"][i]:
+            rec["picks"][i] = dict(rec["picks"][i], speed=rec["picks"][i]["sp0"])
+            del rec["picks"][i]["sp0"]
+
+
 def tausch_setzen(rec, k, c, start):
     """Gruppe k zeigt jetzt Clip c ab start – Länge, Tempo, Übergänge und Effekte bleiben. Ändert rec["picks"], gibt die Nummern zurück."""
+    c = gast_dazu(rec, c)
     g = tausch_gruppen(rec["picks"])[k]
-    off, weg = tausch_weg(rec, g)
+    tausch_voll(rec, g)
     s_ = rec["sources"][c]
     dur = float(s_.get("dur") or 0)
-    if weg > dur + 0.05:
+    weg = tausch_weg(rec, g)[1]
+    f = 1.0 if weg <= dur + 0.05 else tausch_tempo(rec, weg, dur)
+    if not f:
         raise UserError("Der Clip ist dafür zu kurz.")
+    for i in range(*g) if f < 1.0 else ():               # v3.4: etwas zu kurz → läuft langsamer
+        p = rec["picks"][i]
+        rec["picks"][i] = dict(p, sp0=p["speed"], speed=round(p["speed"] * f, 4))
+    off, weg = tausch_weg(rec, g)
     start = max(0.0, min(float(start), dur - weg))
     for i, d in zip(range(*g), off):
         p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "zoom", "wished", "alt")}
@@ -192,39 +207,108 @@ def tausch_liste(name):
     return {"shots": out, "ratio": rec["W"] / float(rec["H"]), "clips": len({s_["path"] for s_ in rec["sources"]})}
 
 
-def tausch_ideen(name, k, n=4):
-    """Bis zu n gleich lange Stellen für Einstellung k: zuerst andere Clips, viel Bewegung, nichts doppelt, kein harter Schnitt im Material."""
+GAST, GAST_LOCK = {}, threading.Lock()
+
+
+def tausch_c(x):
+    """Clip-Nummer im Video – oder die ID eines eigenen Clips, der noch nicht im Video ist."""
+    return x if isinstance(x, str) and re.match(r"own_\w+$", x) else int(x)
+
+
+def gast_messen(cid, squash=False):
+    """v3.4: ein eigener Clip aus Reel-Clips, der im Video noch nicht vorkommt – vermessen wie beim Bauen. None, wenn er weg ist."""
+    e = next((x for x in own_list() if x["id"] == cid), None)
+    p = own_path(cid)
+    if not e or not p:
+        return None
+    key = (cid, bool(squash), int(os.path.getmtime(p)))
+    datei = os.path.join(TMP, "gast_%s_%d_%d_%s.json" % (key + (VERSION,)))
+    with GAST_LOCK:
+        s_ = GAST.get(key)
+    if s_ is None and os.path.isfile(datei):
+        s_ = load_json(datei, None)
+    if s_ is None:
+        s_ = dict(own_clip(e), path=p, dur=float(e["dur"]), cuts=[], wack=[], last=None)
+        s_["crop"] = fix_chain(p, detect_crop(p, s_["dur"]))[0]
+        k = squash_stretch(p, s_["crop"]) if squash else 0
+        if k:
+            s_["crop"] = (s_["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
+        s_["act"] = measure_activity(p, s_.get("crop"), cuts_out=s_["cuts"], wackel_out=s_["wack"])
+        zoom_messen(s_, None)
+        ende_ab(s_)
+        if s_["act"] and s_["dur"] > len(s_["act"]) / 4.0 + 5:
+            s_["dur"] = round(len(s_["act"]) / 4.0, 2)
+        save_json(datei, s_)
+    with GAST_LOCK:
+        GAST[key] = s_
+    return copy.deepcopy(s_)
+
+
+def gast_dazu(rec, c):
+    """Nummer von Clip c im Rezept; ein Clip von außerhalb wird (nur in diesem Rezept) angehängt."""
+    c = tausch_c(c)
+    if isinstance(c, str):
+        i = next((i for i, s_ in enumerate(rec["sources"]) if s_.get("id") == c), None)
+        if i is None:
+            s_ = gast_messen(c, (rec.get("o") or {}).get("format") == "squash")
+            if not s_:
+                raise UserError("Der Clip ist nicht mehr da.")
+            s_["mixlook"] = rec["sources"][0].get("mixlook") or "dream"
+            rec["sources"].append(s_)
+            i = len(rec["sources"]) - 1
+        return i
+    if not 0 <= c < len(rec["sources"]):
+        raise UserError("Der Clip ist nicht mehr da.")
+    return c
+
+
+def tausch_tempo(rec, weg, dur):
+    """Clip etwas zu kurz? Dann läuft er langsamer (höchstens auf 70 %). 0 = geht nicht."""
+    if weg <= dur + 0.02:
+        return 1.0
+    f = (dur - 0.03) / weg
+    return f if f >= 0.7 and (rec.get("o") or {}).get("slowmo") else 0
+
+
+def tausch_ideen(name, k, n=4, mehr=0, tausch=()):
+    """Bis zu n gleich lange Stellen für Einstellung k: zuerst andere Clips, viel Bewegung, nichts doppelt, kein harter Schnitt im Material.
+    v3.4: Ist im Video nichts Freies mehr, kommen Stellen, die schon vorkommen (dop). mehr = nur der soundsovielte eigene Clip, der noch nicht im Video ist (einzeln, weil das Vermessen dauert).
+    tausch = was du schon getauscht, aber noch nicht übernommen hast."""
     rec = _tausch_rez(name)
     if not rec:
         return {"error": "Zu diesem Video fehlen die Bau-Infos."}
+    for t in tausch:
+        tausch_setzen(rec, int(t["k"]), t["c"], t["start"])
     P, G = rec["picks"], tausch_gruppen(rec["picks"])
     if not 0 <= k < len(G):
         return {"error": "Einstellung nicht gefunden."}
     g = G[k]
-    _, weg = tausch_weg(rec, g)
     ramps = rec["plan"]["ramps"]
-    used = {}
-    for i, p in enumerate(P):
-        if not g[0] <= i < g[1]:
+    used, wann = {}, {}
+    for j, h in enumerate(G):
+        for i in range(*h) if j != k else ():
+            p = P[i]
             used.setdefault(p["path"], []).append((p["start"], p["start"] + ramp_need(p["L"], p["speed"], ramps[i])))
+            wann[p["path"]] = min(wann.get(p["path"], 99), abs(j - k))
     jetzt = (P[g[0]]["path"], P[g[0]]["start"])
-    neben = {P[i]["path"] for i in (g[0] - 1, g[1]) if 0 <= i < len(P)}
-    je = []
-    seen = set()
-    for c, s_ in enumerate(rec["sources"]):
+    tausch_voll(rec, g)
+    weg0 = tausch_weg(rec, g)[1]
+
+    def stellen(s_, frei=True):
         dur = float(s_.get("dur") or 0)
-        if s_["path"] in seen or weg > dur + 0.02:
-            continue
-        seen.add(s_["path"])
+        f = tausch_tempo(rec, weg0, dur)
+        if not f:
+            return []
+        weg = min(weg0 * f, dur)
         act = s_.get("act")
         top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
         lead = min(12.0, dur * 0.03) if dur > 120 else 0.0
         st = max(0.25, (dur - weg - lead) / 400.0)
         got, x = [], lead
         while x <= dur - weg + 1e-6:
-            if not any(x < b + 0.2 and a < x + weg + 0.2 for a, b in used.get(s_["path"], ())) \
+            if not (frei and any(x < b + 0.1 and a < x + weg + 0.1 for a, b in used.get(s_["path"], ()))) \
                     and not (s_["path"] == jetzt[0] and abs(x - jetzt[1]) < weg * 0.7 + 0.3) and not crosses_cut(s_, x, weg):
-                got.append((min(1.3, window_activity(act, x, weg) / top), round(x, 2)))
+                got.append((min(1.3, window_activity(act, x, weg) / top) + (0.2 if f == 1.0 else 0), round(x, 2)))
             x += st
         got.sort(reverse=True)
         best = []
@@ -233,24 +317,60 @@ def tausch_ideen(name, k, n=4):
                 best.append((w_, x))
             if len(best) >= n:
                 break
+        return best
+
+    if mehr:
+        da = {s_.get("id") for s_ in rec["sources"]} | {s_["path"] for s_ in rec["sources"]}
+        E = [e for e in own_list() if e["id"] not in da and own_path(e["id"]) and tausch_tempo(rec, weg0, float(e.get("dur") or 0))]
+        E = sorted(E, key=lambda e: -(e.get("t") or 0))
+        viele = min(n, len(E))
+        E = [E[(k * n + mehr - 1) % len(E)]] if mehr <= viele else []   # jede Einstellung bekommt andere zu sehen
+        sq = (rec.get("o") or {}).get("format") == "squash"
+
+        def einer(e):
+            try:
+                s_ = gast_messen(e["id"], sq)
+                b = stellen(s_) if s_ else []
+                return dict(c=e["id"], start=b[0][1], neu=1, _s=s_) if b else None
+            except Exception as x:
+                logline("Vorschlag %s: %r" % (e["id"], x))
+        out = [q for q in map(einer, E) if q]
+    else:
+        neben = {P[i]["path"] for i in (g[0] - 1, g[1]) if 0 <= i < len(P)}
+        S, seen = [], set()
+        for c, s_ in enumerate(rec["sources"]):
+            if s_["path"] not in seen:
+                seen.add(s_["path"])
+                S.append((c, s_))
         # gleicher Clip wie direkt daneben = Sprung im selben Clip → nur, wenn sonst zu wenig da ist
-        je.append((s_["path"] in neben, s_["path"] == jetzt[0], -(best[0][0] if best else 0), c, best))
-    je.sort(key=lambda q: q[:3])
-    out = [{"c": c, "start": x, "alt": 1} for c, x in (P[g[0]].get("alt") or [])[-2:]]
-    for r in range(n):
-        for nb, _, _, c, best in je:
-            if r < len(best) and len(out) < n and (not nb or len(je) < 3 or r > 0):
-                out.append({"c": c, "start": best[r][1]})
-    for nb, _, _, c, best in je:                         # zu wenig: dann auch den Nachbar-Clip
-        if best and len(out) < n and not any(q["c"] == c and q["start"] == best[0][1] for q in out):
-            out.append({"c": c, "start": best[0][1]})
-    def dazu(q):
-        s_ = rec["sources"][q["c"]]
-        q.update(term=s_.get("term") or "", dur=round(float(s_.get("dur") or 0), 2),
-                 img=klein_bild(s_["path"], q["start"] + weg / 2, s_["crop"] + "," if s_.get("crop") else ""))
+        je = [(s_["path"] in neben, s_["path"] == jetzt[0], c, stellen(s_)) for c, s_ in S]
+        je.sort(key=lambda q: (q[0], q[1], -(q[3][0][0] if q[3] else 0)))
+        out = [{"c": c, "start": x, "alt": 1} for c, x in (P[g[0]].get("alt") or [])[-2:] if c < len(rec["sources"])]
+
+        def dazu(c, x, **kw):
+            if len(out) < n and not any(q["c"] == c and abs(q["start"] - x) < 0.3 for q in out):
+                out.append(dict(c=c, start=x, **kw))
+        for r in range(n):
+            for nb, _, c, best in je:
+                if r < len(best) and (not nb or len(je) < 3 or r > 0):
+                    dazu(c, best[r][1])
+        for nb, _, c, best in je:                        # zu wenig: dann auch den Nachbar-Clip
+            if best:
+                dazu(c, best[0][1])
+        if len(out) < 3:                                 # alles verbraucht: was am weitesten weg schon einmal läuft
+            dop = [(s_["path"] in neben, -wann.get(s_["path"], 99), c, stellen(s_, False)) for c, s_ in S]
+            for nb, _, c, best in sorted(dop, key=lambda q: q[:3]):
+                if best and len(out) < 4:
+                    dazu(c, best[0][1], dop=1)
+
+    def bild(q):
+        s_ = q.pop("_s", None) or rec["sources"][q["c"]]
+        dur = float(s_.get("dur") or 0)
+        q.update(term=s_.get("term") or "", dur=round(dur, 2),
+                 img=klein_bild(s_["path"], min(dur - 0.1, q["start"] + weg0 / 2), s_["crop"] + "," if s_.get("crop") else ""))
     with ThreadPoolExecutor(4) as ex:
-        list(ex.map(dazu, out))
-    return {"ideen": out, "weg": round(weg, 3)}
+        list(ex.map(bild, out))
+    return {"ideen": out, "weg": round(weg0, 3), "viele": viele if mehr else 0}
 
 
 def tausch_stueck(name, k, c, start):
@@ -258,7 +378,7 @@ def tausch_stueck(name, k, c, start):
     rec = _tausch_rez(name)
     if not rec:
         raise UserError("Zu diesem Video fehlen die Bau-Infos.")
-    idx = tausch_setzen(rec, int(k), int(c), start)
+    idx = tausch_setzen(rec, int(k), c, start)
     tausch_farben(rec, idx)
     P = [dict(p, c=rec["sources"][p["c"]]) for p in rec["picks"]]
     plan = plan_holen(rec["plan"], len(P))
@@ -284,9 +404,9 @@ def tausch_streifen(name, c):
         pr = media_probe(f) if f else None
         return film_streifen(f, pr[2], "", int(os.path.getmtime(f))) if pr else None
     rec = load_json(recipe_path(name if os.path.isfile(recipe_path(name)) else rec_name(name)), None)
-    if not rec or not 0 <= c < len(rec["sources"]):
+    if not rec:
         return None
-    s_ = rec["sources"][c]
+    s_ = rec["sources"][gast_dazu(rec, c)]
     return film_streifen(s_["path"], float(s_.get("dur") or 0), s_.get("crop"))
 
 
@@ -309,9 +429,9 @@ def film_streifen(path, dur, crop, stand=""):
 
 def tausch_bild(name, c, t):
     rec = _tausch_rez(name)
-    if not rec or not 0 <= c < len(rec["sources"]):
+    if not rec:
         return {"img": ""}
-    s_ = rec["sources"][c]
+    s_ = rec["sources"][gast_dazu(rec, c)]
     return {"img": klein_bild(s_["path"], t, s_["crop"] + "," if s_.get("crop") else "", 480)}
 
 
@@ -321,8 +441,9 @@ def tausch_anwenden(rec, liste):
     for t in liste[:40]:
         g = tausch_gruppen(rec["picks"])[int(t["k"])]
         p = rec["picks"][g[0]]
-        war = [q for q in (p.get("alt") or []) + [[p["c"], round(p["start"], 2)]] if q != [int(t["c"]), round(float(t["start"]), 2)]][-3:]
-        neu += tausch_setzen(rec, int(t["k"]), int(t["c"]), t["start"])
+        c = gast_dazu(rec, t["c"])
+        war = [q for q in (p.get("alt") or []) + [[p["c"], round(p["start"], 2)]] if q != [c, round(float(t["start"]), 2)]][-3:]
+        neu += tausch_setzen(rec, int(t["k"]), c, t["start"])
         rec["picks"][g[0]]["alt"] = war
     tausch_farben(rec, neu)
     rec["getauscht"] = int(rec.get("getauscht") or 0) + len(liste)

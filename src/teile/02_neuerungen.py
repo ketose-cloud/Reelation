@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("3.4", ["Startseite repariert: kein kaputtes Bild mehr, nichts läuft mehr unten in die Leiste",
+             "Klick in die Leiste unter dem Video: Es spielt ab genau da weiter. Es springt nicht mehr im Kreis",
+             "Clip tauschen: Es gibt wieder Vorschläge, auch wenn alles schon verbraucht ist. Dazu kommen Stellen aus deinen anderen Clips in Reel-Clips"]),
     ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
              "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
              "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",

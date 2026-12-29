@@ -24,7 +24,7 @@ async function ebBau(id,was){const me=ER;if(!me)return;jobRun=true;jobFrom='resu
  if(lastFor)vidFor[s.file]=lastFor;if(ebVon===me.f)ebVon=s.file;pinWeiter(me.f,s.file,was);const t=me.v.currentTime,p=me.v.paused;show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true});recent()}
 // Einstellung mit der Nachbarin tauschen: beide Stellen zeigen den Inhalt der anderen, die Schnitte bleiben im Takt
 async function tsRuck(d){const me=ER;if(!me||me.k<0||me.ruckt)return;const k=me.k,j=k+d,A=me.shots[k],B=me.shots[j];if(!B)return;const a=me.tausch.get(k)||A,b=me.tausch.get(j)||B;
- if(A.weg>b.dur+.05||B.weg>a.dur+.05){$('tsMsg').textContent='Einer der beiden Clips ist für die andere Stelle zu kurz.';return}
+ if(A.weg*.7>b.dur||B.weg*.7>a.dur){$('tsMsg').textContent='Einer der beiden Clips ist für die andere Stelle zu kurz.';return}
  const neu=(x,s)=>({c:x.c,start:+Math.max(0,Math.min(x.start,x.dur-s.weg)).toFixed(2),dur:x.dur,term:x.term,img:x.img});ev('ruck',{k,j});$('tsL').disabled=$('tsR').disabled=true;
  // immer beide Hälften, auch wenn inzwischen eine andere Ebene offen ist – sonst stünde ein Clip doppelt da
  await(me.ruckt=(async()=>{await tsNimm(neu(b,A),k);if(ER!==me)return;await tsNimm(neu(a,B),j)})());me.ruckt=null;if(ER===me&&me.k===k)tsAuf(j)}

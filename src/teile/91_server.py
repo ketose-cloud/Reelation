@@ -839,7 +839,7 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
-            tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
+            tausch = [{"k": int(t["k"]), "c": tausch_c(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
             j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "fxaus": b.get("fxaus"), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                      "restore": str(b.get("restore") or "")[:16], "keep": [int(k) for k in (b.get("keep") or [])[:40]]})
             JOBS[j.id] = j
@@ -867,12 +867,12 @@ class H(BaseHTTPRequestHandler):
             f = os.path.basename(str(b.get("file") or ""))
             try:
                 if u.path == "/api/ideen":
-                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))))
+                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))), max(0, min(8, int(b.get("mehr") or 0))), (b.get("tausch") or [])[:40])
                 elif u.path == "/api/stueck":
                     r = tausch_stueck(f, b.get("k") or 0, b.get("c") or 0, float(b.get("start") or 0))
                 else:
-                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, int(b.get("c") or 0))
-                    r = tausch_bild(f, int(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
+                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, tausch_c(b.get("c") or 0))
+                    r = tausch_bild(f, tausch_c(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
                         {"img": "/lp/" + n_} if n_ else {"error": "Kein Filmstreifen."}
             except UserError as e:
                 r = {"error": str(e)}

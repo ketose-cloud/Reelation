@@ -1,9 +1,10 @@
 /* ===== v3.1 Startseite: Was machst du? ===== */
-.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr 1fr;gap:var(--gap);margin-top:20px}
+.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);margin-top:20px}
 .stV,.stK{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
 .stV{grid-row:span 2;display:flex;flex-direction:column;gap:18px;min-height:0}.stV.on,.stK.on{border-color:var(--acc)}
-#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
-.stK{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
+#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);opacity:1;letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
+.stK svg{flex:1 1 0;min-height:0;width:100%;max-height:150px;margin:auto 0;padding:4px 0 10px;fill:none;stroke:#6a7090;stroke-width:3;stroke-linecap:round}.stK svg .a{stroke:var(--acc)}
+.stK{overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
 .stArt{display:flex;flex-wrap:wrap;gap:8px}.stArt button{margin:0}.stArt button.on{background:var(--acc);border-color:var(--acc);color:#14121f}
 .vfmts{display:flex;flex-wrap:wrap;gap:8px}.vfmts[hidden]{display:none}
 .vf{flex:1 1 84px;max-width:128px;min-height:128px;margin:0;padding:12px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px}.vf .bx{flex:1;display:flex;align-items:center}.vf i{display:block;border:2px solid #8a90ad;border-radius:4px}
@@ -11,7 +12,7 @@
 #stFx{margin:0;font-size:15px;max-width:52ch}
 .stU{flex:1;min-height:180px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px}.stU .seg{width:200px}
 .stP{position:relative;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#stPrev{position:relative;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
+#stPrev{position:absolute;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
 /* Fertiges Video */
 #p-fv .fvB{display:flex;justify-content:center;background:#000;border-radius:12px;overflow:hidden;margin-bottom:12px}#fvV{display:block;max-width:100%;height:min(56vh,620px)}
 #p-fv .card{width:100%}#fvDa .slKopf button{width:auto;margin:0 0 0 auto}

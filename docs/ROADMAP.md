@@ -770,6 +770,12 @@
 - [ ] Auf dem Mac: Download, Rechenzeit, Treffer an seinen eigenen Songs
 - [ ] Falsch verstandene Slang-Wörter lernen (eigenes Thema)
 
+## v3.4 – Rückmeldung zu v3.2 (29.12.2026)
+- [x] Startseite: kaputtes Bild, Karten laufen in die Fußleiste
+- [x] Klick spielt ab da, keine Schleife
+- [x] Tauschen: keine Vorschläge bei wenig Material
+- [ ] Größerer Umbau beim Tauschen nur nach einem Entwurf, den Gabriel gesehen hat
+
 ## v3.2 – Schnitt-Fehler aus dem Beispielvideo (29.12.2026), geprüft mit 18 Clips von Gabriel
 - [x] Nah-Schnitt nur mit klarem Motiv, nicht bei Wackeln, zu kleiner Auflösung oder wenn die Person schon groß ist (`nah_ok()`)
 - [x] Personen am Rand (`motiv()`, RVM), Kopf bleibt im Bild
