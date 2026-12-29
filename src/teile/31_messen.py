@@ -497,5 +497,6 @@ def zoom_messen(s, job):
     s["zooms"] = [z for z in s["zooms"] if abs(z["k"]) >= 1.0 or not any(z["a"] - 0.05 < c < z["b"] + 0.05 for c in s.get("cuts") or ())]   # v3.2: Schnitt auf eine nähere Einstellung
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
-        job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
-            "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
+        if job:
+            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
+                "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))

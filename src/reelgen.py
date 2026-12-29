@@ -12,7 +12,7 @@ Start (im Terminal):   python3 reelgen.py          (als Mac-App installieren: py
 Dann öffnet sich der Browser. Beenden: im Terminal Ctrl+C drücken.
 Videos landen in:      ~/ReelGenerator/videos
 """
-import bisect, collections, io, itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, tempfile, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, unicodedata, html, ast, platform
+import bisect, collections, copy, io, itertools, math, os, sys, json, hashlib, base64, random, shutil, subprocess, tempfile, threading, time, ssl, re, uuid, webbrowser, zlib, types, struct, unicodedata, html, ast, platform
 import urllib.request, urllib.parse, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
@@ -49,12 +49,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.4"
+VERSION = "3.5"
 
 
 CHANGELOG = [
-    ("3.4", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
+    ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
+    ("3.4", ["Startseite repariert: kein kaputtes Bild mehr, nichts läuft mehr unten in die Leiste",
+             "Klick in die Leiste unter dem Video: Es spielt ab genau da weiter. Es springt nicht mehr im Kreis",
+             "Clip tauschen: Es gibt wieder Vorschläge, auch wenn alles schon verbraucht ist. Dazu kommen Stellen aus deinen anderen Clips in Reel-Clips"]),
     ("3.3", ["Song-Auswahl: Ein Song ist jetzt ein Eintrag, auch wenn du ihn als V2, Remix oder unter anderem Namen geladen hast. Es gilt die zuletzt geladene Datei",
              "Clips, in denen dein Song schon läuft, erkennt die App am Ton. Sie stehen eingerückt unter dem Song",
              "Die Textstellen aus allen Fassungen und Clips werden zusammengezählt. Der Text, den du irgendwo schon gesetzt hast, ist auch in der neuen Datei da"]),
@@ -4194,8 +4197,9 @@ def zoom_messen(s, job):
     s["zooms"] = [z for z in s["zooms"] if abs(z["k"]) >= 1.0 or not any(z["a"] - 0.05 < c < z["b"] + 0.05 for c in s.get("cuts") or ())]   # v3.2: Schnitt auf eine nähere Einstellung
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
-        job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
-            "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
+        if job:
+            job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
+                "%s bei %.1f s" % ("rein" if z["k"] > 0 else "raus", z["a"]) for z in s["zooms"])))
 
 
 def bar_scan(path, dur):
@@ -8423,14 +8427,29 @@ def tausch_weg(rec, g):
     return off, o
 
 
+def tausch_voll(rec, g):
+    """Einstellungen, die für einen kurzen Clip gebremst wurden, laufen wieder im eigenen Tempo."""
+    for i in range(*g):
+        if "sp0" in rec["picks"][i]:
+            rec["picks"][i] = dict(rec["picks"][i], speed=rec["picks"][i]["sp0"])
+            del rec["picks"][i]["sp0"]
+
+
 def tausch_setzen(rec, k, c, start):
     """Gruppe k zeigt jetzt Clip c ab start – Länge, Tempo, Übergänge und Effekte bleiben. Ändert rec["picks"], gibt die Nummern zurück."""
+    c = gast_dazu(rec, c)
     g = tausch_gruppen(rec["picks"])[k]
-    off, weg = tausch_weg(rec, g)
+    tausch_voll(rec, g)
     s_ = rec["sources"][c]
     dur = float(s_.get("dur") or 0)
-    if weg > dur + 0.05:
+    weg = tausch_weg(rec, g)[1]
+    f = 1.0 if weg <= dur + 0.05 else tausch_tempo(rec, weg, dur)
+    if not f:
         raise UserError("Der Clip ist dafür zu kurz.")
+    for i in range(*g) if f < 1.0 else ():               # v3.4: etwas zu kurz → läuft langsamer
+        p = rec["picks"][i]
+        rec["picks"][i] = dict(p, sp0=p["speed"], speed=round(p["speed"] * f, 4))
+    off, weg = tausch_weg(rec, g)
     start = max(0.0, min(float(start), dur - weg))
     for i, d in zip(range(*g), off):
         p = {q: v for q, v in rec["picks"][i].items() if q not in ("mot", "cstat", "subj", "pin0", "zoom", "wished", "alt")}
@@ -8480,39 +8499,108 @@ def tausch_liste(name):
     return {"shots": out, "ratio": rec["W"] / float(rec["H"]), "clips": len({s_["path"] for s_ in rec["sources"]})}
 
 
-def tausch_ideen(name, k, n=4):
-    """Bis zu n gleich lange Stellen für Einstellung k: zuerst andere Clips, viel Bewegung, nichts doppelt, kein harter Schnitt im Material."""
+GAST, GAST_LOCK = {}, threading.Lock()
+
+
+def tausch_c(x):
+    """Clip-Nummer im Video – oder die ID eines eigenen Clips, der noch nicht im Video ist."""
+    return x if isinstance(x, str) and re.match(r"own_\w+$", x) else int(x)
+
+
+def gast_messen(cid, squash=False):
+    """v3.4: ein eigener Clip aus Reel-Clips, der im Video noch nicht vorkommt – vermessen wie beim Bauen. None, wenn er weg ist."""
+    e = next((x for x in own_list() if x["id"] == cid), None)
+    p = own_path(cid)
+    if not e or not p:
+        return None
+    key = (cid, bool(squash), int(os.path.getmtime(p)))
+    datei = os.path.join(TMP, "gast_%s_%d_%d_%s.json" % (key + (VERSION,)))
+    with GAST_LOCK:
+        s_ = GAST.get(key)
+    if s_ is None and os.path.isfile(datei):
+        s_ = load_json(datei, None)
+    if s_ is None:
+        s_ = dict(own_clip(e), path=p, dur=float(e["dur"]), cuts=[], wack=[], last=None)
+        s_["crop"] = fix_chain(p, detect_crop(p, s_["dur"]))[0]
+        k = squash_stretch(p, s_["crop"]) if squash else 0
+        if k:
+            s_["crop"] = (s_["crop"] or "crop=iw:ih:0:0") + ",scale=trunc(iw*%.3f/2)*2:ih,setsar=1" % k
+        s_["act"] = measure_activity(p, s_.get("crop"), cuts_out=s_["cuts"], wackel_out=s_["wack"])
+        zoom_messen(s_, None)
+        ende_ab(s_)
+        if s_["act"] and s_["dur"] > len(s_["act"]) / 4.0 + 5:
+            s_["dur"] = round(len(s_["act"]) / 4.0, 2)
+        save_json(datei, s_)
+    with GAST_LOCK:
+        GAST[key] = s_
+    return copy.deepcopy(s_)
+
+
+def gast_dazu(rec, c):
+    """Nummer von Clip c im Rezept; ein Clip von außerhalb wird (nur in diesem Rezept) angehängt."""
+    c = tausch_c(c)
+    if isinstance(c, str):
+        i = next((i for i, s_ in enumerate(rec["sources"]) if s_.get("id") == c), None)
+        if i is None:
+            s_ = gast_messen(c, (rec.get("o") or {}).get("format") == "squash")
+            if not s_:
+                raise UserError("Der Clip ist nicht mehr da.")
+            s_["mixlook"] = rec["sources"][0].get("mixlook") or "dream"
+            rec["sources"].append(s_)
+            i = len(rec["sources"]) - 1
+        return i
+    if not 0 <= c < len(rec["sources"]):
+        raise UserError("Der Clip ist nicht mehr da.")
+    return c
+
+
+def tausch_tempo(rec, weg, dur):
+    """Clip etwas zu kurz? Dann läuft er langsamer (höchstens auf 70 %). 0 = geht nicht."""
+    if weg <= dur + 0.02:
+        return 1.0
+    f = (dur - 0.03) / weg
+    return f if f >= 0.7 and (rec.get("o") or {}).get("slowmo") else 0
+
+
+def tausch_ideen(name, k, n=4, mehr=0, tausch=()):
+    """Bis zu n gleich lange Stellen für Einstellung k: zuerst andere Clips, viel Bewegung, nichts doppelt, kein harter Schnitt im Material.
+    v3.4: Ist im Video nichts Freies mehr, kommen Stellen, die schon vorkommen (dop). mehr = nur der soundsovielte eigene Clip, der noch nicht im Video ist (einzeln, weil das Vermessen dauert).
+    tausch = was du schon getauscht, aber noch nicht übernommen hast."""
     rec = _tausch_rez(name)
     if not rec:
         return {"error": "Zu diesem Video fehlen die Bau-Infos."}
+    for t in tausch:
+        tausch_setzen(rec, int(t["k"]), t["c"], t["start"])
     P, G = rec["picks"], tausch_gruppen(rec["picks"])
     if not 0 <= k < len(G):
         return {"error": "Einstellung nicht gefunden."}
     g = G[k]
-    _, weg = tausch_weg(rec, g)
     ramps = rec["plan"]["ramps"]
-    used = {}
-    for i, p in enumerate(P):
-        if not g[0] <= i < g[1]:
+    used, wann = {}, {}
+    for j, h in enumerate(G):
+        for i in range(*h) if j != k else ():
+            p = P[i]
             used.setdefault(p["path"], []).append((p["start"], p["start"] + ramp_need(p["L"], p["speed"], ramps[i])))
+            wann[p["path"]] = min(wann.get(p["path"], 99), abs(j - k))
     jetzt = (P[g[0]]["path"], P[g[0]]["start"])
-    neben = {P[i]["path"] for i in (g[0] - 1, g[1]) if 0 <= i < len(P)}
-    je = []
-    seen = set()
-    for c, s_ in enumerate(rec["sources"]):
+    tausch_voll(rec, g)
+    weg0 = tausch_weg(rec, g)[1]
+
+    def stellen(s_, frei=True):
         dur = float(s_.get("dur") or 0)
-        if s_["path"] in seen or weg > dur + 0.02:
-            continue
-        seen.add(s_["path"])
+        f = tausch_tempo(rec, weg0, dur)
+        if not f:
+            return []
+        weg = min(weg0 * f, dur)
         act = s_.get("act")
         top = (sorted(act)[int(len(act) * 0.75)] or 1.0) if act else 1.0
         lead = min(12.0, dur * 0.03) if dur > 120 else 0.0
         st = max(0.25, (dur - weg - lead) / 400.0)
         got, x = [], lead
         while x <= dur - weg + 1e-6:
-            if not any(x < b + 0.2 and a < x + weg + 0.2 for a, b in used.get(s_["path"], ())) \
+            if not (frei and any(x < b + 0.1 and a < x + weg + 0.1 for a, b in used.get(s_["path"], ()))) \
                     and not (s_["path"] == jetzt[0] and abs(x - jetzt[1]) < weg * 0.7 + 0.3) and not crosses_cut(s_, x, weg):
-                got.append((min(1.3, window_activity(act, x, weg) / top), round(x, 2)))
+                got.append((min(1.3, window_activity(act, x, weg) / top) + (0.2 if f == 1.0 else 0), round(x, 2)))
             x += st
         got.sort(reverse=True)
         best = []
@@ -8521,24 +8609,60 @@ def tausch_ideen(name, k, n=4):
                 best.append((w_, x))
             if len(best) >= n:
                 break
+        return best
+
+    if mehr:
+        da = {s_.get("id") for s_ in rec["sources"]} | {s_["path"] for s_ in rec["sources"]}
+        E = [e for e in own_list() if e["id"] not in da and own_path(e["id"]) and tausch_tempo(rec, weg0, float(e.get("dur") or 0))]
+        E = sorted(E, key=lambda e: -(e.get("t") or 0))
+        viele = min(n, len(E))
+        E = [E[(k * n + mehr - 1) % len(E)]] if mehr <= viele else []   # jede Einstellung bekommt andere zu sehen
+        sq = (rec.get("o") or {}).get("format") == "squash"
+
+        def einer(e):
+            try:
+                s_ = gast_messen(e["id"], sq)
+                b = stellen(s_) if s_ else []
+                return dict(c=e["id"], start=b[0][1], neu=1, _s=s_) if b else None
+            except Exception as x:
+                logline("Vorschlag %s: %r" % (e["id"], x))
+        out = [q for q in map(einer, E) if q]
+    else:
+        neben = {P[i]["path"] for i in (g[0] - 1, g[1]) if 0 <= i < len(P)}
+        S, seen = [], set()
+        for c, s_ in enumerate(rec["sources"]):
+            if s_["path"] not in seen:
+                seen.add(s_["path"])
+                S.append((c, s_))
         # gleicher Clip wie direkt daneben = Sprung im selben Clip → nur, wenn sonst zu wenig da ist
-        je.append((s_["path"] in neben, s_["path"] == jetzt[0], -(best[0][0] if best else 0), c, best))
-    je.sort(key=lambda q: q[:3])
-    out = [{"c": c, "start": x, "alt": 1} for c, x in (P[g[0]].get("alt") or [])[-2:]]
-    for r in range(n):
-        for nb, _, _, c, best in je:
-            if r < len(best) and len(out) < n and (not nb or len(je) < 3 or r > 0):
-                out.append({"c": c, "start": best[r][1]})
-    for nb, _, _, c, best in je:                         # zu wenig: dann auch den Nachbar-Clip
-        if best and len(out) < n and not any(q["c"] == c and q["start"] == best[0][1] for q in out):
-            out.append({"c": c, "start": best[0][1]})
-    def dazu(q):
-        s_ = rec["sources"][q["c"]]
-        q.update(term=s_.get("term") or "", dur=round(float(s_.get("dur") or 0), 2),
-                 img=klein_bild(s_["path"], q["start"] + weg / 2, s_["crop"] + "," if s_.get("crop") else ""))
+        je = [(s_["path"] in neben, s_["path"] == jetzt[0], c, stellen(s_)) for c, s_ in S]
+        je.sort(key=lambda q: (q[0], q[1], -(q[3][0][0] if q[3] else 0)))
+        out = [{"c": c, "start": x, "alt": 1} for c, x in (P[g[0]].get("alt") or [])[-2:] if c < len(rec["sources"])]
+
+        def dazu(c, x, **kw):
+            if len(out) < n and not any(q["c"] == c and abs(q["start"] - x) < 0.3 for q in out):
+                out.append(dict(c=c, start=x, **kw))
+        for r in range(n):
+            for nb, _, c, best in je:
+                if r < len(best) and (not nb or len(je) < 3 or r > 0):
+                    dazu(c, best[r][1])
+        for nb, _, c, best in je:                        # zu wenig: dann auch den Nachbar-Clip
+            if best:
+                dazu(c, best[0][1])
+        if len(out) < 3:                                 # alles verbraucht: was am weitesten weg schon einmal läuft
+            dop = [(s_["path"] in neben, -wann.get(s_["path"], 99), c, stellen(s_, False)) for c, s_ in S]
+            for nb, _, c, best in sorted(dop, key=lambda q: q[:3]):
+                if best and len(out) < 4:
+                    dazu(c, best[0][1], dop=1)
+
+    def bild(q):
+        s_ = q.pop("_s", None) or rec["sources"][q["c"]]
+        dur = float(s_.get("dur") or 0)
+        q.update(term=s_.get("term") or "", dur=round(dur, 2),
+                 img=klein_bild(s_["path"], min(dur - 0.1, q["start"] + weg0 / 2), s_["crop"] + "," if s_.get("crop") else ""))
     with ThreadPoolExecutor(4) as ex:
-        list(ex.map(dazu, out))
-    return {"ideen": out, "weg": round(weg, 3)}
+        list(ex.map(bild, out))
+    return {"ideen": out, "weg": round(weg0, 3), "viele": viele if mehr else 0}
 
 
 def tausch_stueck(name, k, c, start):
@@ -8546,7 +8670,7 @@ def tausch_stueck(name, k, c, start):
     rec = _tausch_rez(name)
     if not rec:
         raise UserError("Zu diesem Video fehlen die Bau-Infos.")
-    idx = tausch_setzen(rec, int(k), int(c), start)
+    idx = tausch_setzen(rec, int(k), c, start)
     tausch_farben(rec, idx)
     P = [dict(p, c=rec["sources"][p["c"]]) for p in rec["picks"]]
     plan = plan_holen(rec["plan"], len(P))
@@ -8572,9 +8696,9 @@ def tausch_streifen(name, c):
         pr = media_probe(f) if f else None
         return film_streifen(f, pr[2], "", int(os.path.getmtime(f))) if pr else None
     rec = load_json(recipe_path(name if os.path.isfile(recipe_path(name)) else rec_name(name)), None)
-    if not rec or not 0 <= c < len(rec["sources"]):
+    if not rec:
         return None
-    s_ = rec["sources"][c]
+    s_ = rec["sources"][gast_dazu(rec, c)]
     return film_streifen(s_["path"], float(s_.get("dur") or 0), s_.get("crop"))
 
 
@@ -8597,9 +8721,9 @@ def film_streifen(path, dur, crop, stand=""):
 
 def tausch_bild(name, c, t):
     rec = _tausch_rez(name)
-    if not rec or not 0 <= c < len(rec["sources"]):
+    if not rec:
         return {"img": ""}
-    s_ = rec["sources"][c]
+    s_ = rec["sources"][gast_dazu(rec, c)]
     return {"img": klein_bild(s_["path"], t, s_["crop"] + "," if s_.get("crop") else "", 480)}
 
 
@@ -8609,8 +8733,9 @@ def tausch_anwenden(rec, liste):
     for t in liste[:40]:
         g = tausch_gruppen(rec["picks"])[int(t["k"])]
         p = rec["picks"][g[0]]
-        war = [q for q in (p.get("alt") or []) + [[p["c"], round(p["start"], 2)]] if q != [int(t["c"]), round(float(t["start"]), 2)]][-3:]
-        neu += tausch_setzen(rec, int(t["k"]), int(t["c"]), t["start"])
+        c = gast_dazu(rec, t["c"])
+        war = [q for q in (p.get("alt") or []) + [[p["c"], round(p["start"], 2)]] if q != [c, round(float(t["start"]), 2)]][-3:]
+        neu += tausch_setzen(rec, int(t["k"]), c, t["start"])
         rec["picks"][g[0]]["alt"] = war
     tausch_farben(rec, neu)
     rec["getauscht"] = int(rec.get("getauscht") or 0) + len(liste)
@@ -12874,7 +12999,7 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen (v3.4 dicht untereinander, vorher 0,42)
+    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen (v3.5 dicht untereinander, vorher 0,42)
     "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.12, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
@@ -12938,7 +13063,7 @@ def _font_laden(key):
 # man muss links und rechts Abstand lassen. Oben und unten darf man deutlich näher dran, natürlich nicht auf Anschlag, so wie
 # es ein Mensch im Programm gesetzt hätte.“ Satzspiegel (Anteile: Rand links/rechts von W, oben, unten von H) je Format-Art.
 # Vorher genau andersrum: Vollschreiben/Collage bis 3,5 % an die Seiten, oben 11 % und unten 21 % frei.
-# v3.4 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
+# v3.5 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
 # jetzt das Strengere aus beiden (oben 11 %, unten 16 %, rechts 15 %), dazu die Ecke mit den Knöpfen (KNOPF). Links gleich viel, damit es mittig bleibt.
 TEXT_FRAME = {"hoch": (0.15, 0.11, 0.16), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
 
@@ -13419,7 +13544,7 @@ def cap_masks(text, style, W, H, reveal=None):
         key = P["font"]
         ref = " ".join(cap_case(w, P["case"], upr) for w in (CAP_REF + " " + CAP_REF).split())[:per[1]].strip()
         f200 = font_load(key, 200)
-        Ts = min(P["maxw"] * BW_ * min(1.3, sz_f), 0.8 * W) if P.get("minref") and W < 0.7 * H else T   # v3.4: Untertitel bleiben so groß wie bisher, nur lange Zeilen weichen aus
+        Ts = min(P["maxw"] * BW_ * min(1.3, sz_f), 0.8 * W) if P.get("minref") and W < 0.7 * H else T   # v3.5: Untertitel bleiben so groß wie bisher, nur lange Zeilen weichen aus
         s = min(cap, 200 * Ts / max(1.0, f200.getlength(ref)))   # Satzgröße: eine volle Zeile (per[1] Zeichen) füllt die Breite
         tref = min(T, f200.getlength(ref) * s / 200.0)
         maxl = P.get("maxl") or 4
@@ -13450,7 +13575,7 @@ def cap_masks(text, style, W, H, reveal=None):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
-        if r == 1 and W < 0.7 * H:                       # v3.4: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
+        if r == 1 and W < 0.7 * H:                       # v3.5: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
             ib = full.rotate(7, resample=Image.BICUBIC, expand=True).getbbox()
             tb = ib[2] - ib[0] if ib else 0
             if tb > fx1 - fx0:
@@ -13497,7 +13622,7 @@ def cap_masks(text, style, W, H, reveal=None):
         else:
             px = (BW - full.width) / 2
         pos.append((px, base - bl, base))
-    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.4: reicht der Block bis neben die Knöpfe → schmaler setzen
+    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.5: reicht der Block bis neben die Knöpfe → schmaler setzen
         tief = 1.0 if style.get("pos") == "untertitel" else cap_mitte(style) + 0.5 * (pos[-1][2] / H)
         if tief > KNOPF[1] - 0.02:
             return cap_masks(text, dict(style, _eng=1), W, H, reveal)
@@ -14177,7 +14302,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
-        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.4: im Hochformat über der Beschreibung
+        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.5: im Hochformat über der Beschreibung
         y0 = int(round(H * (unten + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:
@@ -14613,7 +14738,7 @@ def fill_plan(caps, W, H, style):
         k = 1.0
     ge = fill_geo(W, H, style, True)
 
-    def satz(words, *rest):                              # v3.4: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
+    def satz(words, *rest):                              # v3.5: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
         r = fill_satz(words, g, k, *rest)
         capH, lh = fill_metrics(r[1] * k)[1:]
         h = capH + (len(r[2]) - 1) * lh
@@ -14891,7 +15016,7 @@ def streu_layout(items, W, H, style, rnd):
                     ix = max(0.0, min(x + bw + gm, px + pw) - max(x - gm, px))
                     iy = max(0.0, min(y + bh + gm, py + ph) - max(y - gm, py))
                     ovr += ix * iy / max(1.0, min(bw * bh, pw * ph))
-                if W < 0.7 * H:                           # v3.4: Ecke mit den Knöpfen der Apps frei lassen
+                if W < 0.7 * H:                           # v3.5: Ecke mit den Knöpfen der Apps frei lassen
                     ovr += max(0.0, x + bw - KNOPF[0] * W) * max(0.0, y + bh - KNOPF[1] * H) / max(1.0, bw * bh)
                 sc = -30.0 * ovr - 1.1 * abs(y + bh / 2 - yt) / (bot - top) \
                     - 0.5 * abs(x + bw / 2 - xt) / (x1 - x0) + rnd.uniform(0, 0.25)
@@ -20078,6 +20203,9 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 /* Auswahl = rechts nur das, was zur Einstellung gehört */
 #post.tausch>*:not(#tsBox):not(#ebTabs){display:none!important}#post[inert]{opacity:.75}
 .tsK{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}.tsK h3{margin:0!important}.tsK button{width:36px;min-height:36px;padding:0;margin:0;border-radius:9px}
+#tsBox>h3{margin:18px 0 8px!important}
+.tsNav{display:flex;align-items:center;gap:8px;margin:0 0 10px}.tsNav h3{flex:1;margin:0;text-align:center}.tsNav button{width:44px;min-height:40px;margin:0;padding:0;font-size:22px;line-height:1;flex:none}
+#tsG h4{grid-column:1/-1;margin:8px 0 0;font-size:13px;font-weight:600;color:var(--mut)}
 #tsG,.tsRaster{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .side .ts{position:relative;aspect-ratio:var(--ar);min-height:0;padding:0;margin:0;border:2px solid transparent;border-radius:10px;background:#1d2236 center/cover no-repeat;overflow:hidden}
 .side .ts span{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 5px;font:600 11px/1.2 system-ui,sans-serif;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,.75));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -20085,7 +20213,7 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 @keyframes tsD{to{transform:rotate(1turn)}}
 #tsSl[hidden]{display:none}#tsS{position:relative;height:48px;border-radius:10px;background:#0d0f19 center/100% 100% no-repeat;cursor:grab;touch-action:none;overflow:hidden}#tsS:active{cursor:grabbing}#tsS:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
-#tsWeg{width:100%;margin-top:8px}
+#tsFuss .pkR button{margin:0}
 /* ===== v2.56 Weitermachen, Schleife, Gesangsspur, unsichere Wörter ===== */
 .hkopf{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 #weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -20189,11 +20317,12 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
 .lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}
 /* ===== v3.1 Startseite: Was machst du? ===== */
-.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr 1fr;gap:var(--gap);margin-top:20px}
+.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:var(--gap);margin-top:20px}
 .stV,.stK{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
 .stV{grid-row:span 2;display:flex;flex-direction:column;gap:18px;min-height:0}.stV.on,.stK.on{border-color:var(--acc)}
-#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
-.stK{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
+#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);opacity:1;letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
+.stK svg{flex:1 1 0;min-height:0;width:100%;max-height:150px;margin:auto 0;padding:4px 0 10px;fill:none;stroke:#6a7090;stroke-width:3;stroke-linecap:round}.stK svg .a{stroke:var(--acc)}
+.stK{overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
 .stArt{display:flex;flex-wrap:wrap;gap:8px}.stArt button{margin:0}.stArt button.on{background:var(--acc);border-color:var(--acc);color:#14121f}
 .vfmts{display:flex;flex-wrap:wrap;gap:8px}.vfmts[hidden]{display:none}
 .vf{flex:1 1 84px;max-width:128px;min-height:128px;margin:0;padding:12px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px}.vf .bx{flex:1;display:flex;align-items:center}.vf i{display:block;border:2px solid #8a90ad;border-radius:4px}
@@ -20201,7 +20330,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 #stFx{margin:0;font-size:15px;max-width:52ch}
 .stU{flex:1;min-height:180px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px}.stU .seg{width:200px}
 .stP{position:relative;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#stPrev{position:relative;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
+#stPrev{position:absolute;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
 /* Fertiges Video */
 #p-fv .fvB{display:flex;justify-content:center;background:#000;border-radius:12px;overflow:hidden;margin-bottom:12px}#fvV{display:block;max-width:100%;height:min(56vh,620px)}
 #p-fv .card{width:100%}#fvDa .slKopf button{width:auto;margin:0 0 0 auto}
@@ -20235,8 +20364,8 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <p class="hint" id="stFx" hidden>Für ein Video, das schon fertig ist, zum Beispiel eine Bildschirmaufnahme. Es behält Bild, Ton und Länge.</p>
 <div class="stU"><div><h4 id="stTl">Text, geht in jedem Format</h4><div class="seg seg2 mtSeg" role="group" aria-label="Text"><button type="button" data-v="0">Ohne</button><button type="button" data-v="1">Mit</button></div></div>
 <div class="stP"><div id="stPrev"><img id="stBild" alt="" hidden><img id="stText" alt="" hidden></div></div></div></div>
-<button type="button" class="stK" data-t="mini"><b>Mini-Musikvideo</b><span>Eine Aufnahme von dir selbst schneiden, Song und Text drüber.</span></button>
-<button type="button" class="stK" data-t="studio"><b>Tech</b><span>Dein Ableton- oder FL-Projekt als Animation.</span></button></div></div></section>
+<button type="button" class="stK" data-t="mini"><svg viewBox="0 0 160 100" aria-hidden="true"><rect x="22" y="8" width="116" height="84" rx="7"/><circle cx="80" cy="38" r="12"/><path d="M54 74c3-13 13-19 26-19s23 6 26 19"/><path class="a" d="M52 82h56"/></svg><b>Mini-Musikvideo</b><span>Eine Aufnahme von dir selbst schneiden, Song und Text drüber.</span></button>
+<button type="button" class="stK" data-t="studio"><svg viewBox="0 0 160 100" aria-hidden="true"><path d="M14 20h34M58 20h20M30 38h26M92 38h40M14 56h20M74 56h30M46 74h42M112 74h34"/><path class="a" d="M66 8v84"/></svg><b>Tech</b><span>Dein Ableton- oder FL-Projekt als Animation.</span></button></div></div></section>
 
 <section class="pane" id="p-fv" hidden><div class="card main solo"><h2>Dein Video</h2>
 <div class="recDrop" id="fvDrop"><em><svg class="ic" viewBox="0 0 20 20" width="44" height="44" aria-hidden="true"><path d="M10 13.5v-10M6 7.2l4-4 4 4M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg></em><b>Video hier reinziehen</b><span>Es wird nicht geschnitten.</span><div class="recPick"><label class="filebtn pri">Video wählen<input type="file" id="fFv" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
@@ -20364,9 +20493,9 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
 <div id="ebTabs" role="tablist" aria-label="Ebene"><button type="button" role="tab" data-e="schnitt">Schnitt</button><button type="button" role="tab" data-e="effekte">Effekte</button><button type="button" role="tab" data-e="text">Text</button><button type="button" role="tab" data-e="look">Look</button></div>
-<div id="tsBox" hidden><button type="button" class="ganzB" id="tsX" title="Esc">← Zurück zum ganzen Video</button><h3 id="tsH">Clip</h3><button type="button" id="tsPin" aria-pressed="false">Behalten</button><p class="hint" id="tsPinH"></p><div class="pkR" id="tsRuck"><button type="button" id="tsL">← Früher</button><button type="button" id="tsR">Später →</button></div><h3>Tauschen gegen</h3><div id="tsG"></div>
+<div id="tsBox" hidden><button type="button" class="ganzB" id="tsX" title="Esc">← Zurück zum ganzen Video</button><div class="tsNav"><button type="button" id="tsVor" aria-label="Clip davor">‹</button><h3 id="tsH">Clip</h3><button type="button" id="tsNach" aria-label="Nächster Clip">›</button></div><button type="button" id="tsPin" aria-pressed="false">Behalten</button><p class="hint" id="tsPinH"></p><h3>Tauschen gegen</h3><div id="tsG"></div><h3>Platz tauschen</h3><div class="pkR" id="tsRuck"><button type="button" id="tsL">← Mit dem davor</button><button type="button" id="tsR">Mit dem danach →</button></div>
 <div id="tsSl"><h3>Inhalt verschieben</h3><div id="tsS" tabindex="0" role="slider" aria-label="Stelle im Clip"><div id="tsW"></div></div></div>
-<p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button><button type="button" class="ghost" id="tsFx">Effekt auf diesen Clip</button></div>
+<button type="button" class="ghost" id="tsFx">Effekt auf diesen Clip</button><p class="hint" id="tsMsg"></p><div class="pkFuss" id="tsFuss" hidden><div class="pkR"><button type="button" id="tsWeg">Verwerfen</button><button type="button" id="tsOk" class="pri">Übernehmen</button></div></div></div>
 <div id="pkBox" hidden><div class="tsK"><h3 id="pkH">Effekte</h3><button type="button" id="pkX" title="Zurück zu allen Effekten (Esc)" aria-label="Zurück zu allen Effekten">✕</button></div>
 <div id="pkUeber"></div><p class="hint" id="pkLeer"></p><p class="hint" id="pkWarum" hidden></p>
 <div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><button type="button" id="pkMehr" class="ghost">Mehr Effekte</button><div class="fxcols" id="pkCol"></div></div><p class="hint" id="pkMsg"></p>
@@ -20824,7 +20953,6 @@ function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=false;$('ebTip
 function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking)me.t=v.currentTime;const t=me.t;
  if(D){$('erKopf').style.left=100*Math.min(1,v.currentTime/D)+'%';const z=erUhr(v.currentTime)+' / '+erUhr(D);if($('erZeit').textContent!==z)$('erZeit').textContent=z}
  $('erPlay').classList.toggle('spielt',!v.paused);
- if(me.k>=0&&!v.paused&&!me.zieh){const s=me.shots[me.k];if(s&&(v.currentTime>Math.min(D-.04,s.b+.7)||v.currentTime<s.a-1.2))v.currentTime=Math.max(0,s.a-.7)}   // Auswahl läuft mit etwas Umgebung im Kreis
  const k=me.istOhne?erShot(t):-1;for(const[i,o]of me.ov){const s=me.shots[i],an=i===k&&me.tausch.has(i);if(!an){o.style.visibility='hidden';if(!o.paused)o.pause();if(s&&o.currentTime>.05&&!o.seeking)o.currentTime=0;continue}
   const x=t-s.a;if(Math.abs(o.currentTime-x)>(v.paused?.02:.1)&&!o.seeking)o.currentTime=Math.max(0,x+(v.paused?0:.03));if(o.paused!==v.paused)v.paused?o.pause():o.play().catch(()=>{});o.style.visibility=o.readyState>=2?'visible':'hidden'}
  if(me.pk)pkBild(me,t);erTextMal(me,t)}
@@ -20862,19 +20990,30 @@ function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.
  return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
   me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
 async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}if(me.pk&&pkNeu(me)){const e=await pkNehmen();if(e)return e}return erBrennen(ER)}
+// v3.4 (Gabriel, 29.12.: „da, wo ich hinklicke, immer das Video abläuft von dort“): nichts läuft mehr im Kreis, ein Klick spielt ab da weiter
+function erAb(t){const me=ER;if(!me)return;if(t!=null)me.v.currentTime=Math.max(0,Math.min((me.v.duration||1)-.04,t));me.still=false;me.v.play().catch(()=>{})}
 // ---- Einstellung tauschen
 function tsZu(){$('tsBox').hidden=true;$('post').classList.remove('tausch');if(ER)ER.k=-1;document.querySelectorAll('#erShots .sh.on').forEach(b=>b.classList.remove('on'))}
 async function tsAuf(k){const me=ER,s=me&&me.shots[k];if(!s)return;me.k=k;document.querySelectorAll('#erShots .sh').forEach(b=>b.classList.toggle('on',+b.dataset.k===k));$('post').classList.add('tausch');$('post').scrollTop=0;$('tsBox').hidden=false;$('tsH').textContent='Clip '+(k+1)+' von '+me.shots.length;ev('tausch_auf',{k});
- ebZeig();tsMal();erLive();if(!me.ideen.has(k)){me.ideen.set(k,null);const r=await api('/api/ideen',{file:me.f,k,n:5});if(ER!==me)return;if(r.error){me.ideen.delete(k);if(me.k===k)$('tsMsg').textContent=r.error;return}me.ideen.set(k,r.ideen);if(me.k===k)tsMal()}}
+ $('tsMsg').textContent='';ebZeig();tsMal();erLive();tsHol(me,k)}
+const tsListe=me=>[...me.tausch].map(([k,x])=>({k,c:x.c,start:x.start}));
+// Vorschläge: erst aus diesem Video, dann aus deinen anderen Clips (die werden dafür kurz vermessen)
+async function tsHol(me,k){if(me.ideen.has(k))return;const X={l:[],lade:2};me.ideen.set(k,X);const T=tsListe(me).filter(x=>x.k!==k),da=()=>ER===me&&me.ideen.get(k)===X;
+ const hol=mehr=>api('/api/ideen',{file:me.f,k,n:mehr?6:5,mehr,tausch:T}).catch(()=>({error:'Das ging nicht.'})),r=await hol(0);if(!da())return;if(r.error){me.ideen.delete(k);if(me.k===k){tsMal();$('tsMsg').textContent=r.error}return}
+ X.l=r.ideen;X.lade=1;if(me.k===k)tsMal();let i=0,viele=6;const los=async()=>{while(i<viele&&da()&&me.k===k){const r=await hol(++i);if(!da())return;if(r.error)continue;viele=r.viele;X.l.push(...r.ideen);X.offen=Math.min(3,viele-i);if(me.k===k)tsMal()}};
+ await Promise.all([los(),los()]);if(!da())return;if(i<viele){me.ideen.delete(k);return}X.lade=0;if(me.k===k)tsMal()}
 const tsGl=(a,b)=>a&&b&&a.c===b.c&&Math.abs(a.start-b.start)<.02;
-function tsMal(){const me=ER;if(!me||me.k<0)return;const s=me.shots[me.k],q=me.tausch.get(me.k),I=me.ideen.get(me.k),g=$('tsG');g.innerHTML='';g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.ratio||.56)));
+function tsMal(){const me=ER;if(!me||me.k<0)return;const s=me.shots[me.k],q=me.tausch.get(me.k),X=me.ideen.get(me.k),g=$('tsG');g.innerHTML='';g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.ratio||.56)));
  const kachel=(x,t,an,f)=>{const b=document.createElement('button');b.type='button';b.className='ts'+(an?' on':'')+(x&&x.laedt?' laedt':'');if(x&&x.img)b.style.backgroundImage='url("'+x.img+'")';const e=document.createElement('span');e.textContent=t;b.append(e);b.title=x?x.term:'';if(f)b.onclick=f;else b.disabled=true;g.append(b)};
- kachel(s,'Jetzt',!q,()=>tsNimm(null));if(I===null||I===undefined)for(let i=0;i<5;i++)kachel(null,'…',false);else{I.forEach(x=>kachel(x,x.term,tsGl(q,x),()=>tsNimm(x)));if(!I.length)$('tsMsg').textContent='Keine freie Stelle, die lang genug ist.'}
- const n=me.tausch.size;$('tsOk').hidden=$('tsWeg').hidden=!n;$('tsL').disabled=!me.k;$('tsR').disabled=me.k>=me.shots.length-1;$('tsOk').textContent=n>1?n+' Clips übernehmen':'Übernehmen';pinUI();tsStreifen();erLeiste()}
-async function tsNimm(x,k=ER.k){const me=ER,s=me.shots[k];$('tsMsg').textContent='';if(!x||(x.c===s.c&&Math.abs(x.start-s.start)<.02)){me.tausch.delete(k);const o=me.ov.get(k);if(o){o.remove();me.ov.delete(k)}tsMal();return}
+ kachel(s,'Jetzt',!q,()=>tsNimm(null));if(X){const kopf=t=>{const h=document.createElement('h4');h.textContent=t;g.append(h)},mal=x=>kachel(x,x.term,tsGl(q,x),()=>tsNimm(x)),A=X.l.filter(x=>!x.neu&&!x.dop),B=X.l.filter(x=>x.neu),C=X.l.filter(x=>x.dop);A.forEach(mal);if(X.lade>1)for(let i=0;i<5;i++)kachel(null,'…',false);
+  if(B.length||X.lade===1){kopf('Deine anderen Clips');B.forEach(mal);if(X.lade)for(let i=0;i<Math.max(1,X.offen||0)&&B.length<6;i++)kachel(null,'…',false)}if(C.length){kopf('Schon im Video');C.forEach(mal)}if(!X.lade&&!X.l.length)$('tsMsg').textContent='Kein Clip ist lang genug für diese Stelle ('+s.weg.toFixed(1).replace('.',',')+' s).'}
+ const n=me.tausch.size;$('tsFuss').hidden=!n;$('tsL').disabled=$('tsVor').disabled=!me.k;$('tsR').disabled=$('tsNach').disabled=me.k>=me.shots.length-1;$('tsOk').textContent=n>1?n+' Clips übernehmen':'Übernehmen';pinUI();tsStreifen();erLeiste()}
+async function tsNimm(x,k=ER.k){const me=ER,s=me.shots[k];$('tsMsg').textContent='';if(!x||(x.c===s.c&&Math.abs(x.start-s.start)<.02)){me.tausch.delete(k);const o=me.ov.get(k);if(o){o.remove();me.ov.delete(k)}tsAndere(me,k);tsMal();if(me.k===k)erAb(s.a-.4);return}
  me.will=x;x.laedt=true;tsMal();const live=erLive(),r=x.vid?x:await api('/api/stueck',{file:me.f,k,c:x.c,start:x.start});x.laedt=false;const L=await live;if(ER!==me)return;if(r.error){$('tsMsg').textContent=r.error;tsMal();return}x.vid=r.vid;if(me.will!==x){tsMal();return}
  if(!L){$('tsMsg').textContent='Vorschau geht bei diesem Video nicht – Übernehmen schon.'}
- let o=me.ov.get(k);if(o)o.remove();o=erVideo(x.vid);o.loop=false;o.muted=true;o.style.visibility='hidden';$('erOv').append(o);me.ov.set(k,o);me.tausch.set(k,x);o.load();ev('tausch',{k,c:x.c,start:x.start,slip:x.slip?1:0});if(me.k===k){me.v.currentTime=Math.max(0,s.a-.4);if(me.v.paused&&!me.still)me.v.play().catch(()=>{})}tsMal()}
+ let o=me.ov.get(k);if(o)o.remove();o=erVideo(x.vid);o.loop=false;o.muted=true;o.style.visibility='hidden';$('erOv').append(o);me.ov.set(k,o);me.tausch.set(k,x);o.load();ev('tausch',{k,c:x.c,start:x.start,slip:x.slip?1:0});tsAndere(me,k);if(me.k===k)erAb(s.a-.4);tsMal()}
+// etwas getauscht: Vorschläge der anderen Stellen gelten nicht mehr (die Stelle könnte jetzt doppelt sein)
+function tsAndere(me,k){for(const i of[...me.ideen.keys()])if(i!==k)me.ideen.delete(i)}
 // Inhalt verschieben: gleicher Clip, andere Stelle
 async function tsStreifen(){const me=ER,k=me.k,s=me.shots[k],q=me.tausch.get(k)||s,b=$('tsS');const w=$('tsW');me.slip={c:q.c,dur:q.dur,start:q.start,term:q.term};w.style.width=100*Math.min(1,s.weg/q.dur)+'%';w.style.left=100*Math.min(q.start/q.dur,1-s.weg/q.dur)+'%';$('tsSl').hidden=s.weg>q.dur-.15;
  me.str=me.str||{};if(me.str[q.c]===undefined){me.str[q.c]='';b.style.backgroundImage='';const r=await api('/api/streifen',{file:me.f,c:q.c});me.str[q.c]=r.img||'';if(ER!==me||!me.slip||me.slip.c!==q.c)return}b.style.backgroundImage=me.str[q.c]?'url("'+me.str[q.c]+'")':''}
@@ -20883,18 +21022,20 @@ async function tsStreifen(){const me=ER,k=me.k,s=me.shots[k],q=me.tausch.get(k)|
  const bew=e=>{if(!z)return;const{R,s,S}=z,x=(e.clientX-R.left)/R.width*S.dur;S.start=Math.max(0,Math.min(S.dur-s.weg,z.von+x-z.x0));$('tsW').style.left=100*S.start/S.dur+'%';naechst={c:S.c,t:S.start+s.weg*.5};zeig()};b.addEventListener('pointermove',bew);
  const aus=()=>{if(!z)return;const{S,war,img,s}=z,me=ER;z=null;me.zieh=false;const i=$('erSl');if(i)i.remove();if(me.lief)me.v.play().catch(()=>{});if(Math.abs(S.start-war)<.03)return;tsNimm({c:S.c,start:+S.start.toFixed(2),dur:S.dur,term:S.term,img:img||s.img,slip:1})};b.addEventListener('pointerup',aus);b.addEventListener('pointercancel',aus);
  b.addEventListener('keydown',e=>{if(!/^Arrow(Left|Right)$/.test(e.key)||!ER||!ER.slip)return;e.preventDefault();const S=ER.slip,s=ER.shots[ER.k],n=Math.max(0,Math.min(S.dur-s.weg,S.start+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:.2)));if(Math.abs(n-S.start)>.01)tsNimm({c:S.c,start:+n.toFixed(2),dur:S.dur,term:S.term,img:s.img,slip:1})})})();
-async function tsNehmen(){const me=ER;if(!me||!me.tausch.size)return'';if(me.baut)return me.baut;
+async function tsNehmen(offen){const me=ER;if(!me||!me.tausch.size)return'';if(me.baut)return me.baut;
  return me.baut=(async()=>{const m=$('tsMsg'),ok=$('tsOk');$('post').inert=true;let e=await erBrennen(me);if(e){$('post').inert=false;me.baut=null;m.textContent=e;return e}
-  const T=[...me.tausch].map(([k,x])=>({k,c:x.c,start:x.start})),r=await api('/api/relook',Object.assign({file:me.f,tausch:T},pkDazu()));let s={error:r.error};
+  const T=tsListe(me),r=await api('/api/relook',Object.assign({file:me.f,tausch:T},pkDazu()));let s={error:r.error};
   if(!r.error)for(;;){s=await api('/api/status?id='+r.id);ok.textContent='Baut es ein … '+Math.round(s.progress||0)+' %';if(s.state!=='running')break;await new Promise(q=>setTimeout(q,400))}
   $('post').inert=false;me.baut=null;if(s.error||s.state==='cancelled'){if(ER===me){tsMal();m.textContent=s.error||'Abgebrochen.'}return s.error||'Abgebrochen.'}
-  ev('tausch_fertig',{n:T.length});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused;show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}recent();return''})()}
-$('tsOk').onclick=()=>tsNehmen();$('tsX').onclick=()=>tsZu();$('tsWeg').onclick=()=>{const me=ER;me.tausch.clear();me.ov.forEach(o=>o.remove());me.ov.clear();tsMal()};
+  ev('tausch_fertig',{n:T.length});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused,k=me.k;show(s.file,t);const neu=ER;if(p)neu.v.addEventListener('playing',()=>neu.v.pause(),{once:true});if(offen===true&&k>=0){let n=0;const w=setInterval(()=>{if(ER!==neu||++n>100||neu.k>=0)return clearInterval(w);if(neu.shots.length&&curInfo&&last===s.file&&EB==='schnitt'){clearInterval(w);tsAuf(k)}},100)}}recent();return''})()}
+// v3.4: von Clip zu Clip blättern; nach „Übernehmen“ bleibt der Clip offen
+const tsBlatt=d=>{const me=ER;if(!me||me.k<0||me.baut||me.ruckt)return;const s=me.shots[me.k+d];if(!s)return;tsAuf(me.k+d);erAb(s.a)};$('tsVor').onclick=()=>tsBlatt(-1);$('tsNach').onclick=()=>tsBlatt(1);
+$('tsOk').onclick=()=>tsNehmen(true);$('tsX').onclick=()=>tsZu();$('tsWeg').onclick=()=>{const me=ER;me.tausch.clear();me.ov.forEach(o=>o.remove());me.ov.clear();tsAndere(me,me.k);tsMal()};
 $('erPlay').onclick=()=>{if(ER){if(ER.v.paused){ER.still=false;ER.v.play().catch(()=>{})}else{ER.still=true;ER.v.pause()}}};
 (()=>{const d=$('erShots');let z=null;const hin=e=>{const R=d.getBoundingClientRect(),v=ER.v;if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-.04,(e.clientX-R.left)/R.width*v.duration))};
  d.addEventListener('pointerdown',e=>{if(!ER||e.button)return;d.setPointerCapture(e.pointerId);z={x:e.clientX,k:e.target.dataset&&e.target.dataset.k};ER.zieh=true;hin(e)});
  d.addEventListener('pointermove',e=>{if(!z)return;if(Math.abs(e.clientX-z.x)>5)z.zug=true;if(z.zug)hin(e)});
- const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel({g:pkClip(ER.pk,Math.round(ER.v.currentTime*30))[0]});return}if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
+ const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel({g:pkClip(ER.pk,Math.round(ER.v.currentTime*30))[0]},true);return}if(!q.zug)erAb();if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
  d.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.sh');if(b&&e.key==='Enter'){e.preventDefault();ER.v.currentTime=ER.shots[+b.dataset.k].a;erClip(+b.dataset.k)}})})();
 {const b=$('erVoll'),kann=document.fullscreenEnabled||document.webkitFullscreenEnabled;b.hidden=!kann;b.onclick=()=>{const v=$('stage');if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);else(v.requestFullscreen||v.webkitRequestFullscreen).call(v)}}
 document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidden||e.metaKey||e.ctrlKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;
@@ -20949,12 +21090,13 @@ function pkZu(){const me=ER;if(!me)return;pkZeig(false);const P=me.pk;if(!P)retu
  const war=P.kl;pkRaus();if(!war)return;me.istOhne=false;war.then(()=>{if(ER===me&&!me.pk){me.istOhne=false;return erSwap(me,erUrl(me.f))}}).then(ok=>{if(ok&&ER===me&&me.schmutz)erLive({})}).catch(()=>{})}
 function pkRaus(){pkZeig(false);if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
 const pkAb=(P,z)=>Math.max(0,(z.e?P.N-55:(z.g!=null?z.g:z.m)-(z.g!=null?6:24))/30);
-function pkZiel(z){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z){me.v.currentTime=pkAb(P,z);if(!me.still)me.v.play().catch(()=>{})}pkMal();pkRechne()}
+// hier = der Klick in die Leiste hat die Stelle schon gesetzt
+function pkZiel(z,hier){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z)erAb(hier?null:pkAb(P,z));pkMal();pkRechne()}
 // Effekt auf das Ziel legen (a = null: keinen)
-function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z||(q?q.a===a&&(a!=='akzente'||q.c===c):!a))return;pkMerk(P);$('pkMsg').textContent='';
+function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z)return;if(q?q.a===a&&(a!=='akzente'||q.c===c):!a)return erAb(pkAb(P,z));pkMerk(P);$('pkMsg').textContent='';
  if(!a){P.p.splice(P.sel,1);pkOrdne(P);ev('punkt_weg',{m:q.m,a:q.a})}
  else{const m=z.e?0:z.g!=null?z.g:q?q.m:z.m,n=q||{m};if(!q)P.p.push(n);delete n.v;ev(q?'punkt_art':'punkt_neu',{m,a,c,ganz:z.g!=null?1:0,von:q?q.a+'/'+q.c:null});Object.assign(n,{a,c:c||null,s:n.s||null,g:z.g!=null?z.g:null});if(z.e){n.e=1;n.n=a==='akzente'?pkLang(P,0,a,c)-1:45;n.m=P.N-n.n}else if(z.g==null)n.n=Math.min(pkLang(P,m,a,c),P.N-m);pkOrdne(P,n)}
- pkSuch(P);me.v.currentTime=pkAb(P,z);if(!me.still)me.v.play().catch(()=>{});pkMal();pkRechne()}
+ pkSuch(P);erAb(pkAb(P,z));pkMal();pkRechne()}
 function pkSetz(k,w){const P=ER.pk,q=P.p[P.sel];if(!q||(q[k]||null)===(w||null))return;pkMerk(P);q[k]=w||null;delete q.v;ev('punkt_'+k,{m:q.m,a:q.a,w});pkMal();pkRechne()}
 // ---- Rechnen: der gewählte Effekt zuerst, daneben die kleinen Bilder aller Effekte an dieser Stelle
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:pkPack(q)}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
@@ -20969,7 +21111,7 @@ function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkK
  const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load();
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}
 // jedes Bild: die Effekte über das Video legen (aufgerufen aus erBild)
-function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused&&!me.zieh){const g=z.g!=null,a=z.e?Math.max(0,(P.N-60)/30):Math.max(0,((g?z.g:z.m)-(g?10:30))/30),e=z.e?P.N:g?pkClip(P,z.g)[1]:q?pkB(q):z.m+24,b=Math.min(v.duration-.05,(e+(g?8:18))/30);if(v.currentTime>b||v.currentTime<a-.3)v.currentTime=a}
+function pkBild(me,t){const P=me.pk,v=me.v;
  const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=P.da&&an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige
@@ -21046,7 +21188,7 @@ async function ebBau(id,was){const me=ER;if(!me)return;jobRun=true;jobFrom='resu
  if(lastFor)vidFor[s.file]=lastFor;if(ebVon===me.f)ebVon=s.file;pinWeiter(me.f,s.file,was);const t=me.v.currentTime,p=me.v.paused;show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true});recent()}
 // Einstellung mit der Nachbarin tauschen: beide Stellen zeigen den Inhalt der anderen, die Schnitte bleiben im Takt
 async function tsRuck(d){const me=ER;if(!me||me.k<0||me.ruckt)return;const k=me.k,j=k+d,A=me.shots[k],B=me.shots[j];if(!B)return;const a=me.tausch.get(k)||A,b=me.tausch.get(j)||B;
- if(A.weg>b.dur+.05||B.weg>a.dur+.05){$('tsMsg').textContent='Einer der beiden Clips ist für die andere Stelle zu kurz.';return}
+ if(A.weg*.7>b.dur||B.weg*.7>a.dur){$('tsMsg').textContent='Einer der beiden Clips ist für die andere Stelle zu kurz.';return}
  const neu=(x,s)=>({c:x.c,start:+Math.max(0,Math.min(x.start,x.dur-s.weg)).toFixed(2),dur:x.dur,term:x.term,img:x.img});ev('ruck',{k,j});$('tsL').disabled=$('tsR').disabled=true;
  // immer beide Hälften, auch wenn inzwischen eine andere Ebene offen ist – sonst stünde ein Clip doppelt da
  await(me.ruckt=(async()=>{await tsNimm(neu(b,A),k);if(ER!==me)return;await tsNimm(neu(a,B),j)})());me.ruckt=null;if(ER===me&&me.k===k)tsAuf(j)}
@@ -21878,8 +22020,10 @@ document.querySelectorAll('#tabs .stK').forEach(b=>b.onclick=()=>{setTab(b.datas
 function startUI(){const v=TAB==='text'||TAB==='fertig',f=TAB==='fertig';$('stV').classList.toggle('on',v);document.querySelectorAll('#stArt button').forEach(b=>b.classList.toggle('on',b.dataset.v===TAB));document.querySelectorAll('#tabs .stK').forEach(b=>b.classList.toggle('on',b.dataset.t===TAB));
  $('vfmts').hidden=f;$('stFx').hidden=!f;$('stTl').textContent=f?'Text, alle Arten':'Text, geht in jedem Format';vfUI();startBild()}
 // kleines Bild im gewählten Format: einer deiner Clips und deine Schrift, vom selben Code gesetzt wie im Video
-let stBN=0;async function startBild(){const P=$('stPrev');if(STEP!=='format'||!P.parentNode.clientWidth)return;const f=TAB==='fertig',sq=!f&&TAB==='text'&&VFMT==='squash',ar=f?(FV&&FV.ar||16/9):vfAr(),R=P.parentNode,bw=R.clientWidth,bh=R.clientHeight,z=sq?1920/408:ar,w=Math.min(bw,bh*z);
- P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/ar)+'px';P.style.transform=sq?'scaleY('+ar/z+')':'';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb),im=$('stBild');im.hidden=!c;if(c&&im.dataset.u!==c.thumb){im.dataset.u=c.thumb;im.src=c.thumb;im.onerror=()=>{im.hidden=true}}
+let stBN=0;const stBildAus=new Set();async function startBild(){const P=$('stPrev');if(STEP!=='format'||!P.parentNode.clientWidth)return;const f=TAB==='fertig',sq=!f&&TAB==='text'&&VFMT==='squash',ar=f?(FV&&FV.ar||16/9):vfAr(),R=P.parentNode,bw=R.clientWidth,bh=R.clientHeight,z=sq?1920/408:ar,w=Math.min(bw,bh*z);
+ P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/ar)+'px';P.style.transform=sq?'scaleY('+ar/z+')':'';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb&&!stBildAus.has(c.thumb)),im=$('stBild');
+ // v3.4: ein Bild, das nicht lädt, blieb als Fragezeichen stehen → erst zeigen, wenn es da ist, sonst das nächste
+ if(!c)im.hidden=true;else if(im.dataset.u!==c.thumb){im.hidden=true;im.dataset.u=c.thumb;im.onload=()=>{im.hidden=false};im.onerror=()=>{im.hidden=true;stBildAus.add(c.thumb);if(!f)startBild()};im.src=c.thumb}else im.hidden=!im.naturalWidth
  const t=$('stText'),n=++stBN;if(!mitText()){t.hidden=true;return}try{const st=Object.assign(capStyle(),{anim:'aus',yoff:0}),r=await api('/api/capprev',{t:'wir fahren vorbei',style:st,pw:600,dur:2,ar});if(n!==stBN||!mitText())return;const s=r.steps&&r.steps[r.steps.length-1];t.hidden=!s;if(s){t.src=s.img;t.style.cssText='left:'+100*s.x+'%;top:'+100*s.y+'%;width:'+100*s.w+'%;height:'+100*s.h+'%'}}catch(e){t.hidden=true}}
 new ResizeObserver(()=>startBild()).observe($('stPrev').parentNode);
 // Übergänge vorschlagen lassen oder ganz ohne Effekte schneiden
@@ -24639,7 +24783,7 @@ class H(BaseHTTPRequestHandler):
             name = os.path.basename(str(b.get("file") or ""))
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
-            tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
+            tausch = [{"k": int(t["k"]), "c": tausch_c(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
             j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "fxaus": b.get("fxaus"), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                      "restore": str(b.get("restore") or "")[:16], "keep": [int(k) for k in (b.get("keep") or [])[:40]]})
             JOBS[j.id] = j
@@ -24667,12 +24811,12 @@ class H(BaseHTTPRequestHandler):
             f = os.path.basename(str(b.get("file") or ""))
             try:
                 if u.path == "/api/ideen":
-                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))))
+                    r = tausch_ideen(f, int(b.get("k") or 0), max(1, min(8, int(b.get("n") or 4))), max(0, min(8, int(b.get("mehr") or 0))), (b.get("tausch") or [])[:40])
                 elif u.path == "/api/stueck":
                     r = tausch_stueck(f, b.get("k") or 0, b.get("c") or 0, float(b.get("start") or 0))
                 else:
-                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, int(b.get("c") or 0))
-                    r = tausch_bild(f, int(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
+                    n_ = None if u.path == "/api/standbild" else tausch_streifen(f, tausch_c(b.get("c") or 0))
+                    r = tausch_bild(f, tausch_c(b.get("c") or 0), float(b.get("t") or 0)) if u.path == "/api/standbild" else \
                         {"img": "/lp/" + n_} if n_ else {"error": "Kein Filmstreifen."}
             except UserError as e:
                 r = {"error": str(e)}

@@ -18,6 +18,9 @@
 /* Auswahl = rechts nur das, was zur Einstellung gehört */
 #post.tausch>*:not(#tsBox):not(#ebTabs){display:none!important}#post[inert]{opacity:.75}
 .tsK{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}.tsK h3{margin:0!important}.tsK button{width:36px;min-height:36px;padding:0;margin:0;border-radius:9px}
+#tsBox>h3{margin:18px 0 8px!important}
+.tsNav{display:flex;align-items:center;gap:8px;margin:0 0 10px}.tsNav h3{flex:1;margin:0;text-align:center}.tsNav button{width:44px;min-height:40px;margin:0;padding:0;font-size:22px;line-height:1;flex:none}
+#tsG h4{grid-column:1/-1;margin:8px 0 0;font-size:13px;font-weight:600;color:var(--mut)}
 #tsG,.tsRaster{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .side .ts{position:relative;aspect-ratio:var(--ar);min-height:0;padding:0;margin:0;border:2px solid transparent;border-radius:10px;background:#1d2236 center/cover no-repeat;overflow:hidden}
 .side .ts span{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 5px;font:600 11px/1.2 system-ui,sans-serif;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,.75));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -25,7 +28,7 @@
 @keyframes tsD{to{transform:rotate(1turn)}}
 #tsSl[hidden]{display:none}#tsS{position:relative;height:48px;border-radius:10px;background:#0d0f19 center/100% 100% no-repeat;cursor:grab;touch-action:none;overflow:hidden}#tsS:active{cursor:grabbing}#tsS:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 #tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
-#tsWeg{width:100%;margin-top:8px}
+#tsFuss .pkR button{margin:0}
 /* ===== v2.56 Weitermachen, Schleife, Gesangsspur, unsichere Wörter ===== */
 .hkopf{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 #weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -1,6 +1,9 @@
 CHANGELOG = [
     ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
+    ("3.4", ["Startseite repariert: kein kaputtes Bild mehr, nichts läuft mehr unten in die Leiste",
+             "Klick in die Leiste unter dem Video: Es spielt ab genau da weiter. Es springt nicht mehr im Kreis",
+             "Clip tauschen: Es gibt wieder Vorschläge, auch wenn alles schon verbraucht ist. Dazu kommen Stellen aus deinen anderen Clips in Reel-Clips"]),
     ("3.3", ["Song-Auswahl: Ein Song ist jetzt ein Eintrag, auch wenn du ihn als V2, Remix oder unter anderem Namen geladen hast. Es gilt die zuletzt geladene Datei",
              "Clips, in denen dein Song schon läuft, erkennt die App am Ton. Sie stehen eingerückt unter dem Song",
              "Die Textstellen aus allen Fassungen und Clips werden zusammengezählt. Der Text, den du irgendwo schon gesetzt hast, ist auch in der neuen Datei da"]),

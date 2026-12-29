@@ -48,12 +48,13 @@ function pkZu(){const me=ER;if(!me)return;pkZeig(false);const P=me.pk;if(!P)retu
  const war=P.kl;pkRaus();if(!war)return;me.istOhne=false;war.then(()=>{if(ER===me&&!me.pk){me.istOhne=false;return erSwap(me,erUrl(me.f))}}).then(ok=>{if(ok&&ER===me&&me.schmutz)erLive({})}).catch(()=>{})}
 function pkRaus(){pkZeig(false);if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
 const pkAb=(P,z)=>Math.max(0,(z.e?P.N-55:(z.g!=null?z.g:z.m)-(z.g!=null?6:24))/30);
-function pkZiel(z){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z){me.v.currentTime=pkAb(P,z);if(!me.still)me.v.play().catch(()=>{})}pkMal();pkRechne()}
+// hier = der Klick in die Leiste hat die Stelle schon gesetzt
+function pkZiel(z,hier){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z)erAb(hier?null:pkAb(P,z));pkMal();pkRechne()}
 // Effekt auf das Ziel legen (a = null: keinen)
-function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z||(q?q.a===a&&(a!=='akzente'||q.c===c):!a))return;pkMerk(P);$('pkMsg').textContent='';
+function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z)return;if(q?q.a===a&&(a!=='akzente'||q.c===c):!a)return erAb(pkAb(P,z));pkMerk(P);$('pkMsg').textContent='';
  if(!a){P.p.splice(P.sel,1);pkOrdne(P);ev('punkt_weg',{m:q.m,a:q.a})}
  else{const m=z.e?0:z.g!=null?z.g:q?q.m:z.m,n=q||{m};if(!q)P.p.push(n);delete n.v;ev(q?'punkt_art':'punkt_neu',{m,a,c,ganz:z.g!=null?1:0,von:q?q.a+'/'+q.c:null});Object.assign(n,{a,c:c||null,s:n.s||null,g:z.g!=null?z.g:null});if(z.e){n.e=1;n.n=a==='akzente'?pkLang(P,0,a,c)-1:45;n.m=P.N-n.n}else if(z.g==null)n.n=Math.min(pkLang(P,m,a,c),P.N-m);pkOrdne(P,n)}
- pkSuch(P);me.v.currentTime=pkAb(P,z);if(!me.still)me.v.play().catch(()=>{});pkMal();pkRechne()}
+ pkSuch(P);erAb(pkAb(P,z));pkMal();pkRechne()}
 function pkSetz(k,w){const P=ER.pk,q=P.p[P.sel];if(!q||(q[k]||null)===(w||null))return;pkMerk(P);q[k]=w||null;delete q.v;ev('punkt_'+k,{m:q.m,a:q.a,w});pkMal();pkRechne()}
 // ---- Rechnen: der gewählte Effekt zuerst, daneben die kleinen Bilder aller Effekte an dieser Stelle
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:pkPack(q)}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
@@ -68,7 +69,7 @@ function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkK
  const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load();
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}
 // jedes Bild: die Effekte über das Video legen (aufgerufen aus erBild)
-function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused&&!me.zieh){const g=z.g!=null,a=z.e?Math.max(0,(P.N-60)/30):Math.max(0,((g?z.g:z.m)-(g?10:30))/30),e=z.e?P.N:g?pkClip(P,z.g)[1]:q?pkB(q):z.m+24,b=Math.min(v.duration-.05,(e+(g?8:18))/30);if(v.currentTime>b||v.currentTime<a-.3)v.currentTime=a}
+function pkBild(me,t){const P=me.pk,v=me.v;
  const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=P.da&&an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige

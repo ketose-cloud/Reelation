@@ -25,7 +25,6 @@ function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=false;$('ebTip
 function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking)me.t=v.currentTime;const t=me.t;
  if(D){$('erKopf').style.left=100*Math.min(1,v.currentTime/D)+'%';const z=erUhr(v.currentTime)+' / '+erUhr(D);if($('erZeit').textContent!==z)$('erZeit').textContent=z}
  $('erPlay').classList.toggle('spielt',!v.paused);
- if(me.k>=0&&!v.paused&&!me.zieh){const s=me.shots[me.k];if(s&&(v.currentTime>Math.min(D-.04,s.b+.7)||v.currentTime<s.a-1.2))v.currentTime=Math.max(0,s.a-.7)}   // Auswahl läuft mit etwas Umgebung im Kreis
  const k=me.istOhne?erShot(t):-1;for(const[i,o]of me.ov){const s=me.shots[i],an=i===k&&me.tausch.has(i);if(!an){o.style.visibility='hidden';if(!o.paused)o.pause();if(s&&o.currentTime>.05&&!o.seeking)o.currentTime=0;continue}
   const x=t-s.a;if(Math.abs(o.currentTime-x)>(v.paused?.02:.1)&&!o.seeking)o.currentTime=Math.max(0,x+(v.paused?0:.03));if(o.paused!==v.paused)v.paused?o.pause():o.play().catch(()=>{});o.style.visibility=o.readyState>=2?'visible':'hidden'}
  if(me.pk)pkBild(me,t);erTextMal(me,t)}
@@ -63,19 +62,30 @@ function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.
  return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
   me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
 async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}if(me.pk&&pkNeu(me)){const e=await pkNehmen();if(e)return e}return erBrennen(ER)}
+// v3.4 (Gabriel, 29.12.: „da, wo ich hinklicke, immer das Video abläuft von dort“): nichts läuft mehr im Kreis, ein Klick spielt ab da weiter
+function erAb(t){const me=ER;if(!me)return;if(t!=null)me.v.currentTime=Math.max(0,Math.min((me.v.duration||1)-.04,t));me.still=false;me.v.play().catch(()=>{})}
 // ---- Einstellung tauschen
 function tsZu(){$('tsBox').hidden=true;$('post').classList.remove('tausch');if(ER)ER.k=-1;document.querySelectorAll('#erShots .sh.on').forEach(b=>b.classList.remove('on'))}
 async function tsAuf(k){const me=ER,s=me&&me.shots[k];if(!s)return;me.k=k;document.querySelectorAll('#erShots .sh').forEach(b=>b.classList.toggle('on',+b.dataset.k===k));$('post').classList.add('tausch');$('post').scrollTop=0;$('tsBox').hidden=false;$('tsH').textContent='Clip '+(k+1)+' von '+me.shots.length;ev('tausch_auf',{k});
- ebZeig();tsMal();erLive();if(!me.ideen.has(k)){me.ideen.set(k,null);const r=await api('/api/ideen',{file:me.f,k,n:5});if(ER!==me)return;if(r.error){me.ideen.delete(k);if(me.k===k)$('tsMsg').textContent=r.error;return}me.ideen.set(k,r.ideen);if(me.k===k)tsMal()}}
+ $('tsMsg').textContent='';ebZeig();tsMal();erLive();tsHol(me,k)}
+const tsListe=me=>[...me.tausch].map(([k,x])=>({k,c:x.c,start:x.start}));
+// Vorschläge: erst aus diesem Video, dann aus deinen anderen Clips (die werden dafür kurz vermessen)
+async function tsHol(me,k){if(me.ideen.has(k))return;const X={l:[],lade:2};me.ideen.set(k,X);const T=tsListe(me).filter(x=>x.k!==k),da=()=>ER===me&&me.ideen.get(k)===X;
+ const hol=mehr=>api('/api/ideen',{file:me.f,k,n:mehr?6:5,mehr,tausch:T}).catch(()=>({error:'Das ging nicht.'})),r=await hol(0);if(!da())return;if(r.error){me.ideen.delete(k);if(me.k===k){tsMal();$('tsMsg').textContent=r.error}return}
+ X.l=r.ideen;X.lade=1;if(me.k===k)tsMal();let i=0,viele=6;const los=async()=>{while(i<viele&&da()&&me.k===k){const r=await hol(++i);if(!da())return;if(r.error)continue;viele=r.viele;X.l.push(...r.ideen);X.offen=Math.min(3,viele-i);if(me.k===k)tsMal()}};
+ await Promise.all([los(),los()]);if(!da())return;if(i<viele){me.ideen.delete(k);return}X.lade=0;if(me.k===k)tsMal()}
 const tsGl=(a,b)=>a&&b&&a.c===b.c&&Math.abs(a.start-b.start)<.02;
-function tsMal(){const me=ER;if(!me||me.k<0)return;const s=me.shots[me.k],q=me.tausch.get(me.k),I=me.ideen.get(me.k),g=$('tsG');g.innerHTML='';g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.ratio||.56)));
+function tsMal(){const me=ER;if(!me||me.k<0)return;const s=me.shots[me.k],q=me.tausch.get(me.k),X=me.ideen.get(me.k),g=$('tsG');g.innerHTML='';g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.ratio||.56)));
  const kachel=(x,t,an,f)=>{const b=document.createElement('button');b.type='button';b.className='ts'+(an?' on':'')+(x&&x.laedt?' laedt':'');if(x&&x.img)b.style.backgroundImage='url("'+x.img+'")';const e=document.createElement('span');e.textContent=t;b.append(e);b.title=x?x.term:'';if(f)b.onclick=f;else b.disabled=true;g.append(b)};
- kachel(s,'Jetzt',!q,()=>tsNimm(null));if(I===null||I===undefined)for(let i=0;i<5;i++)kachel(null,'…',false);else{I.forEach(x=>kachel(x,x.term,tsGl(q,x),()=>tsNimm(x)));if(!I.length)$('tsMsg').textContent='Keine freie Stelle, die lang genug ist.'}
- const n=me.tausch.size;$('tsOk').hidden=$('tsWeg').hidden=!n;$('tsL').disabled=!me.k;$('tsR').disabled=me.k>=me.shots.length-1;$('tsOk').textContent=n>1?n+' Clips übernehmen':'Übernehmen';pinUI();tsStreifen();erLeiste()}
-async function tsNimm(x,k=ER.k){const me=ER,s=me.shots[k];$('tsMsg').textContent='';if(!x||(x.c===s.c&&Math.abs(x.start-s.start)<.02)){me.tausch.delete(k);const o=me.ov.get(k);if(o){o.remove();me.ov.delete(k)}tsMal();return}
+ kachel(s,'Jetzt',!q,()=>tsNimm(null));if(X){const kopf=t=>{const h=document.createElement('h4');h.textContent=t;g.append(h)},mal=x=>kachel(x,x.term,tsGl(q,x),()=>tsNimm(x)),A=X.l.filter(x=>!x.neu&&!x.dop),B=X.l.filter(x=>x.neu),C=X.l.filter(x=>x.dop);A.forEach(mal);if(X.lade>1)for(let i=0;i<5;i++)kachel(null,'…',false);
+  if(B.length||X.lade===1){kopf('Deine anderen Clips');B.forEach(mal);if(X.lade)for(let i=0;i<Math.max(1,X.offen||0)&&B.length<6;i++)kachel(null,'…',false)}if(C.length){kopf('Schon im Video');C.forEach(mal)}if(!X.lade&&!X.l.length)$('tsMsg').textContent='Kein Clip ist lang genug für diese Stelle ('+s.weg.toFixed(1).replace('.',',')+' s).'}
+ const n=me.tausch.size;$('tsFuss').hidden=!n;$('tsL').disabled=$('tsVor').disabled=!me.k;$('tsR').disabled=$('tsNach').disabled=me.k>=me.shots.length-1;$('tsOk').textContent=n>1?n+' Clips übernehmen':'Übernehmen';pinUI();tsStreifen();erLeiste()}
+async function tsNimm(x,k=ER.k){const me=ER,s=me.shots[k];$('tsMsg').textContent='';if(!x||(x.c===s.c&&Math.abs(x.start-s.start)<.02)){me.tausch.delete(k);const o=me.ov.get(k);if(o){o.remove();me.ov.delete(k)}tsAndere(me,k);tsMal();if(me.k===k)erAb(s.a-.4);return}
  me.will=x;x.laedt=true;tsMal();const live=erLive(),r=x.vid?x:await api('/api/stueck',{file:me.f,k,c:x.c,start:x.start});x.laedt=false;const L=await live;if(ER!==me)return;if(r.error){$('tsMsg').textContent=r.error;tsMal();return}x.vid=r.vid;if(me.will!==x){tsMal();return}
  if(!L){$('tsMsg').textContent='Vorschau geht bei diesem Video nicht – Übernehmen schon.'}
- let o=me.ov.get(k);if(o)o.remove();o=erVideo(x.vid);o.loop=false;o.muted=true;o.style.visibility='hidden';$('erOv').append(o);me.ov.set(k,o);me.tausch.set(k,x);o.load();ev('tausch',{k,c:x.c,start:x.start,slip:x.slip?1:0});if(me.k===k){me.v.currentTime=Math.max(0,s.a-.4);if(me.v.paused&&!me.still)me.v.play().catch(()=>{})}tsMal()}
+ let o=me.ov.get(k);if(o)o.remove();o=erVideo(x.vid);o.loop=false;o.muted=true;o.style.visibility='hidden';$('erOv').append(o);me.ov.set(k,o);me.tausch.set(k,x);o.load();ev('tausch',{k,c:x.c,start:x.start,slip:x.slip?1:0});tsAndere(me,k);if(me.k===k)erAb(s.a-.4);tsMal()}
+// etwas getauscht: Vorschläge der anderen Stellen gelten nicht mehr (die Stelle könnte jetzt doppelt sein)
+function tsAndere(me,k){for(const i of[...me.ideen.keys()])if(i!==k)me.ideen.delete(i)}
 // Inhalt verschieben: gleicher Clip, andere Stelle
 async function tsStreifen(){const me=ER,k=me.k,s=me.shots[k],q=me.tausch.get(k)||s,b=$('tsS');const w=$('tsW');me.slip={c:q.c,dur:q.dur,start:q.start,term:q.term};w.style.width=100*Math.min(1,s.weg/q.dur)+'%';w.style.left=100*Math.min(q.start/q.dur,1-s.weg/q.dur)+'%';$('tsSl').hidden=s.weg>q.dur-.15;
  me.str=me.str||{};if(me.str[q.c]===undefined){me.str[q.c]='';b.style.backgroundImage='';const r=await api('/api/streifen',{file:me.f,c:q.c});me.str[q.c]=r.img||'';if(ER!==me||!me.slip||me.slip.c!==q.c)return}b.style.backgroundImage=me.str[q.c]?'url("'+me.str[q.c]+'")':''}
@@ -84,18 +94,20 @@ async function tsStreifen(){const me=ER,k=me.k,s=me.shots[k],q=me.tausch.get(k)|
  const bew=e=>{if(!z)return;const{R,s,S}=z,x=(e.clientX-R.left)/R.width*S.dur;S.start=Math.max(0,Math.min(S.dur-s.weg,z.von+x-z.x0));$('tsW').style.left=100*S.start/S.dur+'%';naechst={c:S.c,t:S.start+s.weg*.5};zeig()};b.addEventListener('pointermove',bew);
  const aus=()=>{if(!z)return;const{S,war,img,s}=z,me=ER;z=null;me.zieh=false;const i=$('erSl');if(i)i.remove();if(me.lief)me.v.play().catch(()=>{});if(Math.abs(S.start-war)<.03)return;tsNimm({c:S.c,start:+S.start.toFixed(2),dur:S.dur,term:S.term,img:img||s.img,slip:1})};b.addEventListener('pointerup',aus);b.addEventListener('pointercancel',aus);
  b.addEventListener('keydown',e=>{if(!/^Arrow(Left|Right)$/.test(e.key)||!ER||!ER.slip)return;e.preventDefault();const S=ER.slip,s=ER.shots[ER.k],n=Math.max(0,Math.min(S.dur-s.weg,S.start+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:.2)));if(Math.abs(n-S.start)>.01)tsNimm({c:S.c,start:+n.toFixed(2),dur:S.dur,term:S.term,img:s.img,slip:1})})})();
-async function tsNehmen(){const me=ER;if(!me||!me.tausch.size)return'';if(me.baut)return me.baut;
+async function tsNehmen(offen){const me=ER;if(!me||!me.tausch.size)return'';if(me.baut)return me.baut;
  return me.baut=(async()=>{const m=$('tsMsg'),ok=$('tsOk');$('post').inert=true;let e=await erBrennen(me);if(e){$('post').inert=false;me.baut=null;m.textContent=e;return e}
-  const T=[...me.tausch].map(([k,x])=>({k,c:x.c,start:x.start})),r=await api('/api/relook',Object.assign({file:me.f,tausch:T},pkDazu()));let s={error:r.error};
+  const T=tsListe(me),r=await api('/api/relook',Object.assign({file:me.f,tausch:T},pkDazu()));let s={error:r.error};
   if(!r.error)for(;;){s=await api('/api/status?id='+r.id);ok.textContent='Baut es ein … '+Math.round(s.progress||0)+' %';if(s.state!=='running')break;await new Promise(q=>setTimeout(q,400))}
   $('post').inert=false;me.baut=null;if(s.error||s.state==='cancelled'){if(ER===me){tsMal();m.textContent=s.error||'Abgebrochen.'}return s.error||'Abgebrochen.'}
-  ev('tausch_fertig',{n:T.length});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused;show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}recent();return''})()}
-$('tsOk').onclick=()=>tsNehmen();$('tsX').onclick=()=>tsZu();$('tsWeg').onclick=()=>{const me=ER;me.tausch.clear();me.ov.forEach(o=>o.remove());me.ov.clear();tsMal()};
+  ev('tausch_fertig',{n:T.length});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused,k=me.k;show(s.file,t);const neu=ER;if(p)neu.v.addEventListener('playing',()=>neu.v.pause(),{once:true});if(offen===true&&k>=0){let n=0;const w=setInterval(()=>{if(ER!==neu||++n>100||neu.k>=0)return clearInterval(w);if(neu.shots.length&&curInfo&&last===s.file&&EB==='schnitt'){clearInterval(w);tsAuf(k)}},100)}}recent();return''})()}
+// v3.4: von Clip zu Clip blättern; nach „Übernehmen“ bleibt der Clip offen
+const tsBlatt=d=>{const me=ER;if(!me||me.k<0||me.baut||me.ruckt)return;const s=me.shots[me.k+d];if(!s)return;tsAuf(me.k+d);erAb(s.a)};$('tsVor').onclick=()=>tsBlatt(-1);$('tsNach').onclick=()=>tsBlatt(1);
+$('tsOk').onclick=()=>tsNehmen(true);$('tsX').onclick=()=>tsZu();$('tsWeg').onclick=()=>{const me=ER;me.tausch.clear();me.ov.forEach(o=>o.remove());me.ov.clear();tsAndere(me,me.k);tsMal()};
 $('erPlay').onclick=()=>{if(ER){if(ER.v.paused){ER.still=false;ER.v.play().catch(()=>{})}else{ER.still=true;ER.v.pause()}}};
 (()=>{const d=$('erShots');let z=null;const hin=e=>{const R=d.getBoundingClientRect(),v=ER.v;if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-.04,(e.clientX-R.left)/R.width*v.duration))};
  d.addEventListener('pointerdown',e=>{if(!ER||e.button)return;d.setPointerCapture(e.pointerId);z={x:e.clientX,k:e.target.dataset&&e.target.dataset.k};ER.zieh=true;hin(e)});
  d.addEventListener('pointermove',e=>{if(!z)return;if(Math.abs(e.clientX-z.x)>5)z.zug=true;if(z.zug)hin(e)});
- const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel({g:pkClip(ER.pk,Math.round(ER.v.currentTime*30))[0]});return}if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
+ const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel({g:pkClip(ER.pk,Math.round(ER.v.currentTime*30))[0]},true);return}if(!q.zug)erAb();if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
  d.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.sh');if(b&&e.key==='Enter'){e.preventDefault();ER.v.currentTime=ER.shots[+b.dataset.k].a;erClip(+b.dataset.k)}})})();
 {const b=$('erVoll'),kann=document.fullscreenEnabled||document.webkitFullscreenEnabled;b.hidden=!kann;b.onclick=()=>{const v=$('stage');if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);else(v.requestFullscreen||v.webkitRequestFullscreen).call(v)}}
 document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidden||e.metaKey||e.ctrlKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;
