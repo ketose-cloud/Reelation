@@ -10202,8 +10202,8 @@ def vorschlaege(picks, o, grid=None, belegt=()):
             break
         p = picks[F.index(f)]
         hell = (p.get("cstat") or {}).get("y", .4)
-        G = {c: g * (.3 if any(q["c"] == c for q in aus) else 1) * math.prod(.5 if c in z else 1 for z in zuvor) for c, g in VOR_ARTEN.items()
-             if not (c == "punch" and p.get("zoom")) and not (c != "punch" and hell > .6)}      # auf hellen Bildern sieht man das Licht nicht
+        G = {c: g * (.1 if any(q["c"] == c for q in aus) else 1) * math.prod(.5 if c in z else 1 for z in zuvor) for c, g in VOR_ARTEN.items()
+             if not (c == "punch" and p.get("zoom")) and not (c != "punch" and hell > .6) and sum(q["c"] == c for q in aus) < 2}      # auf hellen Bildern sieht man das Licht nicht
         if not G:
             continue
         c = r.choices(list(G), list(G.values()))[0]
