@@ -15,7 +15,8 @@ WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeic
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+               "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
 _RISS_RAMPE = {"blau": ((0, 0, .02), (0, .02, .30), (.02, .10, 1.), (.35, .72, 1.), (1, 1, 1)), "rot": ((.02, 0, .01), (.34, 0, .06), (1., .06, .22), (1., .42, .62), (1, 1, 1)),
@@ -149,7 +150,8 @@ class WirkFlaeche:
 class Wirkung:
     """Ein Effekt über ein Stück: vor() der Reihe nach (merkt sich die Bilder davor), mal() darf nebeneinander laufen."""
 
-    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0):
+    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0, kraft="", ende=False, hin=0, look=""):
+        self.sanft, self.krass = kraft == "sanft", kraft == "krass"
         self.art, self.W, self.H, self.fps = art, W, H, fps
         self.farbe = farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
         self.takt = sorted(float(t) for t in (takt or []))  # Schläge in Bildern ab Anfang
@@ -157,7 +159,7 @@ class Wirkung:
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = Matte(say) if art == "gravur" else None
         self.z = None
-        self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat) if art == "akzente" else None
+        self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft, ende, hin, look) if art == "akzente" else None
         self.glas = self.glas_laden(glas) if art == "brechung" and glas else None      # [(ffmpeg-Eingabe, Filter)] des zweiten Clips
 
     def schlag(self, k):
@@ -197,7 +199,10 @@ class Wirkung:
     def mal(self, rgb, x, k):
         np = lazy_import("numpy", ["numpy"])
         img = rgb.astype(np.float32) / 255.0
-        return np.clip(getattr(self, "_" + self.art)(img, x, k), 0, 1)
+        y = getattr(self, "_" + self.art)(img, x, k)
+        if self.sanft and self.art != "brechung":             # das gefilmte Bild scheint durch
+            y = img * .5 + np.clip(y, 0, 1) * .5
+        return np.clip(y, 0, 1)
 
     def bild(self, rgb, x, k):
         """Fertiges Bild als uint8. Akzente lassen die meisten Bilder unangetastet."""
@@ -228,7 +233,7 @@ class Wirkung:
         g = g - _w_weich(g, min(g.shape[:2]) * .22)          # nur die Formen zählen, nicht wie hell der Clip insgesamt ist
         g = _fx_resize(np.clip(g / (4.2 * g.std((0, 1)) + .02), -.6, .6), W, H)
         _, seit, _d = self.schlag(k)
-        hub = .024 * (.8 + .85 * float(np.exp(-seit / (self.fps * .16)))) * S
+        hub = (.011 if self.sanft else .05 if self.krass else .024) * (.8 + .85 * float(np.exp(-seit / (self.fps * .16)))) * S
         dx, dy = (np.round(g[..., c] * 14) / 14 * hub for c in (0, 2))      # die Stufen ergeben die Splitter
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         for _ in range(5):
@@ -247,7 +252,7 @@ class Wirkung:
         d = np.abs(a - alt)
         korn = min(.05, 3.2 * float(np.median(d[::8, ::8])))        # Korn vom Look oder von einer dunklen Aufnahme ist keine Bewegung
         schnitt = float(d[::8, ::8].mean()) > .16            # harter Schnitt: kein Blitz, Spur neu anfangen
-        sp = np.zeros_like(sp) if schnitt else np.maximum(np.clip((d - max(.012, korn)) * 6, 0, 1.3), sp * .86 - .004)
+        sp = np.zeros_like(sp) if schnitt else np.maximum(np.clip((d - max(.012, korn)) * 6, 0, 1.3), sp * (.93 if self.krass else .86) - .004)
         self.z = (a, sp)
         return sp
 
@@ -255,7 +260,7 @@ class Wirkung:
         np = lazy_import("numpy", ["numpy"])
         H, W = img.shape[:2]
         _, seit, _d = self.schlag(k)
-        puls = 1 + .35 * float(np.exp(-seit / (self.fps * .14)))
+        puls = (1.9 if self.krass else 1) + .35 * float(np.exp(-seit / (self.fps * .14)))
         gl = _w_weich(sp, min(sp.shape[:2]) * .02)
         s, y = _fx_resize(np.clip(sp + .5 * gl, 0, 2), W, H), _fx_luma(img)[..., None]
         if self.farbe == "szene":
@@ -270,7 +275,7 @@ class Wirkung:
         np = lazy_import("numpy", ["numpy"])
         _, seit, _d = self.schlag(k)
         y = (img.mean(-1) - z[0]) / max(.15, z[1] - z[0])
-        y = np.clip(y + .10 * float(np.exp(-seit / (self.fps * .12))), 0, 1)[..., None]      # auf dem Schlag kurz mehr Licht
+        y = np.clip(y + (.42 if self.krass else .10) * float(np.exp(-seit / (self.fps * .12))), 0, 1)[..., None]      # auf dem Schlag kurz mehr Licht
         f = np.array(_DREI[self.farbe], np.float32)
         a, b = np.clip((y - .16) / .26, 0, 1), np.clip((y - .56) / .24, 0, 1)                # breite Farbfläche in der Mitte
         a, b = a * a * (3 - 2 * a), b * b * (3 - 2 * b)
@@ -305,6 +310,8 @@ class Wirkung:
             q = np.clip(Z * 1.25 - .12 + hub + (np.roll(x, o, 1) - .5) * (.25 + .95 * li), 0, 1)
             ya, yb = (np.interp(q, st, [c[i] for c in _RISS_RAMPE[n]]).astype(np.float32) for n in (A, B))
             aus.append(ya * (1 - p) + yb * p)
+        if self.krass:                                        # reißt auch da auf, wo keine ruhige Fläche ist
+            m = np.maximum(m, _fx_resize(np.clip((_w_wolken(h, w, 3, 4, S + 12) - .42) * 7, 0, 1), W, H))
         X, M = _fx_resize(np.stack(aus, -1), W, H), m[..., None]
         gl = _fx_resize(_w_weich(_fx_resize(X * M, w, h), 11), W, H)
         y = img * (1 - M) + X * M
@@ -344,7 +351,7 @@ class Wirkung:
         a = ((.18 + .85 * w) * (.25 + .75 * r ** 2) + (r > .994) * 2.6 * (.3 + w)) * np.clip(np.minimum(fl, 1 - fl) * 6, 0, 1) * (2.4 + 1.0 * puls)
         d = (q - c) * np.array([W, H], np.float32)
         ab = np.hypot(d[:, 0], d[:, 1])
-        lang = ab / S * .08 * (.4 + .9 * r) * (1 + .5 * puls)     # Anteil am Weg zur Mitte: Strich nach außen
+        lang = ab / S * (.2 if self.krass else .08) * (.4 + .9 * r) * (1 + .5 * puls)     # Anteil am Weg zur Mitte: Strich nach außen
         a = a / (1 + ab / S * 2.6)
         n = 14
         lp = np.clip(np.ceil(lang * S / 2.5), 1, n).astype(np.int32)
@@ -374,7 +381,7 @@ class Wirkung:
         """Je Zelle Farbe, Helligkeit und Strichrichtung, über die Bilder beruhigt."""
         np = lazy_import("numpy", ["numpy"])
         H, W = rgb.shape[:2]
-        cw = max(4, int(round(min(W, H) / 126.0)))
+        cw = max(4, int(round(min(W, H) / (72.0 if self.krass else 126.0))))
         ch = int(round(cw * 1.6))
         nx, ny = -(-W // cw), -(-H // ch)
         g = _fx_resize(rgb.astype(np.float32) / 255.0, nx * 3, ny * 3)

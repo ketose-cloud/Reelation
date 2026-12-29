@@ -850,11 +850,12 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
-        elif u.path in ("/api/punkte", "/api/punkt", "/api/kacheln"):    # v2.95: Effekt-Punkte selbst setzen
+        elif u.path in ("/api/punkte", "/api/punkt", "/api/kacheln", "/api/tipp"):    # v2.95: Effekt-Punkte selbst setzen
             f = os.path.basename(str(b.get("file") or ""))
             try:
                 r = (punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p")) if u.path == "/api/punkt"
-                     else punkt_kacheln(f, b.get("schluessel"), b.get("m"), b.get("arten")))
+                     else punkt_tipp(f, b.get("schluessel")) if u.path == "/api/tipp"
+                     else punkt_kacheln(f, b.get("schluessel"), b.get("m"), b.get("g"), b.get("arten"), bool(b.get("ende"))))
             except UserError as e:
                 r = {"error": str(e)}
             except Exception as e:

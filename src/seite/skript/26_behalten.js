@@ -9,12 +9,12 @@ $('tsPin').onclick=()=>{const me=ER;if(!me||me.k<0)return;const p=pinSet();p.has
 function mixUI(){const me=ER,r=curInfo,z=$('mixZ');z.hidden=!me||!r||!r.looks||!r.looks.length||!r.ganz&&r.mode!=='eins'&&!me.shots.length;if(z.hidden)return;const n=pinSet().size,alle=me.shots.length>0&&n>=me.shots.length,h=(r.hist||[])[0],war=mixAlt===last&&h;
  $('remix').hidden=r.ganz;$('remix').disabled=alle;$('remix').textContent=n?'Rest neu mischen':'Neu mischen';$('mixAlt').hidden=!war;
  $('mixH').textContent=r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
-$('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';mixFx=(curInfo.mosh||'aus')!=='aus';relook({remix:1})};
+$('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';mixFx=(curInfo.mosh||'aus')!=='aus'||pkNeu(ER);relook({remix:1})};
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
 function erClip(k){if(!curInfo||curInfo.ganz)return;if(EB!=='schnitt'){ebGeh('schnitt');if(EB!=='schnitt')return}tsAuf(k)}
-$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');if(typeof pkZiel==='function')pkWennAuf(()=>pkZiel({g:k}))};
-function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk){clearInterval(t);f()}else if(++n>80||!ER)clearInterval(t)},100)}
+$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel({g:pkClip(ER.pk,m)[0]}))};
+function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk&&!ER.pk.zu){clearInterval(t);f()}else if(++n>80||!ER)clearInterval(t)},100)}
 /* Eine Zeile ändern: hat der Text-Schritt dieselben Zeilen offen, ändert sich dort mit, sonst nur dieses Video */
 const zlMitCaps=()=>mitText()&&!!song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length>0;
 function zlZu(){if(ER)ER.zl=null;$('zlBox').hidden=true;$('zlTipp').hidden=false;$('post').classList.remove('zeile');document.querySelectorAll('#erZl .on').forEach(b=>b.classList.remove('on'))}

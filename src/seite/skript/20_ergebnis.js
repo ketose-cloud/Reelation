@@ -39,7 +39,7 @@ async function loadLooks(f,info){$('lookBox').hidden=true;$('cutBox').hidden=tru
 function recapUI(){const z=c=>JSON.stringify((c||[]).map(x=>[x.t,(+x.s).toFixed(2),(+x.e).toFixed(2)]));$('recap').hidden=!(last&&curInfo&&curInfo.looks&&mitText()&&song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length&&z(capsOut())!==z(curInfo.zl))}
 async function relook(x){if(!last||!curInfo)return;if(x.remix||x.cut)x.keep=[...pinSet()];if(x.look&&!curInfo.ganz)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER&&ER.ruckt)await ER.ruckt;if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
- const r=await api('/api/relook',Object.assign({file:last},x.look&&typeof pkDazu==='function'?pkDazu():{},x));if(r.error){$('finMsg').textContent=r.error;return}
+ const r=await api('/api/relook',Object.assign({file:last},x.restore?{}:pkDazu(),x));if(r.error){$('finMsg').textContent=r.error;return}
  ev('relook_ui',x);ebBau(r.id,x.restore?'Holt die frühere Fassung zurück':x.look?'Neuer Look':x.remix?'Mischt neu':'Neuer Schnitt')}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 function wirkMarken(w){const me=ER,mal=()=>{if(ER!==me)return;const D=me.v.duration;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(D)w.forEach(x=>{if(me.pk)return;const m=document.createElement('span');m.className='fxw';m.style.left=100*x.a/D+'%';m.style.width=100*(x.b-x.a)/D+'%';$('erShots').append(m)})};if(!me)return;me.v.readyState>=1?mal():me.v.addEventListener('loadedmetadata',mal,{once:true})}

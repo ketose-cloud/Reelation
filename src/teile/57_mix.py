@@ -82,11 +82,112 @@ def mix_ohne_akzente(acc, stellen):
     return [x for x in acc if not any(a - 8 <= x[0] * 30 <= b + 8 for a, b, _, _ in stellen)]
 
 
-def mix_frei(o):
+def mix_frei(o, picks=None):
     """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.98). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
-    Fassung über „Frühere Fassungen“ zurück."""
-    if o.get("mosh") == "mix":
+    Fassung über „Frühere Fassungen“ zurück. Was auf behaltenen Clips liegt (`keep` in picks), wandert mit ihnen mit."""
+    w = o.get("wirk")
+    o.pop("_halt", None)
+    if o.get("mosh") == "mix" and isinstance(w, dict):
+        if picks:
+            o["_halt"] = mix_halt(w.get("p"), picks)
         o["mosh"], o["wirk"] = "aus", None
+
+
+def _mix_wer(p):
+    return [os.path.basename(str(p.get("path"))), round(float(p.get("start") or 0), 2)]
+
+
+def mix_halt(punkte, picks):
+    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben; Anfang und Ende immer."""
+    F, _, _, _ = mix_raster(picks, None)
+    aus = []
+    for q in punkt_fenster(punkte):
+        if q.get("e") or q["m"] == 0 and q.get("g") is None:
+            aus.append([q, None, None, 0])
+            continue
+        i = max(0, bisect.bisect_right(F, q["m"] + 2) - 1)
+        if i >= len(picks) or not picks[i].get("keep"):
+            continue
+        schnitt = q.get("g") is None and i and abs(F[i] - q["m"]) <= 2
+        if not schnitt or picks[i - 1].get("keep"):
+            aus.append([q, _mix_wer(picks[i]), _mix_wer(picks[i - 1]) if schnitt else None, q["m"] - F[i]])
+    return aus
+
+
+def mix_wieder(halt, picks):
+    """Gemerkte Effekte in den neuen Schnitt legen → Punkte fürs Rezept."""
+    F, fremd, _, _ = mix_raster(picks, None)
+    aus = []
+    for q, wer, davor, ab in halt or []:
+        q = dict(q)
+        if wer:
+            i = next((i for i, p in enumerate(picks) if _mix_wer(p) == wer and (not davor or i and _mix_wer(picks[i - 1]) == davor)), None)
+            if i is None:
+                continue
+            q["m"] = F[i] + ab
+            if q.get("g") is not None:                    # liegt auf dem ganzen Clip, wie lang der auch jetzt ist
+                q["g"] = q["m"] = max([0] + [f for f in fremd if f <= F[i]])
+                q["n"] = min([f for f in fremd if f > q["m"]] + [F[-1]]) - q["m"]
+        aus.append(q)
+    return punkt_rezept(aus, F[-1])
+
+
+VOR_LUFT = 120               # mindestens so viele Bilder zwischen zwei Vorschlägen
+VOR_ARTEN = {"punch": 5, "blitz": 4, "leck": 2}      # so oft steckten sie in den Videos, die Gabriel gesendet hat
+
+
+def vorschlaege(picks, o, grid=None, belegt=()):
+    """Nach dem Schnitt höchstens drei schlichte Akzente, die der Schnitt früher selbst gesetzt hat: Zoom-Punch, Blitz-Schnitt, Licht-Leck. Nur auf
+    Clipwechseln, die auf einem Taktanfang liegen oder wo der Song lauter wird; manchmal nur einer oder keiner. → Punkte fürs Rezept (v = Vorschlag)"""
+    song = o.get("song") or {}
+    F, fremd, _, downs = mix_raster(picks, grid)
+    N = F[-1]
+    r = random.Random(zlib.crc32(json.dumps([_mix_wer(p) + [round(p["L"], 3)] for p in picks]).encode()))
+    schub = song_schub(song["path"], float(song.get("start") or 0), N / 30.0) if song.get("path") else lambda f: 0.0
+    L = []
+    for f in fremd:
+        if not 24 <= f <= N - 30:
+            continue
+        k = min(range(len(downs)), key=lambda i: abs(downs[i] - f)) if downs else -1
+        eins = k >= 0 and abs(downs[k] - f) <= 3
+        w = (.4 if eins else 0) + (.2 if eins and k % 4 == 0 else 0) + .6 * schub(f)
+        if w >= .35:
+            L.append((w * r.uniform(.75, 1.25), f))
+    mem = intro_memory()[:-1][-2:]                        # der letzte Eintrag ist dieses Video
+    zuvor = [set(x.get("vor") or ()) for x in mem]
+    zahl = min(r.choices((0, 1, 2, 3), (1, 3, 4, 3))[0], 1 + N // 240)
+    aus = []
+    for w, f in sorted(L, reverse=True):
+        if len(aus) >= zahl:
+            break
+        p = picks[F.index(f)]
+        hell = (p.get("cstat") or {}).get("y", .4)
+        G = {c: g * (.3 if any(q["c"] == c for q in aus) else 1) * math.prod(.5 if c in z else 1 for z in zuvor) for c, g in VOR_ARTEN.items()
+             if not (c == "punch" and p.get("zoom")) and not (c != "punch" and hell > .6)}      # auf hellen Bildern sieht man das Licht nicht
+        if not G:
+            continue
+        c = r.choices(list(G), list(G.values()))[0]
+        a, b = f - akz_vor(c), f + int(math.ceil(AKZ_LANG[c] * 30)) + 1
+        if a >= 0 and b <= N and all(abs(f - q["f"]) >= VOR_LUFT for q in aus) and all(b <= q["f"] or a >= q["b"] for q in belegt):
+            aus.append(dict({"f": a, "b": b, "a": "akzente", "c": c, "v": 1}, **({} if w > .55 else {"s": "sanft"})))
+    m = intro_memory()
+    if m:                                                 # damit das nächste Video nicht wieder dasselbe bekommt
+        m[-1]["vor"] = sorted({q["c"] for q in aus})
+        try:
+            save_json(INTRO_MEM, m)
+        except OSError:
+            pass
+    return sorted(aus, key=lambda q: q["f"])
+
+
+def mix_start(picks, o, grid=None):
+    """Neuer Schnitt: Effekte auf behaltenen Clips zurücklegen, dazu die Vorschläge (nicht bei „Keine Effekte“)."""
+    P = mix_wieder(o.pop("_halt", None), picks)
+    if not o.get("fxaus"):
+        P = sorted(P + vorschlaege(picks, o, grid, P), key=lambda q: q["f"])
+    if P:
+        o["mosh"], o["_passt"], o["wirk"] = "mix", 2, {"auto": 0, "hand": 1, "sig": None, "p": P}
+    return P
 
 
 def mix_kurz(stellen, picks, grid):
@@ -194,12 +295,25 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh":
-            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:]))
+            aus.append((a, b, ("schleife" if q.get("e") and b == N else "malen" if a in fremd else "ziehen") + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), F[1:]))
             continue
         w = wirk_wahl({"a": q.get("a"), "c": q.get("c")})
         if w:
-            aus.append((a, b, w, [min(b - 1, a + (AKZ_VOR if a else 0))] if w[0] == "akzente" else []))
+            w = w + (q["s"],) if q.get("s") in WIRK_KRAFT else w
+            t = int(q.get("f") or 0) + akz_vor(w[1]) if a else 0         # Bild des Treffers
+            dazu = "ende" if q.get("e") and b == N else "links" if w[1] == "schwenk" and mix_links(picks, F, t) else ""
+            if w[0] == "akzente" and dazu:
+                w = w + (("",) if len(w) < 3 else ()) + (dazu,)
+            aus.append((a, b, w, [a if q.get("g") is not None else min(b - 1, max(a, t))] if w[0] == "akzente" else []))
     return aus
+
+
+def mix_links(picks, F, f):
+    """Läuft das Bild an diesem Schnitt nach links? Dann fährt der Reißschwenk auch dorthin."""
+    i = max(0, bisect.bisect_right(F, f + 2) - 1)
+    x = lambda p, k: ((p.get("mot") or {}).get(k) or (0.0, 0.0))[0]
+    v = x(picks[i - 1], "e") + x(picks[i], "a") if 0 < i < len(picks) else 0.0
+    return v < 0 if abs(v) >= .04 else i % 2 == 0
 
 
 def mix_wo(punkte, stellen, note):

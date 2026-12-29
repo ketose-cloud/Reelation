@@ -424,6 +424,10 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         job.say("  Akzente auf dem Beat: %s%s" % (", ".join("%d× %s" % (v, k) for k, v in cnt.items()), tag))
     if dry:
         return
+    if not seed_given and o.get("mosh") not in MOSH_STUFEN:       # neuer Schnitt: behaltene Effekte und ein paar schlichte Übergänge als Vorschlag
+        neu = mix_start(picks, o, grid)
+        if any(q.get("v") for q in neu):
+            job.say("  Vorschläge: %s%s" % (", ".join("%s @%.1fs" % (AKZ_NAMEN[q["c"]], (q["f"] + akz_vor(q["c"])) / 30.0) for q in neu if q.get("v")), tag))
     wahl = wirk_wahl(o.get("wirk"))                       # v2.73: Riss, Lichtpunkte oder Zeichen statt Datamosh
     wo_alt, note, o["_wo"] = o.get("_wo") or [], None, []
     fest_ = o.get("mosh") == "mix" and bool((o.get("wirk") or {}).get("p"))       # v2.95: die Punkte stehen schon (neuer Look, selbst gesetzt)
@@ -518,7 +522,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     if stellen:                                          # zerfließen lassen und die Akzente im selben Durchgang; Song und Text kommen danach
         run_ff(args + ["-c", "copy", roh])
         mosh_video(roh, roh, stellen, filt=(fc, cur) if fc else None, say=lambda m, p=None: job.say(m + tag, p0 + pw),
-                   takt=[b * 30 for b in (grid or {}).get("beats") or []], text=wirk_text(o.get("captions")))
+                   takt=[b * 30 for b in (grid or {}).get("beats") or []], text=wirk_text(o.get("captions")), look=look)
     elif fc:
         run_ff(args + ["-filter_complex", ";".join(fc), "-map", cur, "-c:v", "libx264", "-preset", "veryfast",
                        "-crf", "19", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", roh])

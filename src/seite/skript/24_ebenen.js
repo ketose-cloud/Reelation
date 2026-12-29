@@ -7,8 +7,8 @@ function ebZeig(){$('post').dataset.eb=EB;document.querySelectorAll('#ebTabs but
 // aufgerufen, wenn die Angaben zum Video da sind (nach jedem show())
 function ebUI(){if(last!==ebVon){ebVon=last;EB='schnitt'}if(!ebDa(EB))EB=['schnitt','text','look'].find(ebDa)||'look';ebZeig();$('ebTabs').hidden=$('post').classList.contains('tech');
  $('ebTipp').hidden=!(ER&&ER.shots.length);$('ebZeilen').hidden=!(mitText()&&song&&vidFor[last]===regKey());txtAnUI();ebAuf()}
-function ebAuf(){if(EB==='effekte'&&ER&&!ER.pk)pkAuf();if(EB==='look')ebBilder()}
-function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();else ebAuf()}   // pkZu() holt das Video neu, danach kommt ebUI()
+function ebAuf(){if(EB==='effekte'&&ER&&(!ER.pk||ER.pk.zu))pkAuf();if(EB==='look')ebBilder()}
+function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();ebAuf()}
 document.querySelectorAll('#ebTabs button').forEach(b=>b.onclick=()=>ebGeh(b.dataset.e));
 $('ebZeilen').onclick=()=>goStep('text');
 // Vorschauen der Looks erst rechnen, wenn man sie sehen will

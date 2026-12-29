@@ -4,7 +4,7 @@
 # darauf einzeln gerechnet und liegt im Fenster über dem laufenden Video; das fertige Video rechnet dieselben Punkte dann in voller Größe.
 # Im Fenster heißt ein Punkt {m: Bild, auf dem er sitzt, n: Bilder ab da, a: Effekt, c: Farbe/Art}, im Rezept wie beim Mix {f, b, a, c}.
 PUNKT_KURZ = 540
-PUNKT_MIN, PUNKT_MAX = 12, 40
+PUNKT_MIN, PUNKT_MAX = 8, 60
 PUNKT_LOCK, KACHEL_LOCK = threading.Lock(), threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
 
@@ -29,13 +29,22 @@ def punkt_rezept(liste, N):
         if a not in MIX_GROSS + ("akzente",) or not 0 <= m < N - 5:
             continue
         w = None if a == "mosh" else wirk_wahl({"a": a, "c": c})
+        dazu = {"s": q["s"]} if q.get("s") in WIRK_KRAFT else {}
+        if type(q.get("g")) is int and 0 <= q["g"] <= m:  # v2.98: liegt auf dem ganzen Clip, der bei Bild g anfängt
+            dazu["g"] = q["g"]
+        if q.get("v"):                                    # Vorschlag der App, noch nicht angefasst
+            dazu["v"] = 1
+        if q.get("e"):                                    # läuft bis zum letzten Bild
+            n = N // 2 if n > N // 2 else max(PUNKT_MIN, n)
+            aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k != "g"}})
+            continue
         if a == "akzente":
-            c = w[1] if w[1] in AKZ_ARTEN else "linse"
-            f = m - AKZ_VOR if m >= AKZ_VOR else 0
+            c = w[1] if w[1] in AKZ_NAMEN else "linse"
+            f = m - akz_vor(c) if m >= akz_vor(c) and "g" not in dazu else m if "g" in dazu else 0
             m = m if f else 0
-            aus.append({"f": f, "b": min(N, m + int(math.ceil(AKZ_LANG[c] * 30)) + 1), "a": a, "c": c})
+            aus.append(dict({"f": f, "b": min(N, m + (max(PUNKT_MIN, n) if "g" in dazu else int(math.ceil(AKZ_LANG[c] * 30)) + 1)), "a": a, "c": c}, **dazu))
         else:
-            aus.append({"f": m, "b": min(N, m + max(PUNKT_MIN, n)), "a": a, "c": w[1] if w else None})
+            aus.append({"f": m, "b": min(N, m + max(PUNKT_MIN, n)), "a": a, "c": w[1] if w else None, **dazu})
     aus.sort(key=lambda q: q["f"])
     for x, y in zip(aus, aus[1:]):
         x["b"] = min(x["b"], y["f"])
@@ -46,8 +55,8 @@ def punkt_fenster(P):
     """Punkte aus dem Rezept → fürs Fenster."""
     aus = []
     for q in P or []:
-        m = q["f"] + (AKZ_VOR if q["a"] == "akzente" and q["f"] else 0)
-        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c")})
+        m = q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q["f"] and q.get("g") is None and not q.get("e") else 0)
+        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "e": q.get("e"), "v": q.get("v")})
     return aus
 
 
@@ -124,7 +133,7 @@ def punkte_info(name):
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"N": F[-1], "F": F[:-1], "fremd": fremd, "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
-            "text": bool(m.get("captions")), "arten": [{"a": a, "c": None, "n": WIRK_NAMEN[a]} for a in MIX_GROSS] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1} for c in AKZ_WAHL]}
+            "text": bool(m.get("captions")), "arten": [{"a": a, "c": None, "n": WIRK_NAMEN[a]} for a in MIX_GROSS] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
 
 
 def punkt_film(name, schluessel, q):
@@ -147,7 +156,7 @@ def punkt_film(name, schluessel, q):
     ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER]).encode()).hexdigest()[:18])
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b))
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""))
     return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
 
 
@@ -173,7 +182,25 @@ def kachel_bilder(klar, a):
         return _KACHEL_BILDER[key]
 
 
-def punkt_kacheln(name, schluessel, m, arten):
+_TIPP = {}
+
+
+def punkt_tipp(name, schluessel):
+    """Wo Datamosh gut passen würde → {m} oder {}. Setzt nichts."""
+    key = (name, str(schluessel))
+    if key not in _TIPP:
+        rec, picks = punkt_rez(name)
+        F, fremd, _, _ = mix_raster(picks, None)
+        wo = [f for f in fremd if 20 <= f <= F[-1] - 26]
+        with ThreadPoolExecutor(2) as ex:
+            W = list(ex.map(lambda f: mosh_probe(picks[F.index(f)], picks[F.index(f) - 1]), wo))
+        w, f = max(zip(W, wo), default=(0, 0))
+        _TIPP.clear()
+        _TIPP[key] = {"m": f, "w": w} if w >= MIX_AB else {}
+    return _TIPP[key]
+
+
+def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
     """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.98: Vorher war jede Kachel ein eigenes Video in voller
     Vorschau-Größe, auf dem Mac standen nach Sekunden noch 12 von 14 leer. Hier wird klein und direkt im Speicher gerechnet."""
     np = lazy_import("numpy", ["numpy"])
@@ -182,20 +209,30 @@ def punkt_kacheln(name, schluessel, m, arten):
         raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
     rec, picks = punkt_rez(name)
     F, fremd, _, _ = mix_raster(picks, None)
-    m = max(0, min(F[-1] - 8, int(m or 0)))
-    a = max(0, m - KACHEL_VOR)
+    m, ganz = max(0, min(F[-1] - 8, int(m or 0))), g is not None
+    a = max(0, F[-1] - KACHEL_N) if ende else max(0, m - (4 if ganz else KACHEL_VOR))
     B = kachel_bilder(klar, a)
     n, (h, w) = len(B), B.shape[1:3]
+    B0 = kachel_bilder(klar, 0)[:12] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
     takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
-    start = min(m - a, n - 1)
+    start = max(0, n - 40) if ende else min(m - a, n - 1)
     aus = {}
 
     def eine(x):
         art, c = str(x.get("a")), x.get("c")
         if art == "mosh":
             mw, mh = mosh_mass(w, h)
+            if ende:
+                x_ = MoshSchleife(klar, ab(a + start - 1), n - start, w, h, mw, mh, ("30", 30.0), 30)
+                try:
+                    M = [np.frombuffer(x_.read(w * h * 3 // 2), np.uint8) for _ in range(n - start)]
+                finally:
+                    x_.kill()
+                pil_ = lazy_import("PIL.Image", ["pillow"])
+                q = [np.asarray(pil_.merge("YCbCr", [pil_.fromarray(z).resize((w, h)) for z in (y[:w * h].reshape(h, w), y[w * h:w * h * 5 // 4].reshape(h // 2, w // 2), y[w * h * 5 // 4:].reshape(h // 2, w // 2))]).convert("RGB")) for y in M if len(y)]
+                return [B[k] if k < start or k - start >= len(q) else q[k - start] for k in range(0, n, 2)] + list(B0[::2])
             st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
             r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d,format=rgb24" % (w, h), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
             M = np.frombuffer(r[:len(r) // (w * h * 3) * w * h * 3], np.uint8).reshape(-1, h, w, 3)
@@ -205,7 +242,7 @@ def punkt_kacheln(name, schluessel, m, arten):
             return None
         von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
         glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
-        W_ = Wirkung(wahl[0], wahl[1], w, h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m)
+        W_ = Wirkung(wahl[0], wahl[1], w, h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
         L = []
         for k in range(n):
             if k < von:
@@ -215,7 +252,7 @@ def punkt_kacheln(name, schluessel, m, arten):
             z = W_.vor(B[k])                              # merkt sich die Bilder davor, deshalb jedes; gemalt nur jedes zweite
             if k % 2 == 0:
                 L.append(W_.bild(B[k], z, k - von))
-        return L
+        return L + list(B0[::2])
 
     pil = lazy_import("PIL.Image", ["pillow"])
     for x in (arten if isinstance(arten, list) else [])[:20]:
