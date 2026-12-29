@@ -78,8 +78,8 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen mit viel Luft dazwischen
-    "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
+    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen (v3.4 dicht untereinander, vorher 0,42)
+    "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.12, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
     "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,

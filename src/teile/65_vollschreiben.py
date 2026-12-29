@@ -17,8 +17,8 @@ FILL_FONT = "arimosub"
 FILL_GAP = 2.5
 
 
-def fill_geo(W, H, style):
-    x0, x1, top, bot = text_frame(W, H)                 # v2.46: seitlich Abstand, oben/unten knapp
+def fill_geo(W, H, style, eng=False):
+    x0, x1, top, bot = text_frame(W, H, eng)
     try:
         yoff = max(-0.1, min(0.1, float(style.get("yoff") or 0)))
     except (TypeError, ValueError):
@@ -108,6 +108,14 @@ def fill_plan(caps, W, H, style):
         k = max(0.6, min(1.0, float(style.get("size") or 1)))
     except (TypeError, ValueError):
         k = 1.0
+    ge = fill_geo(W, H, style, True)
+
+    def satz(words, *rest):                              # v3.4: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
+        r = fill_satz(words, g, k, *rest)
+        capH, lh = fill_metrics(r[1] * k)[1:]
+        h = capH + (len(r[2]) - 1) * lh
+        return r + (g,) if W >= 0.7 * H or (g["top"] + g["bot"] + h) / 2 <= KNOPF[1] * H or (W + r[3] * k) / 2 <= KNOPF[0] * W \
+            else fill_satz(words, ge, k, *rest) + (ge,)
     items = []
     for it in cap_items(caps):                           # sehr lange Zeile → an der größten Pause nahe der Mitte teilen
         while len(it[0]) > FILL_WORDS + 1:
@@ -121,15 +129,15 @@ def fill_plan(caps, W, H, style):
     pages, i, prev = [], 0, None
     while i < len(items):
         rnd = random.Random(zlib.crc32(" ".join(items[i][0]).lower().encode("utf-8", "ignore")))
-        words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
+        words, c = items[i][0], [(satz(items[i][0], prev, rnd), 1)]
         if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
             kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
             a_, b_ = norm_word(words[-1]), norm_word(items[i + 1][0][0])
             # v2.88: zusammen nur, was zusammengehört – sonst steht „noch schwindelfrei jetzt …“ auf einer Seite und der Satz ist zerschnitten
             passt = b_ not in SATZ_AN and (b_ in SATZ_WEITER or a_ in SATZ_OFFEN or a_ in FUNC_WORDS)
             sehr = items[i + 1][1][0] - items[i][1][0] < 0.5
-            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
-        (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
+            c.append((satz(words + items[i + 1][0], prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
+        (_, S, lens, bw, gs), n = max(c, key=lambda q: q[0][0])
         pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
         lines, q = [], 0
         for ln in lens:
@@ -143,7 +151,7 @@ def fill_plan(caps, W, H, style):
         f, capH, lh = fill_metrics(S)
         h = capH + (len(lines) - 1) * lh
         pages.append({"S": S, "lines": lines, "block": block, "words": pw, "a": pw[0][1], "end": items[i + n - 1][3], "bw": bw * k,
-                      "x": (g["x0"] + g["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
+                      "x": (gs["x0"] + gs["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
         i += n
     return seiten_ende(pages)
 

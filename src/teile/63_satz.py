@@ -1,16 +1,21 @@
-SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # (bis v2.45) Hochformat: oben Kopfzeile, unten Beschreibung – jetzt TEXT_FRAME
-
 # v2.46 – Nachricht 20.12.: „auf Instagram und TikTok darf man nicht zu krass in die Breite gehen, weil da diese Optionen sind –
 # man muss links und rechts Abstand lassen. Oben und unten darf man deutlich näher dran, natürlich nicht auf Anschlag, so wie
 # es ein Mensch im Programm gesetzt hätte.“ Satzspiegel (Anteile: Rand links/rechts von W, oben, unten von H) je Format-Art.
 # Vorher genau andersrum: Vollschreiben/Collage bis 3,5 % an die Seiten, oben 11 % und unten 21 % frei.
-TEXT_FRAME = {"hoch": (0.1, 0.075, 0.09), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
+# v3.4 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
+# jetzt das Strengere aus beiden (oben 11 %, unten 16 %, rechts 15 %), dazu die Ecke mit den Knöpfen (KNOPF). Links gleich viel, damit es mittig bleibt.
+TEXT_FRAME = {"hoch": (0.15, 0.11, 0.16), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
 
 
-def text_frame(W, H):
-    """Fläche für Text (x0, x1, oben, unten) in Pixeln – seitlich Abstand für die Knöpfe der Apps, oben/unten knapp."""
+KNOPF = (0.8, 0.6)       # Hochformat: ab hier (rechts von x, unter y) stehen Herz, Kommentar, Teilen
+
+
+def text_frame(W, H, eng=False):
+    """Fläche für Text (x0, x1, oben, unten) in Pixeln – ohne die Bedienelemente der Apps. eng = Text reicht bis neben die Knöpfe."""
     a = W / float(H)
     side, top, bot = TEXT_FRAME["hoch" if a < 0.7 else "quer" if a > 1.05 else "fast"]
+    if eng and a < 0.7:
+        side = 1 - KNOPF[0]
     return W * side, W * (1 - side), H * top, H * (1 - bot)
 
 
@@ -420,6 +425,19 @@ def zier_sichtbar(i, zeile, reveal, start):
     return 255 if start[1] + i < reveal[1] else 0
 
 
+def cap_yoff(style):
+    """v2.33: selbst verschobene Höhe (Anteil der Bildhöhe, − = höher)."""
+    try:
+        return max(-0.35, min(0.15, float(style.get("yoff") or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def cap_mitte(style):
+    """Wo die Mitte des Textblocks stehen soll (Anteil der Bildhöhe)."""
+    return {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5) + cap_yoff(style)
+
+
 def cap_masks(text, style, W, H, reveal=None):
     """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, meta) zurück.
     Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen.
@@ -437,7 +455,9 @@ def cap_masks(text, style, W, H, reveal=None):
     kw = cap_wide(P, W, H)                              # v2.45: Querformat füllt die Breite (vorher Block nach der kurzen Seite)
     per = cap_per(P, W, H)
     BW_ = W if (P.get("minref") or W <= H) else min(W, H * (1.15 + 1.2 * kw))
-    fx0, fx1, _, _ = text_frame(W, H)
+    fx0, fx1, _, _ = text_frame(W, H, bool(style.get("_eng")))
+    if W < 0.7 * H and P.get("fx") == "copy":           # Kopierer verschmiert seitlich über die Buchstaben hinaus
+        fx0, fx1 = fx0 + 0.025 * W, fx1 - 0.025 * W
     T = min(P["maxw"] * BW_ * min(1.3, sz_f), fx1 - fx0)  # Zielbreite des Blocks – nie über den Satzspiegel (v2.46)
     cap = P["cap"] * (min(W, H) if P.get("minref") or W > H else W) * sz_f * (1 + 0.3 * kw)    # größte Schrift
     sy = P.get("sy", 1.0)
@@ -488,11 +508,20 @@ def cap_masks(text, style, W, H, reveal=None):
     if est > 0.4 * H and not P.get("solo"):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
-    rend, cnt = [], (0, 0)
+    rend, cnt, tinte = [], (0, 0), 0
     for i_, ((l, r), k, s) in enumerate(zip(lines, keys, sizes)):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
+        if r == 1 and W < 0.7 * H:                       # v3.4: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
+            ib = full.rotate(7, resample=Image.BICUBIC, expand=True).getbbox()
+            tb = ib[2] - ib[0] if ib else 0
+            if tb > fx1 - fx0:
+                s *= (fx1 - fx0) / tb
+                f, tb = font_load(k, s), fx1 - fx0
+                gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
+                full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)
+            tinte = max(tinte, tb)
         up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr)) and not P.get("solo")      # Säule: gleicher Abstand auch in Großbuchstaben
         rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up, " ".join(l) if i_ > 0 else "")])
         cnt = nxt
@@ -531,6 +560,10 @@ def cap_masks(text, style, W, H, reveal=None):
         else:
             px = (BW - full.width) / 2
         pos.append((px, base - bl, base))
+    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.4: reicht der Block bis neben die Knöpfe → schmaler setzen
+        tief = 1.0 if style.get("pos") == "untertitel" else cap_mitte(style) + 0.5 * (pos[-1][2] / H)
+        if tief > KNOPF[1] - 0.02:
+            return cap_masks(text, dict(style, _eng=1), W, H, reveal)
     M = int(main * max(0.75, P.get("pad", 0.7) + 0.1)) + 4
     yend = max(py + x[5].height for x, (_, py, _) in zip(rend, pos))
     cw, ch = int(BW + 2 * M + 0.2 * BW), int(yend + 2 * M + P.get("arch", 0) * BW)

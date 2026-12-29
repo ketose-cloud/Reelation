@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.4", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
+             "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
     ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
              "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
              "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",

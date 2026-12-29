@@ -604,23 +604,19 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # wanderte sie, breite Zeilen wurden je Stufe anders am Bildrand beschnitten, und ffmpeg warf beim Größenwechsel allen Text weg.
         cxi = _cap_bild(text, {k: v for k, v in style.items() if k != "_boil"}, W, H, color, zufall, boost, None)[3]["cxi"]
     P = CAP_PROF[look]
-    cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
         x0 = int(round(W / 2 - meta["tref"] / 2 - (q["xa"] - q["x_a"])))
     rows = meta.get("rows") or []
     # v2.33 – „Untertitel in der Höhe verschieben, weil er in einem blöden Bereich gelandet ist“: yoff = Anteil der Bildhöhe
     # (− = höher, + = tiefer), gilt für jeden Stil relativ zu seiner Position; Hochformat bleibt in der sicheren Zone
-    try:
-        yoff = max(-0.35, min(0.15, float(style.get("yoff") or 0)))
-    except (TypeError, ValueError):
-        yoff = 0.0
-    cyp += yoff
+    yoff, cyp = cap_yoff(style), cap_mitte(style)
     if style.get("pos") == "untertitel" and rows:
         # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
-        y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
+        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.4: im Hochformat über der Beschreibung
+        y0 = int(round(H * (unten + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:
         # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere

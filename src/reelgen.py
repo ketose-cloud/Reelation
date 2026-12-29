@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.2"
+VERSION = "3.3"
 
 
 CHANGELOG = [
+    ("3.3", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
+             "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
     ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
              "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
              "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",
@@ -12859,8 +12861,8 @@ CAP_PROF = {
     "digital": {"font": "doto", "case": "upper", "per": (3, 12), "maxw": 0.72, "cap": 0.11, "gap": 0.3, "align": "center", "fx": "led"},
     # v2.67 Untereinander: ein Wort je Zeile als schmale Säule, klein geschrieben, blassgelb und flach (cap = Größe nach der kurzen Bildseite)
     "turm":    {"font": "tiktok", "case": "lower", "per": (1, 16), "maxw": 0.8, "cap": 0.0795, "gap": 0.27, "align": "center", "fx": "flach", "solo": True},
-    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen mit viel Luft dazwischen
-    "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.42, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
+    # v2.90/v2.93 Sternchen: gotische Pixel-Schrift, an den Spitzen kleine Symbole, die flackern (zier), kurze Reihen (v3.3 dicht untereinander, vorher 0,42)
+    "stern":   {"font": "stern", "case": "lower", "per": (3, 14), "maxw": 0.76, "cap": 0.165, "gap": 0.12, "align": "center", "fx": "stern", "hoch": 0.75, "zier": True},
     # v2.38 Vollschreiben: eigener Satz in burn_fill/fill_image – der Eintrag hier nur, damit Vorschau/Prüfungen den Stil kennen
     "fill":    {"font": "arimosub", "case": "keep", "per": (3, 16), "maxw": 0.93, "cap": 0.2, "gap": 0.13, "align": "justify", "fx": "soft"},
     "streu":   {"font": "archivon", "font2": "archivow", "case": "keep", "per": (3, 16), "maxw": 0.9, "cap": 0.2, "gap": 0.13,
@@ -12919,19 +12921,24 @@ def _font_laden(key):
     raise UserError("Schrift „%s“ konnte nicht geladen werden (Internet?)." % name)
 
 
-SAFE_TOP, SAFE_BOTTOM = 0.11, 0.78    # (bis v2.45) Hochformat: oben Kopfzeile, unten Beschreibung – jetzt TEXT_FRAME
-
 # v2.46 – Nachricht 20.12.: „auf Instagram und TikTok darf man nicht zu krass in die Breite gehen, weil da diese Optionen sind –
 # man muss links und rechts Abstand lassen. Oben und unten darf man deutlich näher dran, natürlich nicht auf Anschlag, so wie
 # es ein Mensch im Programm gesetzt hätte.“ Satzspiegel (Anteile: Rand links/rechts von W, oben, unten von H) je Format-Art.
 # Vorher genau andersrum: Vollschreiben/Collage bis 3,5 % an die Seiten, oben 11 % und unten 21 % frei.
-TEXT_FRAME = {"hoch": (0.1, 0.075, 0.09), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
+# v3.3 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
+# jetzt das Strengere aus beiden (oben 11 %, unten 16 %, rechts 15 %), dazu die Ecke mit den Knöpfen (KNOPF). Links gleich viel, damit es mittig bleibt.
+TEXT_FRAME = {"hoch": (0.15, 0.11, 0.16), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
 
 
-def text_frame(W, H):
-    """Fläche für Text (x0, x1, oben, unten) in Pixeln – seitlich Abstand für die Knöpfe der Apps, oben/unten knapp."""
+KNOPF = (0.8, 0.6)       # Hochformat: ab hier (rechts von x, unter y) stehen Herz, Kommentar, Teilen
+
+
+def text_frame(W, H, eng=False):
+    """Fläche für Text (x0, x1, oben, unten) in Pixeln – ohne die Bedienelemente der Apps. eng = Text reicht bis neben die Knöpfe."""
     a = W / float(H)
     side, top, bot = TEXT_FRAME["hoch" if a < 0.7 else "quer" if a > 1.05 else "fast"]
+    if eng and a < 0.7:
+        side = 1 - KNOPF[0]
     return W * side, W * (1 - side), H * top, H * (1 - bot)
 
 
@@ -13341,6 +13348,19 @@ def zier_sichtbar(i, zeile, reveal, start):
     return 255 if start[1] + i < reveal[1] else 0
 
 
+def cap_yoff(style):
+    """v2.33: selbst verschobene Höhe (Anteil der Bildhöhe, − = höher)."""
+    try:
+        return max(-0.35, min(0.15, float(style.get("yoff") or 0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def cap_mitte(style):
+    """Wo die Mitte des Textblocks stehen soll (Anteil der Bildhöhe)."""
+    return {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5) + cap_yoff(style)
+
+
 def cap_masks(text, style, W, H, reveal=None):
     """Setzt den Text nach dem Profil. Gibt (Masken {Rolle: float-Array}, meta) zurück.
     Alle Einblendungs-Stufen (reveal) haben exakt denselben Rahmen.
@@ -13358,7 +13378,9 @@ def cap_masks(text, style, W, H, reveal=None):
     kw = cap_wide(P, W, H)                              # v2.45: Querformat füllt die Breite (vorher Block nach der kurzen Seite)
     per = cap_per(P, W, H)
     BW_ = W if (P.get("minref") or W <= H) else min(W, H * (1.15 + 1.2 * kw))
-    fx0, fx1, _, _ = text_frame(W, H)
+    fx0, fx1, _, _ = text_frame(W, H, bool(style.get("_eng")))
+    if W < 0.7 * H and P.get("fx") == "copy":           # Kopierer verschmiert seitlich über die Buchstaben hinaus
+        fx0, fx1 = fx0 + 0.025 * W, fx1 - 0.025 * W
     T = min(P["maxw"] * BW_ * min(1.3, sz_f), fx1 - fx0)  # Zielbreite des Blocks – nie über den Satzspiegel (v2.46)
     cap = P["cap"] * (min(W, H) if P.get("minref") or W > H else W) * sz_f * (1 + 0.3 * kw)    # größte Schrift
     sy = P.get("sy", 1.0)
@@ -13409,11 +13431,20 @@ def cap_masks(text, style, W, H, reveal=None):
     if est > 0.4 * H and not P.get("solo"):
         sizes = [s * 0.4 * H / est for s in sizes]
     main = max([s for s, (_, r) in zip(sizes, lines) if r == 0] or sizes)
-    rend, cnt = [], (0, 0)
+    rend, cnt, tinte = [], (0, 0), 0
     for i_, ((l, r), k, s) in enumerate(zip(lines, keys, sizes)):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
+        if r == 1 and W < 0.7 * H:                       # v3.3: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
+            ib = full.rotate(7, resample=Image.BICUBIC, expand=True).getbbox()
+            tb = ib[2] - ib[0] if ib else 0
+            if tb > fx1 - fx0:
+                s *= (fx1 - fx0) / tb
+                f, tb = font_load(k, s), fx1 - fx0
+                gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
+                full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)
+            tinte = max(tinte, tb)
         up = r == 0 and (P["case"] in ("upper", "marker") or (P["case"] == "lower" and upr)) and not P.get("solo")      # Säule: gleicher Abstand auch in Großbuchstaben
         rend.append([l, r, f, s, gaps, full, cnt, bl, _cap_vref(f, up, " ".join(l) if i_ > 0 else "")])
         cnt = nxt
@@ -13452,6 +13483,10 @@ def cap_masks(text, style, W, H, reveal=None):
         else:
             px = (BW - full.width) / 2
         pos.append((px, base - bl, base))
+    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.3: reicht der Block bis neben die Knöpfe → schmaler setzen
+        tief = 1.0 if style.get("pos") == "untertitel" else cap_mitte(style) + 0.5 * (pos[-1][2] / H)
+        if tief > KNOPF[1] - 0.02:
+            return cap_masks(text, dict(style, _eng=1), W, H, reveal)
     M = int(main * max(0.75, P.get("pad", 0.7) + 0.1)) + 4
     yend = max(py + x[5].height for x, (_, py, _) in zip(rend, pos))
     cw, ch = int(BW + 2 * M + 0.2 * BW), int(yend + 2 * M + P.get("arch", 0) * BW)
@@ -14117,23 +14152,19 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # wanderte sie, breite Zeilen wurden je Stufe anders am Bildrand beschnitten, und ffmpeg warf beim Größenwechsel allen Text weg.
         cxi = _cap_bild(text, {k: v for k, v in style.items() if k != "_boil"}, W, H, color, zufall, boost, None)[3]["cxi"]
     P = CAP_PROF[look]
-    cyp = {"mitte": 0.5, "unten": 0.7, "oben": 0.25}.get(style.get("pos") or "mitte", 0.5)
     x0 = int(round(W / 2 - cxi))
     if P["align"] == "left" and meta.get("tref"):       # v2.31 linksbündig: feste linke Kante (sonst wandert sie mit der Zeilenlänge)
         x0 = int(round(W / 2 - meta["tref"] / 2 - (q["xa"] - q["x_a"])))
     rows = meta.get("rows") or []
     # v2.33 – „Untertitel in der Höhe verschieben, weil er in einem blöden Bereich gelandet ist“: yoff = Anteil der Bildhöhe
     # (− = höher, + = tiefer), gilt für jeden Stil relativ zu seiner Position; Hochformat bleibt in der sicheren Zone
-    try:
-        yoff = max(-0.35, min(0.15, float(style.get("yoff") or 0)))
-    except (TypeError, ValueError):
-        yoff = 0.0
-    cyp += yoff
+    yoff, cyp = cap_yoff(style), cap_mitte(style)
     if style.get("pos") == "untertitel" and rows:
         # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
-        y0 = int(round(H * (0.89 + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
+        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.3: im Hochformat über der Beschreibung
+        y0 = int(round(H * (unten + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:
         # v2.64 – „der Text ist nicht in der Mitte, der ist voll unten“: Seit v2.31 stand die ERSTE Zeile auf der Mitte und alles Weitere
@@ -14475,8 +14506,8 @@ FILL_FONT = "arimosub"
 FILL_GAP = 2.5
 
 
-def fill_geo(W, H, style):
-    x0, x1, top, bot = text_frame(W, H)                 # v2.46: seitlich Abstand, oben/unten knapp
+def fill_geo(W, H, style, eng=False):
+    x0, x1, top, bot = text_frame(W, H, eng)
     try:
         yoff = max(-0.1, min(0.1, float(style.get("yoff") or 0)))
     except (TypeError, ValueError):
@@ -14566,6 +14597,14 @@ def fill_plan(caps, W, H, style):
         k = max(0.6, min(1.0, float(style.get("size") or 1)))
     except (TypeError, ValueError):
         k = 1.0
+    ge = fill_geo(W, H, style, True)
+
+    def satz(words, *rest):                              # v3.3: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
+        r = fill_satz(words, g, k, *rest)
+        capH, lh = fill_metrics(r[1] * k)[1:]
+        h = capH + (len(r[2]) - 1) * lh
+        return r + (g,) if W >= 0.7 * H or (g["top"] + g["bot"] + h) / 2 <= KNOPF[1] * H or (W + r[3] * k) / 2 <= KNOPF[0] * W \
+            else fill_satz(words, ge, k, *rest) + (ge,)
     items = []
     for it in cap_items(caps):                           # sehr lange Zeile → an der größten Pause nahe der Mitte teilen
         while len(it[0]) > FILL_WORDS + 1:
@@ -14579,15 +14618,15 @@ def fill_plan(caps, W, H, style):
     pages, i, prev = [], 0, None
     while i < len(items):
         rnd = random.Random(zlib.crc32(" ".join(items[i][0]).lower().encode("utf-8", "ignore")))
-        words, c = items[i][0], [(fill_satz(items[i][0], g, k, prev, rnd), 1)]
+        words, c = items[i][0], [(satz(items[i][0], prev, rnd), 1)]
         if i + 1 < len(items) and items[i + 1][2] - items[i][3] < 0.4 and len(words) + len(items[i + 1][0]) <= FILL_WORDS:
             kurz = items[i + 1][1][0] - items[i][1][0] < 0.8     # so schnell vorbei, dass eine eigene Seite nur zuckt
             a_, b_ = norm_word(words[-1]), norm_word(items[i + 1][0][0])
             # v2.88: zusammen nur, was zusammengehört – sonst steht „noch schwindelfrei jetzt …“ auf einer Seite und der Satz ist zerschnitten
             passt = b_ not in SATZ_AN and (b_ in SATZ_WEITER or a_ in SATZ_OFFEN or a_ in FUNC_WORDS)
             sehr = items[i + 1][1][0] - items[i][1][0] < 0.5
-            c.append((fill_satz(words + items[i + 1][0], g, k, prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
-        (_, S, lens, bw), n = max(c, key=lambda q: q[0][0])
+            c.append((satz(words + items[i + 1][0], prev, rnd, 1.0 if sehr or kurz and passt else 0.3 if passt else -0.8), 2))
+        (_, S, lens, bw, gs), n = max(c, key=lambda q: q[0][0])
         pw = [(w, t) for it in items[i:i + n] for w, t in zip(it[0], it[1])]
         lines, q = [], 0
         for ln in lens:
@@ -14601,7 +14640,7 @@ def fill_plan(caps, W, H, style):
         f, capH, lh = fill_metrics(S)
         h = capH + (len(lines) - 1) * lh
         pages.append({"S": S, "lines": lines, "block": block, "words": pw, "a": pw[0][1], "end": items[i + n - 1][3], "bw": bw * k,
-                      "x": (g["x0"] + g["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
+                      "x": (gs["x0"] + gs["x1"] - bw * k) / 2.0, "y": g["top"] + max(0.0, (g["bot"] - g["top"] - h) / 2.0)})
         i += n
     return seiten_ende(pages)
 
@@ -14838,6 +14877,8 @@ def streu_layout(items, W, H, style, rnd):
                     ix = max(0.0, min(x + bw + gm, px + pw) - max(x - gm, px))
                     iy = max(0.0, min(y + bh + gm, py + ph) - max(y - gm, py))
                     ovr += ix * iy / max(1.0, min(bw * bh, pw * ph))
+                if W < 0.7 * H:                           # v3.3: Ecke mit den Knöpfen der Apps frei lassen
+                    ovr += max(0.0, x + bw - KNOPF[0] * W) * max(0.0, y + bh - KNOPF[1] * H) / max(1.0, bw * bh)
                 sc = -30.0 * ovr - 1.1 * abs(y + bh / 2 - yt) / (bot - top) \
                     - 0.5 * abs(x + bw / 2 - xt) / (x1 - x0) + rnd.uniform(0, 0.25)
                 if prev:                                  # Lesereihenfolge: nicht über und nicht links neben das vorige Stück
