@@ -224,7 +224,7 @@ def relook(job):
     fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
     fest = []
     if fresh and not o.get("fertig"):
-        einer = o.get("mode") == "eins"                  # v3.0: ein Clip = andere Stelle daraus
+        einer = o.get("mode") == "eins"                  # v3.1: ein Clip = andere Stelle daraus
         if einer:
             fx = "off"
         else:

@@ -380,7 +380,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     t0, cands = time.time(), []
     for k in range(n):
         r_ = random.Random(rnd.random())
-        reihe = mix_reihe(sources, r_) if alt else sources       # v3.0: Neu mischen führt die Clips in anderer Reihenfolge ein
+        reihe = mix_reihe(sources, r_) if alt else sources       # v3.1: Neu mischen führt die Clips in anderer Reihenfolge ein
         pk = snap_to_beats(plan_picks(reihe, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)

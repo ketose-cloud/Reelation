@@ -115,6 +115,7 @@ class H(BaseHTTPRequestHandler):
                 a, e = 0.0, 0.0
             r = lyrics_region(sid, a, e) if sid and e > a else {"lines": [], "covered": [], "frac": 0, "text": ""}
             r["learn"] = lyrics_bonds()
+            r["wann"] = wann_da()
             self.send_json(r)
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
@@ -625,7 +626,7 @@ class H(BaseHTTPRequestHandler):
             prev = src + ".preview.wav"
             if not os.path.isfile(prev):
                 try:
-                    if b.get("still") and not hat_ton(src):  # v3.0: fertiges Video ohne Ton – der Text-Schritt braucht trotzdem eine Zeitleiste
+                    if b.get("still") and not hat_ton(src):  # v3.1: fertiges Video ohne Ton – der Text-Schritt braucht trotzdem eine Zeitleiste
                         run_ff(["-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "%.3f" % media_probe(src)[2], "-c:a", "pcm_s16le", prev])
                     else:
                         run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", prev])
@@ -743,7 +744,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
             c = load_json(CFG, {})
             zuletzt = {k: v for k, v in b.items() if k not in ("captions", "selected", "lyrics")}
-            if not b.get("fertig"):                      # v3.0: „nicht schneiden“ sagt nichts über Look und Schnitt des nächsten Videos
+            if not b.get("fertig"):                      # v3.1: „nicht schneiden“ sagt nichts über Look und Schnitt des nächsten Videos
                 c["last"] = zuletzt
                 save_json(CFG, c)
             j = Job(b)
@@ -900,7 +901,9 @@ class H(BaseHTTPRequestHandler):
             try:
                 r = align_lines(sg.get("id"), float(sg.get("start") or 0), float(sg.get("end") or 0), (b.get("lines") or [])[:200],
                                 b.get("lang") or None, bool(b.get("quiet")))
-                self.send_json({"lines": r})
+                if not b.get("quiet") and not wann_da():
+                    wann_start()
+                self.send_json(dict(r, wann=wann_da(), laedt=WANN["pct"] if WANN["state"] == "laedt" else None))
             except UserError as e:
                 self.send_json({"error": str(e)})
             except Exception as e:  # noqa
@@ -996,7 +999,11 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
+            if b.get("timing") in ("auto", "alt"):       # v2.97: genaues Timing an/aus
+                c["timing"] = b["timing"]
+                save_json(CFG, c)
+                wann_start()
+            self.send_json({"timing": c.get("timing") or "auto", "wann": dict(WANN, da=wann_da()), "mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
                             "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
         elif u.path == "/api/stimme_weg":
             stimme_weg(b.get("id") or "")

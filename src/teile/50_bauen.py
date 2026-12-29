@@ -408,7 +408,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             grades, ng = match_grades(picks)
             if ng:
                 job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
-        for i, p in enumerate(picks):                        # v3.0: behaltene Clips sehen genauso aus wie vorher
+        for i, p in enumerate(picks):                        # v3.1: behaltene Clips sehen genauso aus wie vorher
             if p.get("keep") and "kgr" in p:
                 grades[i], pans[i] = p["kgr"], p.get("kpan") or 0
     ntr = sum(1 for t in trans if t)

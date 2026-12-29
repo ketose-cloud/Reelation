@@ -10,8 +10,8 @@ function spaceKey(){
  if(song)playSong()}
 
 /* ---------- Was machst du? ----------
-   v3.0: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
-const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],capsFor='',capFont='anton';
+   v3.1: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
+const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],WGEN=1,capsFor='',capFont='anton';
 function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig')){fvLage(t==='fertig');$('txGo').textContent=txGoN()}if(k0!==capKey())capLoad();
  recapUI();document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
 const txGoN=()=>TAB==='fertig'?'Text aus dem Video erkennen':'Text aus dem Ausschnitt erkennen';

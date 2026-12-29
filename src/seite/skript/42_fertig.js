@@ -1,4 +1,4 @@
-/* ---------- v3.0: Fertiges Video, nicht schneiden ----------
+/* ---------- v3.1: Fertiges Video, nicht schneiden ----------
    Ein Video, das schon fertig ist (Bildschirmaufnahme mit Webcam): Bild, Ton und Länge bleiben. Der Ton ist zugleich der „Song“ für Text und Timing,
    deshalb gehören Song und Zeilen getrennt gemerkt – beim Wechsel zwischen beiden Wegen tauscht fvLage() sie aus. */
 let FV=null,fvNr=0;const fvAlt={};

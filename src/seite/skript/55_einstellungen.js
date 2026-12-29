@@ -5,7 +5,10 @@ function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.
  else s+='Noch nicht getestet – passiert von selbst.';
  const g=r.modell;if(g&&g.words)s+=' Großes Sprachmodell: '+g.err_on+' statt '+g.err_off+' Wörter falsch → '+(g.on?'wird benutzt.':'bleibt aus.');
  if(r.tune&&r.tune.state==='running')s+=' · Läuft gerade im Hintergrund: '+(r.tune.msg||'…');if(r.fail)s+=' · Test ging zuletzt nicht: '+r.fail;return s}
-async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
+async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;timUI(r);$('sepInfo').textContent=sepText(r)}
+// v2.97: genaues Timing (eigenes Modell) oder der Weg von vorher
+function timUI(r){$('timMode').value=r.timing;const w=r.wann;$('timInfo').textContent=r.timing==='alt'?'Wie bis Version 2.96.':w.da?'Bereit.':w.state==='laedt'?'Lädt einmalig 355 MB: '+w.pct+' %. Bis dahin wie bisher.':w.state==='fehler'?'Laden ging nicht, bis dahin wie bisher. Beim nächsten Start versucht er es wieder.':'Lädt einmalig 355 MB, bis dahin wie bisher.'}
+$('timMode').onchange=async e=>{timUI(await api('/api/sep',{timing:e.target.value}));ev('click',{label:'Text-Timing',v:e.target.value})};
 $('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
 $('sepTest').onclick=async()=>{const b=$('sepTest');b.disabled=true;$('sepMsg').textContent='Startet … (dauert ein paar Minuten)';
  const r=await api('/api/septest',{});if(r.error){$('sepMsg').textContent=r.error;b.disabled=false;return}ev('click',{label:'Stimm-Test'});

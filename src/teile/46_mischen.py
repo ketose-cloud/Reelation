@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Neu mischen (v3.0)
+# ---------------------------------------------------------------- Neu mischen (v3.1)
 # „Neu mischen“ soll deutlich etwas anderes bringen, und was du behalten willst, bleibt genau da stehen, wo es ist. Bis v2.98 führte jeder Entwurf die
 # Clips in derselben Reihenfolge ein; bei „Ruhig“ lag deshalb in 80 % der Zeit wieder derselbe Clip an derselben Stelle.
 MIX_ANDERS = 6.0

@@ -147,7 +147,7 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
                     pass
                 if l.get("m"):
                     n_["m"] = 1
-                if l.get("a") in (1, 2):                  # v2.53: Wörter liegen auf der Stimme
+                if l.get("a") in (1, 2, 3):               # v2.53: Wörter liegen auf der Stimme (3 = genau, v2.97)
                     n_["a"] = l["a"]
                 if l.get("q"):                            # v2.56: Nummern der unsicheren Wörter
                     n_["q"] = [int(x) for x in l["q"][:40] if str(x).isdigit()]

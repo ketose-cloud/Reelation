@@ -1,4 +1,4 @@
-# ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.0)
+# ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.1)
 # Für Aufnahmen, die schon fertig sind (Bildschirmaufnahme mit Webcam zum Beispiel): Bild, Ton und Länge bleiben, dazu kommen nur Text, Effekte und
 # Look. Das Rezept hat eine einzige Einstellung über das ganze Video, deshalb laufen Look, Effekte, Text und Verlauf wie bei jedem anderen Video.
 FERTIG_MAX = 600.0

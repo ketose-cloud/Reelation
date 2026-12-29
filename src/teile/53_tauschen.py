@@ -77,7 +77,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     """ffmpeg-Angaben für Einstellung i – dieselben fürs Video und für die Vorschläge."""
     trans, _, ramps, pans, grades = plan
     rnd, L = stueck_rnd(*(p.get("rz") or (seed, i))), p["L"]
-    if p.get("ganz"):                                    # v3.0: fertiges Video – kein Schnitt, keine Kamera, nur der Look
+    if p.get("ganz"):                                    # v3.1: fertiges Video – kein Schnitt, keine Kamera, nur der Look
         vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
                       + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
         return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",

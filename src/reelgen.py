@@ -49,17 +49,22 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.0"
+VERSION = "3.1"
 
 
 CHANGELOG = [
-    ("3.0", ["Neuer Ablauf: Vorne wählst du, was du machst, dein Format und ob Text drauf soll. Schnitt, Effekte, Text und Look sind danach getrennt, und was du an einem änderst, lässt die anderen in Ruhe",
+    ("3.1", ["Neuer Ablauf: Vorne wählst du, was du machst, dein Format und ob Text drauf soll. Schnitt, Effekte, Text und Look sind danach getrennt, und was du an einem änderst, lässt die anderen in Ruhe",
              "Schnitt: Tippe einen Clip an, um ihn zu behalten, zu tauschen oder zu verschieben. „Rest neu mischen“ ändert nur, was du nicht behalten hast, und „Alten Schnitt zurückholen“ macht es rückgängig",
              "Effekte antippen und setzen: auf einen Übergang, einen ganzen Clip, an den Anfang oder ans Ende, in drei Stärken. Neu zum Setzen: Zoom-Punch, Blitz, Licht-Leck, Reißschwenk, Zoom, Unschärfe und Glitch",
              "Nichts passiert mehr von selbst: Reelation schlägt höchstens drei schlichte Übergänge vor. Mit „Keine Effekte“ kommt ein sauberer Schnitt",
              "Fertiges Video, zum Beispiel eine Bildschirmaufnahme: reinziehen, Text und Look drauf, geschnitten wird nichts",
              "Gestaucht ist jetzt ein 16:9-Video, das du am Ende mit einem Tipp stauchst, mit oder ohne Text",
              "Das Tempo macht wirklich einen Unterschied: „Ruhig“, „Normal“ und „Schnell“ liegen deutlich weiter auseinander"]),
+    ("3.0", ["Text-Timing neu, für alle Text-Stile: Die App hört jetzt jeden Laut im Song einzeln und legt die Wörter genau darauf. Dafür lädt sie einmal 355 MB im Hintergrund",
+             "„Timing neu“ setzt Zeilen jetzt wirklich neu. Ein zweiter Druck legt auch die Zeilen neu, die du selbst verschoben hast",
+             "Songs, deren Text du schon gespeichert hast, bekommen das neue Timing beim Öffnen. Deine Wörter und deine Zeilen bleiben",
+             "Gefällt es dir nicht: Einstellungen → Text-Timing → „Wie früher“",
+             "Wo kaum gesungen wird, steht nicht mehr einfach „Musik“ als Text da"]),
     ("2.99", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
               "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
               "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),
@@ -3614,7 +3619,7 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         look = rnd.choice(MIX_LOOKS)
     lowres = lambda d: "scale=%d:%d,scale=%d:%d" % (even(W / d), even(H / d), W, H)
     L = {
-        "orig": ["null"],                                   # v3.0: gar nichts drüber
+        "orig": ["null"],                                   # v3.1: gar nichts drüber
         "clean": ["eq=saturation=1.08:contrast=1.03"],
         "roh": [lowres(2.6), "gblur=sigma=0.6", "rgbashift=rh=-2:bh=2",
                 "eq=saturation=1.22:contrast=1.06:brightness=0.01", "noise=alls=12:allf=t+u", "vignette=PI/4.5"],
@@ -4747,7 +4752,7 @@ def hook_lengths(lengths, bar, drop=0):
 SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
 READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
 SPLIT_P = {"mid": 0.55, "flow": 0.12, "burst": 0.85}
-SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.0: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
+SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.1: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
 SCENE_MIN = {"burst": 1.0}                               # „Schnell“ darf nach dem ersten Auftritt unter READ_MIN
 
 
@@ -5527,7 +5532,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
     t0, cands = time.time(), []
     for k in range(n):
         r_ = random.Random(rnd.random())
-        reihe = mix_reihe(sources, r_) if alt else sources       # v3.0: Neu mischen führt die Clips in anderer Reihenfolge ein
+        reihe = mix_reihe(sources, r_) if alt else sources       # v3.1: Neu mischen führt die Clips in anderer Reihenfolge ein
         pk = snap_to_beats(plan_picks(reihe, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
@@ -6605,7 +6610,7 @@ def accent_filters(cur, acc, W, H, total, look):
     return fc, out
 
 
-# ---------------------------------------------------------------- Neu mischen (v3.0)
+# ---------------------------------------------------------------- Neu mischen (v3.1)
 # „Neu mischen“ soll deutlich etwas anderes bringen, und was du behalten willst, bleibt genau da stehen, wo es ist. Bis v2.98 führte jeder Entwurf die
 # Clips in derselben Reihenfolge ein; bei „Ruhig“ lag deshalb in 80 % der Zeit wieder derselbe Clip an derselben Stelle.
 MIX_ANDERS = 6.0
@@ -7193,7 +7198,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             grades, ng = match_grades(picks)
             if ng:
                 job.say("  Farben angeglichen: %d von %d Einstellungen (Weißabgleich, Helligkeit, Kontrast)%s" % (ng, len(picks), tag))
-        for i, p in enumerate(picks):                        # v3.0: behaltene Clips sehen genauso aus wie vorher
+        for i, p in enumerate(picks):                        # v3.1: behaltene Clips sehen genauso aus wie vorher
             if p.get("keep") and "kgr" in p:
                 grades[i], pans[i] = p["kgr"], p.get("kpan") or 0
     ntr = sum(1 for t in trans if t)
@@ -7578,7 +7583,7 @@ def relook(job):
     fresh = remix or (newcut in CUTS and newcut != cut)     # neuer Schnitt → neue Clips, neue Übergänge, neue Kamera
     fest = []
     if fresh and not o.get("fertig"):
-        einer = o.get("mode") == "eins"                  # v3.0: ein Clip = andere Stelle daraus
+        einer = o.get("mode") == "eins"                  # v3.1: ein Clip = andere Stelle daraus
         if einer:
             fx = "off"
         else:
@@ -8002,7 +8007,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     """ffmpeg-Angaben für Einstellung i – dieselben fürs Video und für die Vorschläge."""
     trans, _, ramps, pans, grades = plan
     rnd, L = stueck_rnd(*(p.get("rz") or (seed, i))), p["L"]
-    if p.get("ganz"):                                    # v3.0: fertiges Video – kein Schnitt, keine Kamera, nur der Look
+    if p.get("ganz"):                                    # v3.1: fertiges Video – kein Schnitt, keine Kamera, nur der Look
         vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
                       + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
         return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
@@ -10638,7 +10643,7 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
     return {"img": aus}
 
 
-# ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.0)
+# ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.1)
 # Für Aufnahmen, die schon fertig sind (Bildschirmaufnahme mit Webcam zum Beispiel): Bild, Ton und Länge bleiben, dazu kommen nur Text, Effekte und
 # Look. Das Rezept hat eine einzige Einstellung über das ganze Video, deshalb laufen Look, Effekte, Text und Verlauf wie bei jedem anderen Video.
 FERTIG_MAX = 600.0
@@ -10688,6 +10693,7 @@ def hat_ton(path):
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
+HALLU_GANZ = re.compile(r"^\W*(musik|music|applaus|applause|instrumental)\W*$", re.I)   # v2.97: steht so allein da, wenn kaum Stimme zu hören ist
 WHISPER_MODELS = {}
 
 
@@ -11263,7 +11269,7 @@ def _asr_words(model, audio, lang, prompt, kw, length):
                                   condition_on_previous_text=False, initial_prompt=prompt or None, **kw)
     words = []
     for sg in segs:
-        if HALLU.search(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
+        if HALLU.search(sg.text or "") or HALLU_GANZ.match(sg.text or "") or (getattr(sg, "no_speech_prob", 0) > 0.75 and sg.avg_logprob < -0.9):
             continue
         sw = [w for w in (sg.words or []) if (w.word or "").strip()]
         if sw and sum(junk_word(w.word) for w in sw) > 0.4 * len(sw):
@@ -11502,16 +11508,15 @@ def drop_loops(words):
 
 
 def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
-    """Zeilen aus dem Editor [{t, s, e, w?}] → je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …]. only_loaded: nur, wenn das Sprachmodell
+    """Zeilen aus dem Editor [{t, s, e, w?}] → {lines: je Zeile die Wörter mit neuen Zeiten [[{w, s, e, p}], …], genau: v2.97, vom Timing-Modell}. only_loaded: nur, wenn das Sprachmodell
     schon auf dem Mac liegt (kein Download von selbst). m = Anfang und Ende stehen fest, nur die Wörter darin suchen ihren Platz."""
     path = os.path.join(SONGS, os.path.basename(str(sid or "")))
     if not os.path.isfile(path):
         raise UserError("Song nicht gefunden.")
     name = "large-v3-turbo" if "large-v3-turbo" in WHISPER_MODELS or not WHISPER_MODELS and whisper_wahl() != GROSS else next(iter(WHISPER_MODELS), GROSS)
-    if only_loaded and not whisper_da(name):
-        return None
+    if only_loaded and not whisper_da(name) and not wann_da():
+        return {"lines": None}
     t0 = time.time()
-    fw = lazy_import("faster_whisper", ["faster-whisper"])
     length, words, cnt = end - start, [], []
     for l in lines:
         ws = [w for w in str(l.get("t") or "").replace("/", " ").split() if w]
@@ -11520,9 +11525,34 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
         words += [{"w": w, "s": a + k * step, "e": a + (k + 1) * step} for k, w in enumerate(ws)]
         cnt.append(len(ws))
     if not words:
-        return []
+        return {"lines": []}
     audio = asr_audio(path, start, end)
-    model = get_whisper(fw, name, lambda *a: None)
+    k = 0
+    for l, n in zip(lines, cnt):                          # selbst gesetzte Zeile: ihre Wörter dürfen nur darin liegen
+        if l.get("m"):
+            for w in words[k:k + n]:
+                w["von"], w["bis"] = float(l.get("s") or 0) - 0.1, float(l.get("e") or 0)
+        k += n
+    genau = wann_woerter(audio, words, length)
+    if genau:
+        out, k = [], 0
+        sh = timing_shift(neu=True)
+        fest = [i for i, l in enumerate(lines) for _ in range(cnt[i]) if l.get("m")]
+        frei = shift_words(genau, sh, length) if sh else genau
+        for i, n in enumerate(cnt):
+            g = genau[k:k + n] if lines[i].get("m") else frei[k:k + n]
+            if lines[i].get("m") and g and sum(w["p"] for w in g) < 0.2 * n:   # steht nicht auf der Stimme → gleichmäßig nach Wortlänge
+                g = zeile_gleich(g, float(lines[i]["s"]), float(lines[i]["e"]))
+            out.append([{"w": w["w"], "s": round(w["s"], 3), "e": round(w["e"], 3), "p": w.get("p", 0)} for w in g])
+            k += n
+        logline("TIMING NEU (genau%s): %d Zeilen, %d Wörter in %.1f s%s – %s" % (", von selbst" if only_loaded else "", len(lines), len(words), time.time() - t0,
+                ", %d selbst gesetzt" % len(set(fest)) if fest else "", " ".join("%s@%.2f" % (w["w"], w["s"]) for g in out for w in g)[:900]))
+        return {"lines": out, "genau": True}
+    if only_loaded and not whisper_da(name):
+        return {"lines": None}
+    for w in words:
+        w.pop("von", None), w.pop("bis", None)
+    model = get_whisper(lazy_import("faster_whisper", ["faster-whisper"]), name, lambda *a: None)
     words = onset_fix(align_words(model, audio, words, length, lang), voice_curve(audio))
     sh = timing_shift()
     if sh:
@@ -11550,7 +11580,7 @@ def align_lines(sid, start, end, lines, lang=None, only_loaded=False):
             out[i] = g
     logline("TIMING NEU%s: %d Zeilen, %d Wörter in %.1f s – %s" % (" (von selbst%s)" % (", %d Zeilen in sich" % len(nah) if nah else "") if only_loaded else "", len(lines), len(words), time.time() - t0,
             " ".join("%s@%.2f" % (w["w"], w["s"]) for g in out for w in g)[:900]))
-    return out
+    return {"lines": out}
 
 
 def whisper_ort(name):
@@ -11565,6 +11595,16 @@ def whisper_ort(name):
 
 def whisper_da(name):
     return name in WHISPER_MODELS or bool(whisper_ort(name))
+
+
+def zeile_gleich(words, s, e):
+    """Wörter gleichmäßig nach ihrer Länge über die Zeile verteilt."""
+    ln = [len(w["w"]) + 2.0 for w in words]
+    t, k, out = s, (e - s) / max(1.0, sum(ln)), []
+    for w, n in zip(words, ln):
+        out.append({"w": w["w"], "s": round(t, 3), "e": round(t + n * k, 3), "p": max(0.2, w.get("p", 0))})
+        t += n * k
+    return out
 
 
 def align_inside(model, audio, items, lang=None):
@@ -11680,17 +11720,19 @@ def transcribe(job):
         n0 = len(words)
         words = align_lyrics(tidy_words(gate_words(words, voice) if voice else words), lyrics)
         job.say("Mit deinem Songtext abgeglichen (%d → %d Wörter)" % (n0, len(words)))
+    genau = None
     try:                                                  # v2.49/v2.52: echte Zeit je Wort, Pausen gehören nicht zum nächsten Wort
         if words:
             p_ = [w.get("p") for w in words]
-            words = onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
+            genau = wann_woerter(audio, words, end - start)
+            words = genau or onset_fix(align_words(model, audio, words, end - start, getattr(info, "language", None)), voice_curve(audio))
             for w, p in zip(words, p_):
                 if p is not None:
                     w["p"] = p
     except Exception as e:  # noqa
         logline("Ausrichten ging nicht: %r" % e)
         words = tidy_words(gate_words(words, voice) if voice else words)
-    sh = timing_shift(learn_now=True)
+    sh = timing_shift(learn_now=True, neu=bool(genau))
     if sh and words:                                     # v2.22: aus deinen Zeitleisten-Korrekturen gelernt
         words = shift_words(words, sh, end - start)
         job.say("Timing nach deinen Korrekturen: Zeilen %+.2f s%s" % (sh["start"], (", Zeilenende +%.2f s" % sh["tail"]) if sh["tail"] > 0.04 else ""))
@@ -11702,7 +11744,7 @@ def transcribe(job):
                 % (round(100 * w_), " (mit Stimm-Trennung, ohne wären es %d %%)" % round(100 * t_["wer_off"]) if use_sep else ""))
     job.say("%d Wörter erkannt (Sprache: %s)" % (len(words), getattr(info, "language", "?")), 100)
     logline("TEXT ERKANNT: " + " ".join("%s@%.2f-%.2f" % (w["w"], w["s"], w["e"]) for w in words)[:1500])
-    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or []}
+    job.result = {"words": words, "lang": getattr(info, "language", ""), "voice": voice or [], "genau": bool(genau)}
 
 
 # v2.22 – Bericht 10.12. 21:58: „die Texterkennung trifft nicht richtig, wann ich das sage“. Im Log: fast jede von Hand
@@ -11711,17 +11753,23 @@ def transcribe(job):
 _TL_RE = re.compile(r"^(.*?)\s+(-?[\d.]+)–(-?[\d.]+) → (-?[\d.]+)–(-?[\d.]+)\s*$")
 
 
-def timing_shift(learn_now=False):
+def timing_shift(learn_now=False, neu=False):
     """Was du nach der Erkennung noch verschiebst → Vorlauf für die nächste. v2.52: neu ab dem Stand, seit dem die Anfänge selbst stimmen
     (ASR_BIAS); vorher wurden alte Korrekturen aus der Zeit der zu frühen Wörter immer wieder mitgezählt, und die gemeinsame Grenze zweier
-    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu."""
+    Zeilen („Zeitleiste Grenze“ – so schiebst du fast immer) gar nicht. Jede neue Erkennung (learn_now) nimmt die halbe übrige Abweichung dazu.
+    neu (v2.97): Zeiten aus dem Timing-Modell – die haben ihren eigenen, zuerst leeren Vorlauf."""
+    fach = "tshift3" if neu else "tshift2"
     c = load_json(CFG, {})
-    t = c.get("tshift2")
+    t = c.get(fach)
     now = time.strftime("%Y-%m-%d %H:%M:%S")          # gleiches Format wie die Zeit im Lern-Log → als Text vergleichbar
-    if not t:
+    if not t and neu:
+        t = {"start": 0.0, "tail": (c.get("tshift2") or {}).get("tail", 0), "ab": now, "n": 0}
+        c[fach] = t
+        save_json(CFG, c)
+    elif not t:
         old = timing_shift_alt() or {"start": 0, "tail": 0}
         t = {"start": round(max(0.0, old["start"] - ASR_BIAS), 3), "tail": old["tail"], "ab": now, "n": 0}
-        c["tshift2"] = t
+        c[fach] = t
         save_json(CFG, c)
     elif learn_now:
         first, last = {}, {}
@@ -11739,7 +11787,7 @@ def timing_shift(learn_now=False):
         d = sorted(last[k] - first[k] for k in first if abs(last[k] - first[k]) < 1.0)
         if len(d) >= 6:
             t = dict(t, start=round(max(-0.2, min(0.3, t["start"] + 0.5 * d[len(d) // 2])), 3), ab=now, n=t.get("n", 0) + len(d))
-            c["tshift2"] = t
+            c[fach] = t
             save_json(CFG, c)
             logline("TIMING GELERNT: %d Korrekturen, Mitte %+.2f s → Vorlauf %+.2f s" % (len(d), d[len(d) // 2], t["start"]))
     return None if abs(t["start"]) < 0.02 and t["tail"] < 0.05 else {"start": t["start"], "tail": t["tail"], "n": t.get("n", 0)}
@@ -11850,6 +11898,215 @@ def run_transcribe(job):
         logline(traceback.format_exc())
         job.state, job.error = "error", "Spracherkennung fehlgeschlagen: %s" % e
     logline("ERKENNUNG: " + (job.error or "ok"))
+
+
+# v2.97 – „was ich sage, muss erlernt werden, aber das Timing, wann ich welche Wörter sage – das muss doch machbar sein“: Whisper weiß, WAS gesagt
+# wird, legt die Wörter aber nur grob auf den Ton (nachgemessen an drei Songs: jedes achte Wort > 0,1 s daneben, einzelne über 2 s). Deshalb sucht ein
+# zweites Modell nur noch das WANN: wav2vec2 hört alle 20 ms, welcher Buchstabe gerade klingt, und der Text wird Buchstabe für Buchstabe darauf gelegt
+# (CTC-Ausrichtung). Läuft über onnxruntime (kommt mit faster-whisper), braucht kein PyTorch. Fehlt es, bleibt alles beim Weg über Whisper.
+WANN_URL = "https://huggingface.co/XDcobra/wav2vec2-large-xlsr-53-german-ONNX/resolve/1de8b499976baa5439b5c106cbd163d649dbe3fa/onnx/model_int8.onnx"
+WANN_SHA = "a74afc1e10c281c2a9689c6202bf2929edffba9ebb98b45b36be98202c4e0605"
+WANN_GROSS = 355013126                                   # Bytes; Apache-2.0
+WANN_ABC = dict({c: i + 7 for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")}, **{"'": 5, "ä": 33, "ö": 36, "ü": 37, "í": 34, "ó": 35})
+WANN = {"state": "", "pct": 0}
+WANN_SICHER = 0.38                                       # darunter passt der Text nicht zu dem, was zu hören ist
+_WANN_SES, _WANN_LOCK, _WANN_LAD = [], threading.Lock(), threading.Lock()
+
+
+def wann_pfad():
+    return os.path.join(MODELS, "wann-de-int8.onnx")
+
+
+def wann_an():
+    """Darf das genaue Timing benutzt werden? (Einstellungen → „Text-Timing“)"""
+    return load_json(CFG, {}).get("timing") != "alt"
+
+
+def wann_da():
+    try:
+        return wann_an() and os.path.getsize(wann_pfad()) == WANN_GROSS
+    except OSError:
+        return False
+
+
+def wann_laden():
+    """Modell einmalig holen (355 MB). Geht es schief, bleibt der alte Weg, der nächste Start versucht es wieder."""
+    if not _WANN_LAD.acquire(blocking=False):
+        return
+    ziel = wann_pfad() + ".part"
+    try:
+        if not wann_an() or wann_da():
+            return
+        import hashlib
+        WANN.update(state="laedt", pct=0)
+        os.makedirs(MODELS, exist_ok=True)
+        h, n = hashlib.sha256(), 0
+        req = urllib.request.Request(WANN_URL, headers={"User-Agent": user_agent()})
+        with urllib.request.urlopen(req, timeout=60, context=SSLCTX) as r, open(ziel, "wb") as f:
+            while True:
+                b = r.read(1 << 20)
+                if not b:
+                    break
+                f.write(b)
+                h.update(b)
+                n += len(b)
+                WANN["pct"] = min(99, int(100 * n / WANN_GROSS))
+                if not wann_an():                        # inzwischen abgeschaltet
+                    raise UserError("abgeschaltet")
+        if h.hexdigest() != WANN_SHA:
+            raise UserError("Datei unvollständig (%d MB)" % (n >> 20))
+        os.replace(ziel, wann_pfad())
+        WANN.update(state="da", pct=100)
+        logline("TIMING-MODELL geladen")
+    except Exception as e:  # noqa
+        WANN.update(state="fehler", pct=0)
+        logline("TIMING-MODELL nicht geladen (%s) – Timing läuft wie bisher" % str(e)[:200])
+        try:
+            os.remove(ziel)
+        except OSError:
+            pass
+    finally:
+        _WANN_LAD.release()
+
+
+def wann_start():
+    """Im Hintergrund holen – nur bei dem, der die Spracherkennung schon benutzt (Whisper liegt auf dem Mac)."""
+    if wann_an() and not wann_da() and any(whisper_da(n) for n in ("large-v3-turbo", GROSS, "medium", "small")):
+        threading.Thread(target=wann_laden, daemon=True).start()
+
+
+def zahl_wort(n):
+    """Zahlen so, wie man sie sagt: 300 → dreihundert (für die Buchstaben-Suche)."""
+    ein = "null ein zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn".split()
+    if n < 20:
+        return "eins" if n == 1 else ein[n]
+    if n < 100:
+        z = "zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig".split()[n // 10 - 2]
+        return (ein[n % 10] + "und" if n % 10 else "") + z
+    if n < 1000:
+        return ein[n // 100] + "hundert" + (zahl_wort(n % 100) if n % 100 else "")
+    if n < 1000000:
+        t = n // 1000
+        return ("ein" if t == 1 else zahl_wort(t)) + "tausend" + (zahl_wort(n % 1000) if n % 1000 else "")
+    return ""
+
+
+def wann_buchstaben(w):
+    """Buchstaben eines Worts, wie das Modell sie kennt. Leer = kein Laut (reine Zeichen)."""
+    w = re.sub(r"\d{1,6}", lambda m: zahl_wort(int(m.group())), w.lower().replace("’", "'"))
+    w = w.replace("ß", "ss").replace("&", "und")
+    out = []
+    for c in w:
+        if c not in WANN_ABC:                            # é → e, ñ → n …
+            import unicodedata
+            c = unicodedata.normalize("NFD", c)[0]
+        if c in WANN_ABC:
+            out.append(WANN_ABC[c])
+    return out if any(i != 5 for i in out) else []
+
+
+def wann_hoeren(audio):
+    """Ton (16 kHz) → je 20 ms die Log-Wahrscheinlichkeit jedes Buchstabens. Lange Stellen in Stücken mit Überlappung."""
+    import numpy as np
+    with _WANN_LOCK:
+        if not _WANN_SES:
+            ort = lazy_import("onnxruntime", ["onnxruntime"])
+            _WANN_SES.append(ort.InferenceSession(wann_pfad(), providers=["CPUExecutionProvider"]))
+        ses, teile, n, rand, i = _WANN_SES[0], [], 25 * 50, 50, 0
+        soll = max(1, len(audio) // 320)
+        while i < soll:                                  # Zählung in 20-ms-Schritten (320 Werte)
+            j = min(soll, i + n)
+            if soll - j < 100:
+                j = soll
+            a, b = max(0, i - rand), min(soll, j + rand)
+            x = np.asarray(audio[a * 320:b * 320 + 80], np.float32)
+            x = np.pad(x, (0, max(0, 800 - len(x))))
+            e = ses.run(None, {ses.get_inputs()[0].name: ((x - x.mean()) / (x.std() + 1e-7))[None]})[0][0]
+            e = e - e.max(1, keepdims=True)
+            e = e - np.log(np.exp(e).sum(1, keepdims=True))
+            if len(e) < b - a:                           # das Modell lässt am Ende ein Bild weg
+                e = np.concatenate([e, np.repeat(e[-1:], b - a - len(e), 0)])
+            teile.append(e[i - a:j - a])
+            i = j
+    return np.concatenate(teile)
+
+
+def wann_legen(e, words, lead=0.3):
+    """Wörter [{w, s, e, von?, bis?}] der Reihe nach auf die Buchstaben-Kurve e legen (Viterbi). Zwischen zwei Wörtern darf Beliebiges klingen
+    (Ad-libs, was nicht im Text steht). s/e = ungefähre Lage: zieht nur leicht, damit bei einer Hook die richtige Wiederholung gewinnt.
+    von/bis = Wort muss dort liegen (selbst gesetzte Zeile). Zurück: dieselben Wörter mit s, e, p – oder None, wenn der Platz nicht reicht."""
+    import numpy as np
+    T, tok, own = len(e), [], []
+    for i, w in enumerate(words):
+        for c in wann_buchstaben(w["w"]) or [-1]:        # -1 = irgendein Laut
+            tok.append(c)
+            own.append(i)
+    if not tok or T < len(tok) + 2:
+        return None
+    ee = np.concatenate([e, np.maximum(e[:, 5:].max(1), -9)[:, None] - 0.7], 1)
+    S = 2 * len(tok) + 1
+    st = np.zeros(S, int)
+    st[1::2] = tok
+    em, frei = ee[:, st], e[:, 1:].max(1) - 1.0
+    for k in range(0, S, 2):
+        if k == 0 or k == S - 1 or own[k // 2] != own[k // 2 - 1]:
+            em[:, k] = np.maximum(em[:, k], frei)
+    t = np.arange(T) * 0.02 - lead
+    own_ = np.array(own)
+    for i, w in enumerate(words):
+        a, b = w["s"] - 1.0, w["e"] + 1.0
+        m = np.minimum(2.0, 0.4 * np.maximum(0, np.maximum(a - t, t - b)))
+        if w.get("von") is not None:
+            m = m + 60.0 * ((t < w["von"]) | (t > w["bis"]))
+        em[:, 2 * np.where(own_ == i)[0] + 1] -= m[:, None]
+    D = np.full(S, -1e9)
+    D[0], D[1] = em[0, 0], em[0, 1]
+    B = np.zeros((T, S), np.int8)
+    skip = np.zeros(S, bool)
+    skip[3::2] = st[3::2] != st[1:-2:2]
+    for q in range(1, T):
+        b_ = np.concatenate([[-1e9], D[:-1]])
+        c_ = np.where(skip, np.concatenate([[-1e9, -1e9], D[:-2]]), -1e9)
+        j = np.where(b_ > D, 1, 0)
+        D = np.maximum(D, b_)
+        j = np.where(c_ > D, 2, j)
+        D = np.maximum(D, c_) + em[q]
+        B[q] = j
+    k, pfad = (S - 1 if D[S - 1] > D[S - 2] else S - 2), np.zeros(T, int)
+    for q in range(T - 1, -1, -1):
+        pfad[q] = k
+        k -= int(B[q, k])
+    out = []
+    for i, w in enumerate(words):
+        f = np.where((pfad % 2 == 1) & (own_[np.minimum(pfad // 2, len(own) - 1)] == i))[0]
+        if not len(f):
+            return None
+        o = {k_: v for k_, v in w.items() if k_ not in ("von", "bis")}
+        p = float(np.exp(ee[f, st[pfad[f]]]).mean())
+        out.append(dict(o, s=float(f[0] * 0.02 - lead), e=float((f[-1] + 1) * 0.02 - lead), p=round(p, 2)))
+    return out
+
+
+def wann_woerter(audio, words, length):
+    """Die genauen Zeiten: Wörter mit ungefähren Zeiten → mit echten. None = Modell fehlt oder Text passt nicht → Aufrufer nimmt den alten Weg."""
+    if not words or not wann_da():
+        return None
+    try:
+        alt = [w["e"] for w in words]
+        got = wann_legen(wann_hoeren(audio), words)
+    except Exception as e:  # noqa
+        logline("TIMING-MODELL ging nicht: %r" % e)
+        return None
+    if not got or sum(w["p"] for w in got) / len(got) < WANN_SICHER:
+        logline("TIMING-MODELL: Text und Ton passen nicht zusammen – alter Weg")
+        return None
+    for i, w in enumerate(got):
+        nx = got[i + 1]["s"] if i + 1 < len(got) else length
+        # Buchstaben klingen nach (gezogenes Wort): Whisper kennt das Ende besser, aber nie bis ins nächste Wort
+        w["e"] = min(max(w["e"] + 0.06, min(alt[i], w["e"] + 0.5)), nx)
+        w["s"] = round(max(0.0, min(w["s"], length - 0.06)), 3)
+        w["e"] = round(max(w["s"] + 0.05, min(w["e"], length)), 3)
+    return got
 
 
 # ---------------------------------------------------------------- Songtext-Gedächtnis
@@ -12001,7 +12258,7 @@ def lyrics_store(sid, start, end, lines, pasted=None, edited=False):
                     pass
                 if l.get("m"):
                     n_["m"] = 1
-                if l.get("a") in (1, 2):                  # v2.53: Wörter liegen auf der Stimme
+                if l.get("a") in (1, 2, 3):               # v2.53: Wörter liegen auf der Stimme (3 = genau, v2.97)
                     n_["a"] = l["a"]
                 if l.get("q"):                            # v2.56: Nummern der unsicheren Wörter
                     n_["q"] = [int(x) for x in l["q"][:40] if str(x).isdigit()]
@@ -14626,7 +14883,7 @@ def _finish_video(video, captions, capstyle, lofi, seed):
     if captions is not None:
         if captions:
             m.pop("captions_aus", None)
-        elif m.get("captions"):                          # v3.0: Text ausschalten wirft die Zeilen nicht weg
+        elif m.get("captions"):                          # v3.1: Text ausschalten wirft die Zeilen nicht weg
             m["captions_aus"] = m["captions"]
         m["captions"] = captions
     if capstyle is not None:
@@ -19231,7 +19488,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 @keyframes lbNeu{from{opacity:0;scale:.985}}
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
 .lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}
-/* ===== v3.0 Startseite: Was machst du? ===== */
+/* ===== v3.1 Startseite: Was machst du? ===== */
 .start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr 1fr;gap:var(--gap);margin-top:20px}
 .stV,.stK{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
 .stV{grid-row:span 2;display:flex;flex-direction:column;gap:18px;min-height:0}.stV.on,.stK.on{border-color:var(--acc)}
@@ -19469,6 +19726,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <p class="hint">Protokoll für Fehlersuche: ~/ReelGenerator/log.txt</p>
 <h3>Updates</h3><p class="hint" id="updInfo">Kommen automatisch.</p>
 <ul class="hint" id="updNews"></ul><div class="btns"><button id="updCheck">🔄 Jetzt nach Updates schauen</button><button class="pri" id="updGo" hidden>⬆ Jetzt neu starten</button></div>
+<h3>Text-Timing</h3><p class="hint" id="timInfo"></p><div class="btns"><select id="timMode"><option value="auto">Genau</option><option value="alt">Wie früher</option></select></div>
 <h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
 <div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
 <button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
@@ -19499,7 +19757,7 @@ const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sq
 
 function sqApply(h,w){sqH=h;sqW=w||1920;vbLayout();
  $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920));sqUI();if(window.exportUI&&last)exportUI()}
-// v3.0 – Stauchen ist ein Schalter neben „Senden“, bei jedem 16:9-Video. An ist er von selbst nur, wenn du mit der Kachel „Gestaucht“ gestartet bist
+// v3.1 – Stauchen ist ein Schalter neben „Senden“, bei jedem 16:9-Video. An ist er von selbst nur, wenn du mit der Kachel „Gestaucht“ gestartet bist
 const sqStark=()=>{const p=sqPref();return p.h&&p.h<1080||p.w<1920?p:{h:408,w:1920}};
 function sqUI(){const an=sqGeht&&(sqH||sqW<1920);$('navSq').hidden=!sqGeht||STEP!=='result'||$('post').hidden;$('sqBox').hidden=!an;document.querySelectorAll('#sqAn button').forEach(b=>b.classList.toggle('on',(b.dataset.v==='1')===!!an))}
 document.querySelectorAll('#sqAn button').forEach(b=>b.onclick=()=>{if(!sqGeht)return;const p=b.dataset.v==='1'?sqStark():{h:0,w:1920};sentF.delete(last);sqApply(p.h,p.w);ev('click',{label:'Stauchen',v:b.dataset.v})});
@@ -20189,7 +20447,7 @@ function songListe(){const zu=!!song&&!slOffen,tech=TAB==='studio',A=tech?LIB:LI
  if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
-/* ---------- v3.0: Behalten, Neu mischen, eine Zeile ändern ----------
+/* ---------- v3.1: Behalten, Neu mischen, eine Zeile ändern ----------
    Clips mit „Behalten“ bleiben beim Mischen genau an ihrer Stelle, mit ihren Effekten; alles andere wird neu verteilt. */
 const PIN=new Map(),pinSet=()=>PIN.get(last)||new Set();
 function pinStart(me){if(!PIN.has(me.f))PIN.set(me.f,new Set(me.shots.filter(s=>s.keep).map(s=>s.k)))}
@@ -20849,8 +21107,8 @@ function spaceKey(){
  if(song)playSong()}
 
 /* ---------- Was machst du? ----------
-   v3.0: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
-const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],capsFor='',capFont='anton';
+   v3.1: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
+const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],WGEN=1,capsFor='',capFont='anton';
 function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig')){fvLage(t==='fertig');$('txGo').textContent=txGoN()}if(k0!==capKey())capLoad();
  recapUI();document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
 const txGoN=()=>TAB==='fertig'?'Text aus dem Video erkennen':'Text aus dem Ausschnitt erkennen';
@@ -20895,7 +21153,7 @@ new MutationObserver(()=>{const has=!!$('caps').children.length;$('txGo').classL
 $('navNext').onclick=()=>{if(STEP==='clips'){if(!$('build').disabled)$('build').click();return}if(TAB==='mini'&&STEP==='rec'){miniGo();return}if(STEP==='studio'){tvGo();return}const n=nachbar(1);if(TAB==='fertig'&&n&&n[0]==='result'){fertigGo();return}if(n)goStep(n[0])};
 function openSheet(w){$('sheet').hidden=false;$('sheetRecent').hidden=w!=='recent';$('sheetSettings').hidden=w!=='settings';$('sheetLearn').hidden=w!=='learn';$('sheetStats').hidden=w!=='stats';
  $('sheetTitle').textContent=w==='recent'?'Deine letzten Videos':w==='learn'?'Was ich über dich gelernt habe':w==='stats'?'Statistik':'Einstellungen';$('sheet').querySelector('.sbox').classList.toggle('wide',w==='stats');if(w==='recent')recent();else if(w==='learn')learn();else if(w==='stats')statsLoad();else appInfo()}
-/* ---------- v3.0: Startseite ----------
+/* ---------- v3.1: Startseite ----------
    Erst was du machst, dann das Format. Text ist kein eigener Weg mehr, sondern ein Schalter: geht in jedem Format, auch gestaucht. */
 const VFMTS=[['reel','9:16',9/16,'Reel'],['p45','4:5',0.8,'Feed'],['square','1:1',1,'Quadrat'],['l54','5:4',1.25,'Quer'],['landscape','16:9',16/9,'Breit'],['l43','4:3',4/3,'Retro'],['w219','21:9',21/9,'Kino'],['squash','Gestaucht',16/9,'16:9, flach']];
 let VFMT='p45';try{const v=localStorage.getItem('vfmt');if(VFMTS.some(x=>x[0]===v))VFMT=v}catch(e){}
@@ -20923,7 +21181,7 @@ new ResizeObserver(()=>startBild()).observe($('stPrev').parentNode);
 let FXV=1;try{FXV=localStorage.getItem('fxVor')==='0'?0:1}catch(e){}
 function fxVorUI(){document.querySelectorAll('#fxVor button').forEach(b=>b.classList.toggle('on',+b.dataset.v===FXV))}
 document.querySelectorAll('#fxVor button').forEach(b=>b.onclick=()=>{FXV=+b.dataset.v;try{localStorage.setItem('fxVor',FXV)}catch(e){}ev('click',{label:'Übergänge',v:FXV});fxVorUI()});fxVorUI();
-/* ---------- v3.0: Fertiges Video, nicht schneiden ----------
+/* ---------- v3.1: Fertiges Video, nicht schneiden ----------
    Ein Video, das schon fertig ist (Bildschirmaufnahme mit Webcam): Bild, Ton und Länge bleiben. Der Ton ist zugleich der „Song“ für Text und Timing,
    deshalb gehören Song und Zeilen getrennt gemerkt – beim Wechsel zwischen beiden Wegen tauscht fvLage() sie aus. */
 let FV=null,fvNr=0;const fvAlt={};
@@ -21079,7 +21337,10 @@ function sepText(r){const t=r.test;let s=(r.active?'Gerade AN':'Gerade AUS')+(r.
  else s+='Noch nicht getestet – passiert von selbst.';
  const g=r.modell;if(g&&g.words)s+=' Großes Sprachmodell: '+g.err_on+' statt '+g.err_off+' Wörter falsch → '+(g.on?'wird benutzt.':'bleibt aus.');
  if(r.tune&&r.tune.state==='running')s+=' · Läuft gerade im Hintergrund: '+(r.tune.msg||'…');if(r.fail)s+=' · Test ging zuletzt nicht: '+r.fail;return s}
-async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;$('sepInfo').textContent=sepText(r)}
+async function sepInfo(){let r;try{r=await api('/api/sep',{})}catch(e){return}$('sepMode').value=r.mode;timUI(r);$('sepInfo').textContent=sepText(r)}
+// v2.97: genaues Timing (eigenes Modell) oder der Weg von vorher
+function timUI(r){$('timMode').value=r.timing;const w=r.wann;$('timInfo').textContent=r.timing==='alt'?'Wie bis Version 2.96.':w.da?'Bereit.':w.state==='laedt'?'Lädt einmalig 355 MB: '+w.pct+' %. Bis dahin wie bisher.':w.state==='fehler'?'Laden ging nicht, bis dahin wie bisher. Beim nächsten Start versucht er es wieder.':'Lädt einmalig 355 MB, bis dahin wie bisher.'}
+$('timMode').onchange=async e=>{timUI(await api('/api/sep',{timing:e.target.value}));ev('click',{label:'Text-Timing',v:e.target.value})};
 $('sepMode').onchange=async e=>{const r=await api('/api/sep',{mode:e.target.value});$('sepInfo').textContent=sepText(r);ev('click',{label:'Stimme trennen',v:e.target.value})};
 $('sepTest').onclick=async()=>{const b=$('sepTest');b.disabled=true;$('sepMsg').textContent='Startet … (dauert ein paar Minuten)';
  const r=await api('/api/septest',{});if(r.error){$('sepMsg').textContent=r.error;b.disabled=false;return}ev('click',{label:'Stimm-Test'});
@@ -21197,7 +21458,7 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
  try{if(capsFor&&capsFor!==k&&(memDirty||CAPS.length))await memSave(true,capsFor);
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
-  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a)c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));if(c.w)(l.q||[]).forEach(k=>{if(c.w[k])c.w[k].q=1});return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
+  capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a&&!(l.a===1&&r.wann))c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));if(c.w)(l.q||[]).forEach(k=>{if(c.w[k])c.w[k].q=1});return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
   let m='';$('txGo').textContent=txGoN();$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % schon da – Erkennen ergänzt den Rest.';
@@ -21299,29 +21560,36 @@ function capWordMove(i,d,focusRow){const c=CAPS[i],o=CAPS[i+d];if(!c||!o)return;
 // v2.53 – „diese Striche machen keinen Sinn … hat nach dem Drücken deutlich besser geklappt, das muss bei allen Modi so gut funktionieren“: jede Zeile
 // merkt sich in a, ob ihre Wörter auf der Stimme liegen (1 = ja, 2 = ging nicht/bewusst so gelassen, fehlt = noch nicht). Was noch fehlt – Text aus dem
 // Gedächtnis, getippt, verschoben – wird von selbst gelegt, spätestens bevor gebaut wird (timingReady). Gilt für alle Modi, weil alle dieselben Zeilen nehmen.
-let rtT=0,rtBusy=false,rtNo='';
+// v2.97: a = 3 heißt „genau“ (Timing-Modell, 61_buchstaben.py). „Neu setzen“ sagt jetzt, was es getan hat und was nicht: selbst gesetzte Zeilen bleiben beim
+// ersten Drücken stehen, beim zweiten (innerhalb von 10 s) legt es auch sie neu.
+let rtT=0,rtBusy=false,rtNo='',rtAlle=0;
 const rtOffen=()=>CAPS.filter(c=>!c.a&&c.t.trim()&&c.e>c.s);
 function retimeSoon(c,ms){if(c)delete c.a;clearTimeout(rtT);rtT=setTimeout(()=>retime(true),ms||2500)}
 async function timingReady(){const t0=Date.now();if(rtNo===regKey()||!song||!(rtBusy||rtOffen().length))return;uToast('Lege den Text noch auf den Ton …');
  while(Date.now()-t0<25000&&rtNo!==regKey()){if(rtBusy)await new Promise(r=>setTimeout(r,150));else if(rtOffen().length)await retime(true);else return}}
 async function retime(auto){clearTimeout(rtT);if(!song||rtBusy||!CAPS.length){if(auto&&rtBusy)rtT=setTimeout(()=>retime(true),1500);return}
  if(auto){if(rtNo===regKey()||!rtOffen().length)return;if(tlDrag){rtT=setTimeout(()=>retime(true),1500);return}}
- const key=regKey(),L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),sig=L.map(c=>c.t+c.s+c.e).join('|'),todo=auto?new Set(rtOffen()):null,fix=c=>c.m||auto&&c.k,old=$('txMsg').textContent;rtBusy=true;const b=$('capRe');b.disabled=true;$('txMsg').textContent='⏱ Lege deinen Text auf den Ton …';
+ const key=regKey(),L=CAPS.filter(c=>c.t.trim()&&c.e>c.s),sig=L.map(c=>c.t+c.s+c.e).join('|'),todo=auto?new Set(rtOffen()):null,fix=c=>c.m&&!alle||auto&&c.k,old=$('txMsg').textContent;rtBusy=true;const alle=!auto&&Date.now()<rtAlle;rtAlle=0;const b=$('capRe');b.disabled=true;$('txMsg').textContent='⏱ Lege deinen Text auf den Ton …';
  let r;try{r=await api('/api/align',{song:{id:song.id,start:song.start,end:song.end},lines:L.map(c=>({t:c.t,s:c.s,e:c.e,m:fix(c)&&(!todo||todo.has(c))?1:0})),lang:$('lang').value,quiet:!!auto})}catch(e){r={error:String(e)}}
  rtBusy=false;b.disabled=false;if(regKey()!==key)return;
  if(r.error||!r.lines){$('txMsg').textContent=auto?old:r.error||'Ging nicht.';if(auto)rtNo=key;return}rtNo='';   // ohne Sprachmodell auf dem Mac: nicht von selbst 1,6 GB laden
  if(L.map(c=>c.t+c.s+c.e).join('|')!==sig||L.some(c=>!CAPS.includes(c))||tlDrag){if(auto){$('txMsg').textContent=old;rtT=setTimeout(()=>retime(true),2500)}else $('txMsg').textContent='Text hat sich geändert – nochmal drücken.';return}
- uSync('text');let n=0;const use=c=>!todo||todo.has(c);
- L.forEach((c,i)=>{const w=r.lines[i];if(use(c))c.a=2;if(!w||!w.length||!use(c)||w.length!==capToks(c.t).length)return;const p=w.reduce((q,x)=>q+x.p,0)/w.length,sp=w[w.length-1].e-w[0].s,M=fix(c),w1=c.w;
+ uSync('text');let n=0,weg=0;const G=r.genau,use=c=>!todo||todo.has(c);
+ L.forEach((c,i)=>{const w=r.lines[i];if(use(c)){c.a=2;weg++}if(!w||!w.length||!use(c)||w.length!==capToks(c.t).length)return;const p=w.reduce((q,x)=>q+x.p,0)/w.length,sp=w[w.length-1].e-w[0].s,M=fix(c),w1=c.w;
   // passt der Text hier nicht zum Ton (nichts erkannt, alles auf einem Haufen, weit weg, Reihenfolge kaputt) → Finger weg
-  if(!M&&(p<0.15||sp<0.09*w.length||Math.abs(w[0].s-c.s)>(p>0.5?2.5:1.2)||i&&w[0].s<L[i-1].s+0.1||L[i+1]&&w[0].s>(use(L[i+1])&&r.lines[i+1]&&r.lines[i+1].length?Math.max(r.lines[i+1][0].s,L[i+1].s):L[i+1].s)))return;
+  if(!M&&(p<(G?0.12:0.15)||sp<(G?0.05:0.09)*(w.length-(G?1:0))||Math.abs(w[0].s-c.s)>(G||p>0.5?2.5:1.2)||i&&w[0].s<L[i-1].s+0.1||L[i+1]&&w[0].s>(use(L[i+1])&&r.lines[i+1]&&r.lines[i+1].length?Math.max(r.lines[i+1][0].s,L[i+1].s):L[i+1].s)))return;
   if(!M){const s0=c.s;c.s=+(+w[0].s).toFixed(2);c.ne=1;if(Math.abs(c.s-s0)>0.04){n++;c.nn=1}}
-  c.w=w.map(x=>({w:x.w,s:M?Math.max(c.s,Math.min(c.e-0.05,x.s)):x.s,e:M?Math.min(c.e,Math.max(c.s,x.e)):x.e}));if(M)c.w[0].s=c.s;c.a=1;if(!c.nn&&(!w1||w1.length!==c.w.length||w1.some((x,k)=>Math.abs(x.s-c.w[k].s)>0.08)))n++;delete c.nn});
+  c.w=w.map(x=>({w:x.w,s:M?Math.max(c.s,Math.min(c.e-0.05,x.s)):x.s,e:M?Math.min(c.e,Math.max(c.s,x.e)):x.e}));if(M)c.w[0].s=c.s;c.a=G?3:1;weg--;if(alle)delete c.m;if(!c.nn&&(!w1||w1.length!==c.w.length||w1.some((x,k)=>Math.abs(x.s-c.w[k].s)>0.08)))n++;delete c.nn});
  CAPS.sort((a,b)=>a.s-b.s);CAPS.forEach((c,i)=>{const nx=CAPS[i+1],lim=nx?nx.s-0.03:song.end-song.start;if(c.ne){const le=c.w[c.w.length-1].e;c.e=+Math.max(c.s+0.15,Math.min(le+0.45,lim)).toFixed(2);delete c.ne}else if(nx&&c.e>nx.s)c.e=+Math.max(c.s+0.1,lim).toFixed(2)});
  const a=document.activeElement,ri=a&&a.closest&&a.closest('#caps')?+a.closest('.cap').dataset.i:-1,cur=ri>=0?[a.selectionStart,a.selectionEnd]:null,sc=$('caps').scrollTop;if(ri>=0)a.dispatchEvent(new Event('change'));   // Korrektur erst ins Lern-Log
  UNDO.text.lab='Timing neu';capsUI();$('caps').scrollTop=sc;if(ri>=0){const el=$('caps').querySelectorAll('input[type=text]')[ri];if(el){el.focus({preventScroll:true});try{el.setSelectionRange(cur[0],cur[1])}catch(e){}}}
- memSoon(!auto||CAPS_EDITED);$('txMsg').textContent=n?'⏱ '+n+(n===1?' Zeile':' Zeilen')+' auf den Ton gelegt – ⌘Z macht es rückgängig':auto?old:'⏱ Passt schon – nichts verschoben';if(capSrc)capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>capNow)));
+ memSoon(!auto||CAPS_EDITED);$('txMsg').textContent=auto?(n?'⏱ '+zl(n)+' auf den Ton gelegt – ⌘Z macht es rückgängig':old):rtText(n,weg,L.filter(c=>c.m).length,r);if(capSrc)capPrefetch(Math.max(0,CAPS.findIndex(c=>c.e>capNow)));
  if(STEP==='rec'&&typeof recDraw==='function'){recDraw();if(!recProbe)recShowTl(recT)}ev('retime',{auto:!!auto,n})}
+const zl=n=>n+(n===1?' Zeile':' Zeilen');
+function rtText(n,weg,fest,r){let m=n?'⏱ '+zl(n)+' neu auf den Ton gelegt – ⌘Z macht es rückgängig.':'⏱ Neu gehört: gleiche Zeiten wie vorher.';
+ if(weg)m+=' '+zl(weg)+' nicht im Ton gefunden, bitte selbst schieben.';
+ if(fest){rtAlle=Date.now()+10000;m+=' '+zl(fest)+' hast du selbst gesetzt, '+(fest===1?'die bleibt':'die bleiben')+'. Nochmal drücken legt auch '+(fest===1?'sie':'diese')+' neu.'}
+ if(!r.genau&&r.laedt!=null)m+=' Das genauere Timing lädt noch ('+r.laedt+' %).';return m}
 $('capRe').onclick=()=>retime(false);
 const CAP_SOLID={weiss:'#f4f4f0',creme:'#f3e6cc',schwarz:'#111111'},CAP_PAL={neon:['#ff00d4','#00f0ff','#39ff14','#ffe600','#ff2a2a','#8a2bff','#ff7a00'],pastell:['#ffd1dc','#c1f0dc','#fdfd96','#d9c2f0','#aed8ef','#ffdac1']};
 function capColor(i,t){const m=$('capColor').value;if(m==='auto')return CAP_SOLID.weiss;if(CAP_SOLID[m])return CAP_SOLID[m];if(m==='eigen')return $('capCustom').value;
@@ -21497,7 +21765,7 @@ function tlDraw(t){const cv=$('tlc');if(!cv||!cv.offsetParent||!song)return;cons
  CAPS.forEach((c,i)=>{const x0=X(c.s+sh),x1=X(c.e+sh),y=66,h=H-y-8,on=i===tlSel||(t!=null&&t>=c.s+sh&&t<c.e+sh);
   g.fillStyle=on?'rgba(255,214,10,.9)':'rgba(139,123,255,.30)';g.beginPath();g.roundRect?g.roundRect(x0,y,Math.max(2,x1-x0),h,5):g.rect(x0,y,Math.max(2,x1-x0),h);g.fill();
   g.fillStyle=capColor(i);g.fillRect(x0,y,2,h);
-  if(c.a===1&&c.w&&c.w.length>1&&x1-x0>26){g.fillStyle=on?'rgba(20,18,31,.45)':'rgba(255,255,255,.35)';for(let k=1;k<c.w.length;k++)g.fillRect(X(+c.w[k].s+sh),y+h-6,1.5,6)}
+  if(c.a&1&&c.w&&c.w.length>1&&x1-x0>26){g.fillStyle=on?'rgba(20,18,31,.45)':'rgba(255,255,255,.35)';for(let k=1;k<c.w.length;k++)g.fillRect(X(+c.w[k].s+sh),y+h-6,1.5,6)}
   if(x1-x0>18){g.save();g.beginPath();g.rect(x0+5,y,x1-x0-8,h);g.clip();g.fillStyle=on?'#14121f':'#f3f4fa';g.font='600 12px -apple-system,sans-serif';g.fillText(c.t.replace(/\s*\/\s*/g,' '),x0+6,y+h/2+4);g.restore()}});
  for(let i=0;i+1<CAPS.length;i++){const a=CAPS[i],b=CAPS[i+1];if(b.s-a.e>TL_JOIN||i===tlSel||i+1===tlSel)continue;const xb=X((a.e+b.s)/2+sh),y=66,h=H-y-8;
   g.fillStyle='rgba(255,255,255,.85)';g.beginPath();g.roundRect?g.roundRect(xb-3,y+h*0.22,6,h*0.56,3):g.rect(xb-3,y+h*0.22,6,h*0.56);g.fill()}   // v2.38: breiter Griff = beide
@@ -21562,7 +21830,7 @@ let HOLD=null;function holdEnded(){}
 $('capPlay').onclick=()=>{if(capSrc){try{capSrc.stop()}catch(e){}return}playCaps(0)};
 $('capAdd').onclick=()=>{uSync('text');UNDO.text.lab='Neue Zeile';const l=CAPS[CAPS.length-1],s=l?+(l.e+0.05).toFixed(2):0;CAPS.push({t:'',s,e:+(s+1).toFixed(2)});capsUI();memSoon(true);const ins=$('caps').querySelectorAll('input[type=text]');ins[ins.length-1].focus()};
 $('wpc').onchange=()=>{try{localStorage.setItem('wpc',$('wpc').value)}catch(e){}const src=CAPS.length&&CAPS.every(c=>c.w)?CAPS.flatMap(c=>c.w):WORDS.length?WORDS:null;if(!src)return;
- if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? (⌘Z holt deine Zeilen zurück)'))return;uSync('text');UNDO.text.lab='Neu aufgeteilt';const al=!CAPS.length||CAPS.every(c=>c.a===1);CAPS=group(src,wpcN());if(al)CAPS.forEach(c=>c.a=1);else retimeSoon(null,300);capsUI();memSoon(false)};
+ if(CAPS_EDITED&&!confirm('Zeilen neu aufteilen? (⌘Z holt deine Zeilen zurück)'))return;uSync('text');UNDO.text.lab='Neu aufgeteilt';const al=!CAPS.length||CAPS.every(c=>c.a&1),av=Math.min(3,...CAPS.map(c=>c.a||WGEN));CAPS=group(src,wpcN());if(al)CAPS.forEach(c=>c.a=av);else retimeSoon(null,300);capsUI();memSoon(false)};
 try{if(!localStorage.getItem('wpc49')){localStorage.setItem('wpc49','1');localStorage.removeItem('wpc')}const w=localStorage.getItem('wpc');if(w&&[...$('wpc').options].some(o=>o.value===w))$('wpc').value=w}catch(e){}
 $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen Song laden und den Ausschnitt wählen.';return}
  if(regKey()!==capsFor)await memLoad();
@@ -21576,11 +21844,11 @@ $('txGo').onclick=async()=>{if(!song){$('txMsg').textContent='Erst oben einen So
   if(st.state==='error'){$('txMsg').innerHTML='<span class="err"></span>';$('txMsg').firstChild.textContent=st.error;return}
   if(regKey()!==key){$('txMsg').textContent='Ausschnitt wurde inzwischen geändert – bitte nochmal erkennen.';return}
   txRein(st.result,key,full)};tp()};
-function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];
+function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice||[];WGEN=res.genau?3:1;
   const P=WORDS.map(w=>w.p).filter(p=>p!=null).sort((a,b)=>a-b),gr=P.length?Math.min(0.4,P[Math.floor(P.length*0.2)]+1e-9):0;WORDS.forEach(w=>{if(w.p!=null&&w.p<=gr&&gr>0&&w.p<0.4)w.q=1});   // höchstens das unsicherste Fünftel
   const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
-  if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
+  if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=WGEN);if(rtOffen().length)retimeSoon(null,300);
   capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent=txGoN();
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
@@ -22936,6 +23204,7 @@ class H(BaseHTTPRequestHandler):
                 a, e = 0.0, 0.0
             r = lyrics_region(sid, a, e) if sid and e > a else {"lines": [], "covered": [], "frac": 0, "text": ""}
             r["learn"] = lyrics_bonds()
+            r["wann"] = wann_da()
             self.send_json(r)
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
@@ -23446,7 +23715,7 @@ class H(BaseHTTPRequestHandler):
             prev = src + ".preview.wav"
             if not os.path.isfile(prev):
                 try:
-                    if b.get("still") and not hat_ton(src):  # v3.0: fertiges Video ohne Ton – der Text-Schritt braucht trotzdem eine Zeitleiste
+                    if b.get("still") and not hat_ton(src):  # v3.1: fertiges Video ohne Ton – der Text-Schritt braucht trotzdem eine Zeitleiste
                         run_ff(["-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "%.3f" % media_probe(src)[2], "-c:a", "pcm_s16le", prev])
                     else:
                         run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", prev])
@@ -23564,7 +23833,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
             c = load_json(CFG, {})
             zuletzt = {k: v for k, v in b.items() if k not in ("captions", "selected", "lyrics")}
-            if not b.get("fertig"):                      # v3.0: „nicht schneiden“ sagt nichts über Look und Schnitt des nächsten Videos
+            if not b.get("fertig"):                      # v3.1: „nicht schneiden“ sagt nichts über Look und Schnitt des nächsten Videos
                 c["last"] = zuletzt
                 save_json(CFG, c)
             j = Job(b)
@@ -23721,7 +23990,9 @@ class H(BaseHTTPRequestHandler):
             try:
                 r = align_lines(sg.get("id"), float(sg.get("start") or 0), float(sg.get("end") or 0), (b.get("lines") or [])[:200],
                                 b.get("lang") or None, bool(b.get("quiet")))
-                self.send_json({"lines": r})
+                if not b.get("quiet") and not wann_da():
+                    wann_start()
+                self.send_json(dict(r, wann=wann_da(), laedt=WANN["pct"] if WANN["state"] == "laedt" else None))
             except UserError as e:
                 self.send_json({"error": str(e)})
             except Exception as e:  # noqa
@@ -23817,7 +24088,11 @@ class H(BaseHTTPRequestHandler):
             if b.get("mode") in ("auto", "an", "aus"):
                 c["sep"] = b["mode"]
                 save_json(CFG, c)
-            self.send_json({"mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
+            if b.get("timing") in ("auto", "alt"):       # v2.97: genaues Timing an/aus
+                c["timing"] = b["timing"]
+                save_json(CFG, c)
+                wann_start()
+            self.send_json({"timing": c.get("timing") or "auto", "wann": dict(WANN, da=wann_da()), "mode": c.get("sep") or "auto", "test": c.get("sep_test"), "active": sep_wanted(), "tune": TUNE, "modell": c.get("modell_test"),
                             "fail": (c.get("tune_fail") or {}).get("why") if (c.get("tune_fail") or {}).get("until", 0) > time.time() else None})
         elif u.path == "/api/stimme_weg":
             stimme_weg(b.get("id") or "")
@@ -24636,6 +24911,7 @@ def main():
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
     threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
     threading.Timer(12.0, fonts_prefetch).start()        # v2.26: Schriften der Profile schon mal laden (sonst wartet die erste Vorschau)
+    threading.Timer(20.0, wann_start).start()            # v2.97: Timing-Modell einmalig holen (355 MB)
     threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
     threading.Thread(target=tune_loop, daemon=True).start()  # v2.34: Erkennung testet sich selbst an deinen Korrekturen
     if want_window() and webview_ready():

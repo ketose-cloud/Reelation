@@ -1,4 +1,4 @@
-/* ---------- v3.0: Startseite ----------
+/* ---------- v3.1: Startseite ----------
    Erst was du machst, dann das Format. Text ist kein eigener Weg mehr, sondern ein Schalter: geht in jedem Format, auch gestaucht. */
 const VFMTS=[['reel','9:16',9/16,'Reel'],['p45','4:5',0.8,'Feed'],['square','1:1',1,'Quadrat'],['l54','5:4',1.25,'Quer'],['landscape','16:9',16/9,'Breit'],['l43','4:3',4/3,'Retro'],['w219','21:9',21/9,'Kino'],['squash','Gestaucht',16/9,'16:9, flach']];
 let VFMT='p45';try{const v=localStorage.getItem('vfmt');if(VFMTS.some(x=>x[0]===v))VFMT=v}catch(e){}

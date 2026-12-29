@@ -759,8 +759,13 @@
 - [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)
 - [x] „Passend“ kann sie vorschlagen
 
-## v3.0 – neuer Ablauf (2026-12-29)
+## v3.1 – neuer Ablauf (2026-12-29)
 - [x] Startseite, vier Ebenen im Ergebnis, Clips behalten, Vorschläge statt Automatik, fertiges Video, Gestaucht = 16:9
 - [ ] Auf dem Mac prüfen: Tempo der Effekt-Vorschauen, Bedienung in WebKit
 - [ ] Fertiges Video: Bildrate des Originals behalten (heute immer 30 Bilder/s, stört bei 60er-Bildschirmaufnahmen)
 - [ ] Behalten bei nur einem Clip oder sehr wenig Material: eine Stelle kann doppelt vorkommen
+
+## v3.0 – Text-Timing (2026-12-29)
+- [x] Wörter Laut für Laut auf die Stimme legen, für alle Stile, mit Rückfall auf den alten Weg
+- [ ] Auf dem Mac: Download, Rechenzeit, Treffer an seinen eigenen Songs
+- [ ] Falsch verstandene Slang-Wörter lernen (eigenes Thema)

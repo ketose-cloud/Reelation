@@ -62,6 +62,7 @@ def main():
         clip_start(logline)                               # Bild-KI im Hintergrund (nur mit PyTorch)
     threading.Timer(8.0, lambda: cleanup_files()).start()   # v2.18: alte, nicht gesendete Videos + Zwischendateien weg
     threading.Timer(12.0, fonts_prefetch).start()        # v2.26: Schriften der Profile schon mal laden (sonst wartet die erste Vorschau)
+    threading.Timer(20.0, wann_start).start()            # v2.97: Timing-Modell einmalig holen (355 MB)
     threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
     threading.Thread(target=tune_loop, daemon=True).start()  # v2.34: Erkennung testet sich selbst an deinen Korrekturen
     if want_window() and webview_ready():

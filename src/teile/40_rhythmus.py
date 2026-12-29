@@ -199,7 +199,7 @@ def hook_lengths(lengths, bar, drop=0):
 SCENE_LEN = {"mid": (2.0, 3.8), "flow": (3.0, 5.2), "burst": (1.3, 2.6)}
 READ_MIN = 1.5           # so lange braucht ein neues Bild, bis man es versteht
 SPLIT_P = {"mid": 0.55, "flow": 0.12, "burst": 0.85}
-SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.0: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
+SCENE_JE = {"mid": 1.2, "flow": 1.0, "burst": 2.2}       # v3.1: so viele Szenen je Clip sollen in den Ausschnitt passen (ab 5 Clips)
 SCENE_MIN = {"burst": 1.0}                               # „Schnell“ darf nach dem ersten Auftritt unter READ_MIN
 
 

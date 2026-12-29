@@ -14,7 +14,7 @@ const SQ=[['Smash',408],['Kino',698],['Breit',768],['Schlitz',256]];let sqH=0,sq
 
 function sqApply(h,w){sqH=h;sqW=w||1920;vbLayout();
  $('sqH').value=h||1080;$('sqHv').textContent=h||1080;$('sqW').value=sqW;$('sqWv').textContent=sqW;document.querySelectorAll('.sq').forEach(d=>d.classList.toggle('on',+d.dataset.h===h&&sqW===1920));sqUI();if(window.exportUI&&last)exportUI()}
-// v3.0 – Stauchen ist ein Schalter neben „Senden“, bei jedem 16:9-Video. An ist er von selbst nur, wenn du mit der Kachel „Gestaucht“ gestartet bist
+// v3.1 – Stauchen ist ein Schalter neben „Senden“, bei jedem 16:9-Video. An ist er von selbst nur, wenn du mit der Kachel „Gestaucht“ gestartet bist
 const sqStark=()=>{const p=sqPref();return p.h&&p.h<1080||p.w<1920?p:{h:408,w:1920}};
 function sqUI(){const an=sqGeht&&(sqH||sqW<1920);$('navSq').hidden=!sqGeht||STEP!=='result'||$('post').hidden;$('sqBox').hidden=!an;document.querySelectorAll('#sqAn button').forEach(b=>b.classList.toggle('on',(b.dataset.v==='1')===!!an))}
 document.querySelectorAll('#sqAn button').forEach(b=>b.onclick=()=>{if(!sqGeht)return;const p=b.dataset.v==='1'?sqStark():{h:0,w:1920};sentF.delete(last);sqApply(p.h,p.w);ev('click',{label:'Stauchen',v:b.dataset.v})});

@@ -1,4 +1,4 @@
-/* ---------- v3.0: Behalten, Neu mischen, eine Zeile ändern ----------
+/* ---------- v3.1: Behalten, Neu mischen, eine Zeile ändern ----------
    Clips mit „Behalten“ bleiben beim Mischen genau an ihrer Stelle, mit ihren Effekten; alles andere wird neu verteilt. */
 const PIN=new Map(),pinSet=()=>PIN.get(last)||new Set();
 function pinStart(me){if(!PIN.has(me.f))PIN.set(me.f,new Set(me.shots.filter(s=>s.keep).map(s=>s.k)))}
