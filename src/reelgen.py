@@ -7329,6 +7329,8 @@ def relook(job):
         else:
             mix_frei(rec["o"])
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    if job.opts.get("fxaus") is not None:                # „Keine Effekte“: der nächste neue Schnitt kommt ohne Vorschläge
+        rec["o"]["fxaus"] = 1 if job.opts["fxaus"] else 0
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         vorher = rec["o"].get("wirk") if rec["o"].get("mosh") in ("passt", "mix") and rec["o"].get("mosh") == mosh else None
@@ -23237,7 +23239,7 @@ class H(BaseHTTPRequestHandler):
             if not os.path.isfile(recipe_path(name)):    # v2.19: gesendete gestauchte Fassung → Rezept des Originals
                 name = rec_name(name)
             tausch = [{"k": int(t["k"]), "c": int(t["c"]), "start": float(t["start"])} for t in (b.get("tausch") or [])[:40]]
-            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
+            j = Job({"_relook": name, "tausch": tausch, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")), "fxaus": b.get("fxaus"), "mosh": b.get("mosh"), "wirk": b.get("wirk"),
                      "restore": str(b.get("restore") or "")[:16]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}

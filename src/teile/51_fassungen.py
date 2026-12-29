@@ -176,6 +176,8 @@ def relook(job):
         else:
             mix_frei(rec["o"])
             rec["look"] = old["look"]                    # nur der Schnitt kommt zurück, dein aktueller Look bleibt
+    if job.opts.get("fxaus") is not None:                # „Keine Effekte“: der nächste neue Schnitt kommt ohne Vorschläge
+        rec["o"]["fxaus"] = 1 if job.opts["fxaus"] else 0
     mosh = job.opts.get("mosh")                          # v2.71: None = bleibt, wie es ist
     if mosh is not None:
         vorher = rec["o"].get("wirk") if rec["o"].get("mosh") in ("passt", "mix") and rec["o"].get("mosh") == mosh else None
