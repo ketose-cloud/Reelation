@@ -228,10 +228,13 @@ def choose_hook(picks, sources, rnd):
     need = L * sp + 1.0
     best = None
     T_h = sum(p["L"] for p in picks[:h])                 # v2.19: Hook aus dem gewünschten Clip (dein Clip 1 / passt zum Text)
+    nah = {id(s_): zu_frueh([p["path"] for p in picks[:h]] + [s_["path"]] + [p["path"] for p in picks[h + 1:]], len(sources))
+           for s_ in sources}                            # v2.97: das schönste Bild, aber nicht aus einem Clip, der eben erst lief
+    gut = [s_ for s_ in sources if nah[id(s_)] <= min(nah.get(id(p0["c"]), 0.0), min(nah.values()) + 0.5)]
     want = [s_ for s_ in sources if wish_of(s_, T_h, L) >= 0.5 and float(s_.get("dur") or 0) >= need + 0.6]
     if T_h < 0.05 and any(s_.get("first") for s_ in want):
         want = [s_ for s_ in want if s_.get("first")]
-    for s_ in (want[:1] or sources):
+    for s_ in (want[:1] or gut or sources):
         dur = float(s_.get("dur") or 0)
         if dur < need + 0.6:
             continue
@@ -323,7 +326,7 @@ def remember_look(look, mode=None):
     save_json(CFG, c)
 
 
-def plan_score(picks, style="mid"):
+def plan_score(picks, style="mid", nclips=0):
     """v2.8 – Wie würde ein Cutter diesen Schnittplan finden? Höher = besser. Bewertet nur, was man sieht:
     Clip-Sprünge, ungleich gebremste Einstellungen, tote Stellen, Mini-Schnitte ohne Grund, doppelte Stellen, Rücksprünge."""
     n = len(picks)
@@ -331,6 +334,7 @@ def plan_score(picks, style="mid"):
         return -99.0
     sc = 1.2 * wish_score(picks)                         # v2.19: dein Clip 1 vorne, Bild passt zum Text
     sc -= 3.0 * sum(same_clip_jump(a, b) for a, b in zip(picks, picks[1:]))
+    sc -= 1.2 * zu_frueh([p["path"] for p in picks], nclips)       # v2.97: derselbe Clip kommt zu schnell wieder
     sp = [round(p["speed"], 2) for p in picks]
     base = max(set(sp), key=lambda v: (sum(1 for x in sp if abs(x - v) < 0.01), v))
     sc -= 0.5 * sum(max(0.0, base - x) / 0.1 for x in sp)          # einzelne gebremste Einstellungen sieht man
@@ -379,7 +383,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
-            sc = plan_score(test, style)
+            sc = plan_score(test, style, len(sources))
         except Exception as e:                           # Bewertung darf nie das Video kosten
             logline("plan_score: %r" % e)
             sc = -50.0
@@ -396,7 +400,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
-    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
+    """Ab 2 Clips (bis v2.96 nur bis 4): ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
     lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
@@ -412,7 +416,8 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, prev, T = [], None, 0.0
     solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
-    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft)   # v2.23: Szenen statt Einzelschnitte
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft,
+                          scene_faktor(len(sources), total, style))   # v2.23: Szenen statt Einzelschnitte
     first = (solo + 1) if solo is not None else 0
     seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
     for bi, (L, offs) in enumerate(blocks):
@@ -454,7 +459,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
 
 
 def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None, kraft=None):
-    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
+    if style in ("mid", "flow", "burst") and len(sources) >= 2:
         return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style, kraft)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""

@@ -187,7 +187,9 @@ def match_order(picks, rnd, lock=()):
         pa, pb = picks[a], picks[b]
         picks[a] = dict(pb, L=La, need=round(La * pb["speed"], 3))
         picks[b] = dict(pa, L=Lb, need=round(Lb * pa["speed"], 3))
-    swaps = 0
+    clips = len({p["path"] for p in picks})
+    wieder = lambda: zu_frueh([p["path"] for p in picks], clips)     # v2.97: ein Tausch darf keinen Clip zu früh wiederbringen
+    swaps, nah = 0, wieder()
     for _ in range(3):
         changed = False
         idx = [i for i in range(n) if i not in lock]
@@ -203,9 +205,10 @@ def match_order(picks, rnd, lock=()):
                 bk = backs(pths)
                 swap(a, b)
                 after = local(a) + local(b) - (pair(a, b) if b == a + 1 else 0)
-                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk
+                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk or wieder() > nah
                 if after > before + 0.15 and not bad:
                     swaps += 1
+                    nah = wieder()
                     changed = True
                 else:
                     swap(a, b)

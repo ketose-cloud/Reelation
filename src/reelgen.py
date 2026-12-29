@@ -49,10 +49,17 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.96"
+VERSION = "2.98"
 
 
 CHANGELOG = [
+    ("2.98", ["Datamosh endet jetzt sauber: Der pixelige Klötzchen-Übergang danach ist weg. Hört er auf einem Schnitt auf, ist der Schnitt der Schluss, sonst läuft er weich aus",
+              "Die kleinen Effekt-Bilder beim Setzen sind viel schneller da, weil sie klein und getrennt vom großen Bild gerechnet werden",
+              "Neu mischen und ein anderer Schnitt fangen ohne die alten Effekte an. Mit Effekten bekommst du die vorige Fassung über „Frühere Fassungen“ zurück",
+              "Der Akzent „Schmal“ ist raus (das Bild wurde angeschnitten und dann groß gezogen)"]),
+    ("2.97", ["Ab 5 Clips kommt nicht mehr dauernd derselbe Clip: Jeder läuft einmal, in deiner Reihenfolge, bevor einer wiederkommt",
+              "Der Anfang hat jetzt eine klare Idee: Das erste Bild steht länger und danach wird schneller geschnitten, oder es geht gleich mit verschiedenen Clips los",
+              "Auch bei „Neu mischen“ fängt das Video wieder mit deinem ersten Clip an"]),
     ("2.96", ["Song-Auswahl neu: eine Liste statt des Auswahlfelds, der zuletzt benutzte Song steht immer oben",
               "Bei jedem Song siehst du, wie viele Textstellen du schon gesetzt hast. Der Balken darunter zeigt, wo im Song sie liegen (grün = hat Text)",
               "Ist ein Song gewählt, klappt die Liste zu und die Welle hat Platz. „Anderer Song“ holt sie zurück. Ab acht Songs gibt es ein Suchfeld"]),
@@ -3850,7 +3857,9 @@ def match_order(picks, rnd, lock=()):
         pa, pb = picks[a], picks[b]
         picks[a] = dict(pb, L=La, need=round(La * pb["speed"], 3))
         picks[b] = dict(pa, L=Lb, need=round(Lb * pa["speed"], 3))
-    swaps = 0
+    clips = len({p["path"] for p in picks})
+    wieder = lambda: zu_frueh([p["path"] for p in picks], clips)     # v2.97: ein Tausch darf keinen Clip zu früh wiederbringen
+    swaps, nah = 0, wieder()
     for _ in range(3):
         changed = False
         idx = [i for i in range(n) if i not in lock]
@@ -3866,9 +3875,10 @@ def match_order(picks, rnd, lock=()):
                 bk = backs(pths)
                 swap(a, b)
                 after = local(a) + local(b) - (pair(a, b) if b == a + 1 else 0)
-                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk
+                bad = any(same_src(x, x + 1) for x in (a - 1, a, b - 1, b) if 0 <= x < n - 1) or backs(pths) > bk or wieder() > nah
                 if after > before + 0.15 and not bad:
                     swaps += 1
+                    nah = wieder()
                     changed = True
                 else:
                     swap(a, b)
@@ -4752,14 +4762,22 @@ def song_kraft(path, start, total):
         return None
 
 
-def scene_blocks(lens, at, drop, style, rnd, kraft=None):
+def scene_faktor(n, total, style):
+    """v2.97 – viele Clips: Szenen so weit kürzen, dass (fast) jeder Clip einmal drankommt, bevor einer wiederkommt."""
+    lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
+    return min(1.0, max(0.6, total / (1.2 * n) / ((lo + hi) / 2.0))) if n >= 5 else 1.0
+
+
+def scene_blocks(lens, at, drop, style, rnd, kraft=None, faktor=1.0):
     """Takt-Raster (lens) zu Szenen bündeln. → [(Länge, [innere Schnitt-Offsets])]. Kurze Anfangsbilder (cold) und der Hook
-    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop)."""
+    bleiben einzeln; am Drop beginnt immer eine neue Szene, kurz davor werden Szenen kürzer (Steigerung in den Drop).
+    v2.97: Nach einem langen Anfangsbild sind die nächsten zwei Szenen kurz (erst halten, dann schneller)."""
     lo, hi = SCENE_LEN.get(style, SCENE_LEN["mid"])
     first = (at + 1) if at is not None else 0
     out = [(L, []) for L in lens[:first]]
     cur, T = [], sum(lens[:first])
-    tgt = lambda t: rnd.uniform(lo, hi) * (0.6 if drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
+    halten = at == 0 and bool(lens) and lens[0] >= 2.2
+    tgt = lambda t: rnd.uniform(lo, hi) * faktor * (0.6 if (halten and len(out) in (1, 2)) or drop and drop - 2.6 < t < drop - 0.05 else kraft(t) if kraft else 1.0)
     target, t0 = None, T
     for L in lens[first:]:
         at_drop = bool(drop) and abs(T - drop) < 0.06
@@ -5081,6 +5099,30 @@ def wish_score(picks):
     return sc
 
 
+# v2.97 – Bericht 28.12.: „ich habe 6 Videos reingezogen und er bringt dieses eine in den ersten 5, 6, 7 Sekunden 4-mal“. Ab 5 Clips
+# lief die Planung noch wie vor v2.23 (je Takt-Schnitt neu gewürfelt, nur nicht zweimal direkt hintereinander), und jede spätere
+# Reparatur nahm irgendeinen Clip mit Platz. Jetzt zählen alle Schritte gleich, was man sieht: Kommt ein Clip zu früh wieder?
+def zu_frueh(folge, n):
+    """folge = Clip je Einstellung (Pfade), n = Zahl der Clips. Höher = schlechter: 1 je Clip, der wiederkommt, obwohl noch einer fehlt,
+    1 je A-B-A, 0,5 je A-B-C-A ab 5 Clips. Bei zwei Clips immer 0 (dort geht nur Abwechseln)."""
+    if n < 3:
+        return 0.0
+    lauf = [x for i, x in enumerate(folge) if not i or folge[i - 1] != x]
+    zuletzt, sc = {}, 0.0
+    for i, x in enumerate(lauf):
+        if x in zuletzt:
+            d = i - zuletzt[x]
+            sc += (1.0 if len(zuletzt) < n else 0.0) + (1.0 if d == 2 else 0.5 if d == 3 and n >= 5 else 0.0)
+        zuletzt[x] = i
+    return sc
+
+
+def nach_abstand(sources, picks, i):
+    """Ersatz-Clips für Einstellung i: zuerst die, bei denen am wenigsten zu früh wiederkommt, dann die längsten."""
+    n, folge = len(sources), [p["path"] for p in picks]
+    return sorted(sources, key=lambda s_: (zu_frueh(folge[:i] + [s_["path"]] + folge[i + 1:], n), -float(s_.get("dur") or 0)))
+
+
 def mark_wished(picks):
     T = 0.0
     for p in picks:
@@ -5320,10 +5362,13 @@ def choose_hook(picks, sources, rnd):
     need = L * sp + 1.0
     best = None
     T_h = sum(p["L"] for p in picks[:h])                 # v2.19: Hook aus dem gewünschten Clip (dein Clip 1 / passt zum Text)
+    nah = {id(s_): zu_frueh([p["path"] for p in picks[:h]] + [s_["path"]] + [p["path"] for p in picks[h + 1:]], len(sources))
+           for s_ in sources}                            # v2.97: das schönste Bild, aber nicht aus einem Clip, der eben erst lief
+    gut = [s_ for s_ in sources if nah[id(s_)] <= min(nah.get(id(p0["c"]), 0.0), min(nah.values()) + 0.5)]
     want = [s_ for s_ in sources if wish_of(s_, T_h, L) >= 0.5 and float(s_.get("dur") or 0) >= need + 0.6]
     if T_h < 0.05 and any(s_.get("first") for s_ in want):
         want = [s_ for s_ in want if s_.get("first")]
-    for s_ in (want[:1] or sources):
+    for s_ in (want[:1] or gut or sources):
         dur = float(s_.get("dur") or 0)
         if dur < need + 0.6:
             continue
@@ -5415,7 +5460,7 @@ def remember_look(look, mode=None):
     save_json(CFG, c)
 
 
-def plan_score(picks, style="mid"):
+def plan_score(picks, style="mid", nclips=0):
     """v2.8 – Wie würde ein Cutter diesen Schnittplan finden? Höher = besser. Bewertet nur, was man sieht:
     Clip-Sprünge, ungleich gebremste Einstellungen, tote Stellen, Mini-Schnitte ohne Grund, doppelte Stellen, Rücksprünge."""
     n = len(picks)
@@ -5423,6 +5468,7 @@ def plan_score(picks, style="mid"):
         return -99.0
     sc = 1.2 * wish_score(picks)                         # v2.19: dein Clip 1 vorne, Bild passt zum Text
     sc -= 3.0 * sum(same_clip_jump(a, b) for a, b in zip(picks, picks[1:]))
+    sc -= 1.2 * zu_frueh([p["path"] for p in picks], nclips)       # v2.97: derselbe Clip kommt zu schnell wieder
     sp = [round(p["speed"], 2) for p in picks]
     base = max(set(sp), key=lambda v: (sum(1 for x in sp if abs(x - v) < 0.01), v))
     sc -= 0.5 * sum(max(0.0, base - x) / 0.1 for x in sp)          # einzelne gebremste Einstellungen sieht man
@@ -5471,7 +5517,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         pk = snap_to_beats(plan_picks(sources, total, style, bpm, slowmo, speedups, r_, drop, intro, kraft), grid, total, anchors, drop)
         try:
             test = unique_windows([dict(p) for p in pk], sources, random.Random(r_.random()), None)
-            sc = plan_score(test, style)
+            sc = plan_score(test, style, len(sources))
         except Exception as e:                           # Bewertung darf nie das Video kosten
             logline("plan_score: %r" % e)
             sc = -50.0
@@ -5488,7 +5534,7 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
-    """Für 2–4 Clips: ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
+    """Ab 2 Clips (bis v2.96 nur bis 4): ruhige, musikalische Montage. Schnitte auf Taktgrenzen (meist 2 Takte),
     Clips wechseln sich ab und laufen dabei weiter statt wild zu springen – wirkt wie von Hand geschnitten."""
     bar = 4 * 60.0 / (bpm if bpm and bpm > 0 else 120)
     lens = phrase_lengths(total, bpm, style, rnd, drop)  # v2.13: Puls statt Takt (vorher 2 Takte = bei 81 BPM 5,9 s)
@@ -5504,7 +5550,8 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
         uni = max(0.75, min(1.0, round(0.65 * mat / total / 0.05) * 0.05))
     picks, prev, T = [], None, 0.0
     solo = at if at is not None and (intro or {}).get("kind") != "build" else None   # „ohne Hook“: von Anfang an bündeln
-    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft)   # v2.23: Szenen statt Einzelschnitte
+    blocks = scene_blocks([x for x in lens if x > 0.05], solo, drop, style, rnd, kraft,
+                          scene_faktor(len(sources), total, style))   # v2.23: Szenen statt Einzelschnitte
     first = (solo + 1) if solo is not None else 0
     seen, intro_q = {}, [x for x in sources]            # Einführen in deiner Reihenfolge (Clip 1 zuerst)
     for bi, (L, offs) in enumerate(blocks):
@@ -5546,7 +5593,7 @@ def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid
 
 
 def plan_picks(sources, total, style, bpm, slowmo, speedups, rnd, drop=0, intro=None, kraft=None):
-    if style in ("mid", "flow", "burst") and 2 <= len(sources) <= 4:
+    if style in ("mid", "flow", "burst") and len(sources) >= 2:
         return plan_phrase(sources, total, bpm, slowmo, rnd, intro, drop, style, kraft)
     """Schnittfolge: zufällig springen, nie zweimal derselbe Clip direkt hintereinander,
     außer als bewusster Rücksprung (Stotterer)."""
@@ -5680,7 +5727,11 @@ def pack_all(picks, sources, rnd):
                 ok = False
                 break
             # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
-            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
+            folge = [p["path"] for p in picks]
+            for g_ in segs:
+                for k in g_[3]:
+                    folge[k] = g_[0]["path"]
+            g = min(fit, key=lambda g: (g[0]["path"] != home, zu_frueh(folge[:i] + [g[0]["path"]] + folge[i + 1:], len(sources)), (g[2] - g[1]) - sum(w[k] for k in g[3])))
             g[3].append(i)
         if not ok:
             continue
@@ -5851,7 +5902,8 @@ def relabel(picks, sources, rnd, locked, tries=80):  # noqa: C901
             cap[lab[i]] -= picks[i]["L"] * picks[i]["speed"] + 0.45
         cands.append(lab)
     best, seen = None, set()
-    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), sum(a != b for a, b in zip(lab, cur))), lab)
+    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), zu_frueh(lab, len(paths)),
+                     sum(a != b for a, b in zip(lab, cur))), lab)
                    for lab in cands)
     tries_left = 14                                      # Rechenzeit begrenzen (lange Archivfilme)
     for key, lab in keyed:
@@ -5940,7 +5992,7 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
                 used.setdefault(q["path"], []).append((q["start"], q["start"] + span(q)))
         nb_paths = {picks[k]["path"] for k in (t - 1, t + 1) if 0 <= k < n}
         moved = False
-        for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+        for s_ in nach_abstand(sources, picks, t):
             if s_["path"] in nb_paths:
                 continue
             x = place(s_, p, span(p), 0.0)
@@ -6144,7 +6196,7 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
             moved += 1
         else:
             alt = None
-            for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+            for s_ in nach_abstand(sources, picks, i):
                 if s_ is p["c"] or float(s_.get("dur") or 0) < w + 0.5:
                     continue
                 x = place(s_, p, w, 0.0)
@@ -7976,9 +8028,9 @@ MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts g
 MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt", "mix": "Mix"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
-MOSH_VER = 3                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_VER = 4                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 MOSH_ZEICHNEN = 12          # v2.94: so viele Bilder lang zeichnet sich das neue Motiv ins alte Bild
-MOSH_HEILEN = 14            # v2.94: so viele Bilder lang setzt sich danach Block für Block das saubere Bild durch
+MOSH_HEILEN = 16            # so viele Bilder lang geht es danach weich ins saubere Bild über (endet es auf einem Schnitt: gar nicht)
 MOSH_X264 = ("ref=1:bframes=0:keyint=infinite:scenecut=0:weightp=0:threads=1:slices=1:sliced-threads=0:mbtree=0:rc-lookahead=0:"
              "me=umh:subme=7:merange=48:partitions=all")          # jedes Bild baut nur auf dem Bild direkt davor auf → Bilder lassen sich umhängen
 
@@ -8138,7 +8190,8 @@ def mosh_dekoder(strom, W, H, fps_txt="30"):
 
 
 class MoshHeilen:
-    """v2.94: Am Ende springt das Bild nicht mehr zurück, sondern das saubere setzt sich Block für Block durch – zuerst da, wo im neuen Bild etwas ist."""
+    """Hört Datamosh mitten in einer Einstellung auf, läuft es weich ins saubere Bild aus – zuerst da, wo im neuen Bild etwas ist.
+    v2.94 tauschte dafür Klötze aus; Nachricht 28.12.: „ein ganz hässlicher, pixeliger Übergangseffekt, der es wieder kaputt macht“."""
 
     def __init__(self, W, H, n):
         self.W, self.H, self.n, self.rang = W, H, n, None
@@ -8147,25 +8200,23 @@ class MoshHeilen:
         """k = 0 … n−1; beide Bilder yuv420p als Bytes."""
         np = lazy_import("numpy", ["numpy"])
         W, H = self.W, self.H
-        q = max(8, int(round(min(W, H) / 108.0)) * 2)     # Blöcke so groß wie beim Rechnen
-        a, b = np.frombuffer(zer, np.uint8).copy(), np.frombuffer(klar, np.uint8)
-        yi, xi = np.arange(H) // q, np.arange(W) // q
+        a, b = np.frombuffer(zer, np.uint8), np.frombuffer(klar, np.uint8)
         if self.rang is None:
-            y = b[:W * H].reshape(H, W)[::4, ::4].astype(np.float32)
-            d = np.zeros_like(y)
-            d[:, 1:] += np.abs(np.diff(y, axis=1))
-            d[1:] += np.abs(np.diff(y, axis=0))
-            h, w = yi[-1] + 1, xi[-1] + 1
-            d = _w_weich(_fx_resize(d, w, h), 2)
-            r = np.argsort(np.argsort(d.ravel())).reshape(h, w) / float(h * w)
-            z = _w_feld(h, w, 7, 7, W + H) * .6 + np.random.default_rng(5).random((h, w)) * .4
-            z = .55 * (1 - r) + .45 * z
-            self.rang = np.argsort(np.argsort(z.ravel())).reshape(h, w) / float(h * w)
-        an = self.rang < ((k + 1.0) / (self.n + 1)) ** 1.3
-        for von, (h, w), m in ((0, (H, W), an[yi][:, xi]), (W * H, (H // 2, W // 2), an[yi[::2]][:, xi[::2]]), (W * H * 5 // 4, (H // 2, W // 2), an[yi[::2]][:, xi[::2]])):
-            t = slice(von, von + h * w)
-            a[t] = np.where(m[:h, :w].ravel(), b[t], a[t])
-        return a.tobytes()
+            w, h = max(16, W // 24), max(16, H // 24)
+            y = _fx_resize(b[:W * H].reshape(H, W)[::4, ::4].astype(np.float32), w, h)
+            d = np.abs(y - _w_weich(y, 2))
+            z = .6 * (1 - np.argsort(np.argsort(_w_weich(d, 2).ravel())).reshape(h, w) / float(h * w)) + .4 * _w_feld(h, w, 4, 4, W + H)
+            z = _w_weich(z.astype(np.float32), 2)
+            z = _fx_resize((z - z.min()) / max(1e-3, float(z.max() - z.min())), W // 2, H // 2)
+            self.rang = np.repeat(np.repeat(z, 2, 0), 2, 1), z
+        t = (k + 1.0) / (self.n + 1) * 1.6
+        aus = []
+        for von, form, z in ((0, (H, W), self.rang[0]), (W * H, (H // 2, W // 2), self.rang[1]), (W * H * 5 // 4, (H // 2, W // 2), self.rang[1])):
+            m = np.clip((t - z) / .6, 0, 1)
+            m = m * m * (3 - 2 * m)
+            x, y = (q[von:von + form[0] * form[1]].reshape(form).astype(np.float32) for q in (a, b))
+            aus.append((x + (y - x) * m + .5).astype(np.uint8).tobytes())
+        return b"".join(aus)
 
 
 def farb_angaben(path):
@@ -8204,7 +8255,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a), farbe))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
-        if art == "malen":                                # v2.94: heilt von selbst aus, außer am Ende steht ohnehin ein Schnitt
+        if art == "malen" and b not in gz:                # endet es auf einem Schnitt, ist der Schnitt selbst der sauberste Schluss
             z = min(MOSH_HEILEN, (b - a) // 3)
             heil[a] = (b - z, MoshHeilen(W, H, z))
         basis = a - 1 if a > 0 else 0
@@ -9029,6 +9080,7 @@ def wirk_bild(frames, art, farbe, text=""):
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
+AKZ_WAHL = tuple(a for a in AKZ_ARTEN if a != "tafel")      # v2.98: „Schmal“ sah nach angeschnittenem Bild aus, das dann groß gezogen wird – rendert nur noch in alten Videos
 AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95}      # Sekunden nach dem Treffer
@@ -9048,7 +9100,7 @@ def akz_treffer(n, fps, schnitte, takt, mix, start=0):
             if t - letzt >= 2 * pause and b - t >= pause:      # höchstens alle zweieinhalb Sekunden
                 aus.append(int(round(t)))
                 letzt = t
-    return [(t, AKZ_ARTEN[(start + i) % len(AKZ_ARTEN)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
+    return [(t, AKZ_WAHL[(start + i) % len(AKZ_WAHL)] if mix == "mix" else mix) for i, t in enumerate(sorted(aus))]
 
 
 def akz_passt(art, m):
@@ -9108,7 +9160,7 @@ def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
         for t in T:
             m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
-            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if not arten or a != arten[-1]]
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL and (not arten or a != arten[-1])]
             gut = [a for a in reihe if akz_passt(a, m)]
             arten.append(min(gut or reihe, key=arten.count))
     else:
@@ -9609,10 +9661,10 @@ def mix_ohne_akzente(acc, stellen):
 
 
 def mix_frei(o):
-    """Andere Schnitte: Der Mix sucht seine Stellen neu. Von dir gesetzte Punkte bleiben (mix_plan() rückt sie an die neuen Schnitte)."""
-    w = o.get("wirk")
-    if o.get("mosh") == "mix" and isinstance(w, dict) and not w.get("hand"):
-        o["wirk"] = {k: v for k, v in w.items() if k != "p"}
+    """Neu gemischt oder anderer Schnitt: Der neue Schnitt ist sauber (v2.98). Die alten Stellen passen dort nicht mehr; samt Effekten kommt die alte
+    Fassung über „Frühere Fassungen“ zurück."""
+    if o.get("mosh") == "mix":
+        o["mosh"], o["wirk"] = "aus", None
 
 
 def mix_kurz(stellen, picks, grid):
@@ -9690,7 +9742,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = r.sample(AKZ_ARTEN, len(AKZ_ARTEN))
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)
@@ -9720,7 +9772,7 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh":
-            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:-1]))
+            aus.append((a, b, "malen" if a in fremd else "ziehen", F[1:]))
             continue
         w = wirk_wahl({"a": q.get("a"), "c": q.get("c")})
         if w:
@@ -9745,7 +9797,7 @@ def mix_wo(punkte, stellen, note):
 # Im Fenster heißt ein Punkt {m: Bild, auf dem er sitzt, n: Bilder ab da, a: Effekt, c: Farbe/Art}, im Rezept wie beim Mix {f, b, a, c}.
 PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 12, 40
-PUNKT_LOCK = threading.Lock()
+PUNKT_LOCK, KACHEL_LOCK = threading.Lock(), threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
 
 
@@ -9864,11 +9916,11 @@ def punkte_info(name):
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"N": F[-1], "F": F[:-1], "fremd": fremd, "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
-            "text": bool(m.get("captions")), "arten": [{"a": a, "c": None, "n": WIRK_NAMEN[a]} for a in MIX_GROSS] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1} for c in AKZ_ARTEN]}
+            "text": bool(m.get("captions")), "arten": [{"a": a, "c": None, "n": WIRK_NAMEN[a]} for a in MIX_GROSS] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1} for c in AKZ_WAHL]}
 
 
 def punkt_film(name, schluessel, q):
-    """Ein Punkt über dem klaren Video → {vid, img, f, b, c}: das kleine Video liegt im Fenster genau über diesen Bildern, img läuft in der Kachel."""
+    """Ein Punkt über dem klaren Video → {vid, f, b, c}: das kleine Video liegt im Fenster genau über diesen Bildern."""
     rec, picks = punkt_rez(name)
     klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
     if not os.path.isfile(klar):
@@ -9888,26 +9940,89 @@ def punkt_film(name, schluessel, q):
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
             mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b))
-        img = punkt_kachel(ziel)
-    return {"vid": "/lp/" + os.path.basename(ziel), "img": img, "f": a, "b": b, "c": q.get("c")}
+    return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
 
 
-def punkt_kachel(p, breit=168):
-    """Kleines bewegtes Bild (WebP) – 14 Videos gleichzeitig schafft WebKit nicht."""
-    w_ = p[:-4] + ".webp"
-    if not os.path.isfile(w_):
-        pil = lazy_import("PIL.Image", ["pillow"])
-        pr = media_probe(p)
-        h = max(2, int(round(breit * pr[1] / float(pr[0]))))
-        r = subprocess.run([FFMPEG, "-v", "error", "-i", p, "-vf", "fps=12,scale=%d:%d:flags=area,format=rgb24" % (breit, h), "-frames:v", "40", "-f", "rawvideo", "-"],
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-        g = breit * h * 3
-        B = [pil.frombytes("RGB", (breit, h), r[i:i + g]) for i in range(0, len(r) - g + 1, g)]
-        if not B:
-            return ""
-        B[0].save(w_, "WEBP", save_all=True, append_images=B[1:], duration=[83] * (len(B) - 1) + [500], loop=0, quality=62, method=1)
-    with open(w_, "rb") as f:
-        return "data:image/webp;base64," + base64.b64encode(f.read()).decode()
+KACHEL_KURZ, KACHEL_N, KACHEL_VOR = 216, 44, 10
+_KACHEL_BILDER = {}
+
+
+def kachel_bilder(klar, a):
+    """Die Bilder rund um eine Stelle, klein im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
+    np = lazy_import("numpy", ["numpy"])
+    key = (klar, a)
+    with KACHEL_LOCK:
+        if key not in _KACHEL_BILDER:
+            pr = media_probe(klar)
+            k = KACHEL_KURZ / float(min(pr[0], pr[1]))
+            w, h = int(round(pr[0] * k / 2)) * 2, int(round(pr[1] * k / 2)) * 2
+            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-vf", "scale=%d:%d:flags=area" % (w, h), "-frames:v", str(KACHEL_VOR + KACHEL_N),
+                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+            n = len(r) // (w * h * 3)
+            while len(_KACHEL_BILDER) >= 6:
+                _KACHEL_BILDER.pop(next(iter(_KACHEL_BILDER)))
+            _KACHEL_BILDER[key] = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
+        return _KACHEL_BILDER[key]
+
+
+def punkt_kacheln(name, schluessel, m, arten):
+    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.98: Vorher war jede Kachel ein eigenes Video in voller
+    Vorschau-Größe, auf dem Mac standen nach Sekunden noch 12 von 14 leer. Hier wird klein und direkt im Speicher gerechnet."""
+    np = lazy_import("numpy", ["numpy"])
+    klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
+    if not os.path.isfile(klar):
+        raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
+    rec, picks = punkt_rez(name)
+    F, fremd, _, _ = mix_raster(picks, None)
+    m = max(0, min(F[-1] - 8, int(m or 0)))
+    a = max(0, m - KACHEL_VOR)
+    B = kachel_bilder(klar, a)
+    n, (h, w) = len(B), B.shape[1:3]
+    takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
+    text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
+    ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
+    start = min(m - a, n - 1)
+    aus = {}
+
+    def eine(x):
+        art, c = str(x.get("a")), x.get("c")
+        if art == "mosh":
+            mw, mh = mosh_mass(w, h)
+            st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
+            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d,format=rgb24" % (w, h), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
+            M = np.frombuffer(r[:len(r) // (w * h * 3) * w * h * 3], np.uint8).reshape(-1, h, w, 3)
+            return [B[k] if k < start or k - start >= len(M) else M[k - start] for k in range(0, n, 2)]
+        wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
+        if not wahl:
+            return None
+        von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
+        glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
+        W_ = Wirkung(wahl[0], wahl[1], w, h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m)
+        L = []
+        for k in range(n):
+            if k < von:
+                if k % 2 == 0:
+                    L.append(B[k])
+                continue
+            z = W_.vor(B[k])                              # merkt sich die Bilder davor, deshalb jedes; gemalt nur jedes zweite
+            if k % 2 == 0:
+                L.append(W_.bild(B[k], z, k - von))
+        return L
+
+    pil = lazy_import("PIL.Image", ["pillow"])
+    for x in (arten if isinstance(arten, list) else [])[:20]:
+        if not isinstance(x, dict):
+            continue
+        try:
+            L = eine(x)
+        except Exception as e:  # noqa
+            logline("KACHEL %s: %s" % (x, str(e)[-200:]))
+            L = None
+        if L:
+            P, q = [pil.fromarray(np.ascontiguousarray(b)) for b in L], io.BytesIO()
+            P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
+            aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
+    return {"img": aus}
 
 
 HALLU = re.compile(r"untertitel|zdf|amara|vielen dank f(ü|ue)rs zuschauen|thanks for watching|subscribe|abonnier|we.ll be right back", re.I)
@@ -19401,7 +19516,7 @@ async function pkAuf(m){const me=ER;if(!me||me.pk||me.pkAuf)return;me.pkAuf=true
  let r;try{if(me.tausch.size){const e=await tsNehmen();if(e)return fertig(e);return fertig()}const e=await erBrennen(me);if(e)return fertig(e);r=await api('/api/punkte',{file:me.f})}catch(x){r={error:'Das hat nicht geklappt.'}}
  if(ER!==me)return fertig();if(r.error)return fertig(r.error);
  if(r.text)await erLive().catch(()=>false);if(ER!==me)return fertig();if(!await erSwap(me,r.klar+'?t='+Date.now()))return fertig('Die Vorschau lässt sich nicht öffnen.');
- fertig();me.istOhne=true;tsZu();me.pk=Object.assign(r,{sel:-1,film:new Map(),ov:new Map(),zur:[],nr:0});me.pk.war=pkStand(me.pk);$('post').classList.add('punkte');$('post').scrollTop=0;$('pkBox').hidden=false;$('spiel').classList.add('punkte');ev('punkte_auf',{n:r.p.length});
+ fertig();me.istOhne=true;tsZu();me.pk=Object.assign(r,{sel:-1,film:new Map(),kach:new Map(),ov:new Map(),zur:[],nr:0});me.pk.war=pkStand(me.pk);$('post').classList.add('punkte');$('post').scrollTop=0;$('pkBox').hidden=false;$('spiel').classList.add('punkte');ev('punkte_auf',{n:r.p.length});
  if(m!=null){const i=r.p.findIndex(q=>Math.abs(pkF(q)-m)<=6);if(i>=0)return pkWahl(i)}pkMal();pkRechne()}
 function pkZu(neu){const me=ER;if(!me||!me.pk)return;const t=me.v.currentTime;pkRaus();if(!neu)show(me.f,t)}
 function pkRaus(){$('pkBox').hidden=true;$('post').classList.remove('punkte');$('spiel').classList.remove('punkte');$('erShots').querySelectorAll('.pk').forEach(x=>x.remove());if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
@@ -19412,12 +19527,14 @@ function pkSetz(){const me=ER,P=me.pk,m0=Math.round(me.v.currentTime*30),da=P.p.
 function pkWeg(){const P=ER.pk;if(P.sel<0)return;pkMerk(P);const q=P.p.splice(P.sel,1)[0];P.sel=-1;ev('punkt_weg',{m:q.m,a:q.a});pkMal();pkRechne()}
 function pkNimm(a,c){const P=ER.pk,q=P.p[P.sel];if(!q||q.a===a&&(q.c||null)===(c||null))return;const war=Object.assign({},q),n=Object.assign({},q,{a,c});n.n=q.a!=='akzente'&&a!=='akzente'?q.n:pkLang(P,q.m,a,c);const i=P.sel,alt=P.p;P.p=alt.map((x,k)=>k===i?n:x);if(!pkPasst(P,n)){P.p=alt;$('pkMsg').textContent='Dafür ist bis zum nächsten Effekt zu wenig Platz.';return}
  P.p=alt;pkMerk(P);Object.assign(q,n);$('pkMsg').textContent='';ev('punkt_art',{m:q.m,von:war.a+'/'+war.c,a,c});const me=ER;me.v.currentTime=Math.max(0,(q.m-24)/30);if(!me.still)me.v.play().catch(()=>{});pkMal();pkRechne()}
-// ---- Rechnen: zuerst der gewählte Punkt, dann die anderen Punkte, dann die Kacheln
+// ---- Rechnen: zuerst der gewählte Punkt, dann die anderen; daneben die Kacheln (v2.98: klein und für sich, vorher je Kachel ein ganzes Video)
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:q}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
-function pkProbe(P,q,x){const n={m:q.m,a:x.a,c:x.a==='akzente'?x.c:x.a===q.a?q.c:null};n.n=q.a!=='akzente'&&x.a!=='akzente'?q.n:pkLang(P,q.m,x.a,x.c);const[,bis]=pkPlatz(P,q);if(x.a!=='akzente')n.n=Math.max(12,Math.min(n.n,bis-n.m));return n}
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
- P.warte=setTimeout(()=>{const L=[];if(q)L.push([q,1]);P.p.forEach(x=>{if(x!==q)L.push([x,1])});if(q)P.arten.forEach(x=>{const n=pkProbe(P,q,x);if(pkKey(n)!==pkKey(q))L.push([n,0])});
-  const los=async()=>{while(L.length&&ER===me&&P.nr===nr){const[x,echt]=L.shift(),k=pkKey(x),r=await pkHol(P,me,Object.assign({},x)).p;if(ER!==me||me.pk!==P)return;if(r.error&&echt&&x===q&&P.nr===nr)$('pkMsg').textContent=r.error;if(echt&&P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);pkKacheln()}};los();los()},P.film.size?160:0);pkKacheln()}
+ P.warte=setTimeout(()=>{const L=[];if(q)L.push([q,1]);P.p.forEach(x=>{if(x!==q)L.push([x,1])});
+  const los=async()=>{while(L.length&&ER===me&&P.nr===nr){const[x,echt]=L.shift(),k=pkKey(x),r=await pkHol(P,me,Object.assign({},x)).p;if(ER!==me||me.pk!==P)return;if(r.error&&echt&&x===q&&P.nr===nr)$('pkMsg').textContent=r.error;if(echt&&P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);pkKacheln()}};los();los();if(q)pkKlein(me,P,q.m)},P.film.size?160:0);pkKacheln()}
+function pkKlein(me,P,m){if(P.kach.has(m))return;const K={},T=[[],[],[]],da=()=>ER===me&&me.pk===P,hier=()=>da()&&P.p[P.sel]&&P.p[P.sel].m===m;P.kach.set(m,K);P.arten.forEach((x,i)=>T[i%3].push({a:x.a,c:x.c}));
+ T.forEach(async t=>{for(let i=0;i<t.length;i+=2){if(!hier()){if(P.kach.get(m)===K)P.kach.delete(m);return}
+  const s=t.slice(i,i+2),r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,arten:s}).catch(()=>null);s.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(da())pkKacheln()}})}
 function pkLeg(P,q,r){if(!r.vid)return;const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load()}
 // jedes Bild: den Punkt über das Video legen (aufgerufen aus erBild)
 function pkBild(me,t){const P=me.pk,q=P.p[P.sel],v=me.v;if(q&&!v.paused&&!me.zieh){const a=Math.max(0,(q.m-30)/30),b=Math.min(v.duration-.05,(pkB(q)+18)/30);if(v.currentTime>b||v.currentTime<a-.3)v.currentTime=a}
@@ -19430,8 +19547,8 @@ function pkMal(){const me=ER,P=me.pk,q=P.p[P.sel],d=$('erShots');d.querySelector
  if(!c.hidden)FXC[q.a].forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===q.c?' on':'');b.title=FXCN[k];b.setAttribute('aria-label',FXCN[k]);b.style.background=f;b.onclick=()=>pkNimm(q.a,k);c.append(b)});
  const neu=pkNeu(me);$('pkOk').hidden=$('pkX2').hidden=!neu;$('pkX').hidden=neu;$('pkDel').disabled=!q;$('pkUndo').disabled=!P.zur.length;pkKacheln()}
 function pkKacheln(){const me=ER,P=me&&me.pk,q=P&&P.p[P.sel],g=$('pkG');if(!q)return;g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.v.videoWidth/me.v.videoHeight||.8)));
- if(g.children.length!==P.arten.length){g.innerHTML='';P.arten.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.a==='akzente'?x.c:(b._c||null));g.append(b)})}
- P.arten.forEach((x,i)=>{const b=g.children[i],n=pkProbe(P,q,x),f=P.film.get(pkKey(n)),r=f&&f.r,u=r&&r.img?'url("'+r.img+'")':'';b._c=r&&r.c||null;b.classList.toggle('on',x.a===q.a&&(x.a!=='akzente'||x.c===q.c));b.classList.toggle('laedt',!r);if(b._u!==u){b._u=u;b.style.backgroundImage=u}});
+ if(g.children.length!==P.arten.length){g.innerHTML='';P.arten.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.a==='akzente'?x.c:null);g.append(b)})}
+ const K=P.kach.get(q.m)||{};P.arten.forEach((x,i)=>{const b=g.children[i],r=K[x.a+'|'+(x.c||'')],u=r?'url("'+r+'")':'';b.classList.toggle('on',x.a===q.a&&(x.a!=='akzente'||x.c===q.c));b.classList.toggle('laedt',r==null);if(b._u!==u){b._u=u;b.style.backgroundImage=u}});
  if(!q.c&&q.a!=='mosh'){const f=P.film.get(pkKey(q));if(f&&f.r&&f.r.c){const o=P.ov.get(pkKey(q));P.ov.delete(pkKey(q));q.c=f.r.c;P.film.set(pkKey(q),f);if(o)P.ov.set(pkKey(q),o);pkMal()}}}
 async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P)return'';if(!pkNeu(me)){pkZu();return''}if(me.baut)return me.baut;
  return me.baut=(async()=>{const m=$('pkMsg'),ok=$('pkOk');$('post').inert=true;$('spiel').inert=true;const frei=()=>{$('post').inert=false;$('spiel').inert=false;me.baut=null;ok.textContent='Übernehmen'};
@@ -20017,7 +20134,7 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  brechung:[['splitter','#9db8dc']],
  bewegung:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['weiss','#fff2e0'],['gruen','#40ff66']],
  dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
- akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['tafel'],['roehre']],
+ akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre']],
  mosh:[['beides'],['schmelzen'],['ziehen']]};   // v2.71: statt Farben die Art
 const fxArten=m=>(FXC[m]||[]).length>1&&FXC[m][0].length<2;   // Knöpfe mit Namen statt Farbpunkten
 const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',hoch:'Säulen',negativ:'Negativ',tafel:'Schmal',roehre:'Bildschirm',blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
@@ -22962,10 +23079,11 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
-        elif u.path in ("/api/punkte", "/api/punkt"):    # v2.95: Effekt-Punkte selbst setzen
+        elif u.path in ("/api/punkte", "/api/punkt", "/api/kacheln"):    # v2.95: Effekt-Punkte selbst setzen
             f = os.path.basename(str(b.get("file") or ""))
             try:
-                r = punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p"))
+                r = (punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p")) if u.path == "/api/punkt"
+                     else punkt_kacheln(f, b.get("schluessel"), b.get("m"), b.get("arten")))
             except UserError as e:
                 r = {"error": str(e)}
             except Exception as e:

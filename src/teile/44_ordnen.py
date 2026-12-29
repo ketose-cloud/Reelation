@@ -21,7 +21,11 @@ def pack_all(picks, sources, rnd):
                 ok = False
                 break
             # am liebsten im eigenen Clip, sonst dort, wo am wenigsten übrig bleibt (Platz für die Großen)
-            g = min(fit, key=lambda g: (g[0]["path"] != home, (g[2] - g[1]) - sum(w[k] for k in g[3])))
+            folge = [p["path"] for p in picks]
+            for g_ in segs:
+                for k in g_[3]:
+                    folge[k] = g_[0]["path"]
+            g = min(fit, key=lambda g: (g[0]["path"] != home, zu_frueh(folge[:i] + [g[0]["path"]] + folge[i + 1:], len(sources)), (g[2] - g[1]) - sum(w[k] for k in g[3])))
             g[3].append(i)
         if not ok:
             continue
@@ -192,7 +196,8 @@ def relabel(picks, sources, rnd, locked, tries=80):  # noqa: C901
             cap[lab[i]] -= picks[i]["L"] * picks[i]["speed"] + 0.45
         cands.append(lab)
     best, seen = None, set()
-    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), sum(a != b for a, b in zip(lab, cur))), lab)
+    keyed = sorted(((sum(lab[k] == lab[k - 1] for k in range(1, n)), zu_frueh(lab, len(paths)),
+                     sum(a != b for a, b in zip(lab, cur))), lab)
                    for lab in cands)
     tries_left = 14                                      # Rechenzeit begrenzen (lange Archivfilme)
     for key, lab in keyed:
@@ -281,7 +286,7 @@ def keep_sequence(picks, sources, rnd, span, place, crosses, used):  # noqa: C90
                 used.setdefault(q["path"], []).append((q["start"], q["start"] + span(q)))
         nb_paths = {picks[k]["path"] for k in (t - 1, t + 1) if 0 <= k < n}
         moved = False
-        for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+        for s_ in nach_abstand(sources, picks, t):
             if s_["path"] in nb_paths:
                 continue
             x = place(s_, p, span(p), 0.0)
@@ -485,7 +490,7 @@ def unique_windows(picks, sources, rnd, job=None, gap=0.3):  # noqa: C901
             moved += 1
         else:
             alt = None
-            for s_ in sorted(sources, key=lambda z: -float(z.get("dur") or 0)):
+            for s_ in nach_abstand(sources, picks, i):
                 if s_ is p["c"] or float(s_.get("dur") or 0) < w + 0.5:
                     continue
                 x = place(s_, p, w, 0.0)
