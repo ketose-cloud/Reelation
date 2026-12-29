@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("2.99", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
+              "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
+              "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),
     ("2.98", ["Datamosh endet jetzt sauber: Der pixelige Klötzchen-Übergang danach ist weg. Hört er auf einem Schnitt auf, ist der Schnitt der Schluss, sonst läuft er weich aus",
               "Die kleinen Effekt-Bilder beim Setzen sind viel schneller da, weil sie klein und getrennt vom großen Bild gerechnet werden",
               "Neu mischen und ein anderer Schnitt fangen ohne die alten Effekte an. Mit Effekten bekommst du die vorige Fassung über „Frühere Fassungen“ zurück",

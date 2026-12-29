@@ -1,9 +1,9 @@
-# Stand 28.12.2026 – v2.98
+# Stand 28.12.2026 – v2.99
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v2.98 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v2.99 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,11 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vier Modi: Squash, Video + Text, Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v2.99
+- Kasten in der Welle: Antippen verschiebt ihn, nur die Griffe ändern die Länge (`moveRegion()`, `34_effekte.js`), Zurück ab dem ersten Klick.
+- Drop-Strich, `findDrop()` und das Feld `drop` sind raus. Neue Videos haben keinen Drop, alte Rezepte behalten ihren.
+- Offen: umgebaute Song-Auswahl liegt nur als Entwurf auf dem Zweig, erst nach Gabriels OK.
 
 ## Neu in v2.98
 - Datamosh endet ohne Klötzchen, Effekt-Bilder beim Setzen viel schneller, Neu mischen fängt ohne alte Effekte an, Akzent „Schmal“ raus.

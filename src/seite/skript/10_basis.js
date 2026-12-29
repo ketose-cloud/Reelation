@@ -1,7 +1,7 @@
 const TOKEN='__TOKEN__';{const f0=window.fetch.bind(window);window.fetch=(u,o)=>{o=Object.assign({},o||{});o.headers=Object.assign({},o.headers||{},{'X-RG-Token':TOKEN});return f0(u,o)}}
 const $=id=>document.getElementById(id);
 let cur=null,last=null;
-const fields=['terms','length','bpm','drop','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','match','pixabay','pexels','archive','wikimedia'];
+const fields=['terms','length','bpm','trans','lofi','cut','lookEins','lookMulti'],checks=['slowmo','match','pixabay','pexels','archive','wikimedia'];
 function opts(){const o={};fields.forEach(f=>o[f]=$(f).value);checks.forEach(c=>o[c]=$(c).checked);if(song&&song.id)o.song={id:song.id,start:song.start,end:song.end,name:song.name};o.bpm_auto=!!$('bpm').dataset.auto;
  o.mode='auto';o.look=sel.size===1?o.lookEins:o.lookMulti;o.tab=TAB;o.format=TAB==='text'?VFMT:'squash';o.pad916=false;if(TAB==='text'){const c=capsOut();if(c.length){o.captions=c;o.capstyle=capStyle()}}return o}
 async function api(p,b){const r=await fetch(p,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});const j=await r.json();
