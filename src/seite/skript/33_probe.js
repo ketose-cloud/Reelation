@@ -56,11 +56,11 @@ let OWNSND=false;const ownSound=()=>OWNSND&&song&&RECF&&RECS.some(s=>s.id===song
 async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den Ton aus „'+name+'“ …';
  let r={};try{r=await api('/api/recaudio',{id:j.id})}catch(e){r={error:String(e)}}
  if(!r||r.error){w.textContent=(r&&r.error)||'Ging nicht.';return}
- if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});
- w.textContent='Ton aus deinem Video – zieh den Ausschnitt auf. Bild und Ton bleiben synchron.'}
-$('ownSndB').onclick=()=>{if(RECF){recAsSong(RECS[0],RECS[0].name);return}let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}
- if(r&&r.id&&RECLIB.some(x=>x.id===r.id)){recAsSong(r,r.name);return}$('fRecA').click()};
-$('fRecA').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f);if(j&&j.id)recAsSong(j,f.name)};
+ if(TAB==='mini'){if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true}await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
+// Clip aus der Liste. Im Mini kommt auch das Bild mit: Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu.
+// In „Video + Text“ und „Squash“ zählt nur der Ton, die Bilder kommen dort aus den Clips
+async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon(j,f.name)};
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();

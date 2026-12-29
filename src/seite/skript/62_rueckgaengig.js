@@ -10,8 +10,8 @@ const UDOM={
   load:s=>{const fi=[...$('caps').querySelectorAll('input[type=text]')].indexOf(document.activeElement);CAPS=JSON.parse(s);CAPS.forEach(c=>c.a=c.a||2);CAPS_EDITED=true;capsUI();
    memDirty=true;clearTimeout(memTimer);memTimer=setTimeout(()=>memSave(false),1500);
    const ins=$('caps').querySelectorAll('input[type=text]'),el=ins[Math.min(fi,ins.length-1)];if(fi>=0&&el){el.focus({preventScroll:true});el.setSelectionRange(el.value.length,el.value.length);capFollow(Math.min(fi,ins.length-1))}}},
- song:{key:()=>song?song.id:'',snap:()=>song?JSON.stringify([+song.start.toFixed(3),+song.end.toFixed(3),$('drop').value]):null,
-  load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];$('drop').value=o[2];info();draw()}},
+ song:{key:()=>song?song.id:'',snap:()=>song?JSON.stringify([+song.start.toFixed(3),+song.end.toFixed(3)]):null,
+  load:s=>{const o=JSON.parse(s);stopSong();song.start=o[0];song.end=o[1];info();draw()}},
  clips:{key:()=>TAB,snap:()=>{const a=[...sel.values()];a.forEach(c=>UCL.set(c.id,c));return JSON.stringify(a.map(c=>c.id+(c.from0?'^':'')))},
   load:s=>{sel.clear();JSON.parse(s).forEach(k=>{const f0=k.endsWith('^'),id=f0?k.slice(0,-1):k,c=UCL.get(id);if(c){c.from0=f0;sel.set(id,c)}});upd();renderTray(true)}},
  rec:{key:()=>RECS.length&&song?RECS[0].id+'|'+song.id+'|'+song.start.toFixed(2)+'|'+song.end.toFixed(2):'',

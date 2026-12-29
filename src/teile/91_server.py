@@ -122,19 +122,7 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/songs":
             if "1" not in urllib.parse.parse_qs(u.query).get("mini", []):
                 return self.send_json(songs_liste())
-            out = []                                     # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
-            for f in os.listdir(SONGS):
-                if f.endswith(".json") and not f.endswith(".beats.json") and os.path.isfile(os.path.join(SONGS, f[:-5])):
-                    meta = load_json(os.path.join(SONGS, f), {})     # v2.29: Aufnahmen haben keine Vorschau-Welle mehr
-                    if meta.get("mini"):
-                        out.append((os.path.getmtime(os.path.join(SONGS, f[:-5])), {"id": f[:-5], "name": meta.get("name") or f[:-5],
-                                                                                    "prep": meta.get("prep") or ""}))
-            seen, res = set(), []
-            for _, d in sorted(out, key=lambda x: -x[0]):
-                if d["name"] not in seen:
-                    seen.add(d["name"])
-                    res.append(d)
-            self.send_json(res)
+            self.send_json(aufnahmen_liste())                # v2.27: Aufnahmen (Mini-Video) und Songs getrennt
         elif u.path == "/api/recstrip":                  # v2.30: Filmstreifen der Aufnahme (zum Stelle-Wählen)
             sid = os.path.basename(urllib.parse.parse_qs(u.query).get("id", [""])[0])
             rec = os.path.join(SONGS, sid)

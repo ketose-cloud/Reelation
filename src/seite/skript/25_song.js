@@ -20,9 +20,6 @@ function snapBeat(t){const b=song.an.beats;let m=b[0]||0;for(const x of b)if(Mat
 function curBpm(){const v=parseFloat($('bpm').value);return v>0?v:song.an.bpm}
 function phraseLen(len){const p=32*60/curBpm();return Math.max(p,Math.round(len/p)*p)}
 function loudest(len){const an=song.an,w=Math.max(1,Math.floor(len*an.fps)),f=an.full;if(w>=f.length)return 0;let s=0;for(let i=0;i<w;i++)s+=f[i];let best=s,bi=0;for(let i=w;i<f.length;i++){s+=f[i]-f[i-w];if(s>best){best=s;bi=i-w+1}}return snapBeat(bi/an.fps)}
-function findDrop(){const an=song.an,bar=4*60/curBpm(),e=t=>{const a=Math.floor(t*an.fps),b=Math.floor((t+bar*2)*an.fps);let s=0,c=0;for(let i=a;i<b&&i<an.full.length;i++){s+=an.full[i];c++}return c?s/c:0};
- let best=1.3,drop=0;const ts=[];if(useDowns())song.an.downs.forEach(t=>{if(t>=song.start+bar*2-0.01&&t<song.end-bar*2)ts.push(t)});else for(let t=song.start+bar*2;t<song.end-bar*2;t+=bar)ts.push(t);
- for(const t of ts){const r=e(t)/(e(t-bar*2)+1e-6);if(r>best){best=r;drop=t-song.start}}return drop}
 function barLen(){return 4*60/curBpm()}
 function useDowns(){return !!(song&&song.an.downs&&song.an.downs.length>1&&$('bpm').dataset.auto)}
 function nearDown(t){const D=downsAll();let m=D[0];for(const x of D)if(Math.abs(x-t)<Math.abs(m-t))m=x;return m}
@@ -32,7 +29,7 @@ async function beatsAI(id,retry){const w=$('songWait');for(let k=0;k<600;k++){if
   if(!song||song.id!==id)return;
   if(r.state==='done'){const an=song.an;an.beats=r.beats;an.downs=r.downbeats;an.ai=1;an.bpm=r.bpm;if(r.downbeats.length)an.bar0=r.downbeats[0];
    if($('bpm').dataset.auto)$('bpm').value=Math.round(r.bpm);
-   w.textContent='Takt per KI erkannt: '+(Math.round(r.bpm*10)/10)+' BPM – der Ausschnitt rastet auf echte Taktanfänge ein.';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
+   w.textContent='';if(song.fest){info();draw()}else setRegion(song.start,song.end);uBase('song');ev('beats_ai',{bpm:r.bpm,beats:r.beats.length});return}
   if(r.state==='error'||r.state==='unavailable'){w.textContent=(r.msg||'Takt-KI nicht verfügbar')+' – ich nutze die einfache Takt-Erkennung.';ev('beats_ai_fail',{msg:r.msg});return}
   if(r.msg)w.textContent=r.msg;await new Promise(z=>setTimeout(z,1500))}}
 function snapBar(t,fine){if(fine)return snapBeat(t);if(useDowns())return nearDown(t);const b=barLen(),z=song.an.bar0||0;let v=z+Math.round((t-z)/b)*b;while(v<0)v+=b;return v}
@@ -40,11 +37,15 @@ function snapLen(len){const bar=barLen();return Math.max(bar,Math.round(len/bar)
 function setRegion(a,b,free){if(free){song.start=Math.max(0,a);song.end=Math.min(song.an.dur,b);info();draw();return}
  if(useDowns()){const D=downsAll(),d=song.an.dur;let i=D.indexOf(nearDown(Math.max(0,a)));if(i>=D.length-1)i=Math.max(0,D.length-2);
   const s0=D[i],want=Math.max(0.5,b-a);let j=i+1;while(j+1<D.length&&Math.abs(D[j+1]-s0-want)<Math.abs(D[j]-s0-want))j++;
-  song.start=s0;song.end=Math.min(d,D[j]);const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();return}
+  song.start=s0;song.end=Math.min(d,D[j]);info();draw();return}
  const d=song.an.dur,bar=barLen();a=Math.max(0,Math.min(a,d-bar));song.start=snapBar(a);if(song.start>d-bar)song.start-=bar;let len=snapLen(Math.max(bar,b-a));
  while(song.start+len>d+0.05&&len>bar)len-=bar;song.end=Math.min(d,song.start+len);
- const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw()}
-function info(){const len=song.end-song.start;$('songInfo').textContent=song.name+' · '+Math.round(curBpm())+' BPM'+($('bpm').dataset.auto?(song.an.ai?' (KI-Takt)':' (erkannt)'):'')+' · Ausschnitt '+fmt(song.start)+'–'+fmt(song.end)+' · '+len.toFixed(1)+' s · '+(useDowns()?song.an.downs.filter(x=>x>=song.start-0.01&&x<song.end-0.01).length:Math.round(len/barLen()))+' Takte'+($('drop').value?' · Drop bei '+$('drop').value+' s':'');
+ info();draw()}
+// v2.97 – „wenn ich irgendwo hinklicke, soll der ganze Kasten dahin“: neuer Anfang, die Länge bleibt immer gleich
+function moveRegion(a,free){const d=song.an.dur,len=Math.min(d,song.end-song.start),max=d-len;a=Math.max(0,Math.min(max,a));
+ if(!free&&max>0){if(useDowns()){let m=0;for(const x of downsAll())if(x<=max+0.02&&Math.abs(x-a)<Math.abs(m-a))m=x;a=m}else{a=snapBar(a);while(a>max+0.02)a-=barLen()}}
+ song.start=Math.max(0,Math.min(max,a));song.end=song.start+len;info();draw()}
+function info(){const len=song.end-song.start;$('songInfo').textContent=fmt(song.start).replace('.',',')+' – '+fmt(song.end).replace('.',',')+' · '+len.toFixed(1).replace('.',',')+' s · '+Math.round(curBpm())+' BPM';
  $('length').disabled=true;$('length').title='Länge kommt aus dem Song-Ausschnitt'}
 function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;const c=cv.getContext('2d');c.scale(devicePixelRatio,devicePixelRatio);
  const an=song.an,d=an.dur,x=t=>t/d*W;c.fillStyle='rgba(255,214,10,.14)';c.fillRect(x(song.start),0,x(song.end)-x(song.start),H);
@@ -52,8 +53,8 @@ function draw(ph){const cv=$('wave'),W=cv.clientWidth,H=cv.clientHeight;if(!W)re
  for(let i=0;i<W;i++){let m=0;for(let j=Math.floor(i*per);j<Math.floor((i+1)*per);j++)m=Math.max(m,an.full[j]||0);const h=Math.max(1,m/mx*H*.9);const inR=i>=x(song.start)&&i<=x(song.end);c.fillStyle=inR?'#ffd60a':'#4a5070';c.fillRect(i,(H-h)/2,1,h)}
  const bar=barLen(),z=song.an.bar0||0;const line=(t,big)=>{c.fillStyle=big?'rgba(255,255,255,.45)':'rgba(255,255,255,.14)';c.fillRect(x(t),big?0:H*.78,1,big?H:H*.22)};
  if(useDowns())song.an.downs.forEach((t,i)=>line(t,i%4===0));else{let bi=Math.ceil(-z/bar);for(let t=z+bi*bar;t<d;t+=bar,bi++)line(t,bi%4===0)}
- c.fillStyle='#ffd60a';c.fillRect(x(song.start)-1,0,3,H);c.fillRect(x(song.end)-2,0,3,H);
- const dr=parseFloat($('drop').value);if(dr>0){c.fillStyle='#ff5a8f';c.fillRect(x(song.start+dr),0,2,H)}
+ // Griffe: hier (und nur hier) ändert Ziehen die Länge
+ [x(song.start)+1,x(song.end)-1].forEach(X=>{c.fillStyle='#ffd60a';c.fillRect(X-1.5,0,3,H);c.beginPath();c.roundRect(X-5,H/2-17,10,34,5);c.fill();c.strokeStyle='#0d0f19';c.lineWidth=2;c.stroke();c.fillStyle='#14121f';c.fillRect(X-.75,H/2-7,1.5,14)});
  (song.lyr||[]).forEach(([a,b])=>{c.fillStyle='#4ade80';c.fillRect(x(a),2,Math.max(2,x(b)-x(a)-1),5)});
  if(song.lyr&&song.lyr.length){c.fillStyle='rgba(74,222,128,.9)';c.font='600 11px system-ui,sans-serif';c.textAlign='right';c.strokeStyle='rgba(11,12,18,.85)';c.lineWidth=3;c.strokeText('schon Text',W-6,22);c.fillText('schon Text',W-6,22);c.textAlign='left'}
  if(ph!=null){c.fillStyle='#fff';c.fillRect(x(ph),0,2,H)}}
@@ -68,22 +69,28 @@ async function songLyr(){if(!song)return;const id=song.id;try{const r=await api(
 async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='Song wird analysiert …';
  try{const ab=await (await fetch(j.preview)).arrayBuffer();const buf=await new Promise((res,rej)=>{const p=ac().decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
   song={buf,an:analyze(buf),name,id:j.id,start:0,end:0};$('bpm').value=Math.round(song.an.bpm);$('bpm').dataset.auto='1';slOffen=false;$('slSuch').value='';songListe();
-  setRegion(0,Math.min(song.an.dur,20));w.textContent='Zieh in der Wellenform deinen Ausschnitt auf.';$('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
+  setRegion(0,Math.min(song.an.dur,20));uBase('song');w.textContent='';   // v2.97: ohne Grundstand gab es bis zur Takt-KI kein Zurück
+  $('stMsg').textContent='';stimmeUI();beatsAI(j.id);songLyr();api('/api/song_benutzt',{id:j.id}).then(songLib).catch(()=>{});
   ev('song',{name,bpm:Math.round(song.an.bpm),dur:Math.round(song.an.dur)})}
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
+// „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: Songs und Clips mit Ton stehen in EINER Liste, Clips haben ein Bild
 let LIB=[],slOffen=false;
-async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
+async function songLib(){const[a]=await Promise.all([api('/api/songs').catch(()=>[]),recLib()]);LIB=a;songListe()}
+const songVid=id=>RECLIB.some(x=>x.id===id);
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
-function songListe(){const zu=!!song&&!slOffen,w=$('songLib');$('songWahl').hidden=zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slAuf').textContent=zu?'Anderer Song':'Schließen';$('songUI').hidden=!zu;
- $('slSuch').hidden=LIB.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=LIB.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),n=x.stellen.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
-  b.innerHTML='<b></b><span class="slN"></span><span class="slT"></span><i class="slB" aria-hidden="true"></i>';const[nm,st,wa,ba]=b.children;nm.textContent=songKurz(x.name);wa.textContent=songWann(x.t);
-  st.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'noch kein Text';st.classList.toggle('leer',!n);
-  if(x.dur)x.stellen.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
-  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
- if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Kein Song mit „'+$('slSuch').value.trim()+'“.':'Noch keine Songs. Lade deinen ersten oben rechts.';w.appendChild(p)}}
+function songListe(){const zu=!!song&&!slOffen,tech=TAB==='studio',A=tech?LIB:LIB.concat(RECLIB.map(x=>({...x,vid:1}))).sort((a,b)=>b.t-a.t),w=$('songLib');
+ $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!songVid(song.id);$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
+ $('slNeuV').hidden=tech;
+ $('slSuch').hidden=A.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.innerHTML='<span></span>';nm.firstChild.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
+  tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
+  if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
+  if(x.vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};nm.prepend(im)}
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(x.vid){tonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}

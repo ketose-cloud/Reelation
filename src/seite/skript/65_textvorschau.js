@@ -51,9 +51,9 @@ function capPrevPaint(r,c,i,st){const im=capPrevImg();if(!r||!r.steps||!r.steps.
  if(im.dataset.src!==s.img){im.src=s.img;im.dataset.src=s.img}im.dataset.key=cpvKey;im.hidden=false;
  im.style.left=(s.x*100)+'%';im.style.top=(s.y*100+(r.sway&&capSrc?.45*Math.sin(2*Math.PI*.45*dt):0))+'%';im.style.width=(s.w*100)+'%';
  im.style.opacity=capSrc&&(r.offs||[]).some(o=>dt>=o[0]&&dt<=o[1])?0:1}
-function prevAr(){return TAB==='mini'?recArOut():TAB==='text'?vfAr():0.5625}
-function prevBox(){const cp=$('capPrev'),m=TAB==='mini'||(TAB==='text'&&typeof VFMT!=='undefined'&&VFMT!=='reel'),ar=TAB==='mini'?recArOut():m?vfAr():0;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
- cp.style.background=TAB==='mini'&&RECF?'#000 url("/song/'+encodeURIComponent(RECS[0].id)+'.thumb.jpg") center/cover no-repeat':''}
+const prevAr=()=>TAB==='mini'?recArOut():TAB==='fertig'?(FV&&FV.ar||16/9):vfAr();
+function prevBox(){const cp=$('capPrev'),ar=prevAr(),m=Math.abs(ar-.5625)>.005,B=TAB==='mini'?RECF&&RECS[0]:TAB==='fertig'?FV:null;cp.style.aspectRatio=m?String(ar):'';cp.style.width=m&&ar>=1?'100%':'';cp.style.height=m&&ar>=1?'auto':'';
+ cp.style.background=B?'#000 url("/song/'+encodeURIComponent(B.id)+'.thumb.jpg") center/cover no-repeat':''}
 function capBody(c,st,pairs){const pw=Math.round(($('capPrev').clientWidth||176)*2);if(st.pair)c=(pairs||pairGroups(st)).map.get(c)||c;
  const body={t:c.t,style:st,pw,dur:capDur(c,capEnde(c,st.pair?(pairs||pairGroups(st)).list:CAPS)),ws:capWsRel(c),ar:prevAr()};if(c.r2!=null)body.r2=+(c.r2-c.s).toFixed(2);
  if(capSeiten(st)&&c.t.trim()&&c.e>c.s&&CAPS.length)capSeitenBody(body,c,pairs?pairs.list:(st.pair?pairGroups(st).list:CAPS.filter(q=>q.t.trim()&&q.e>q.s)));return [c,body]}
@@ -84,7 +84,7 @@ const PRESETS_OLD=[['Clean Weiß',{font:'inter',color:'weiss',look:'clean',upper
  ['VHS bunt',{font:'anton',color:'bunt',look:'vhs',upper:true,anim:'aus'}],['Schreibmaschine',{font:'mono',color:'weiss',look:'spaced',upper:false,anim:'aus'}],['Kontur',{font:'archivo',color:'weiss',look:'outline',upper:true,anim:'aus'}],
  ['Raster',{font:'archivo',color:'weiss',look:'raster',upper:true,anim:'aus'}]];
 const PRESETS=PRESETS3;
-const capKey=()=>TAB==='mini'?'capstyle_mini':'capstyle';
+const capKey=()=>TAB==='mini'?'capstyle_mini':TAB==='fertig'?'capstyle_fertig':'capstyle',mitUt=()=>TAB==='mini'||TAB==='fertig';   // fertige Videos bekommen auch die Untertitel-Stile
 // v2.33 Höhe: drei Regler (Text, Bild, Ergebnis) zeigen denselben Wert; Text/Bild ändern den Stil sofort, Ergebnis rendert neu
 function capYUI(){const v=+$('capY').value;document.querySelectorAll('.capYr').forEach(r=>{if(r.id!=='capY')r.value=v});
  document.querySelectorAll('.capYV').forEach(b=>b.textContent=v===0?'±0':(v<0?'▲ ':'▼ ')+Math.abs(v).toFixed(1).replace('.0','')+' %')}
@@ -98,9 +98,9 @@ async function resCapY(){if(!last)return;const e=await erText({capstyle:capStyle
 function recCapStill(){if(recOffen){$('recCap').hidden=true;return}if(recProbe||!RECC)return;if(mmAn()&&mmTextStand())return;const st=capStyle(),cs=recCaps(st),c=recCapAt(recT,cs)||cs.find(x=>x.e>x.s);if(!c){$('recCap').hidden=true;return}recCapPaint(c,c.e-0.01,st,cs)}
 function capSave(){try{localStorage.setItem(capKey(),JSON.stringify(capStyle()))}catch(e){}presetUI()}
 // v2.27: Mini-Video hat einen eigenen Stil (Standard: Untertitel unten), Reel behält seinen
-function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&TAB==='mini')p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
- if(TAB!=='mini'&&(!p||nurMini(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
- document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=nurMini(PRESETS[i][1].look)&&TAB!=='mini');const ps=$('presets').querySelector('.psep');if(ps)ps.hidden=TAB!=='mini';presetUI();prevBox()}
+function capLoad(){let p=null;try{p=JSON.parse(localStorage.getItem(capKey())||'null')}catch(e){}if(!p&&mitUt())p=Object.assign({size:1},PRESETS3.find(x=>x[1].look==='film')[1]);
+ if(!mitUt()&&(!p||nurMini(p.look)))p=Object.assign({size:1,pos:'mitte'},PRESETS3.find(x=>!/^film/.test(x[1].look))[1]);if(p)capApply(p);
+ document.querySelectorAll('#presets button').forEach((b,i)=>b.hidden=nurMini(PRESETS[i][1].look)&&!mitUt());const ps=$('presets').querySelector('.psep');if(ps)ps.hidden=!mitUt();presetUI();prevBox()}
 function presetUI(){const st=capStyle();document.querySelectorAll('#presets button').forEach((b,i)=>b.classList.toggle('on',PRESETS[i][1].look===st.look));
  document.querySelectorAll('#capColSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.color));
  $('capAccBox').hidden=st.look!=='mix';document.querySelectorAll('#capAccSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===st.acc));

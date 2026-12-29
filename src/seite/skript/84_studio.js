@@ -1,7 +1,7 @@
 
 /* ---------- v2.68: Tech-Video – Schritt „Stil“ und fertiges Video ----------
    Projekt (Ableton/FL Studio) + Song-Stelle + deine Zeilen → 83_studio_bild.js malt. Hier: laden, einstellen, anhören, exportieren. */
-const TV={ansicht:'strom',je:{},rg:{},seed:{},eigen:'#ff5a2b',text:1,vib:1,clips:[]},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
+const TV={ansicht:'strom',je:{},rg:{},seed:{},eigen:'#ff5a2b',text:1,vib:1,clips:[]},TV_GR={reel:[1080,1920],p45:[1080,1350],square:[1080,1080],l54:[1350,1080],landscape:[1920,1080],squash:[1920,1080],l43:[1440,1080],w219:[2560,1080]};
 try{const a=JSON.parse(localStorage.getItem('tech2')||'{}');['ansicht','je','rg','seed','eigen','text','vib','name','clips'].forEach(k=>{if(a[k]!=null)TV[k]=a[k]});if(!localStorage.getItem('tech2')){const b=JSON.parse(localStorage.getItem('tech')||'{}');if(b.name)TV.name=b.name;if(b.text!=null)TV.text=b.text;if(b.clip)TV.clips=[b.clip]}}catch(e){}
 if(!ST_ANS[TV.ansicht])TV.ansicht='strom';for(const k of['je','rg','seed'])if(!TV[k]||typeof TV[k]!=='object')TV[k]={};if(!Array.isArray(TV.clips))TV.clips=[];
 // Farben merkt sich jeder Stil für sich: [Palette, Hell/Dunkel getauscht]
@@ -86,7 +86,7 @@ function tvUI(){if(!song)return;const pr=TVS&&TVS.projekt,frei=!pr&&tvOhne!==son
   const ok=lg.sicher||lg.hand;$('tvPs').textContent=lg.hand?'Von Hand verschoben':lg.sicher?'✓ Liegt genau auf dem Song':'⚠ Nicht sicher, ob es genau passt. Hör rein und verschieb es.';$('tvPs').classList.toggle('warn',!ok);if(!ok)$('tvLage').open=true;
   $('tvOff').textContent=Math.abs(lg.off||0)<.005?'±0':(lg.off>=0?'+':'−')+Math.abs(lg.off||0).toFixed(2).replace('.',',')+' s';tvSpuren()}
  document.querySelectorAll('#tvAns button').forEach(b=>{b.classList.toggle('on',b.dataset.v===TV.ansicht)});
- document.querySelectorAll('#tvFmt button').forEach(b=>b.classList.toggle('on',b.dataset.v===VFMT));const[fa,dr]=tvFarb(TV.ansicht);document.querySelectorAll('#tvFarbe button').forEach(b=>{const an=b.dataset.v===fa;b.classList.toggle('on',an);b.setAttribute('aria-pressed',an);tvStreif(b.firstElementChild,b.dataset.v,an?dr:0)});$('tvEigen').hidden=fa!=='eigen';if(document.activeElement!==$('tvEigen'))$('tvEigen').value=TV.eigen;
+ document.querySelectorAll('#tvFmt button').forEach(b=>b.classList.toggle('on',b.dataset.v===(VFMT==='squash'?'landscape':VFMT)));const[fa,dr]=tvFarb(TV.ansicht);document.querySelectorAll('#tvFarbe button').forEach(b=>{const an=b.dataset.v===fa;b.classList.toggle('on',an);b.setAttribute('aria-pressed',an);tvStreif(b.firstElementChild,b.dataset.v,an?dr:0)});$('tvEigen').hidden=fa!=='eigen';if(document.activeElement!==$('tvEigen'))$('tvEigen').value=TV.eigen;
  [['tvText','text'],['tvVib','vib']].forEach(([i,k])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.classList.toggle('on',+b.dataset.v===+TV[k])));
  $('tvTh').hidden=!(TV.text&&!tvZl.length&&tvBereit());if(document.activeElement!==$('tvName'))$('tvName').value=n.name;if(document.activeElement!==$('tvTitel'))$('tvTitel').value=n.titel;
  tvClipUI();tvRegler();tvGroesse();tvMal();renderStepper()}
@@ -121,7 +121,7 @@ function tvPlay(){if(tvLauf){tvStop();tvMal();return}if(!tvBereit())return;const
 
 /* ---- Knöpfe ---- */
 Object.entries(ST_ANS).forEach(([k,n])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.innerHTML='<canvas width="10" height="10"></canvas><span></span>';b.lastElementChild.textContent=n.n;b.onclick=()=>tvSetz({ansicht:k},'Stil');$('tvAns').appendChild(b)});
-VFMTS.forEach(([k,l,ar,n])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.textContent=l;b.title=n;b.onclick=()=>{VFMT=k;try{localStorage.setItem('vfmt',k)}catch(e){}vfUI();uPush({k:'set',el:'Format',v:k,where:'Stil'});tvUI();tvBilder();uSync('studio','Format')};$('tvFmt').appendChild(b)});
+VFMTS.filter(x=>x[0]!=='squash').forEach(([k,l,ar,n])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.textContent=l;b.title=n;b.onclick=()=>{VFMT=k;try{localStorage.setItem('vfmt',k)}catch(e){}vfUI();uPush({k:'set',el:'Format',v:k,where:'Stil'});tvUI();tvBilder();uSync('studio','Format')};$('tvFmt').appendChild(b)});
 Object.entries(ST_FARBEN).forEach(([k,f])=>{const b=document.createElement('button');b.type='button';b.dataset.v=k;b.innerHTML='<i></i><span></span>';b.lastElementChild.textContent=f.n;b.onclick=()=>{if(tvFarb(TV.ansicht)[0]!==k)tvSetz({je:{...TV.je,[TV.ansicht]:[k,0]}},'Farben')};$('tvFarbe').appendChild(b)});
 [['tvText','text','Text'],['tvVib','vib','Bewegung']].forEach(([i,k,n])=>document.querySelectorAll('#'+i+' button').forEach(b=>b.onclick=()=>tvSetz({[k]:+b.dataset.v},n)));
 $('tvClipF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;tvMsg('„'+f.name+'“ wird vorbereitet …');let j;try{j=await(await fetch('/api/own',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f})).json()}catch(x){j={error:'Hochladen hat nicht geklappt.'}}tvMsg(j.error||'');if(j.clip){tvClips=[j.clip].concat((tvClips||[]).filter(c=>c.id!==j.clip.id));tvSetz({clips:TV.clips.filter(x=>x!==j.clip.id).concat(j.clip.id).slice(-6)},'Clip')}};

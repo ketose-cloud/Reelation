@@ -36,19 +36,6 @@ $('updGo').onclick=async()=>{const r=await api('/api/restart',{});if(r.error){al
 function ping(){fetch('/api/ping').then(r=>r.json()).then(d=>{if((d.update||'')!==(UPD.state==='ready'?UPD.version:''))updLoad()}).catch(()=>{})}
 setInterval(ping,20000);setTimeout(ping,8000);updLoad();
 $('btnRecent').onclick=()=>openSheet('recent');$('btnSettings').onclick=()=>openSheet('settings');$('sheetClose').onclick=closeSheet;$('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
-// v2.38 – Größen für „Video + Text“ (wie bei CharlieScreen): Chip in der Kachel wählt die Größe und startet
-const VFMTS=[['reel','9:16',9/16,'Reel'],['p45','4:5',0.8,'Feed'],['square','1:1',1,'Quadrat'],['l54','5:4',1.25,'Quer'],['landscape','16:9',16/9,'Breit'],['l43','4:3',4/3,'Retro'],['w219','21:9',21/9,'Kino']];
-let VFMT='reel';try{const v=localStorage.getItem('vfmt');if(VFMTS.some(x=>x[0]===v))VFMT=v}catch(e){}
-const vfAr=()=>(VFMTS.find(x=>x[0]===VFMT)||VFMTS[0])[2],vfName=()=>(VFMTS.find(x=>x[0]===VFMT)||VFMTS[0])[1];
-function vfIcon(k){const x=VFMTS.find(v=>v[0]===k)||VFMTS[0],ar=x[2],ic=$('vfIcon'),cap=$('vfCap');if(!ic)return;
- const M=174,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;ic.style.setProperty('--w',w+'px');ic.style.setProperty('--h',h+'px');if(cap)cap.textContent=x[3]+' · '+x[1]}
-function vfUI(){const box=$('vfmts');if(!box)return;box.innerHTML='';VFMTS.forEach(([k,l,ar,n])=>{const c=document.createElement('span');c.className='vf'+(k===VFMT?' on':'');c.dataset.f=k;c.title=n+' '+l;
-  const M=26,w=ar>=1?M:Math.round(M*ar),h=ar>=1?Math.round(M/ar):M;c.innerHTML='<span class="bx"><i style="width:'+w+'px;height:'+h+'px"></i></span><b>'+n+'</b><small>'+l+'</small>';
-  c.onmouseenter=()=>vfIcon(k);c.onmouseleave=()=>vfIcon(VFMT);box.appendChild(c)});vfIcon(VFMT)}
-vfUI();
-document.querySelectorAll('#tabs button').forEach(b=>b.onclick=e=>{const vc=e.target&&e.target.closest&&e.target.closest('.vf'),f=vc&&vc.dataset.f;
- if(f){VFMT=f;try{localStorage.setItem('vfmt',f)}catch(x){}vfUI();uPush({k:'set',el:'Format',v:f,where:'Start'})}
- setTab(b.dataset.t);ev('tab',{tab:b.dataset.t,fmt:b.dataset.t==='text'?VFMT:undefined});goStep('song')});
 (()=>{const st=document.createElement('style');st.textContent=Object.keys(FONTS).map(k=>"@font-face{font-family:'rg-"+k+"';src:url('/font/"+k+"')}").join('');document.head.appendChild(st);
  Object.entries(FONTS).forEach(([k,v])=>{const b=document.createElement('button');b.type='button';b.dataset.f=k;b.style.fontFamily="'rg-"+k+"',Impact,sans-serif";
   b.innerHTML='<span style="display:inline-block;transform:scaleY('+Math.min(1.4,v[2])+');font-size:'+Math.round(22*v[4])+'px;font-weight:'+(v[3]||400)+'">MOVE OUT</span><small></small>';b.querySelector('small').textContent=v[0];b.onclick=()=>{capFont=k;fontsUI();capSave();prevShow(CAPS[0])};$('fonts').appendChild(b)});fontsUI()})();

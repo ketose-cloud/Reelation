@@ -1,30 +1,30 @@
 /* ---------- v2.56: weitermachen, nächste Stelle, Erkennung vorab, Gesangsspur ---------- */
 // Stand merken: was gerade auf dem Tisch liegt. Startseite → ein Klick holt alles zurück (auch nach „Neues Video“ oder einem Neustart)
 let stBusy=false,stSig='';
-function stand(){if(stBusy||STEP==='format'||!song&&!sel.size&&!last)return;
- const s={tab:TAB,vfmt:VFMT,step:STEP,song:song?{id:song.id,name:song.name,a:+song.start.toFixed(3),b:+song.end.toFixed(3),own:OWNSND?1:0}:null,sel:TAB==='mini'?[]:[...sel.values()].slice(0,40),terms:$('terms').value,last:last&&!jobRun?last:null,vf:last&&vidFor[last]||''};
+function stand(){if(stBusy||STEP==='format'||!song&&!sel.size&&!last&&!FV)return;
+ const s={tab:TAB,vfmt:VFMT,mt:mitText()?1:0,fv:TAB==='fertig'&&FV?{id:FV.id,name:FV.name}:null,step:STEP,song:song&&TAB!=='fertig'?{id:song.id,name:song.name,a:+song.start.toFixed(3),b:+song.end.toFixed(3),own:OWNSND?1:0}:null,sel:TAB==='mini'?[]:[...sel.values()].slice(0,40),terms:$('terms').value,last:last&&!jobRun?last:null,vf:last&&vidFor[last]||''};
  const j=JSON.stringify(s);if(j===stSig)return;stSig=j;try{localStorage.setItem('stand',j)}catch(e){}}
 setInterval(stand,3000);window.addEventListener('pagehide',stand);
 function standHolen(){try{return JSON.parse(localStorage.getItem('stand')||'null')}catch(e){return null}}
-function weiterUI(){const b=$('weiter'),s=standHolen(),frei=!song&&!sel.size&&!last;b.hidden=!(s&&frei);if(b.hidden)return;
- const st=(s.tab==='mini'?MINI_STEPS:s.tab==='studio'?TECH_STEPS:STEPS).find(x=>x[0]===s.step),n=s.song?s.song.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34)+' · '+fmt(s.song.a)+'–'+fmt(s.song.b):s.sel.length?s.sel.length+(s.sel.length===1?' Clip':' Clips'):{squash:'Squash',text:'Video + Text',mini:'Mini-Musikvideo',studio:'Tech-Video'}[s.tab];
+function weiterUI(){const b=$('weiter'),s=standHolen(),frei=!song&&!sel.size&&!last&&!FV;b.hidden=!(s&&frei);if(b.hidden)return;
+ const st=(({mini:MINI_STEPS,studio:TECH_STEPS,fertig:FERTIG_STEPS})[s.tab]||STEPS).find(x=>x[0]===s.step),n=s.song?s.song.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34)+' · '+fmt(s.song.a)+'–'+fmt(s.song.b):s.fv?s.fv.name.replace(/\.[a-z0-9]+$/i,'').slice(0,34):s.sel.length?s.sel.length+(s.sel.length===1?' Clip':' Clips'):{squash:'Gestaucht',text:'Video',fertig:'Fertiges Video',mini:'Mini-Musikvideo',studio:'Tech'}[s.tab];
  b.lastElementChild.textContent=n+(st?' · '+st[1]:'')}
 $('weiter').onclick=async()=>{const s=standHolen();if(!s||stBusy)return;stBusy=true;const b=$('weiter');b.disabled=true;ev('weiter',{tab:s.tab,step:s.step});
- try{setTab(s.tab);if(s.vfmt&&VFMTS.some(x=>x[0]===s.vfmt)){VFMT=s.vfmt;vfUI()}$('terms').value=s.terms||'';
+ try{if(s.tab==='squash'){s.tab='text';s.vfmt='squash';s.mt=0}if(s.vfmt&&VFMTS.some(x=>x[0]===s.vfmt))VFMT=s.vfmt;setTab(s.tab);if(s.mt!=null&&mtArt()in MT){MT[mtArt()]=s.mt;mtUI()}if(s.fv)await fvNimm(s.fv,s.fv.name);$('terms').value=s.terms||'';
   let ok=true;if(s.song){if(s.song.own)await recAsSong({id:s.song.id,name:s.song.name},s.song.name);else{if(!LIB.length)await songLib();const x=LIB.find(x=>x.id===s.song.id);if(x)await useSong(x,x.name)}
    ok=!!song&&song.id===s.song.id;if(ok){song.fest=1;setRegion(s.song.a,s.song.b,true);uBase('song')}}
   (s.sel||[]).forEach(c=>{if(!String(c.id).startsWith('own_')||OWN.some(o=>o.id===c.id))sel.set(c.id,c)});if(sel.size)upd();
   if(s.tab==='mini'){let r=null;try{r=JSON.parse(localStorage.getItem('recLast')||'null')}catch(e){}if(r&&r.id&&!RECS.length){if(!RECLIB.length)await recLib();await recHol(r)}}
-  let step=s.step,da=false;if(s.last){const L=await api('/api/videos');const x=L.find(x=>x.f===s.last);if(x){da=true;if(s.vf)vidFor[s.last]=s.vf;if(x.sent)sentF.add(s.last);if(step==='result')show(s.last);else{last=s.last;$('recap').hidden=TAB!=='text'}}}
-  if(step==='result'&&!da)step=s.tab==='mini'?'rec':s.tab==='studio'?'studio':'clips';if(!ok&&step!=='result')step='song';if(STEP!=='result')goStep(step)}
+  let step=s.step,da=false;if(s.last){const L=await api('/api/videos');const x=L.find(x=>x.f===s.last);if(x){da=true;if(s.vf)vidFor[s.last]=s.vf;if(x.sent)sentF.add(s.last);if(step==='result')show(s.last);else last=s.last;}}
+  if(step==='result'&&!da)step=s.tab==='mini'?'rec':s.tab==='studio'?'studio':s.tab==='fertig'?'fv':'clips';if(!ok&&step!=='result')step='song';if(STEP!=='result')goStep(step)}
  catch(e){uToast('Ging nicht ganz: '+(e.message||e))}finally{stBusy=false;b.disabled=false;weiterUI()}};
 setTimeout(weiterUI,300);
 // Gleicher Song, nächste Stelle: gleiche Länge, direkt dahinter; Clips und Video weg, Format/Stil bleiben
 $('nextPart').onclick=async()=>{if(!song||$('go').disabled)return;const L=song.end-song.start,D=song.an.dur;try{memSave(true)}catch(e){}ev('click',{label:'Nächste Stelle'});ergLeer();
- sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));$('drop').value='';const dr=findDrop();if(dr>0)$('drop').value=dr.toFixed(1);info();draw();uBase('song');goStep('song')};
+ sel.clear();upd();let a=song.end;if(a+L*0.6>D)a=0;song.fest=0;setRegion(a,Math.min(D,a+L));uBase('song');goStep('song')};
 /* ---- Erkennung vorab: steht der Ausschnitt 4 s still und hat noch keinen Text, hört er schon zu (nur wenn das Modell auf dem Mac liegt) */
 let FR=null,frKey='',frAt=0,frNo=new Set();
-async function frLos(){if(!song||!['song','text'].includes(STEP)||TAB==='squash'||jobRun||$('txGo').disabled)return;const k=regKey();
+async function frLos(){if(!song||!['song','text'].includes(STEP)||!mitText()&&(TAB==='text'||TAB==='fertig')||jobRun||$('txGo').disabled)return;const k=regKey();
  if(k!==frKey){frKey=k;frAt=Date.now();if(FR&&FR.key!==k){api('/api/cancel',{id:FR.id}).catch(()=>{});FR=null}return}
  if(FR||frNo.has(k)||Date.now()-frAt<4000||srcNode&&STEP==='song'&&Date.now()-frAt<9000)return;
  if($('songWait').textContent.startsWith('Song wird')||!song.an.ai&&Date.now()-frAt<15000)return;           // erst der Takt, der rastet den Ausschnitt noch ein
