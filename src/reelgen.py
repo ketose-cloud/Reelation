@@ -49,10 +49,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "2.99"
+VERSION = "3.0"
 
 
 CHANGELOG = [
+    ("3.0", ["Text-Timing neu, für alle Text-Stile: Die App hört jetzt jeden Laut im Song einzeln und legt die Wörter genau darauf. Dafür lädt sie einmal 355 MB im Hintergrund",
+             "„Timing neu“ setzt Zeilen jetzt wirklich neu. Ein zweiter Druck legt auch die Zeilen neu, die du selbst verschoben hast",
+             "Songs, deren Text du schon gespeichert hast, bekommen das neue Timing beim Öffnen. Deine Wörter und deine Zeilen bleiben",
+             "Gefällt es dir nicht: Einstellungen → Text-Timing → „Wie früher“",
+             "Wo kaum gesungen wird, steht nicht mehr einfach „Musik“ als Text da"]),
     ("2.99", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
               "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
               "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),

@@ -758,3 +758,8 @@
 - [x] Sieben kurze Akzente auf Schnitten, im Wechsel und passend zu Helligkeit, Kontrast und Farbe
 - [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)
 - [x] „Passend“ kann sie vorschlagen
+
+## v3.0 – Text-Timing (2026-12-29)
+- [x] Wörter Laut für Laut auf die Stimme legen, für alle Stile, mit Rückfall auf den alten Weg
+- [ ] Auf dem Mac: Download, Rechenzeit, Treffer an seinen eigenen Songs
+- [ ] Falsch verstandene Slang-Wörter lernen (eigenes Thema)
