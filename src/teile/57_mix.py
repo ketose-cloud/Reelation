@@ -150,7 +150,7 @@ def vorschlaege(picks, o, grid=None, belegt=()):
         if not 24 <= f <= N - 30:
             continue
         k = min(range(len(downs)), key=lambda i: abs(downs[i] - f)) if downs else -1
-        eins = k >= 0 and abs(downs[k] - f) <= 3
+        eins = abs(downs[k] - f) <= 3 if k >= 0 else True   # ohne Takt-Erkennung zählt jeder Schnitt, sonst kämen nie Vorschläge
         w = (.4 if eins else 0) + (.2 if eins and k % 4 == 0 else 0) + .6 * schub(f)
         if w >= .35:
             L.append((w * r.uniform(.75, 1.25), f))

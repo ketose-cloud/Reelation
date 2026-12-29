@@ -7377,7 +7377,7 @@ def wirk_titel(o, davor=""):
     m = o.get("mosh")
     if m not in MOSH_STUFEN:
         return ""
-    return davor + (("Eigene Effekte" if (o.get("wirk") or {}).get("hand") else "Mix") if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
+    return davor + (("Effekte" if (o.get("wirk") or {}).get("hand") else "Mix") if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
 
 
 def hist_sig(rec):
@@ -10182,7 +10182,7 @@ def vorschlaege(picks, o, grid=None, belegt=()):
         if not 24 <= f <= N - 30:
             continue
         k = min(range(len(downs)), key=lambda i: abs(downs[i] - f)) if downs else -1
-        eins = k >= 0 and abs(downs[k] - f) <= 3
+        eins = abs(downs[k] - f) <= 3 if k >= 0 else True   # ohne Takt-Erkennung zählt jeder Schnitt, sonst kämen nie Vorschläge
         w = (.4 if eins else 0) + (.2 if eins and k % 4 == 0 else 0) + .6 * schub(f)
         if w >= .35:
             L.append((w * r.uniform(.75, 1.25), f))
@@ -20196,7 +20196,7 @@ $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.b
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
 function erClip(k){if(!curInfo||curInfo.ganz)return;if(EB!=='schnitt'){ebGeh('schnitt');if(EB!=='schnitt')return}tsAuf(k)}
 $('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel({g:pkClip(ER.pk,m)[0]}))};
-function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk&&!ER.pk.zu){clearInterval(t);f()}else if(++n>80||!ER)clearInterval(t)},100)}
+function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk&&!ER.pk.zu){clearInterval(t);f()}else if(++n>600||!ER)clearInterval(t)},100)}
 /* Eine Zeile ändern: hat der Text-Schritt dieselben Zeilen offen, ändert sich dort mit, sonst nur dieses Video */
 const zlMitCaps=()=>mitText()&&!!song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length>0;
 function zlZu(){if(ER)ER.zl=null;$('zlBox').hidden=true;$('zlTipp').hidden=false;$('post').classList.remove('zeile');document.querySelectorAll('#erZl .on').forEach(b=>b.classList.remove('on'))}

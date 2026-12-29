@@ -30,7 +30,7 @@ def wirk_titel(o, davor=""):
     m = o.get("mosh")
     if m not in MOSH_STUFEN:
         return ""
-    return davor + (("Eigene Effekte" if (o.get("wirk") or {}).get("hand") else "Mix") if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
+    return davor + (("Effekte" if (o.get("wirk") or {}).get("hand") else "Mix") if m == "mix" else WIRK_NAMEN[(wirk_wahl(o.get("wirk")) or ("mosh",))[0]] + " " + MOSH_STUFEN[m])
 
 
 def hist_sig(rec):
