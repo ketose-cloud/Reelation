@@ -120,6 +120,8 @@ class H(BaseHTTPRequestHandler):
         elif u.path == "/api/related":
             q = (urllib.parse.parse_qs(u.query).get("q") or [""])[0].strip()[:60]
             self.send_json(related_terms(q, [], 6) if len(q) >= 3 else [])
+        elif u.path == "/api/gleich":                    # v3.3: vergleicht er noch? (dann lädt das Fenster die Liste danach neu)
+            self.send_json({"rechnet": GLEICH["rechnet"] or _GL_WACH.is_set(), "nr": GLEICH["nr"]})
         elif u.path == "/api/songs":
             if "1" not in urllib.parse.parse_qs(u.query).get("mini", []):
                 return self.send_json(songs_liste())
@@ -510,6 +512,8 @@ class H(BaseHTTPRequestHandler):
                     save_json(os.path.join(SONGS, m), meta)
                 if meta.get("sha1") == digest:
                     os.remove(src)
+                    if not mini:                         # v3.3: nochmal geladen = wieder die aktuelle Fassung
+                        os.utime(op + ".preview.wav")
                     logline("SONG geladen: %s (schon bekannt – nehme die gespeicherte Analyse)" % raw)
                     return self.send_json({"id": old_sid, "name": raw, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
             prep = ""
@@ -542,6 +546,7 @@ class H(BaseHTTPRequestHandler):
                     logline("AUFNAHME Standbild: %s" % str(e)[-200:])
                 save_json(src + ".json", {"name": raw, "sha1": digest, "mini": True, "prep": prep})
                 logline("AUFNAHME geladen: %s%s" % (raw, " · " + prep if prep else ""))
+                _GL_WACH.set()
                 return self.send_json({"id": sid, "name": raw, "prep": prep})
             try:
                 run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le",
@@ -556,6 +561,7 @@ class H(BaseHTTPRequestHandler):
                                        "Diese Datei kann ich nicht als Audio lesen. Ist es wirklich eine Audiodatei?"})
             save_json(src + ".json", {"name": raw, "sha1": digest, "mini": mini, "prep": prep})
             logline("%s geladen: %s%s" % ("AUFNAHME" if mini else "SONG", raw, " · " + prep if prep else ""))
+            _GL_WACH.set()                               # v3.3: gehört der neue Song zu einem, den es schon gibt?
             return self.send_json({"id": sid, "name": raw, "preview": "/song/" + urllib.parse.quote(proxy), "prep": prep})
         b = self.body()
         if u.path == "/api/fxprev":                       # v2.41: Effekt-Vorschau (ein Bild an der Stelle, mit deinem Zuschnitt)

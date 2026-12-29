@@ -103,6 +103,7 @@ def lyrics_bonds():
 
 def lyrics_region(sid, start, end):
     key, d = lyrics_load(sid)
+    d = gleich_dazu(sid, d)                              # v3.3: Text, den derselbe Song in einer anderen Datei schon hat
     start, end = float(start), float(end)
     lines = []
     for l in sorted(d["lines"], key=lambda l: l["s"]):
@@ -251,7 +252,7 @@ def song_merken(sid):
     return True
 
 
-def songs_liste():
+def _songs_roh():
     """Songs für die Auswahl, zuletzt benutzter zuerst, mit den Stellen, die schon Text haben (Aufnahmen fürs Mini gehören nicht dazu)."""
     benutzt, songs = songs_benutzt(), {}
     for f in os.listdir(SONGS):
@@ -265,16 +266,25 @@ def songs_liste():
     out = []
     for name, (t, sid) in songs.items():
         key, d = lyrics_load(sid)
+        neu = t                                          # wann geladen: Bei mehreren Fassungen gilt die neueste Datei
         try:                                             # Text zuletzt gespeichert zählt auch als benutzt
             t = max(t, time.mktime(time.strptime(d["updated"], "%Y-%m-%d %H:%M:%S")))
         except (KeyError, ValueError, TypeError):
             pass
         out.append({"id": sid, "name": name, "preview": "/song/" + urllib.parse.quote(sid + ".preview.wav"),
-                    "t": int(max(t, benutzt.get(name, 0))), "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
+                    "t": int(max(t, benutzt.get(name, 0))), "neu": neu, "dur": round(song_duration(sid), 1), "stellen": song_stellen(key, d)})
     return sorted(out, key=lambda x: -x["t"])
 
 
+def songs_liste():
+    return gleich_liste(_songs_roh(), _aufnahmen_roh())[0]
+
+
 def aufnahmen_liste():
+    return gleich_liste(_songs_roh(), _aufnahmen_roh())[1]
+
+
+def _aufnahmen_roh():
     """Eigene Aufnahmen (Mini) wie die Songs: zuletzt benutzte zuerst, mit Länge und Textstellen."""
     benutzt, aus = songs_benutzt(), {}
     for f in os.listdir(SONGS):
