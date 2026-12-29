@@ -241,9 +241,17 @@ def relook(job):
         mix_frei(o, [dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         total = sum(p["L"] for p in picks)
         for s_ in sources:
+            neu_ = "wack" not in s_
+            if neu_ and os.path.isfile(s_["path"]):   # v3.2: Video von vorher – Schnitte im Clip und Bewegung neu messen
+                cu, wa = [], []
+                act = measure_activity(s_["path"], s_.get("crop"), cuts_out=cu, wackel_out=wa)
+                if act:
+                    s_.update(act=act, cuts=ohne_zoom(cu, s_.get("zooms")), wack=wa)
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
             if "zooms" not in s_ or (s_["zooms"] and not str(s_.get("id") or "").startswith("own_")):
                 zoom_messen(s_, job)
+            if neu_:
+                ende_ab(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
         grid = beat_grid(o.get("song"), total)

@@ -167,10 +167,11 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
                      "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
         # Digicam 2003: kleine Auflösung, überbelichtet, kühl, überschärft, Farbrauschen
-        "y2k": [lowres(3), "eq=brightness=0.1:gamma=1.3:saturation=1.4:contrast=1.05",
+        # v3.2: helle Clips wurden flächig weiß (Himmel, Wände: 40–55 % vom Bild) – die Lichter laufen jetzt weich aus
+        "y2k": [lowres(3), "eq=brightness=0.03:gamma=1.22:saturation=1.35:contrast=1.03",
                 "colorbalance=rs=-0.1:gs=0.02:bs=0.14:rm=-0.06:gm=0.04:bm=0.1:rh=-0.04:bh=0.06",
-                "curves=all='0/0.05 0.6/0.8 0.85/1 1/1'",
-                "unsharp=5:5:2.2:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
+                "curves=all='0/0.05 0.35/0.42 0.7/0.79 0.9/0.94 1/1'",
+                "unsharp=5:5:1.8:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
     }.get(look)
     if L is None:                                           # Film-LUT-Looks (v2.3)
         lut = film_lut(look if look in FILM_LUTS else "kino")

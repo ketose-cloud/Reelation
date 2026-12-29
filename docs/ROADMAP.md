@@ -770,9 +770,11 @@
 - [ ] Auf dem Mac: Download, Rechenzeit, Treffer an seinen eigenen Songs
 - [ ] Falsch verstandene Slang-Wörter lernen (eigenes Thema)
 
-## Offen: Schnitt-Fehler aus dem Beispielvideo zu v3.1 (29.12.2026, gemessen, noch nichts geändert)
-- [ ] Nah-Schnitt (`tight`, ×1,32) wird auch gesetzt, wenn kein Motiv gefunden wurde (`conf` 0,005) oder das Bild schon nah ist → leere Wiese, abgeschnittener Kopf
-- [ ] `subject_track()` findet kleine Personen am Rand nicht, dann gilt die Bildmitte und die Person fällt aus dem 4:5-Bild
-- [ ] `find_shot_cuts()`: 0 von 6 echten Schnitten in einem Clip, der alle 1,3 s wechselt, dafür 2 falsche in ruhigen Clips
-- [ ] `window_activity()` zählt Kamera-Wackeln als Bewegung und zieht solche Stellen vor
-- [ ] Look „Digicam“ macht helle Clips flächig weiß (Bowling 5 → 35 %)
+## v3.2 – Schnitt-Fehler aus dem Beispielvideo (29.12.2026), geprüft mit 18 Clips von Gabriel
+- [x] Nah-Schnitt nur mit klarem Motiv, nicht bei Wackeln, zu kleiner Auflösung oder wenn die Person schon groß ist (`nah_ok()`)
+- [x] Personen am Rand (`motiv()`, RVM), Kopf bleibt im Bild
+- [x] Harte Schnitte im Clip: 27 von 27 gefunden, 1 schneller Schwenk zu viel
+- [x] Wackeln zählt nicht mehr als Bewegung
+- [x] „Digicam“ ohne weiße Flächen
+- [ ] Zoom-Suche meldet auch Schwenks, Gegenlicht und vorbeiziehende Säulen als Zoom (5 von 18 Clips) und hält dafür eine Einstellung fest
+- [x] Clips, die selbst schon geschnitten sind: Einstellung wird auf einem Schlag geteilt (`schnitt_frei()`), 1 von 600 Plänen hat noch einen fremden Schnitt

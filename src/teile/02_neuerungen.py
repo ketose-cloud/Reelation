@@ -1,4 +1,9 @@
 CHANGELOG = [
+    ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
+             "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
+             "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",
+             "Verwackelte und verrissene Stellen meidet er, statt sie für Bewegung zu halten",
+             "Look „Digicam“ macht helle Clips nicht mehr weiß. Das gilt auch, wenn du alte Videos damit neu baust"]),
     ("3.1", ["Neuer Ablauf: Vorne wählst du, was du machst, dein Format und ob Text drauf soll. Schnitt, Effekte, Text und Look sind danach getrennt, und was du an einem änderst, lässt die anderen in Ruhe",
              "Schnitt: Tippe einen Clip an, um ihn zu behalten, zu tauschen oder zu verschieben. „Rest neu mischen“ ändert nur, was du nicht behalten hast, und „Alten Schnitt zurückholen“ macht es rückgängig",
              "Effekte antippen und setzen: auf einen Übergang, einen ganzen Clip, an den Anfang oder ans Ende, in drei Stärken. Neu zum Setzen: Zoom-Punch, Blitz, Licht-Leck, Reißschwenk, Zoom, Unschärfe und Glitch",

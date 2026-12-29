@@ -274,7 +274,7 @@ def scene_split(picks, style, rnd):
     pr, out, n = SPLIT_P.get(style, 0.5), [], 0
     for p in picks:
         offs = p.get("grid") or []
-        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None:
+        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None or p.get("weit"):   # weit: v3.2, kein Motiv zum Ranschneiden
             out.append(p)
             continue
         cuts, last = [], 0.0
@@ -285,7 +285,7 @@ def scene_split(picks, style, rnd):
         if not cuts:
             out.append(p)
             continue
-        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid")}
+        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid", "motiv")}
         tight, prev, dur, sp = rnd.random() < 0.3, 0.0, float(p["c"].get("dur") or 0), p["speed"]
         for k, o in enumerate(cuts + [p["L"]]):
             st = round(p["start"] + prev * sp, 3)
@@ -293,6 +293,8 @@ def scene_split(picks, style, rnd):
             q = dict(keep, L=L, start=st, need=round(min(L * sp + 0.3, max(0.3, dur - st)), 3), tight=tight)
             if k:
                 q["punch"] = True
+            if p.get("motiv"):
+                q["subj"] = motiv_teil(p["motiv"], prev * sp, L * sp, [round(st, 2), round(max(L * sp, 0.5), 2)])
             out.append(q)
             tight, prev = not tight, o
         n += len(cuts)

@@ -84,6 +84,8 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
         # v2.15: Ausschnitt sitzt auf dem Motiv und folgt ihm (statt Zufallsstelle + Zufallsschwenk). Ohne klares Motiv: Mitte.
         cxe = "iw*(%s)-ow/2" % (SX or "0.5")
         cye = "ih*(%s)-oh/2" % (SY or "0.5")
+        if subj.get("u"):                                              # v3.2: Person – passt sie ganz hinein, sitzt sie mittig, sonst bleibt der Kopf im Bild
+            cye = "if(lt(ih*%.4f\\,oh*0.86)\\,ih*%.4f-oh/2\\,ih*%.4f-oh*0.07)" % (subj["u"] - subj["o"], (subj["u"] + subj["o"]) / 2, subj["o"])
         aw_, ah_ = W * 0.0022, H * 0.0022
         f1_, f2_, q1, q2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
         wob_ = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1_, ph, f2_, ph * 1.7)

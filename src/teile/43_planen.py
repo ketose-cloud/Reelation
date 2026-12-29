@@ -83,6 +83,8 @@ def _zoom_legen(c, picks, idx, paare, rnd):
             neu[k].update(start=round(x, 3), need=round(min(neu[k]["L"] * neu[k]["speed"] + 0.4, max(0.3, dur - x)), 3))
         if any(b == a + 1 and same_clip_jump(neu[a], neu[b]) for a, b in zip(idx, idx[1:])):
             continue
+        if any(crosses_cut(c, neu[k]["start"], neu[k]["L"] * neu[k]["speed"]) for k in idx):
+            continue                                     # lieber kein ganzer Zoom als ein fremder Schnitt mitten in der Einstellung
         for k in wo:
             neu[k].update(pin0=True, zoom=True)
             neu[k].pop("grid", None)                     # kein Ranschnitt mitten im Zoom
@@ -241,11 +243,15 @@ def choose_hook(picks, sources, rnd):
         hi = dur - need - 0.3
         lo = min(12.0, dur * 0.03) if dur > 120 else 0.3
         cands = [lo + (hi - lo) * min(0.97, max(0.03, f + rnd.uniform(-0.12, 0.12))) for f in (0.15, 0.45, 0.75)]  # jedes Mal andere Stellen
+        if any(crosses_cut(s_, st, L * sp + 0.4) for st in cands):   # v3.2: schon geschnittener Clip → in ein Stück ohne Schnitt legen
+            gr = [lo] + [c for c in s_.get("cuts") or () if lo < c < dur - 0.05] + [dur - 0.05]
+            lang = sorted(((b - a, a) for a, b in zip(gr, gr[1:]) if b - a >= L * sp + 0.12), reverse=True)[:3]
+            cands = [a + 0.05 + rnd.random() * max(0.0, w - L * sp - 0.12) for w, a in lang] or cands
         act = s_.get("act")
         if act:
             top = sorted(act)[int(len(act) * 0.75)] or 1.0
         for st in cands:
-            cross = crosses_cut(s_, st, L * sp + 0.4)
+            cross = crosses_cut(s_, st, L * sp)
             if cross and not want:                       # gewünschter Clip (Clip 1 / Text): lieber mit Schnitt als gar nicht
                 continue
             a = frame_aesthetics(s_["path"], st + L * sp * 0.5, s_.get("crop"))
@@ -263,6 +269,7 @@ def choose_hook(picks, sources, rnd):
                 best = (sc, s_, st, a)
     if best:
         _, s_, st, a = best
+        need = min(need, max(L * sp, float(s_.get("dur") or 0) - st - 0.02))
         q = dict(p0, c=s_, path=s_["path"], start=st, need=need, hook=is_hook, aesth=a)
         picks = picks[:h] + [q] + picks[h + 1:]
         for j in (h - 1, h + 1):                         # Nachbarn nicht aus derselben Stelle schneiden
@@ -372,6 +379,64 @@ def plan_score(picks, style="mid", nclips=0):
     return sc
 
 
+def schnitt_frei(picks, bpm, grid, rnd, job=None):
+    """v3.2: Bleibt eine Einstellung über einem fremden Schnitt liegen (der Clip ist selbst schon geschnitten und kein Stück lang genug), wird sie auf
+    einem Schlag geteilt, jedes Teil aus einem Stück ohne Schnitt. Dann wechselt das Bild im Takt statt irgendwo. Geht das nicht, bleibt sie."""
+    takt = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    while takt < 0.45:
+        takt *= 2
+    out, T, n = [], 0.0, 0
+    for i, p in enumerate(picks):
+        L, sp, c = p["L"], p["speed"], p["c"]
+        t0, T = T, T + L
+        teile = None
+        if not p.get("zoom") and not p.get("pin0") and L >= 1.2 and crosses_cut(c, p["start"], L * sp):
+            dur = float(c.get("dur") or 0)
+            belegt = sorted((q["start"] - 0.1, q["start"] + q["L"] * q["speed"] + 0.1) for k, q in enumerate(picks) if k != i and q["path"] == p["path"])
+            stuecke = []
+            gr = [0.1] + [x for x in c.get("cuts") or () if 0.1 < x < dur - 0.05] + [dur - 0.05]
+            for a, b in zip(gr, gr[1:]):
+                x = a + 0.05
+                for u, v in belegt + [(b - 0.05, b)]:
+                    if min(u, b - 0.05) - x >= 0.6 * sp:
+                        stuecke.append((x, min(u, b - 0.05)))
+                    x = max(x, v)
+            schlag = [b - CUT_LEAD - t0 for b in grid["beats"]] if grid else [k * takt for k in range(1, int(L / takt) + 1)]
+            schlag = [round(round(x * 30) / 30.0, 4) for x in schlag if 0.55 <= x <= L - 0.55]
+            for m in (1, 2, 3):
+                wahl = [w for w in itertools.islice(itertools.combinations(schlag, m), 400) if all(b - a >= 0.55 for a, b in zip(w, w[1:]))]
+                rnd.shuffle(wahl)
+                wahl.sort(key=lambda w: max(b - a for a, b in zip((0.0,) + w, w + (L,))))        # möglichst gleich lange Teile
+                for w in wahl[:40]:
+                    laen, frei, lage = [b - a for a, b in zip((0.0,) + w, w + (L,))], list(stuecke), {}
+                    for k in sorted(range(len(laen)), key=lambda k: -laen[k]):
+                        geht = [g for g in frei if g[1] - g[0] >= laen[k] * sp]
+                        if not geht:
+                            break
+                        g = min(geht, key=lambda g: (abs(g[0] - p["start"]), g[0]))
+                        frei.remove(g)
+                        lage[k] = g[0] + rnd.random() * (g[1] - g[0] - laen[k] * sp)
+                    if len(lage) < len(laen):
+                        continue
+                    teile = []
+                    for k, l_ in enumerate(laen):
+                        q = {x: y for x, y in p.items() if x != "grid" and not (k and x in ("hook", "hookat", "hookcam", "intro", "aesth"))}
+                        q.update(L=round(l_, 4), start=round(lage[k], 3))
+                        q["need"] = round(max(l_ * sp, min(l_ * sp + 0.3, dur - lage[k] - 0.02)), 3)
+                        teile.append(q)
+                    if (out and same_clip_jump(out[-1], teile[0])) or (i + 1 < len(picks) and same_clip_jump(teile[-1], picks[i + 1])):
+                        teile = None
+                        continue
+                    break
+                if teile:
+                    break
+        n += bool(teile)
+        out += teile or [p]
+    if n and job:
+        job.say("  %d× im Takt geteilt, weil der Clip dort selbst schon geschnitten ist" % n)
+    return out
+
+
 def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None, alt=None):
     """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
     Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
@@ -397,7 +462,8 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return mark_wished(pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job))
+    picks = pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job)
+    return mark_wished(schnitt_frei(picks, bpm, grid, rnd, job))
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):

@@ -160,8 +160,10 @@ def build(job):
         if bar:
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
-        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        s["wack"] = []
+        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"], wackel_out=s["wack"])
         zoom_messen(s, job)
+        ende_ab(s, job)
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
@@ -267,7 +269,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom") and not p.get("keep")
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("weit") and not p.get("zoom") and not p.get("keep")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -282,11 +284,13 @@ def punch_split(picks, style, grid, bpm, rnd):
             bL = round(L - aL, 3)
             dur = float(p["c"].get("dur") or 0)
             tight2 = rnd.random() < 0.75                 # meist weit → nah, manchmal nah → weit
-            keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj")}
+            keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "motiv")}
             b_st = round(p["start"] + aL * sp, 3)
-            out.append(dict(keep, L=aL, need=round(min(aL * sp + 0.3, dur - p["start"]), 3), tight=not tight2))
+            ma, mb = ({"subj": motiv_teil(p["motiv"], v * sp, l_ * sp, [round(s_, 2), round(max(l_ * sp, 0.5), 2)])} if p.get("motiv") else {}
+                      for v, l_, s_ in ((0, aL, p["start"]), (aL, bL, b_st)))
+            out.append(dict(keep, L=aL, need=round(min(aL * sp + 0.3, dur - p["start"]), 3), tight=not tight2, **ma))
             out.append(dict(keep, L=bL, start=b_st, need=round(min(max(p["need"] - aL * sp, bL * sp + 0.3), dur - b_st), 3),
-                            tight=tight2, punch=True))
+                            tight=tight2, punch=True, **mb))
             n += 1
             last = True
         t0 += L
@@ -315,6 +319,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         drop = 0.0
     drop = snap_drop(drop, grid) if drop else 0.0
     mem = intro_memory()
+    if not seed_given and o.get("mode") != "eins":
+        nah_pruefen(picks, W, H, job if vi == 0 and not dry else None, tag)
     if not seed_given and o.get("mode") != "eins" and any(p.get("grid") for p in picks):   # v2.23: Takt in der Szene
         picks, nsc = scene_split(list(picks), style, random.Random(zlib.crc32(stamp.encode()) ^ 0x5CE))
         nscn = sum(1 for i, p in enumerate(picks) if not p.get("punch"))
@@ -324,6 +330,11 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                                      random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte
         if npun:
             job.say("  Ranschnitte: %d× läuft die Einstellung weiter, nur enger aufs Motiv (statt A-B-A-B)%s" % (npun, tag))
+    for p in picks:                                       # v3.2: das gemessene Motiv gilt gleich für die Kamera
+        m_ = p.pop("motiv", None)
+        p.pop("weit", None)
+        if m_ and "subj" not in p:
+            p["subj"] = dict(m_, at=[round(p["start"], 2), round(max(p["L"] * p["speed"], 0.5), 2)])
     fest = plan_holen(plan, len(picks))                   # v2.56: gleicher Schnitt → gleiche Übergänge, Akzente, Rampen und Farben wie gemerkt
     if fest:
         trans, acc, ramps, pans, grades = fest

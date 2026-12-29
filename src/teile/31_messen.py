@@ -261,51 +261,123 @@ def match_grades(picks, strength=0.6):
     return out, n
 
 
-def find_shot_cuts(motion, fps=4):
-    """Harte Schnitte im Quellclip: ein einzelner Sprung der Bildänderung, deutlich über der
-    Bewegung davor und danach (adaptiver Schwellwert wie bei Szenenerkennern). Getestet an
-    dunklem Unterwasser-Material, wo Standard-Szenenerkenner die Schnitte übersehen."""
+WACKEL_AB, WACKEL_VOLL = 0.002, 0.009                  # Wackeln in Bildbreiten je Bild: ab hier stört es, ab da ist es unbrauchbar
+MESS_FPS, MESS_W, MESS_H = 25, 64, 36                    # so klein und so oft schaut die App beim Messen in den Clip
+
+
+def _verschub(np, F, weit=8, stueck=1500):
+    """Wie weit ist jedes Bild gegen das davor verrutscht (Kamera), und wie gut passt es dann? → (dx, dy) in Bildbreiten, Ähnlichkeit 0…1."""
+    H, W = F.shape[1:]
+    n = len(F) - 1
+    dx, dy, q = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
+
+    def norm(a):
+        a = a - a.mean((-1, -2), keepdims=True)
+        return a / (np.sqrt((a * a).sum((-1, -2), keepdims=True)) + 8)
+    for s0 in range(0, n, stueck):
+        A = np.fft.rfft2(norm(F[s0:min(n, s0 + stueck) + 1]))
+        c = np.fft.irfft2(A[1:] * np.conj(A[:-1]), s=(H, W))
+        c = np.roll(c, (weit, weit), (1, 2))[:, :2 * weit + 1, :2 * weit + 1]
+        k = c.reshape(len(c), -1).argmax(1)
+        y, x, r = k // (2 * weit + 1), k % (2 * weit + 1), np.arange(len(c))
+        m = c[r, y, x]
+
+        def fein(a, b):                                  # Parabel durch die drei Nachbarn → Bruchteil eines Pixels
+            den = a - 2 * m + b
+            return np.where(den < -1e-6, np.clip((a - b) / (2 * np.minimum(den, -1e-6)), -0.5, 0.5), 0.0)
+        z = 2 * weit
+        dx[s0:s0 + len(c)] = (x - weit + fein(c[r, y, np.maximum(0, x - 1)], c[r, y, np.minimum(z, x + 1)])) / W
+        dy[s0:s0 + len(c)] = (y - weit + fein(c[r, np.maximum(0, y - 1), x], c[r, np.minimum(z, y + 1), x])) / W
+        q[s0:s0 + len(c)] = m
+    return dx, dy, q
+
+
+def find_shot_cuts(np, F, fps=MESS_FPS):
+    """Harte Schnitte im Quellclip. v3.2: Vorher nur 4 Bilder je Sekunde und ein Sprung gegen die Nachbarn – in einem Clip mit Schnitten alle
+    1,3 s ging keiner von sechs durch, dafür galten Schwenks als Schnitt. Jetzt von Bild zu Bild: Die Änderung muss weit über den Bildern
+    drumherum liegen UND das Bild danach darf auch verschoben nicht mehr zum Bild davor passen (Schwenk, Blitz und Belichtung passen noch)."""
+    n = len(F)
+    d = np.abs(F[1:] - F[:-1]).mean((1, 2))
+    con = F.reshape(n, -1).std(1)
     out = []
-    for i in range(1, len(motion)):
-        nb = sorted(motion[max(1, i - 6):i] + motion[i + 1:i + 7])
-        med = nb[len(nb) // 2] if nb else 0.0
-        if motion[i] >= 14 and motion[i] >= 2.6 * med + 5 and motion[i] == max(motion[max(1, i - 1):i + 2]):
-            out.append(round((i - 0.5) / fps, 2))
+    for i in range(1, n - 2):
+        if d[i] < d[max(0, i - 2):i + 3].max():
+            continue
+        nb = np.concatenate([d[max(0, i - 10):max(0, i - 2)], d[i + 3:i + 11]])   # die Nachbarn ganz nah dran zählen nicht (überblendete Schnitte)
+        if len(nb) < 3:
+            continue
+        rel = d[i] / max(float(np.median(nb)), 0.4)
+        hi = float(np.sort(nb)[-3]) if len(nb) > 4 else float(nb.max())
+        if rel < 3.2 or d[i] < 1.35 * hi or d[i] < 0.12 * max(con[i], con[i + 1], 6):
+            continue
+        q = float(_verschub(np, F[[max(0, i - 2), min(n - 1, i + 3)]])[2][0])
+        if q < (0.72 if rel >= 4 else 0.4):
+            misch = i + 2 < n and d[i + 1] > 0.6 * d[i]      # ein gemischtes Bild dazwischen: erst danach ist der neue Teil sauber
+            out.append(round((i + (2 if misch else 1)) / float(fps), 2))
     return out
 
 
-def crosses_cut(s, start, length, edge=0.15):
-    """Liegt ein harter Schnitt des Quellclips mitten im geplanten Stück?"""
-    return any(start + edge < c < start + length - edge for c in s.get("cuts") or ())
+def crosses_cut(s, start, length):
+    """Liegt ein harter Schnitt des Quellclips im geplanten Stück? v3.2: auch ganz am Rand – die Schnitte sind jetzt aufs Bild genau, und zwei
+    Bilder vom alten Motiv vor dem neuen sieht man als Zucken."""
+    return any(start + 0.02 < c < start + length - 0.04 for c in s.get("cuts") or ())
 
 
-def measure_activity(path, crop=None, fps=4, cuts_out=None):
+def measure_activity(path, crop=None, fps=4, cuts_out=None, wackel_out=None):
     """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
     Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht.
-    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out)."""
-    W, H = 48, 27
-    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
+    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out).
+    v3.2: Die Kamera wird vorher herausgerechnet. Es zählt, was sich IM Bild bewegt, ein ruhiger Schwenk etwas, Wackeln zieht ab – vorher war
+    Wackeln die beste „Bewegung“ und solche Stellen wurden bevorzugt. wackel_out = Wackeln je 1/4 Sekunde (0 ruhig … 1 stark verwackelt)."""
     try:
+        np = lazy_import("numpy", ["numpy"])
+        W, H = MESS_W, MESS_H
+        vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=gray" % (MESS_FPS, W, H)
         r = subprocess.run([FFMPEG, "-v", "error", "-t", "300", "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        raw = r.stdout
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
     except Exception:
         return None
-    n = W * H
-    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
-    if len(frames) < 3:
+    n = len(r.stdout) // (W * H)
+    if n < MESS_FPS // 2:
         return None
-    out, prev, mot = [], None, []
-    for f in frames:
-        m = sum(f) / n
-        detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
-        motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
-        out.append(motion * 3.0 + detail * 0.15)
-        mot.append(motion)
-        prev = f
-    out[0] = out[1]
+    F = np.frombuffer(r.stdout[:n * W * H], dtype=np.uint8).reshape(n, H, W).astype(np.float32)
+    cuts = find_shot_cuts(np, F)
     if cuts_out is not None:
-        cuts_out[:] = find_shot_cuts(mot, fps)
+        cuts_out[:] = cuts
+    dx, dy, q = _verschub(np, F)
+    gut = q > 0.5                                        # am Schnitt und in leeren Bildern sagt der Versatz nichts
+    dx, dy = np.where(gut, dx, 0), np.where(gut, dy, 0)
+    k = 13                                               # eine halbe Sekunde: so glatt schwenkt eine Hand mit Absicht
+
+    def glatt(v):
+        p = np.pad(v, k // 2, mode="edge")
+        return np.convolve(p, np.ones(k, np.float32) / k, "valid")[:len(v)]
+    wack = glatt(np.hypot(dx - glatt(dx), dy - glatt(dy)))   # Rest neben dem glatten Weg, in Bildbreiten je Bild
+    fahrt = np.hypot(glatt(dx), glatt(dy)) * MESS_FPS        # Bildbreiten je Sekunde
+    out, wo = [], []
+    st = MESS_FPS / float(fps)
+    m = 6
+    for t in range(int(n / st)):
+        i, j = int(round(t * st)), min(n - 1, int(round((t + 1) * st)))
+        a = F[i]
+        rest = None
+        if j > i and not any(i < c * MESS_FPS + 1 and c * MESS_FPS - 1 <= j for c in cuts):
+            ox, oy = int(round(float(dx[i:j].sum()) * W)), int(round(float(dy[i:j].sum()) * W))
+            ox, oy = max(-W // 3, min(W // 3, ox)), max(-H // 3, min(H // 3, oy))
+            b = np.roll(F[j], (-oy, -ox), (0, 1))
+            y0, y1, x0, x1 = max(0, -oy), H - max(0, oy), max(0, -ox), W - max(0, ox)
+            rest = float(np.abs(a[y0:y1, x0:x1] - b[y0:y1, x0:x1]).mean()) if y1 - y0 > m and x1 - x0 > m else 0.0
+        w = float(wack[min(len(wack) - 1, i):j].mean()) if j > i else 0.0
+        w = max(0.0, min(1.0, (w - WACKEL_AB) / (WACKEL_VOLL - WACKEL_AB)))
+        f_ = min(6.0, float(fahrt[min(len(fahrt) - 1, i):j].mean()) * 20) if j > i else 0.0
+        out.append(None if rest is None else ((rest + f_) * 3.0 + float(a.std()) * 0.15) * (1 - 0.75 * w))
+        wo.append(round(w, 2))
+    for t, v in enumerate(out):                          # genau am Schnitt lässt sich nichts messen: wie nebenan
+        if v is None:
+            nah = [out[x] for x in (t + 1, t + 2, t - 1) if 0 <= x < len(out) and out[x] is not None]
+            out[t] = nah[0] if nah else 0.0
+    if wackel_out is not None:
+        wackel_out[:] = wo
     return out
 
 
@@ -399,6 +471,22 @@ def ohne_zoom(cuts, zooms):
     return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]
 
 
+def ende_ab(s, job=None):
+    """v3.2: Die Hand reißt beim Stoppen der Aufnahme weg. Das zählt nicht zum Clip (höchstens das letzte Drittel, ein echter Zoom am Ende bleibt)."""
+    w, dur = s.get("wack") or [], float(s.get("dur") or 0)
+    n = len(w)
+    while n and w[n - 1] >= 0.25:
+        n -= 1
+    neu = round(n / 4.0, 2)
+    if len(w) / 4.0 < dur - 1.0 or not any(x >= 0.6 for x in w[n:]) or neu < max(1.5, dur * 0.66) or \
+            any(abs(z["k"]) >= 1.0 and z["b"] > neu for z in s.get("zooms") or ()):
+        return
+    s["dur"] = neu
+    s["zooms"] = [z for z in s.get("zooms") or () if z["b"] <= neu]
+    if job:
+        job.say("  %s: die letzten %.1f s sind verrissen und bleiben draußen" % (s.get("term") or "Clip", dur - neu))
+
+
 def zoom_messen(s, job):
     """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen).
     Seit v2.61 nur bei eigenen Clips: In Stock-Clips ist es keine Absicht von dir (Hai schwimmt auf die Kamera zu = „Zoom“)."""
@@ -406,6 +494,7 @@ def zoom_messen(s, job):
         s["zooms"] = []
         return
     s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+    s["zooms"] = [z for z in s["zooms"] if abs(z["k"]) >= 1.0 or not any(z["a"] - 0.05 < c < z["b"] + 0.05 for c in s.get("cuts") or ())]   # v3.2: Schnitt auf eine nähere Einstellung
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
         job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(

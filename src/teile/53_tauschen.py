@@ -93,7 +93,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
         edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
     at = [round(p["start"], 2), round(max(L * p["speed"], 0.5), 2)]
     if (p.get("subj") or {}).get("at") != at:            # v2.15: Motiv suchen (steht danach im Rezept)
-        p["subj"] = dict(subject_track(p["path"], p["start"], at[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at)
+        p["subj"] = dict(motiv(p["path"], p["start"], at[1], p["c"].get("crop")), at=at)
     # v2.56: Schwarzweiß, Spiegeln, Negativ, Farbdurchlauf je Einstellung nur noch bei „Hart“ (Salven + Chaos). „Normal“ streute sie auf fast
     # jede zweite kurze Einstellung – das wirkte zufällig.
     wild = chaos if chaos in (True, "on") and not p.get("hook") else 0

@@ -49,10 +49,15 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.1"
+VERSION = "3.2"
 
 
 CHANGELOG = [
+    ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
+             "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
+             "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",
+             "Verwackelte und verrissene Stellen meidet er, statt sie für Bewegung zu halten",
+             "Look „Digicam“ macht helle Clips nicht mehr weiß. Das gilt auch, wenn du alte Videos damit neu baust"]),
     ("3.1", ["Neuer Ablauf: Vorne wählst du, was du machst, dein Format und ob Text drauf soll. Schnitt, Effekte, Text und Look sind danach getrennt, und was du an einem änderst, lässt die anderen in Ruhe",
              "Schnitt: Tippe einen Clip an, um ihn zu behalten, zu tauschen oder zu verschieben. „Rest neu mischen“ ändert nur, was du nicht behalten hast, und „Alten Schnitt zurückholen“ macht es rückgängig",
              "Effekte antippen und setzen: auf einen Übergang, einen ganzen Clip, an den Anfang oder ans Ende, in drei Stärken. Neu zum Setzen: Zoom-Punch, Blitz, Licht-Leck, Reißschwenk, Zoom, Unschärfe und Glitch",
@@ -3655,10 +3660,11 @@ def look_chain(look, W, H, rnd, chaos, seglen=1.0):
         "infrarot": ["colorchannelmixer=rr=0.6:rg=0.55:rb=0:gr=0.75:gg=0.15:gb=0.1:br=0:bg=0.15:bb=0.85",
                      "eq=saturation=1.6:contrast=1.12", halation(W, H, 0.22, (0.55, 0.8)), "noise=alls=10:allf=t", "vignette=PI/4.5"],
         # Digicam 2003: kleine Auflösung, überbelichtet, kühl, überschärft, Farbrauschen
-        "y2k": [lowres(3), "eq=brightness=0.1:gamma=1.3:saturation=1.4:contrast=1.05",
+        # v3.2: helle Clips wurden flächig weiß (Himmel, Wände: 40–55 % vom Bild) – die Lichter laufen jetzt weich aus
+        "y2k": [lowres(3), "eq=brightness=0.03:gamma=1.22:saturation=1.35:contrast=1.03",
                 "colorbalance=rs=-0.1:gs=0.02:bs=0.14:rm=-0.06:gm=0.04:bm=0.1:rh=-0.04:bh=0.06",
-                "curves=all='0/0.05 0.6/0.8 0.85/1 1/1'",
-                "unsharp=5:5:2.2:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
+                "curves=all='0/0.05 0.35/0.42 0.7/0.79 0.9/0.94 1/1'",
+                "unsharp=5:5:1.8:5:5:0.0", "noise=c0s=5:c1s=18:c2s=18:allf=t"],
     }.get(look)
     if L is None:                                           # Film-LUT-Looks (v2.3)
         lut = film_lut(look if look in FILM_LUTS else "kino")
@@ -3947,51 +3953,123 @@ def match_grades(picks, strength=0.6):
     return out, n
 
 
-def find_shot_cuts(motion, fps=4):
-    """Harte Schnitte im Quellclip: ein einzelner Sprung der Bildänderung, deutlich über der
-    Bewegung davor und danach (adaptiver Schwellwert wie bei Szenenerkennern). Getestet an
-    dunklem Unterwasser-Material, wo Standard-Szenenerkenner die Schnitte übersehen."""
+WACKEL_AB, WACKEL_VOLL = 0.002, 0.009                  # Wackeln in Bildbreiten je Bild: ab hier stört es, ab da ist es unbrauchbar
+MESS_FPS, MESS_W, MESS_H = 25, 64, 36                    # so klein und so oft schaut die App beim Messen in den Clip
+
+
+def _verschub(np, F, weit=8, stueck=1500):
+    """Wie weit ist jedes Bild gegen das davor verrutscht (Kamera), und wie gut passt es dann? → (dx, dy) in Bildbreiten, Ähnlichkeit 0…1."""
+    H, W = F.shape[1:]
+    n = len(F) - 1
+    dx, dy, q = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
+
+    def norm(a):
+        a = a - a.mean((-1, -2), keepdims=True)
+        return a / (np.sqrt((a * a).sum((-1, -2), keepdims=True)) + 8)
+    for s0 in range(0, n, stueck):
+        A = np.fft.rfft2(norm(F[s0:min(n, s0 + stueck) + 1]))
+        c = np.fft.irfft2(A[1:] * np.conj(A[:-1]), s=(H, W))
+        c = np.roll(c, (weit, weit), (1, 2))[:, :2 * weit + 1, :2 * weit + 1]
+        k = c.reshape(len(c), -1).argmax(1)
+        y, x, r = k // (2 * weit + 1), k % (2 * weit + 1), np.arange(len(c))
+        m = c[r, y, x]
+
+        def fein(a, b):                                  # Parabel durch die drei Nachbarn → Bruchteil eines Pixels
+            den = a - 2 * m + b
+            return np.where(den < -1e-6, np.clip((a - b) / (2 * np.minimum(den, -1e-6)), -0.5, 0.5), 0.0)
+        z = 2 * weit
+        dx[s0:s0 + len(c)] = (x - weit + fein(c[r, y, np.maximum(0, x - 1)], c[r, y, np.minimum(z, x + 1)])) / W
+        dy[s0:s0 + len(c)] = (y - weit + fein(c[r, np.maximum(0, y - 1), x], c[r, np.minimum(z, y + 1), x])) / W
+        q[s0:s0 + len(c)] = m
+    return dx, dy, q
+
+
+def find_shot_cuts(np, F, fps=MESS_FPS):
+    """Harte Schnitte im Quellclip. v3.2: Vorher nur 4 Bilder je Sekunde und ein Sprung gegen die Nachbarn – in einem Clip mit Schnitten alle
+    1,3 s ging keiner von sechs durch, dafür galten Schwenks als Schnitt. Jetzt von Bild zu Bild: Die Änderung muss weit über den Bildern
+    drumherum liegen UND das Bild danach darf auch verschoben nicht mehr zum Bild davor passen (Schwenk, Blitz und Belichtung passen noch)."""
+    n = len(F)
+    d = np.abs(F[1:] - F[:-1]).mean((1, 2))
+    con = F.reshape(n, -1).std(1)
     out = []
-    for i in range(1, len(motion)):
-        nb = sorted(motion[max(1, i - 6):i] + motion[i + 1:i + 7])
-        med = nb[len(nb) // 2] if nb else 0.0
-        if motion[i] >= 14 and motion[i] >= 2.6 * med + 5 and motion[i] == max(motion[max(1, i - 1):i + 2]):
-            out.append(round((i - 0.5) / fps, 2))
+    for i in range(1, n - 2):
+        if d[i] < d[max(0, i - 2):i + 3].max():
+            continue
+        nb = np.concatenate([d[max(0, i - 10):max(0, i - 2)], d[i + 3:i + 11]])   # die Nachbarn ganz nah dran zählen nicht (überblendete Schnitte)
+        if len(nb) < 3:
+            continue
+        rel = d[i] / max(float(np.median(nb)), 0.4)
+        hi = float(np.sort(nb)[-3]) if len(nb) > 4 else float(nb.max())
+        if rel < 3.2 or d[i] < 1.35 * hi or d[i] < 0.12 * max(con[i], con[i + 1], 6):
+            continue
+        q = float(_verschub(np, F[[max(0, i - 2), min(n - 1, i + 3)]])[2][0])
+        if q < (0.72 if rel >= 4 else 0.4):
+            misch = i + 2 < n and d[i + 1] > 0.6 * d[i]      # ein gemischtes Bild dazwischen: erst danach ist der neue Teil sauber
+            out.append(round((i + (2 if misch else 1)) / float(fps), 2))
     return out
 
 
-def crosses_cut(s, start, length, edge=0.15):
-    """Liegt ein harter Schnitt des Quellclips mitten im geplanten Stück?"""
-    return any(start + edge < c < start + length - edge for c in s.get("cuts") or ())
+def crosses_cut(s, start, length):
+    """Liegt ein harter Schnitt des Quellclips im geplanten Stück? v3.2: auch ganz am Rand – die Schnitte sind jetzt aufs Bild genau, und zwei
+    Bilder vom alten Motiv vor dem neuen sieht man als Zucken."""
+    return any(start + 0.02 < c < start + length - 0.04 for c in s.get("cuts") or ())
 
 
-def measure_activity(path, crop=None, fps=4, cuts_out=None):
+def measure_activity(path, crop=None, fps=4, cuts_out=None, wackel_out=None):
     """Wie viel passiert wann im Clip? Pro 1/4 Sekunde: Bewegung (Bildänderung) + etwas Bilddetail.
     Damit landen Schnitte nicht auf Stellen, wo 2–3 Sekunden nur eine leere Fläche steht.
-    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out)."""
-    W, H = 48, 27
-    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "scale=%d:%d,fps=%d,format=gray" % (W, H, fps)
+    Nebenbei werden harte Schnitte im Clip erkannt (in cuts_out).
+    v3.2: Die Kamera wird vorher herausgerechnet. Es zählt, was sich IM Bild bewegt, ein ruhiger Schwenk etwas, Wackeln zieht ab – vorher war
+    Wackeln die beste „Bewegung“ und solche Stellen wurden bevorzugt. wackel_out = Wackeln je 1/4 Sekunde (0 ruhig … 1 stark verwackelt)."""
     try:
+        np = lazy_import("numpy", ["numpy"])
+        W, H = MESS_W, MESS_H
+        vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d:flags=area,format=gray" % (MESS_FPS, W, H)
         r = subprocess.run([FFMPEG, "-v", "error", "-t", "300", "-i", path, "-vf", vf, "-an", "-f", "rawvideo", "-"],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        raw = r.stdout
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
     except Exception:
         return None
-    n = W * H
-    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
-    if len(frames) < 3:
+    n = len(r.stdout) // (W * H)
+    if n < MESS_FPS // 2:
         return None
-    out, prev, mot = [], None, []
-    for f in frames:
-        m = sum(f) / n
-        detail = (sum((x - m) ** 2 for x in f[::3]) / (n / 3)) ** 0.5
-        motion = sum(abs(a - b) for a, b in zip(f[::2], prev[::2])) / (n / 2) if prev else 0.0
-        out.append(motion * 3.0 + detail * 0.15)
-        mot.append(motion)
-        prev = f
-    out[0] = out[1]
+    F = np.frombuffer(r.stdout[:n * W * H], dtype=np.uint8).reshape(n, H, W).astype(np.float32)
+    cuts = find_shot_cuts(np, F)
     if cuts_out is not None:
-        cuts_out[:] = find_shot_cuts(mot, fps)
+        cuts_out[:] = cuts
+    dx, dy, q = _verschub(np, F)
+    gut = q > 0.5                                        # am Schnitt und in leeren Bildern sagt der Versatz nichts
+    dx, dy = np.where(gut, dx, 0), np.where(gut, dy, 0)
+    k = 13                                               # eine halbe Sekunde: so glatt schwenkt eine Hand mit Absicht
+
+    def glatt(v):
+        p = np.pad(v, k // 2, mode="edge")
+        return np.convolve(p, np.ones(k, np.float32) / k, "valid")[:len(v)]
+    wack = glatt(np.hypot(dx - glatt(dx), dy - glatt(dy)))   # Rest neben dem glatten Weg, in Bildbreiten je Bild
+    fahrt = np.hypot(glatt(dx), glatt(dy)) * MESS_FPS        # Bildbreiten je Sekunde
+    out, wo = [], []
+    st = MESS_FPS / float(fps)
+    m = 6
+    for t in range(int(n / st)):
+        i, j = int(round(t * st)), min(n - 1, int(round((t + 1) * st)))
+        a = F[i]
+        rest = None
+        if j > i and not any(i < c * MESS_FPS + 1 and c * MESS_FPS - 1 <= j for c in cuts):
+            ox, oy = int(round(float(dx[i:j].sum()) * W)), int(round(float(dy[i:j].sum()) * W))
+            ox, oy = max(-W // 3, min(W // 3, ox)), max(-H // 3, min(H // 3, oy))
+            b = np.roll(F[j], (-oy, -ox), (0, 1))
+            y0, y1, x0, x1 = max(0, -oy), H - max(0, oy), max(0, -ox), W - max(0, ox)
+            rest = float(np.abs(a[y0:y1, x0:x1] - b[y0:y1, x0:x1]).mean()) if y1 - y0 > m and x1 - x0 > m else 0.0
+        w = float(wack[min(len(wack) - 1, i):j].mean()) if j > i else 0.0
+        w = max(0.0, min(1.0, (w - WACKEL_AB) / (WACKEL_VOLL - WACKEL_AB)))
+        f_ = min(6.0, float(fahrt[min(len(fahrt) - 1, i):j].mean()) * 20) if j > i else 0.0
+        out.append(None if rest is None else ((rest + f_) * 3.0 + float(a.std()) * 0.15) * (1 - 0.75 * w))
+        wo.append(round(w, 2))
+    for t, v in enumerate(out):                          # genau am Schnitt lässt sich nichts messen: wie nebenan
+        if v is None:
+            nah = [out[x] for x in (t + 1, t + 2, t - 1) if 0 <= x < len(out) and out[x] is not None]
+            out[t] = nah[0] if nah else 0.0
+    if wackel_out is not None:
+        wackel_out[:] = wo
     return out
 
 
@@ -4085,6 +4163,22 @@ def ohne_zoom(cuts, zooms):
     return [c for c in cuts if not any(z["a"] - 0.3 <= c <= z["b"] + 0.3 for z in zooms or ())]
 
 
+def ende_ab(s, job=None):
+    """v3.2: Die Hand reißt beim Stoppen der Aufnahme weg. Das zählt nicht zum Clip (höchstens das letzte Drittel, ein echter Zoom am Ende bleibt)."""
+    w, dur = s.get("wack") or [], float(s.get("dur") or 0)
+    n = len(w)
+    while n and w[n - 1] >= 0.25:
+        n -= 1
+    neu = round(n / 4.0, 2)
+    if len(w) / 4.0 < dur - 1.0 or not any(x >= 0.6 for x in w[n:]) or neu < max(1.5, dur * 0.66) or \
+            any(abs(z["k"]) >= 1.0 and z["b"] > neu for z in s.get("zooms") or ()):
+        return
+    s["dur"] = neu
+    s["zooms"] = [z for z in s.get("zooms") or () if z["b"] <= neu]
+    if job:
+        job.say("  %s: die letzten %.1f s sind verrissen und bleiben draußen" % (s.get("term") or "Clip", dur - neu))
+
+
 def zoom_messen(s, job):
     """Gefilmte Zooms eines Clips messen und merken (Neubau; seit v2.59 auch „Neu mischen“ bei Videos aus älteren Versionen).
     Seit v2.61 nur bei eigenen Clips: In Stock-Clips ist es keine Absicht von dir (Hai schwimmt auf die Kamera zu = „Zoom“)."""
@@ -4092,6 +4186,7 @@ def zoom_messen(s, job):
         s["zooms"] = []
         return
     s["zooms"] = zoom_moves(s["path"], s.get("crop"), float(s.get("dur") or 0))
+    s["zooms"] = [z for z in s["zooms"] if abs(z["k"]) >= 1.0 or not any(z["a"] - 0.05 < c < z["b"] + 0.05 for c in s.get("cuts") or ())]   # v3.2: Schnitt auf eine nähere Einstellung
     if s["zooms"]:                                       # v2.58: ein schneller Zoom ist kein harter Schnitt
         s["cuts"] = ohne_zoom(s.get("cuts") or [], s["zooms"])
         job.say("  %s: Kamera-Zoom erkannt (%s)" % (s.get("term") or "Clip", ", ".join(
@@ -4326,6 +4421,8 @@ def seg_filter(W, H, L, speed, look, chaos, rnd, reverse, crop=None, hook=False,
         # v2.15: Ausschnitt sitzt auf dem Motiv und folgt ihm (statt Zufallsstelle + Zufallsschwenk). Ohne klares Motiv: Mitte.
         cxe = "iw*(%s)-ow/2" % (SX or "0.5")
         cye = "ih*(%s)-oh/2" % (SY or "0.5")
+        if subj.get("u"):                                              # v3.2: Person – passt sie ganz hinein, sitzt sie mittig, sonst bleibt der Kopf im Bild
+            cye = "if(lt(ih*%.4f\\,oh*0.86)\\,ih*%.4f-oh/2\\,ih*%.4f-oh*0.07)" % (subj["u"] - subj["o"], (subj["u"] + subj["o"]) / 2, subj["o"])
         aw_, ah_ = W * 0.0022, H * 0.0022
         f1_, f2_, q1, q2 = rnd.uniform(1.1, 2.0), rnd.uniform(2.6, 3.8), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
         wob_ = lambda a, ph: "%.2f*(sin(t*%.2f+%.2f)+0.45*sin(t*%.2f+%.2f))" % (a, f1_, ph, f2_, ph * 1.7)
@@ -4549,6 +4646,175 @@ def run_job(job):
         job.state, job.error = "error", "Fehler: %s" % e
     print("  " + (job.error or "Fertig: %s" % job.file))
     logline("ERGEBNIS: " + (job.error or "Fertig: %s" % job.file))
+
+
+# ---------------------------------------------------------------- Motiv: Wer oder was ist im Bild? (v3.2)
+# Gabriel am 29.12.2026: „Totalschaden … schneidest zum Teil so einen Quark zusammen“. Nachgemessen: subject_track() kennt nur Auffälligkeit,
+# Bewegung und Hautfarbe. Ein Mann am Rand einer Wiese war ihm egal, der 4:5-Ausschnitt lag in der Mitte auf leerem Gras – und dann schnitt die
+# App auch noch nah ran. Jetzt sucht zuerst die Personen-Erkennung (RVM, dieselbe wie bei den Mini-Effekten, 15 MB). Sie findet auch Tiere und
+# einzelne Dinge im Vordergrund. Findet sie nichts, gilt weiter subject_track(). Und nah geschnitten wird nur, wenn nah_ok() ja sagt.
+MOTIV_LANG = 448                                         # lange Seite, auf der gesucht wird
+_MOTIV = {"aus": 0.0, "cache": {}}
+_MASSE = {}
+
+
+def bild_masse(path):
+    """Echte Größe eines Clips (Breite, Höhe), gemerkt."""
+    if path not in _MASSE:
+        try:
+            w, h, _, _, rot = media_probe(path)
+            _MASSE[path] = (h, w) if abs(int(rot or 0)) % 180 == 90 else (w, h)
+        except Exception:
+            _MASSE[path] = (0, 0)
+    return _MASSE[path]
+
+
+def _motiv_flecken(np, m):
+    """Zusammenhängende Flecken einer Maske → [(Fläche, x, y, oben, unten, links, rechts)] als Anteile."""
+    H, W = m.shape
+    frei, out = m > 0.5, []
+    for y0, x0 in zip(*np.nonzero(frei)):
+        if not frei[y0, x0]:
+            continue
+        st, ys, xs = [(int(y0), int(x0))], [], []
+        frei[y0, x0] = False
+        while st:
+            y, x = st.pop()
+            ys.append(y)
+            xs.append(x)
+            for b, a in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= b < H and 0 <= a < W and frei[b, a]:
+                    frei[b, a] = False
+                    st.append((b, a))
+        n = len(ys)
+        out.append((n / float(H * W), (sum(xs) / n + 0.5) / W, (sum(ys) / n + 0.5) / H,
+                    min(ys) / float(H), (max(ys) + 1) / float(H), min(xs) / float(W), (max(xs) + 1) / float(W)))
+    return out
+
+
+def _motiv_person(path, start, dur, crop=None, fps=2):
+    """Person oder klares Ding im Vordergrund über die Einstellung → {"pts": [[t, x, y]], "conf", "o": oben, "u": unten} oder None."""
+    if time.time() < _MOTIV["aus"]:
+        return None
+    np = lazy_import("numpy", ["numpy"])
+    ses = rvm_model()
+    if ses is None:
+        _MOTIV["aus"] = time.time() + 900                # ohne Netz nicht bei jeder Einstellung neu versuchen
+        return None
+    w, h = bild_masse(path)
+    if not w or not h:
+        return None
+    if isinstance(crop, str) and crop.startswith("crop="):
+        try:
+            cw, ch = [float(v) for v in crop[5:].split(",")[0].split(":")[:2]]
+            w, h = cw, ch
+        except ValueError:
+            pass
+        for t in crop.split(",")[1:]:                    # hochkant in die Breite gezogen
+            k = re.match(r"scale=trunc\(iw\*([\d.]+)", t)
+            w = w * float(k.group(1)) if k else w
+    k = MOTIV_LANG / float(max(w, h))
+    W, H = max(32, int(w * k / 2) * 2), max(32, int(h * k / 2) * 2)
+    vf = (crop + "," if isinstance(crop, str) and crop.startswith("crop=") else "") + "fps=%d,scale=%d:%d,format=rgb24" % (fps, W, H)
+    r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.2f" % max(0.0, start), "-t", "%.2f" % max(0.6, dur), "-i", path, "-vf", vf,
+                        "-an", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+    n = len(r.stdout) // (W * H * 3)
+    if not n:
+        return None
+    F = np.frombuffer(r.stdout[:n * W * H * 3], dtype=np.uint8).reshape(n, H, W, 3)
+    rec, prev, got = [np.zeros((1, 1, 1, 1), np.float32)] * 4, None, []
+    gw, gh = max(8, W // 8), max(8, H // 8)
+    for i in range(n):
+        x = np.ascontiguousarray((F[i].astype(np.float32) / 255.0).transpose(2, 0, 1))[None]
+        med = max(0.02, float(np.median(x)))
+        if med < 0.42:                                   # dunkles Bild aufhellen, sonst fehlt dunkle Kleidung
+            x = x ** np.float32(max(0.45, np.log(0.42) / np.log(med)))
+        for _ in range(3 if i == 0 else 1):
+            o = ses.run(None, {"src": x, "r1i": rec[0], "r2i": rec[1], "r3i": rec[2], "r4i": rec[3], "downsample_ratio": np.array([0.8], np.float32)})
+            rec = o[2:]
+        m = o[1][0, 0][:gh * (H // gh), :gw * (W // gw)].reshape(gh, H // gh, gw, W // gw).mean((1, 3))
+        best = None
+        for f in _motiv_flecken(np, m):
+            rand = f[5] <= 0.001 or f[6] >= 0.999
+            if f[0] < 0.004 or f[4] - f[3] < 0.1 or (f[3] <= 0.001 and f[4] < 0.25) or f[2] > 0.85 or (rand and not 0.22 <= f[1] <= 0.78):
+                continue                                 # Krümel, Köpfe vom Publikum unten, Hand/Vorhang/Säule am Rand
+            p = f[0] ** 0.5 * (1 - 0.7 * abs(f[1] - 0.5)) * (1.0 if prev is None else max(0.35, 1 - 2.5 * abs(f[1] - prev[1])))
+            if best is None or p > best[0]:
+                best = (p, f)
+        prev = best[1] if best else prev
+        got.append((i / float(fps), best[1] if best else None))
+    da = [(t, f) for t, f in got if f]
+    if len(da) < max(1, 0.6 * n):
+        return None
+    pts = [[t, float(np.interp(t, [q[0] for q in da], [q[1][1] for q in da])), 0.5] for t, _ in got]
+    v = [q[1] for q in pts]
+    med = [sorted(v[max(0, i - 1):i + 2])[len(v[max(0, i - 1):i + 2]) // 2] for i in range(len(v))]
+    for _ in range(2):                                   # nachziehen wie ein Kameramann, ohne Vorlauf
+        for i in range(1, len(med)):
+            med[i] = med[i - 1] + 0.6 * (med[i] - med[i - 1])
+        med.reverse()
+    ob, un = sorted(q[1][3] for q in da), sorted(q[1][4] for q in da)
+    o_, u_ = ob[len(ob) // 5], un[len(un) // 2]
+    y = round((o_ + u_) / 2, 4)
+    return {"pts": [[round(q[0], 2), round(x, 4), y] for q, x in zip(pts, med)], "conf": 0.9, "o": round(o_, 3), "u": round(max(u_, o_ + 0.02), 3)}
+
+
+def motiv(path, start, dur, crop=None):
+    """Motiv einer Einstellung: erst Person/Ding im Vordergrund, sonst Auffälligkeit (subject_track). Gleiches Format wie subject_track()."""
+    key = (path, round(start, 2), round(dur, 2), str(crop))
+    if key not in _MOTIV["cache"]:
+        try:
+            r = _motiv_person(path, start, dur, crop)
+        except Exception as e:  # noqa
+            logline("Motiv-Suche ging nicht: %r" % e)
+            r = None
+        if len(_MOTIV["cache"]) > 400:
+            _MOTIV["cache"].clear()
+        _MOTIV["cache"][key] = r or subject_track(path, start, dur, crop) or {"pts": [], "conf": 0}
+    return dict(_MOTIV["cache"][key])
+
+
+def motiv_teil(m, ab, dur, at):
+    """Motiv eines Stücks aus dem der ganzen Szene – so springt der Ausschnitt beim Ranschneiden nicht zur Seite."""
+    pts = m.get("pts") or []
+    q = [p for p in pts if ab - 0.01 <= p[0] <= ab + dur + 0.3]
+    vor = [p for p in pts if p[0] < ab - 0.01]
+    q = (vor[-1:] if not q or q[0][0] > ab + 0.05 else []) + q
+    return dict(m, pts=[[round(max(0.0, p[0] - ab), 2), p[1], p[2]] for p in q], at=at)
+
+
+def nah_ok(p, W, H):
+    """Darf diese Einstellung enger geschnitten werden? → (ja/nein, Grund). Nur mit klarem Motiv, das nicht schon groß im Bild ist, ohne Wackeln
+    und wenn der Clip scharf genug dafür ist."""
+    m, c = p.get("motiv") or {}, p["c"]
+    w, h = bild_masse(p["path"])
+    if w and h and max(W / float(w), H / float(h)) * 1.1 * PUNCH_ZOOM > 2.4:
+        return False, "Clip zu klein aufgelöst"
+    a, b = int(p["start"] * 4), int((p["start"] + p["L"] * p["speed"]) * 4) + 1
+    wa = (c.get("wack") or [])[a:b]
+    if wa and sum(wa) / len(wa) > 0.3:
+        return False, "Bild wackelt"
+    if m.get("u"):
+        return (False, "schon nah dran") if m["u"] - m["o"] > 0.85 or m["o"] < 0.04 else (True, "")
+    return (True, "") if float(m.get("conf") or 0) >= NAH_CONF else (False, "kein klares Motiv")
+
+
+def nah_pruefen(picks, W, H, job=None, tag=""):
+    """Vor dem Teilen der Szenen: Motiv messen und merken, wo nicht enger geschnitten werden darf (p["weit"])."""
+    zu = {}
+    for p in picks:
+        if p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None or p["L"] < 1.1:
+            continue
+        p["motiv"] = motiv(p["path"], p["start"], max(0.5, p["L"] * p["speed"]), p["c"].get("crop"))
+        ok, grund = nah_ok(p, W, H)
+        if not ok:
+            p["weit"] = True
+            zu[grund] = zu.get(grund, 0) + 1
+    if zu and job:
+        job.say("  Nicht nah rangeschnitten: %s%s" % (", ".join("%d× %s" % (n, g) for g, n in zu.items()), tag))
+
+
+NAH_CONF = 0.22                                          # darunter ist auch die Auffälligkeit nur geraten
 
 
 # ---------------------------------------------------------------- Schnitt
@@ -4827,7 +5093,7 @@ def scene_split(picks, style, rnd):
     pr, out, n = SPLIT_P.get(style, 0.5), [], 0
     for p in picks:
         offs = p.get("grid") or []
-        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None:
+        if not offs or p.get("hook") or p.get("hookat") or p.get("intro") or p.get("tight") is not None or p.get("weit"):   # weit: v3.2, kein Motiv zum Ranschneiden
             out.append(p)
             continue
         cuts, last = [], 0.0
@@ -4838,7 +5104,7 @@ def scene_split(picks, style, rnd):
         if not cuts:
             out.append(p)
             continue
-        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid")}
+        keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "grid", "motiv")}
         tight, prev, dur, sp = rnd.random() < 0.3, 0.0, float(p["c"].get("dur") or 0), p["speed"]
         for k, o in enumerate(cuts + [p["L"]]):
             st = round(p["start"] + prev * sp, 3)
@@ -4846,6 +5112,8 @@ def scene_split(picks, style, rnd):
             q = dict(keep, L=L, start=st, need=round(min(L * sp + 0.3, max(0.3, dur - st)), 3), tight=tight)
             if k:
                 q["punch"] = True
+            if p.get("motiv"):
+                q["subj"] = motiv_teil(p["motiv"], prev * sp, L * sp, [round(st, 2), round(max(L * sp, 0.5), 2)])
             out.append(q)
             tight, prev = not tight, o
         n += len(cuts)
@@ -5235,6 +5503,8 @@ def _zoom_legen(c, picks, idx, paare, rnd):
             neu[k].update(start=round(x, 3), need=round(min(neu[k]["L"] * neu[k]["speed"] + 0.4, max(0.3, dur - x)), 3))
         if any(b == a + 1 and same_clip_jump(neu[a], neu[b]) for a, b in zip(idx, idx[1:])):
             continue
+        if any(crosses_cut(c, neu[k]["start"], neu[k]["L"] * neu[k]["speed"]) for k in idx):
+            continue                                     # lieber kein ganzer Zoom als ein fremder Schnitt mitten in der Einstellung
         for k in wo:
             neu[k].update(pin0=True, zoom=True)
             neu[k].pop("grid", None)                     # kein Ranschnitt mitten im Zoom
@@ -5393,11 +5663,15 @@ def choose_hook(picks, sources, rnd):
         hi = dur - need - 0.3
         lo = min(12.0, dur * 0.03) if dur > 120 else 0.3
         cands = [lo + (hi - lo) * min(0.97, max(0.03, f + rnd.uniform(-0.12, 0.12))) for f in (0.15, 0.45, 0.75)]  # jedes Mal andere Stellen
+        if any(crosses_cut(s_, st, L * sp + 0.4) for st in cands):   # v3.2: schon geschnittener Clip → in ein Stück ohne Schnitt legen
+            gr = [lo] + [c for c in s_.get("cuts") or () if lo < c < dur - 0.05] + [dur - 0.05]
+            lang = sorted(((b - a, a) for a, b in zip(gr, gr[1:]) if b - a >= L * sp + 0.12), reverse=True)[:3]
+            cands = [a + 0.05 + rnd.random() * max(0.0, w - L * sp - 0.12) for w, a in lang] or cands
         act = s_.get("act")
         if act:
             top = sorted(act)[int(len(act) * 0.75)] or 1.0
         for st in cands:
-            cross = crosses_cut(s_, st, L * sp + 0.4)
+            cross = crosses_cut(s_, st, L * sp)
             if cross and not want:                       # gewünschter Clip (Clip 1 / Text): lieber mit Schnitt als gar nicht
                 continue
             a = frame_aesthetics(s_["path"], st + L * sp * 0.5, s_.get("crop"))
@@ -5415,6 +5689,7 @@ def choose_hook(picks, sources, rnd):
                 best = (sc, s_, st, a)
     if best:
         _, s_, st, a = best
+        need = min(need, max(L * sp, float(s_.get("dur") or 0) - st - 0.02))
         q = dict(p0, c=s_, path=s_["path"], start=st, need=need, hook=is_hook, aesth=a)
         picks = picks[:h] + [q] + picks[h + 1:]
         for j in (h - 1, h + 1):                         # Nachbarn nicht aus derselben Stelle schneiden
@@ -5524,6 +5799,64 @@ def plan_score(picks, style="mid", nclips=0):
     return sc
 
 
+def schnitt_frei(picks, bpm, grid, rnd, job=None):
+    """v3.2: Bleibt eine Einstellung über einem fremden Schnitt liegen (der Clip ist selbst schon geschnitten und kein Stück lang genug), wird sie auf
+    einem Schlag geteilt, jedes Teil aus einem Stück ohne Schnitt. Dann wechselt das Bild im Takt statt irgendwo. Geht das nicht, bleibt sie."""
+    takt = 60.0 / (bpm if bpm and bpm > 0 else 120)
+    while takt < 0.45:
+        takt *= 2
+    out, T, n = [], 0.0, 0
+    for i, p in enumerate(picks):
+        L, sp, c = p["L"], p["speed"], p["c"]
+        t0, T = T, T + L
+        teile = None
+        if not p.get("zoom") and not p.get("pin0") and L >= 1.2 and crosses_cut(c, p["start"], L * sp):
+            dur = float(c.get("dur") or 0)
+            belegt = sorted((q["start"] - 0.1, q["start"] + q["L"] * q["speed"] + 0.1) for k, q in enumerate(picks) if k != i and q["path"] == p["path"])
+            stuecke = []
+            gr = [0.1] + [x for x in c.get("cuts") or () if 0.1 < x < dur - 0.05] + [dur - 0.05]
+            for a, b in zip(gr, gr[1:]):
+                x = a + 0.05
+                for u, v in belegt + [(b - 0.05, b)]:
+                    if min(u, b - 0.05) - x >= 0.6 * sp:
+                        stuecke.append((x, min(u, b - 0.05)))
+                    x = max(x, v)
+            schlag = [b - CUT_LEAD - t0 for b in grid["beats"]] if grid else [k * takt for k in range(1, int(L / takt) + 1)]
+            schlag = [round(round(x * 30) / 30.0, 4) for x in schlag if 0.55 <= x <= L - 0.55]
+            for m in (1, 2, 3):
+                wahl = [w for w in itertools.islice(itertools.combinations(schlag, m), 400) if all(b - a >= 0.55 for a, b in zip(w, w[1:]))]
+                rnd.shuffle(wahl)
+                wahl.sort(key=lambda w: max(b - a for a, b in zip((0.0,) + w, w + (L,))))        # möglichst gleich lange Teile
+                for w in wahl[:40]:
+                    laen, frei, lage = [b - a for a, b in zip((0.0,) + w, w + (L,))], list(stuecke), {}
+                    for k in sorted(range(len(laen)), key=lambda k: -laen[k]):
+                        geht = [g for g in frei if g[1] - g[0] >= laen[k] * sp]
+                        if not geht:
+                            break
+                        g = min(geht, key=lambda g: (abs(g[0] - p["start"]), g[0]))
+                        frei.remove(g)
+                        lage[k] = g[0] + rnd.random() * (g[1] - g[0] - laen[k] * sp)
+                    if len(lage) < len(laen):
+                        continue
+                    teile = []
+                    for k, l_ in enumerate(laen):
+                        q = {x: y for x, y in p.items() if x != "grid" and not (k and x in ("hook", "hookat", "hookcam", "intro", "aesth"))}
+                        q.update(L=round(l_, 4), start=round(lage[k], 3))
+                        q["need"] = round(max(l_ * sp, min(l_ * sp + 0.3, dur - lage[k] - 0.02)), 3)
+                        teile.append(q)
+                    if (out and same_clip_jump(out[-1], teile[0])) or (i + 1 < len(picks) and same_clip_jump(teile[-1], picks[i + 1])):
+                        teile = None
+                        continue
+                    break
+                if teile:
+                    break
+        n += bool(teile)
+        out += teile or [p]
+    if n and job:
+        job.say("  %d× im Takt geteilt, weil der Clip dort selbst schon geschnitten ist" % n)
+    return out
+
+
 def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, grid, anchors, job=None, n=6, budget=8.0, kraft=None, alt=None):
     """v2.8 – Bericht 20:16: „ist bisher Glücksspiel, ob richtig cool oder mega AI und kacke geschnippelt“. Statt EINEN
     Schnittplan zu würfeln, werden mehrere gewürfelt, schnell durchgerechnet (Verteilen, Abwechseln) und wie von einem
@@ -5549,7 +5882,8 @@ def plan_best(sources, total, style, bpm, slowmo, speedups, rnd, drop, intro, gr
         job.say("  Schnittplan: bester von %d Entwürfen (Bewertung %.1f, schwächster %.1f)" % (len(cands), sc, cands[-1][0]))
     picks = choose_hook(picks, sources, rnd)
     picks = polish_picks(picks, rnd, job)
-    return mark_wished(pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job))
+    picks = pin_zoom(pin_start(unique_windows(picks, sources, rnd, job), sources, rnd, job), sources, rnd, job)
+    return mark_wished(schnitt_frei(picks, bpm, grid, rnd, job))
 
 
 def plan_phrase(sources, total, bpm, slowmo, rnd, intro=None, drop=0, style="mid", kraft=None):
@@ -6950,8 +7284,10 @@ def build(job):
         if bar:
             job.say("  Balken am Rand entfernt (%s)" % s["term"])
         s["cuts"] = []
-        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"])
+        s["wack"] = []
+        s["act"] = measure_activity(s["path"], s.get("crop"), cuts_out=s["cuts"], wackel_out=s["wack"])
         zoom_messen(s, job)
+        ende_ab(s, job)
         if s["act"] and float(s.get("dur") or 0) > len(s["act"]) / 4.0 + 5:
             s["dur"] = round(len(s["act"]) / 4.0, 2)    # lange Filme: nur im gemessenen Teil schneiden (v2.3 – sonst blind, z. B. Abspann)
         if s["cuts"]:
@@ -7057,7 +7393,7 @@ def punch_split(picks, style, grid, bpm, rnd):
     for p in picks:
         L = p["L"]
         cut = None
-        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("zoom") and not p.get("keep")
+        if (not last and not p.get("hook") and not p.get("hookat") and not p.get("intro") and p.get("tight") is None and not p.get("weit") and not p.get("zoom") and not p.get("keep")
                 and L >= 1.15 and rnd.random() < base):
             lo, hi = t0 + max(0.5, L * 0.3), t0 + L - max(0.5, L * 0.3)
             cand = [b for b in beats if lo <= b <= hi] if beats else \
@@ -7072,11 +7408,13 @@ def punch_split(picks, style, grid, bpm, rnd):
             bL = round(L - aL, 3)
             dur = float(p["c"].get("dur") or 0)
             tight2 = rnd.random() < 0.75                 # meist weit → nah, manchmal nah → weit
-            keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj")}
+            keep = {k: v for k, v in p.items() if k not in ("mot", "cstat", "subj", "motiv")}
             b_st = round(p["start"] + aL * sp, 3)
-            out.append(dict(keep, L=aL, need=round(min(aL * sp + 0.3, dur - p["start"]), 3), tight=not tight2))
+            ma, mb = ({"subj": motiv_teil(p["motiv"], v * sp, l_ * sp, [round(s_, 2), round(max(l_ * sp, 0.5), 2)])} if p.get("motiv") else {}
+                      for v, l_, s_ in ((0, aL, p["start"]), (aL, bL, b_st)))
+            out.append(dict(keep, L=aL, need=round(min(aL * sp + 0.3, dur - p["start"]), 3), tight=not tight2, **ma))
             out.append(dict(keep, L=bL, start=b_st, need=round(min(max(p["need"] - aL * sp, bL * sp + 0.3), dur - b_st), 3),
-                            tight=tight2, punch=True))
+                            tight=tight2, punch=True, **mb))
             n += 1
             last = True
         t0 += L
@@ -7105,6 +7443,8 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         drop = 0.0
     drop = snap_drop(drop, grid) if drop else 0.0
     mem = intro_memory()
+    if not seed_given and o.get("mode") != "eins":
+        nah_pruefen(picks, W, H, job if vi == 0 and not dry else None, tag)
     if not seed_given and o.get("mode") != "eins" and any(p.get("grid") for p in picks):   # v2.23: Takt in der Szene
         picks, nsc = scene_split(list(picks), style, random.Random(zlib.crc32(stamp.encode()) ^ 0x5CE))
         nscn = sum(1 for i, p in enumerate(picks) if not p.get("punch"))
@@ -7114,6 +7454,11 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
                                      random.Random(zlib.crc32(stamp.encode()) ^ 0xC07))   # Varianten: gleiche Schnitte
         if npun:
             job.say("  Ranschnitte: %d× läuft die Einstellung weiter, nur enger aufs Motiv (statt A-B-A-B)%s" % (npun, tag))
+    for p in picks:                                       # v3.2: das gemessene Motiv gilt gleich für die Kamera
+        m_ = p.pop("motiv", None)
+        p.pop("weit", None)
+        if m_ and "subj" not in p:
+            p["subj"] = dict(m_, at=[round(p["start"], 2), round(max(p["L"] * p["speed"], 0.5), 2)])
     fest = plan_holen(plan, len(picks))                   # v2.56: gleicher Schnitt → gleiche Übergänge, Akzente, Rampen und Farben wie gemerkt
     if fest:
         trans, acc, ramps, pans, grades = fest
@@ -7600,9 +7945,17 @@ def relook(job):
         mix_frei(o, [dict(p, path=sources[p["c"]]["path"]) for p in rec["picks"]])
         total = sum(p["L"] for p in picks)
         for s_ in sources:
+            neu_ = "wack" not in s_
+            if neu_ and os.path.isfile(s_["path"]):   # v3.2: Video von vorher – Schnitte im Clip und Bewegung neu messen
+                cu, wa = [], []
+                act = measure_activity(s_["path"], s_.get("crop"), cuts_out=cu, wackel_out=wa)
+                if act:
+                    s_.update(act=act, cuts=ohne_zoom(cu, s_.get("zooms")), wack=wa)
             # v2.59: Video von vor v2.58 – der Zoom wurde nie gesucht; v2.61: gemerkte „Zooms“ in Stock-Clips fallen weg
             if "zooms" not in s_ or (s_["zooms"] and not str(s_.get("id") or "").startswith("own_")):
                 zoom_messen(s_, job)
+            if neu_:
+                ende_ab(s_, job)
             s_["last"], s_["usedw"] = None, []
         rnd = random.Random()
         grid = beat_grid(o.get("song"), total)
@@ -8023,7 +8376,7 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
         edge["out"] = (trans[i + 1][0], trans[i + 1][1], trans[i + 1][3])
     at = [round(p["start"], 2), round(max(L * p["speed"], 0.5), 2)]
     if (p.get("subj") or {}).get("at") != at:            # v2.15: Motiv suchen (steht danach im Rezept)
-        p["subj"] = dict(subject_track(p["path"], p["start"], at[1], p["c"].get("crop")) or {"pts": [], "conf": 0}, at=at)
+        p["subj"] = dict(motiv(p["path"], p["start"], at[1], p["c"].get("crop")), at=at)
     # v2.56: Schwarzweiß, Spiegeln, Negativ, Farbdurchlauf je Einstellung nur noch bei „Hart“ (Salven + Chaos). „Normal“ streute sie auf fast
     # jede zweite kurze Einstellung – das wirkte zufällig.
     wild = chaos if chaos in (True, "on") and not p.get("hook") else 0
