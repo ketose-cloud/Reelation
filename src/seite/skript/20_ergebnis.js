@@ -34,7 +34,9 @@ async function loadLooks(f,info){$('lookBox').hidden=true;$('cutBox').hidden=tru
  const hc=$('histChips');hc.innerHTML='';(r.hist||[]).forEach(h=>{const b=document.createElement('button');b.type='button';
   b.textContent=h.t+' · '+h.look+(r.mode==='eins'?'':' · '+h.cut);b.title=h.n+' Schnitte';b.onclick=()=>{lookPrevClose();relook({restore:h.id})};hc.appendChild(b)});
  $('histBox').hidden=!(r.hist||[]).length;
- $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.caps?r.zl||[]:[]);ebUI();mixUI()}
+ $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.caps?r.zl||[]:[]);ebUI();mixUI();recapUI();$('erShots').style.background='';if(r.ganz)$('nextPart').hidden=true;if(r.ganz||r.mode==='eins'){api('/api/streifen',{file:f,c:-1}).then(x=>{if(f===last&&x.img)$('erShots').style.background='url("'+x.img+'") center/100% 100%'}).catch(()=>{})}}
+// „Text-Änderungen übernehmen“ nur, wenn im Text-Schritt wirklich etwas anderes steht als im Video
+function recapUI(){const z=c=>JSON.stringify((c||[]).map(x=>[x.t,(+x.s).toFixed(2),(+x.e).toFixed(2)]));$('recap').hidden=!(last&&curInfo&&curInfo.looks&&mitText()&&song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length&&z(capsOut())!==z(curInfo.zl))}
 async function relook(x){if(!last||!curInfo)return;if(x.remix||x.cut)x.keep=[...pinSet()];if(x.look&&!curInfo.ganz)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER&&ER.ruckt)await ER.ruckt;if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x.look&&typeof pkDazu==='function'?pkDazu():{},x));if(r.error){$('finMsg').textContent=r.error;return}

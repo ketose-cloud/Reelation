@@ -278,19 +278,26 @@ def tausch_stueck(name, k, c, start):
 
 
 def tausch_streifen(name, c):
-    """Zwölf Bilder über den ganzen Clip – zum Verschieben des Inhalts."""
-    rec = _tausch_rez(name)
+    """Zwölf Bilder über den ganzen Clip – zum Verschieben des Inhalts. c = -1: über das fertige Video, für die Leiste ohne Einstellungen."""
+    if c == -1:
+        f = video_path(name)
+        pr = media_probe(f) if f else None
+        return film_streifen(f, pr[2], "", int(os.path.getmtime(f))) if pr else None
+    rec = load_json(recipe_path(name if os.path.isfile(recipe_path(name)) else rec_name(name)), None)
     if not rec or not 0 <= c < len(rec["sources"]):
         return None
     s_ = rec["sources"][c]
-    dur = float(s_.get("dur") or 0)
-    out = os.path.join(TMP, "ts_%s.jpg" % hashlib.sha1(("%s|%.2f|%s" % (s_["path"], dur, s_.get("crop"))).encode()).hexdigest()[:14])
+    return film_streifen(s_["path"], float(s_.get("dur") or 0), s_.get("crop"))
+
+
+def film_streifen(path, dur, crop, stand=""):
+    out = os.path.join(TMP, "ts_%s.jpg" % hashlib.sha1(("%s|%.2f|%s%s" % (path, dur, crop, stand)).encode()).hexdigest()[:14])
     if not os.path.isfile(out):
-        crop = s_["crop"] + "," if s_.get("crop") else ""
+        crop = crop + "," if crop else ""
         teile = [out[:-4] + "_%d.jpg" % i for i in range(12)]
 
         def eins(i):
-            run_ff(["-ss", "%.2f" % (dur * (i + 0.5) / 12), "-i", s_["path"], "-frames:v", "1", "-vf",
+            run_ff(["-ss", "%.2f" % (dur * (i + 0.5) / 12), "-i", path, "-frames:v", "1", "-vf",
                     crop + "scale=160:90:force_original_aspect_ratio=increase,crop=160:90", "-q:v", "4", teile[i]])
         with ThreadPoolExecutor(4) as ex:
             list(ex.map(eins, range(12)))

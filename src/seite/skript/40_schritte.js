@@ -12,8 +12,9 @@ function spaceKey(){
 /* ---------- Was machst du? ----------
    v3.0: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
 const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],capsFor='',capFont='anton';
-function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig'))fvLage(t==='fertig');if(k0!==capKey())capLoad();
- $('recap').hidden=!mitText()||!last||vidFor[last]!==(song?regKey():'-');document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
+function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig')){fvLage(t==='fertig');$('txGo').textContent=txGoN()}if(k0!==capKey())capLoad();
+ recapUI();document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
+const txGoN=()=>TAB==='fertig'?'Text aus dem Video erkennen':'Text aus dem Ausschnitt erkennen';
 /* ---------- Schritte ---------- */
 const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 // v2.27: Mini-Musikvideo = Format → Aufnahme → Text → Video (kein Song, keine Stock-Clips)
@@ -26,7 +27,7 @@ const steps=()=>({mini:MINI_STEPS,studio:TECH_STEPS,fertig:FERTIG_STEPS})[TAB]||
 // „Weiter“ und „Zurück“ überspringen den Text, wenn das Video keinen bekommt. Erreichbar bleibt der Schritt trotzdem
 function nachbar(d){const st=steps();let i=st.findIndex(x=>x[0]===STEP)+d;if(st[i]&&st[i][0]==='text'&&!mitText()&&(TAB==='text'||TAB==='fertig'))i+=d;return st[i]}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
- if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k!=='fv'&&!$('fvV').paused)$('fvV').pause();if(k==='fv')setTimeout(fvAuf,20);if(k==='format')setTimeout(startUI,20);if(k==='text'&&mitText())setTimeout(async()=>{if(TAB==='fertig'&&!await fvTon())return;const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+ if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k!=='fv'&&!$('fvV').paused)$('fvV').pause();if(k==='fv')setTimeout(fvAuf,20);if(k==='format')setTimeout(startUI,20);if(k==='text'&&mitText())setTimeout(async()=>{if(TAB==='fertig'&&!await fvTon())return;const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);if(k==='result')recapUI();document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'){slOffen=false;songLib()}
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='studio')setTimeout(()=>tvSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}

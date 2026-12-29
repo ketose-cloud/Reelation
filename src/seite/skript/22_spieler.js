@@ -19,7 +19,7 @@ function vbLayout(){const b=$('vb'),st=$('stage');if(!b||!ER)return;const v=ER.v
  const ar=sq?sqW/(sqH||1080):v.videoWidth/v.videoHeight,w=Math.min(sq?sw*sqW/1920:sw,sh*ar);b.style.width=Math.floor(w)+'px';b.style.height=Math.floor(w/ar)+'px'}
 new ResizeObserver(()=>vbLayout()).observe($('stage'));
 function erShot(t){return ER?ER.shots.findIndex(s=>t>=s.a-1e-3&&t<s.b-1e-3):-1}
-function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=!me.shots.length;d.querySelectorAll('.sh').forEach(x=>x.remove());me.shots.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='sh'+(s.k===me.k?' on':'')+(me.tausch.has(s.k)?' neu':'')+(pinSet().has(s.k)?' pin':'');b.dataset.k=s.k;b.style.flexGrow=s.b-s.a;
+function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=false;$('ebTipp').textContent=me.shots.length?'Tippe unten auf einen Clip, um ihn zu behalten, zu tauschen oder zu verschieben.':'Dieses Video besteht aus einem einzigen Clip.';d.querySelectorAll('.sh').forEach(x=>x.remove());me.shots.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='sh'+(s.k===me.k?' on':'')+(me.tausch.has(s.k)?' neu':'')+(pinSet().has(s.k)?' pin':'');b.dataset.k=s.k;b.style.flexGrow=s.b-s.a;
  const q=me.tausch.get(s.k);b.title=(q||s).term+' · '+(s.b-s.a).toFixed(1).replace('.',',')+' s';b.setAttribute('aria-label','Clip '+(s.k+1)+': '+(q||s).term+(pinSet().has(s.k)?', bleibt':''));const im=q&&q.img||s.img;if(im)b.style.backgroundImage='url("'+im+'")';d.insertBefore(b,$('erKopf'))})}
 // ---- jedes Bild: Abspielkopf, getauschte Einstellung, Text
 function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking)me.t=v.currentTime;const t=me.t;

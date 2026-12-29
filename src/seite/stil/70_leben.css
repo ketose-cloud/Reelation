@@ -13,21 +13,17 @@
 .logo .lgH,.logo .lgG{background-image:linear-gradient(105deg,#ffd60a00 39%,#ffd60acc 45.5%,#fff 49%,#fff 51%,#ff8fcda8 55%,#ff5fb800 61%);background-size:300% 100%;background-position:100% 0;background-repeat:no-repeat}
 .lb .logo .lgS{transition:opacity 1.2s ease}
 /* Drücken: der Knopf gibt kurz nach (scale statt transform, damit vorhandene Verschiebungen bleiben) */
-.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
-.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
-.lb .tabs.big button:active:enabled{scale:.985}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
 @media(hover:hover){.lb button.pri:hover:enabled{box-shadow:0 4px 22px -6px color-mix(in srgb,var(--acc) 60%,transparent)}}
 /* Schritt wechseln: der neue Bereich kommt weich. Bild und Text nur über die Deckkraft – dort wird beim Öffnen gemessen */
 @keyframes lbDa{from{opacity:0}}
 @keyframes lbHoch{from{opacity:0;transform:translateY(8px)}}
 .lb .pane{animation:lbDa .22s ease-out}
 .lb #p-song .card,.lb #p-clips .card{animation:lbHoch .28s var(--raus)}
-.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}.lb.start .tabs.big button:nth-child(4){animation-delay:.21s}
 /* Startseite: das Symbol macht beim Drüberfahren einmal vor, was der Modus tut */
 @keyframes lbStauch{0%{scale:.62 2.5}100%{scale:1 1}}
 @keyframes lbZeile{from{scale:0 1;opacity:0}}
-@media(hover:hover){.lb .tabs.big button[data-t=squash]:hover em.fr i{animation:lbStauch .6s var(--schub)}
-.lb .tabs.big button:hover em.fr u{transform-origin:left;animation:lbZeile .4s var(--raus) backwards}.lb .tabs.big button[data-t=text]:hover em.fr u:not(.l2){animation-delay:.16s}}
 /* Auswählen, Blätter, Fenster */
 @keyframes lbPop{from{scale:.6;opacity:0}}
 .lb .clip.on .num{animation:lbPop .22s var(--raus)}

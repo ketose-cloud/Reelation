@@ -1,5 +1,4 @@
 /* v2.29 – Bericht 19:06: „Layout total Schaden auf dem MacBook“, Startseite „als ob da 9 hinkommen“ */
-.tabs.big{grid-template-columns:1fr 1fr!important;gap:var(--gap);margin-top:20px}.tabs.big button{min-height:max(190px,calc((100vh - 330px)/2))}
 .recDrop{border:2px dashed var(--line);border-radius:var(--r);min-height:min(46vh,420px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
 .recDrop em{font-style:normal;font-size:46px;line-height:1}.recDrop b{font-size:20px}.recDrop span{color:var(--mut);max-width:440px}.recDrop .filebtn{width:auto;padding:0 26px}
 body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
@@ -38,23 +37,8 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 /* v2.35: Kopfzeile bleibt einzeilig (↶ ↷ kamen dazu) – schmaler: Verlauf nur als Symbol, Knöpfe kompakter, Liste bekommt die Höhe */
 @media(max-width:1180px){.top{flex-wrap:nowrap;gap:10px}.tools{gap:6px}.tools button{padding:0 9px}#btnRecent .tx{display:none}.undoGrp{margin-right:2px}.undoGrp button{min-width:36px;padding:0 7px!important}}
 @media(max-width:1060px){.brand .ver{display:none}.st{padding:0 8px 0 5px}}
-@media(max-width:640px){.tabs.big{grid-template-columns:1fr!important}}
-
 /* ===== v2.31 Feinschliff – Bericht 14.12. 21:01: „tight wie von 'nem Graphic Designer“ =====
    Regeln: ein 4er-Raster für Abstände, eine Höhe für Knöpfe in einer Reihe (40 px), eine Schriftskala (12/13/15/17/24/30),
    gleiche Formensprache für Icons (Umriss-Rahmen statt gemischter Emojis), ruhige Flächen, Akzentfarbe nur für „aktiv“. */
 :root{--h-btn:40px}
 .hero h2{font-size:30px;letter-spacing:-.01em;margin:8px 0 0}
-.tabs.big{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:var(--gap);margin-top:24px}
-.tabs.big button{min-height:max(300px,calc(100vh - 330px));padding:32px;justify-content:flex-end;gap:12px;position:relative;transition:border-color .15s,background .15s,transform .15s}
-.tabs.big button:hover{border-color:#4a5070;transform:translateY(-2px)}
-.tabs.big button.on{border-color:var(--acc);background:linear-gradient(180deg,#221f0c,#171a28)}
-.tabs.big em.fr{position:absolute;left:0;right:0;top:0;bottom:46%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-size:0}
-.tabs.big em.fr i{display:block;width:var(--w);height:var(--h);border:2px solid var(--acc);border-radius:6px;position:relative}
-.tabs.big em.fr i.sq{border-style:solid;opacity:.55}
-.tabs.big em.fr u{position:absolute;left:18%;right:18%;bottom:22%;height:3px;border-radius:2px;background:var(--acc);opacity:.8}
-.tabs.big em.fr u.sub{bottom:12%;left:26%;right:26%}
-.tabs.big b{font-size:24px;letter-spacing:-.01em}.tabs.big span{font-size:15px;line-height:1.45;color:var(--mut);max-width:34ch;min-height:4.35em}
-.tabs.big small{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#6f7694;font-weight:600;margin-top:4px}
-.tabs.big em.fr{position:static;flex:1;min-height:110px;align-self:stretch}.tabs.big span{min-height:0}
-.tabs.big em.fr i{transition:width .22s ease,height .22s ease}

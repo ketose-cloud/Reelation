@@ -97,7 +97,7 @@ function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice|
   const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
-  capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='Text aus dem Ausschnitt erkennen';
+  capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent=txGoN();
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
 let regSeen='',regAt=0;
@@ -105,7 +105,7 @@ setInterval(()=>{if(STEP!=='text'||!song||!mitText()&&(TAB==='text'||TAB==='fert
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 let recapNr=0;$('recap').onclick=async()=>{if(!last||!ER)return;const nr=++recapNr,me=ER,b=$('recap');b.textContent='Setzt Text …';const fertig=()=>{if(nr===recapNr)b.textContent='Text-Änderungen übernehmen'};   // v2.66: nie gesperrt, der neueste Klick zählt
- const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
+ const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;if(curInfo&&curInfo.looks){curInfo.zl=c;curInfo.caps=c.length>0;ebZeilen(c)}recapUI();ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}if(t==='squash'){t='text';VFMT='squash'}setTab(['text','fertig','mini','studio'].includes(t)?t:'text')}goStep('format');
 init();

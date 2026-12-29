@@ -20,12 +20,7 @@
 .sl .slB{position:relative;height:5px;border-radius:3px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
 @media(max-width:760px){.sl{grid-template-columns:minmax(0,1fr) 104px 84px;gap:12px}.sl .slB{display:none}.slOben{flex-wrap:wrap}}
 #songUI .info{margin:0 0 0 6px;font-size:15px;font-variant-numeric:tabular-nums}
-.tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
-.tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
-.tabs.big .vfmts .vf{padding:0;gap:0;justify-content:center}.tabs.big .vfmts .vf .bx{display:flex;align-items:center;justify-content:center;height:30px;margin-bottom:5px}.tabs.big .vfmts .vf i{margin:0}.tabs.big .vfmts .vf small{margin-top:4px}
-.tabs.big em.fr{position:relative}.tabs.big em.fr s{position:absolute;left:0;right:0;text-align:center;top:calc(50% + 100px);margin:0}
 .styles3 .st3{flex:1;height:auto;min-height:50px}.styles3 button{gap:4px;padding:8px 4px 9px}
-@media(max-width:900px){.tabs.big .vfgap{display:none}}
 @media(max-width:1300px){.recCtl .hint:not(:empty){position:absolute;left:0;bottom:calc(100% + 6px);flex:none;max-width:100%;padding:4px 10px;border-radius:8px;background:rgba(11,12,18,.88);z-index:5;pointer-events:none}}
 /* v2.49 – Durchgang mit frischem Blick */
 :root{color-scheme:dark}
@@ -50,8 +45,6 @@
 .fxcols{margin:10px 0 0}#recFxTr>h3:first-child{margin:16px 0 7px!important}#recFxAll{margin-top:10px}
 .recCtl .rtime{min-width:112px;text-align:center;white-space:nowrap}
 #txtBox[hidden]~#lookBox[hidden]~#cutBox[hidden]~#histBox[hidden]+h3{margin-top:0}
-@media(max-height:820px){.tabs.big em.fr i{transform:scale(.6)}.tabs.big em.fr s{top:calc(50% + 60px);margin:0}}
-@media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
 /* v2.50 Motor-Test in den Einstellungen */
 #motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}
 /* v2.64: Auswahlfelder selbst gezeichnet – WebKit auf dem Mac ignoriert bei seinen eigenen die Höhe (22 statt 42 px, neben hohen Knöpfen) */

@@ -8189,19 +8189,26 @@ def tausch_stueck(name, k, c, start):
 
 
 def tausch_streifen(name, c):
-    """Zwölf Bilder über den ganzen Clip – zum Verschieben des Inhalts."""
-    rec = _tausch_rez(name)
+    """Zwölf Bilder über den ganzen Clip – zum Verschieben des Inhalts. c = -1: über das fertige Video, für die Leiste ohne Einstellungen."""
+    if c == -1:
+        f = video_path(name)
+        pr = media_probe(f) if f else None
+        return film_streifen(f, pr[2], "", int(os.path.getmtime(f))) if pr else None
+    rec = load_json(recipe_path(name if os.path.isfile(recipe_path(name)) else rec_name(name)), None)
     if not rec or not 0 <= c < len(rec["sources"]):
         return None
     s_ = rec["sources"][c]
-    dur = float(s_.get("dur") or 0)
-    out = os.path.join(TMP, "ts_%s.jpg" % hashlib.sha1(("%s|%.2f|%s" % (s_["path"], dur, s_.get("crop"))).encode()).hexdigest()[:14])
+    return film_streifen(s_["path"], float(s_.get("dur") or 0), s_.get("crop"))
+
+
+def film_streifen(path, dur, crop, stand=""):
+    out = os.path.join(TMP, "ts_%s.jpg" % hashlib.sha1(("%s|%.2f|%s%s" % (path, dur, crop, stand)).encode()).hexdigest()[:14])
     if not os.path.isfile(out):
-        crop = s_["crop"] + "," if s_.get("crop") else ""
+        crop = crop + "," if crop else ""
         teile = [out[:-4] + "_%d.jpg" % i for i in range(12)]
 
         def eins(i):
-            run_ff(["-ss", "%.2f" % (dur * (i + 0.5) / 12), "-i", s_["path"], "-frames:v", "1", "-vf",
+            run_ff(["-ss", "%.2f" % (dur * (i + 0.5) / 12), "-i", path, "-frames:v", "1", "-vf",
                     crop + "scale=160:90:force_original_aspect_ratio=increase,crop=160:90", "-q:v", "4", teile[i]])
         with ThreadPoolExecutor(4) as ex:
             list(ex.map(eins, range(12)))
@@ -18351,8 +18358,6 @@ details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}d
 #modal[hidden]{display:none}.mbox{width:min(1100px,100%)}#mBody video,#mBody img{width:100%;max-height:75vh;background:#000;border-radius:10px;display:block}
 .mbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}.mbar .hint{flex:1;margin:0}.selbar{display:flex;gap:10px;flex-wrap:wrap}.selbar .pri{width:auto;flex:1;margin-top:0}
 @media(max-width:700px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 18px}.tabs button{min-height:64px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 16px}
-.tabs button b{font-size:17px}.tabs button span{font-size:13px;color:var(--mut);font-weight:400}.tabs button.on{border-color:var(--acc);background:#2a2610}
 .caps{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:340px;overflow:auto}
 .cap{display:grid;grid-template-columns:36px 1fr 32px;gap:6px;align-items:center}.cap .tm{grid-column:2/3;display:none;gap:6px}.caps.times .cap .tm{display:flex}.cap .tm input{width:72px}.cap.now{outline:2px solid var(--acc);outline-offset:-1px;border-radius:8px;background:color-mix(in srgb,var(--acc) 14%,transparent)}
 .cap button{min-height:36px;padding:0;font-size:14px}.cap input{padding:6px 8px;font-size:15px}.cap input[type=number]{font-size:13px;padding:6px 4px}
@@ -18398,8 +18403,6 @@ details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}d
 #uToast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%) translateY(8px);background:#1c1f2e;border:1px solid #3a3f5c;color:var(--ink);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:200;box-shadow:0 8px 24px rgba(0,0,0,.4)}#uToast.on{opacity:1;transform:translateX(-50%)}.tools button{min-height:38px;font-size:14px;padding:0 12px}
 .pane{min-height:calc(100vh - 170px)}.pane[hidden]{display:none}
 .hero{max-width:880px;margin:5vh auto 0;text-align:center}.hero h2{font-size:30px;margin-bottom:4px}
-.tabs.big{grid-template-columns:1fr 1fr 1fr;gap:18px;margin-top:28px}.tabs.big button{min-height:220px;align-items:flex-start;justify-content:flex-start;padding:26px;text-align:left;gap:10px}
-.tabs.big em{font-style:normal;font-size:44px;line-height:1;color:var(--acc)}.tabs.big b{font-size:24px}.tabs.big span{font-size:15px;line-height:1.4}
 .seg button.on small{color:#4a3d00}.seg.seg2{grid-template-columns:1fr 1fr}.seg.seg3{grid-template-columns:1fr 1fr 1fr}.seg.seg4{grid-template-columns:repeat(4,1fr)}
 .card.solo{max-width:920px;margin:0 auto}.card.solo .wave{height:170px}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
@@ -18413,7 +18416,7 @@ details.more{margin:14px 0 0;border-top:1px solid var(--line);padding-top:10px}d
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:8;display:flex;justify-content:flex-end}.sheet[hidden]{display:none}
 .sbox{width:min(540px,100%);height:100%;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:18px 20px}.shead{display:flex;justify-content:space-between;align-items:center;font-size:18px}.shead button{min-height:36px}
 .stage{min-height:320px}.stage video{max-height:72vh}#pickCard .empty{padding:80px 20px}
-@media(max-width:900px){.cols2,.cols-clips,.cols-res,.tabs.big{grid-template-columns:1fr}.side{position:static;max-height:none}}
+@media(max-width:900px){.cols2,.cols-clips,.cols-res{grid-template-columns:1fr}.side{position:static;max-height:none}}
 /* ---- v1.8 Layout: ein Raster für alle Schritte, gleiche Kanten, Abstände in 4er-Schritten ---- */
 :root{--gap:20px;--pad:22px;--r:16px;--r2:10px;--side:368px;--line:#262b40;--card:#141726;--field:#0c0e18}
 body{font-size:15px}
@@ -18435,7 +18438,6 @@ button.pri{margin-top:14px}
 .chead{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}.chead h2{margin:0}.chead .hint{margin:0;flex:1}
 /* Format */
 .hero{max-width:none;margin:4vh 0 0;text-align:left}.hero h2{font-size:28px;margin:0 0 6px}
-.tabs.big{gap:var(--gap);margin-top:24px}.tabs.big button{min-height:240px;border-radius:var(--r);padding:28px}
 /* Song */
 .card.solo{max-width:none}.card.solo .wave{height:180px}
 /* Text */
@@ -18485,10 +18487,9 @@ button.pri{margin-top:14px}
 .stage{min-height:360px;border-radius:var(--r2)}
 /* Navigation unten: gleiche Kanten wie der Inhalt */
 .navrow{margin-top:var(--gap);padding:16px 0 18px;border-top:1px solid var(--line);background:var(--bg)}
-@media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}.tabs.big{grid-template-columns:1fr}}
+@media(max-width:980px){.lay{grid-template-columns:1fr}.lay>.side{position:static;max-height:none}.txtop{grid-template-columns:1fr 1fr}.txgo{grid-column:1/-1}}
 .wart{aspect-ratio:16/9;border-radius:10px;border:2px dashed var(--line);display:flex;align-items:center;justify-content:center;padding:8px;font-size:12px;color:var(--mut);overflow:hidden;overflow-wrap:anywhere;text-align:center}
 /* v2.29 – Bericht 19:06: „Layout total Schaden auf dem MacBook“, Startseite „als ob da 9 hinkommen“ */
-.tabs.big{grid-template-columns:1fr 1fr!important;gap:var(--gap);margin-top:20px}.tabs.big button{min-height:max(190px,calc((100vh - 330px)/2))}
 .recDrop{border:2px dashed var(--line);border-radius:var(--r);min-height:min(46vh,420px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
 .recDrop em{font-style:normal;font-size:46px;line-height:1}.recDrop b{font-size:20px}.recDrop span{color:var(--mut);max-width:440px}.recDrop .filebtn{width:auto;padding:0 26px}
 body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
@@ -18527,26 +18528,11 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 /* v2.35: Kopfzeile bleibt einzeilig (↶ ↷ kamen dazu) – schmaler: Verlauf nur als Symbol, Knöpfe kompakter, Liste bekommt die Höhe */
 @media(max-width:1180px){.top{flex-wrap:nowrap;gap:10px}.tools{gap:6px}.tools button{padding:0 9px}#btnRecent .tx{display:none}.undoGrp{margin-right:2px}.undoGrp button{min-width:36px;padding:0 7px!important}}
 @media(max-width:1060px){.brand .ver{display:none}.st{padding:0 8px 0 5px}}
-@media(max-width:640px){.tabs.big{grid-template-columns:1fr!important}}
-
 /* ===== v2.31 Feinschliff – Bericht 14.12. 21:01: „tight wie von 'nem Graphic Designer“ =====
    Regeln: ein 4er-Raster für Abstände, eine Höhe für Knöpfe in einer Reihe (40 px), eine Schriftskala (12/13/15/17/24/30),
    gleiche Formensprache für Icons (Umriss-Rahmen statt gemischter Emojis), ruhige Flächen, Akzentfarbe nur für „aktiv“. */
 :root{--h-btn:40px}
 .hero h2{font-size:30px;letter-spacing:-.01em;margin:8px 0 0}
-.tabs.big{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:var(--gap);margin-top:24px}
-.tabs.big button{min-height:max(300px,calc(100vh - 330px));padding:32px;justify-content:flex-end;gap:12px;position:relative;transition:border-color .15s,background .15s,transform .15s}
-.tabs.big button:hover{border-color:#4a5070;transform:translateY(-2px)}
-.tabs.big button.on{border-color:var(--acc);background:linear-gradient(180deg,#221f0c,#171a28)}
-.tabs.big em.fr{position:absolute;left:0;right:0;top:0;bottom:46%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-size:0}
-.tabs.big em.fr i{display:block;width:var(--w);height:var(--h);border:2px solid var(--acc);border-radius:6px;position:relative}
-.tabs.big em.fr i.sq{border-style:solid;opacity:.55}
-.tabs.big em.fr u{position:absolute;left:18%;right:18%;bottom:22%;height:3px;border-radius:2px;background:var(--acc);opacity:.8}
-.tabs.big em.fr u.sub{bottom:12%;left:26%;right:26%}
-.tabs.big b{font-size:24px;letter-spacing:-.01em}.tabs.big span{font-size:15px;line-height:1.45;color:var(--mut);max-width:34ch;min-height:4.35em}
-.tabs.big small{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#6f7694;font-weight:600;margin-top:4px}
-.tabs.big em.fr{position:static;flex:1;min-height:110px;align-self:stretch}.tabs.big span{min-height:0}
-.tabs.big em.fr i{transition:width .22s ease,height .22s ease}
 /* v2.41 Schnittplatz: Quelle + Timeline */
 .recBox .crop .h{position:absolute;width:14px;height:14px;background:var(--acc);border-radius:3px;z-index:3;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
 .recBox .crop .h.nw{left:-7px;top:-7px;cursor:nwse-resize}.recBox .crop .h.ne{right:-7px;top:-7px;cursor:nesw-resize}.recBox .crop .h.se{right:-7px;bottom:-7px;cursor:nwse-resize}.recBox .crop .h.sw{left:-7px;bottom:-7px;cursor:nesw-resize}
@@ -18587,25 +18573,11 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
 #recFxSeg button{font-size:13px;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .st3 img.fillT{object-fit:cover;object-position:50% 50%;width:100%;height:56px;max-height:56px}
 .styles3 .psep{grid-column:1/-1;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);margin:8px 0 0}
-.tabs.big em.fr u.l2{bottom:calc(22% + 9px);left:28%;right:28%;opacity:.45}
-.tabs.big em.fr s{text-decoration:none;font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);opacity:.85;margin-top:6px}
-.tabs.big .vfmts{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:none;width:100%;min-height:0;margin-top:4px;color:inherit}
-.tabs.big .vfmts .vf{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;min-height:0;max-width:none;padding:10px 2px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);line-height:1;transition:border-color .15s,background .15s}
-.tabs.big .vfmts .vf i{display:block;border:1.5px solid #8a90ad;border-radius:3px;margin-bottom:3px;transition:border-color .15s}
-.tabs.big .vfmts .vf b{font-size:12px;font-weight:600;color:var(--ink);letter-spacing:0}
-.tabs.big .vfmts .vf small{font-size:11px;margin:0;letter-spacing:0;text-transform:none;font-weight:500;color:var(--mut)}
-.tabs.big .vfmts .vf:hover{border-color:#6a7090;background:rgba(255,255,255,.05)}.tabs.big .vfmts .vf:hover i{border-color:var(--ink)}
-.tabs.big .vfmts .vf.on{border-color:var(--acc);background:rgba(255,214,0,.08)}.tabs.big .vfmts .vf.on i{border-color:var(--acc);background:rgba(255,214,0,.15)}
-.tabs.big .vfmts .vf.on b{color:var(--acc)}
-@media(max-width:1180px){.tabs.big .vfmts{gap:4px}.tabs.big .vfmts .vf{padding:8px 0 7px}.tabs.big .vfmts .vf b{display:none}}
-@media(max-height:820px){.tabs.big em.fr{min-height:0}.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{margin-top:-8px}}
-@media(max-width:900px){.tabs.big{grid-template-columns:1fr!important}.tabs.big button{min-height:200px}}
 /* Bild-Schritt: eine Reihe, eine Höhe */
 .recCtl{gap:8px;align-items:center}.recCtl button,.recCtl .chip{min-height:var(--h-btn);height:var(--h-btn);margin:0;width:auto;flex:none;font-size:14px;font-weight:600;padding:0 14px;border-radius:10px;display:inline-flex;align-items:center;gap:6px}
 .recCtl .chip.on{border-color:var(--acc);color:var(--acc)}
 .recCtl #recSync{margin-left:auto}@media(max-width:1300px){.recCtl #recSync{margin-left:0}}
 .recCtl .hint{flex-basis:100%;margin:0;min-height:18px}
-
 /* ===== v2.33 App-Gerüst – Nachricht 15.12.: „Layout so komisch, dass man dämlich scrollen muss, null responsive und intuitiv – wir haben
    bald 2027, das geht eleganter, auf App-Standard“. Prinzip wie Schnitt-Apps: feste Fensterhöhe, oben Leiste, Mitte Arbeitsfläche,
    rechts Einstellungen (Inspector), unten EINE Aktionsleiste. Die Seite scrollt nie – nur Listen scrollen in sich. ===== */
@@ -18645,8 +18617,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
  #resCard .stage{flex:1 1 auto;min-height:200px}.stage video{max-height:100%;max-width:100%;height:100%;object-fit:contain}
  #logBox[open] #log{max-height:18vh;overflow:auto}
  /* Startseite: drei Kacheln füllen die Höhe */
- #p-format .hero{flex:1;display:flex;flex-direction:column;margin:0}#p-format .tabs.big{flex:1;min-height:0;margin-top:20px}
- #p-format .tabs.big button{min-height:0;height:100%}
+ #p-format .hero{flex:1;display:flex;flex-direction:column;margin:0}
  /* Mini Bild-Schritt: Video wird so groß, wie Platz ist (recLayout rechnet nach) */
  #p-rec .card.main{display:flex;flex-direction:column}#p-rec .recDrop{flex:1;min-height:0}
 }
@@ -18709,12 +18680,7 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .sl .slB{position:relative;height:5px;border-radius:3px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
 @media(max-width:760px){.sl{grid-template-columns:minmax(0,1fr) 104px 84px;gap:12px}.sl .slB{display:none}.slOben{flex-wrap:wrap}}
 #songUI .info{margin:0 0 0 6px;font-size:15px;font-variant-numeric:tabular-nums}
-.tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
-.tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
-.tabs.big .vfmts .vf{padding:0;gap:0;justify-content:center}.tabs.big .vfmts .vf .bx{display:flex;align-items:center;justify-content:center;height:30px;margin-bottom:5px}.tabs.big .vfmts .vf i{margin:0}.tabs.big .vfmts .vf small{margin-top:4px}
-.tabs.big em.fr{position:relative}.tabs.big em.fr s{position:absolute;left:0;right:0;text-align:center;top:calc(50% + 100px);margin:0}
 .styles3 .st3{flex:1;height:auto;min-height:50px}.styles3 button{gap:4px;padding:8px 4px 9px}
-@media(max-width:900px){.tabs.big .vfgap{display:none}}
 @media(max-width:1300px){.recCtl .hint:not(:empty){position:absolute;left:0;bottom:calc(100% + 6px);flex:none;max-width:100%;padding:4px 10px;border-radius:8px;background:rgba(11,12,18,.88);z-index:5;pointer-events:none}}
 /* v2.49 – Durchgang mit frischem Blick */
 :root{color-scheme:dark}
@@ -18739,8 +18705,6 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .fxcols{margin:10px 0 0}#recFxTr>h3:first-child{margin:16px 0 7px!important}#recFxAll{margin-top:10px}
 .recCtl .rtime{min-width:112px;text-align:center;white-space:nowrap}
 #txtBox[hidden]~#lookBox[hidden]~#cutBox[hidden]~#histBox[hidden]+h3{margin-top:0}
-@media(max-height:820px){.tabs.big em.fr i{transform:scale(.6)}.tabs.big em.fr s{top:calc(50% + 60px);margin:0}}
-@media(max-width:1180px){.tabs.big em.fr i{transform:scale(.72)}.tabs.big em.fr s{top:calc(50% + 72px)}}
 /* v2.50 Motor-Test in den Einstellungen */
 #motView{margin:8px 0;text-align:center}#motView canvas{max-width:100%;max-height:34vh;border-radius:12px;display:inline-block}
 /* v2.64: Auswahlfelder selbst gezeichnet – WebKit auf dem Mac ignoriert bei seinen eigenen die Höhe (22 statt 42 px, neben hohen Knöpfen) */
@@ -18810,11 +18774,6 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #ebWart{position:absolute;z-index:6;left:50%;bottom:18px;translate:-50% 0;width:min(340px,86%);padding:12px 14px;border-radius:12px;background:rgba(8,10,18,.9);color:#fff;font:600 14px/1.3 system-ui,sans-serif;display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;font-variant-numeric:tabular-nums}
 #ebWart i{grid-column:1/-1;grid-row:2;height:4px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}#ebWart u{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}#ebWart button{min-height:32px;width:auto;margin:0;padding:0 10px;font-size:13px}
 /* v2.68: Tech-Video – vierte Kachel und Schritt „Stil“ */
-.tabs.big{grid-template-columns:repeat(4,minmax(0,1fr))!important}.tabs.big button{padding:24px}
-.tabs.big em.fr .tk{position:absolute;border:0;border-radius:2px;background:var(--acc);height:9%;width:var(--b);left:var(--x);top:var(--y);opacity:var(--o,1)}
-@media(max-width:1640px){.tabs.big .vfmts{gap:4px}.tabs.big .vfmts .vf b{display:none}}
-@media(max-width:1080px){.tabs.big{grid-template-columns:1fr 1fr!important}}
-@media(max-width:700px){.tabs.big{grid-template-columns:1fr!important}}
 /* Text-Schritt: die Text-Stile gelten hier nicht, der Stil bringt ihr eigenes Textfeld mit */
 body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .lay{grid-template-columns:minmax(0,1100px);justify-content:center}
 #p-studio .main{display:flex;flex-direction:column}
@@ -18851,21 +18810,17 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 .logo .lgH,.logo .lgG{background-image:linear-gradient(105deg,#ffd60a00 39%,#ffd60acc 45.5%,#fff 49%,#fff 51%,#ff8fcda8 55%,#ff5fb800 61%);background-size:300% 100%;background-position:100% 0;background-repeat:no-repeat}
 .lb .logo .lgS{transition:opacity 1.2s ease}
 /* Drücken: der Knopf gibt kurz nach (scale statt transform, damit vorhandene Verschiebungen bleiben) */
-.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
-.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.tabs,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
-.lb .tabs.big button:active:enabled{scale:.985}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.presets,.styles3,.looks,.chips,.side) button{transition:scale .16s var(--raus),border-color .15s,background-color .15s,color .15s,box-shadow .25s,transform .18s var(--raus)}
+.lb :is(.navrow,.tools,.btns,.search,.ownAdd,.txgo,.recPick,.presets,.styles3,.looks,.chips,.side) button:active:enabled{scale:.97}
 @media(hover:hover){.lb button.pri:hover:enabled{box-shadow:0 4px 22px -6px color-mix(in srgb,var(--acc) 60%,transparent)}}
 /* Schritt wechseln: der neue Bereich kommt weich. Bild und Text nur über die Deckkraft – dort wird beim Öffnen gemessen */
 @keyframes lbDa{from{opacity:0}}
 @keyframes lbHoch{from{opacity:0;transform:translateY(8px)}}
 .lb .pane{animation:lbDa .22s ease-out}
 .lb #p-song .card,.lb #p-clips .card{animation:lbHoch .28s var(--raus)}
-.lb.start .tabs.big button{animation:lbHoch .5s var(--raus) backwards}.lb.start .tabs.big button:nth-child(2){animation-delay:.07s}.lb.start .tabs.big button:nth-child(3){animation-delay:.14s}.lb.start .tabs.big button:nth-child(4){animation-delay:.21s}
 /* Startseite: das Symbol macht beim Drüberfahren einmal vor, was der Modus tut */
 @keyframes lbStauch{0%{scale:.62 2.5}100%{scale:1 1}}
 @keyframes lbZeile{from{scale:0 1;opacity:0}}
-@media(hover:hover){.lb .tabs.big button[data-t=squash]:hover em.fr i{animation:lbStauch .6s var(--schub)}
-.lb .tabs.big button:hover em.fr u{transform-origin:left;animation:lbZeile .4s var(--raus) backwards}.lb .tabs.big button[data-t=text]:hover em.fr u:not(.l2){animation-delay:.16s}}
 /* Auswählen, Blätter, Fenster */
 @keyframes lbPop{from{scale:.6;opacity:0}}
 .lb .clip.on .num{animation:lbPop .22s var(--raus)}
@@ -18880,6 +18835,40 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 @keyframes lbNeu{from{opacity:0;scale:.985}}
 .lb #vb.frisch{animation:lbNeu .8s cubic-bezier(.2,1,.2,1)}
 .lb .wart{animation:lbWart 1.6s ease-in-out infinite alternate}@keyframes lbWart{from{opacity:.55}to{opacity:1}}
+/* ===== v3.0 Startseite: Was machst du? ===== */
+.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr 1fr;gap:var(--gap);margin-top:20px}
+.stV,.stK{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.stV{grid-row:span 2;display:flex;flex-direction:column;gap:18px;min-height:0}.stV.on,.stK.on{border-color:var(--acc)}
+#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
+.stK{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
+.stArt{display:flex;flex-wrap:wrap;gap:8px}.stArt button{margin:0}.stArt button.on{background:var(--acc);border-color:var(--acc);color:#14121f}
+.vfmts{display:flex;flex-wrap:wrap;gap:8px}.vfmts[hidden]{display:none}
+.vf{flex:1 1 84px;max-width:128px;min-height:128px;margin:0;padding:12px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px}.vf .bx{flex:1;display:flex;align-items:center}.vf i{display:block;border:2px solid #8a90ad;border-radius:4px}
+.vf b{font-size:15px;line-height:1.2}.vf small{font-size:13px;line-height:1.2;font-weight:500;color:var(--mut)}.vf:hover{border-color:#6a7090}.vf.on{border-color:var(--acc);background:#2a2610}.vf.on i{border-color:var(--acc);background:rgba(255,214,0,.15)}.vf.on b{color:var(--acc)}
+#stFx{margin:0;font-size:15px;max-width:52ch}
+.stU{flex:1;min-height:180px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px}.stU .seg{width:200px}
+.stP{position:relative;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#stPrev{position:relative;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
+/* Fertiges Video */
+#p-fv .fvB{display:flex;justify-content:center;background:#000;border-radius:12px;overflow:hidden;margin-bottom:12px}#fvV{display:block;max-width:100%;height:min(56vh,620px)}
+#p-fv .card{width:100%}#fvDa .slKopf button{width:auto;margin:0 0 0 auto}
+.fvL{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.fvL button{padding:0;margin:0;min-height:0;overflow:hidden;text-align:left;border-radius:10px}.fvL img{display:block;width:100%;height:90px;object-fit:cover;background:#1d2236}.fvL span{display:block;padding:8px 10px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Text an oder aus */
+#txAn{width:220px;margin:0}#txOhne,#p-text.ohne .card.main>*:not(.chead):not(#txOhne),#p-text.ohne .side{display:none}#p-text.ohne #txOhne{display:block;font-size:15px}
+/* Fußleiste */
+.navW{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mut);white-space:nowrap}.navW[hidden]{display:none}.navW .seg{margin:0;width:auto}.navW .seg button{white-space:nowrap}
+/* Ergebnis */
+#mixZ{display:flex;align-items:center;gap:12px;margin-top:10px;min-height:44px}#mixZ[hidden]{display:none}#mixZ button{width:auto;margin:0;flex:none}#mixZ .hint{margin:0;font-size:14px;min-width:0}
+.ganzB{width:100%;margin:0 0 14px;text-align:left}#tsBox h3:first-of-type{margin-top:0}
+#tsPin{width:100%;margin:0}#tsPin.on{background:#183526;border-color:#2f8a55;color:#b6f0c9}#tsPinH:empty{display:none}#tsFx,#txtAus,#txtAn{width:100%;margin-top:14px}
+#erShots .sh.pin::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:#4cc27a}
+#erZl button.on{background:#ffd60a;color:#1a1500}
+#zlF input{margin-bottom:8px}#post.zeile .ebT #zlTipp{display:none}
+@media(max-width:1180px){.start{grid-template-columns:minmax(0,1fr) 230px}.vf{min-height:112px}}
+@media(max-width:900px){.start{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.stU{grid-template-columns:minmax(0,1fr)}.stP{height:220px}}
+@media(min-width:981px) and (min-height:600px){#p-format .start{flex:1;min-height:0}#p-fv .card{overflow:auto}}
+@media(max-height:820px){.stV{gap:12px;padding:18px}.vf{min-height:100px;padding:8px 4px}.vf .bx{zoom:.8}.stU{min-height:140px}}
+#zlTipp{margin:0 0 12px}
 </style></head><body><div class="wrap">
 <header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
@@ -19143,7 +19132,7 @@ let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('expo
  catch(e){btn.textContent='⚠ Senden hat nicht geklappt – nochmal tippen';btn.disabled=false}};
 $('sqH').oninput=e=>{sqApply(+e.target.value,sqW);sentF.delete(last);exportUI()};$('sqW').oninput=e=>{sqApply(sqH||1080,+e.target.value);sentF.delete(last);exportUI()};
 function show(f,t0){lastSq='';$('sqBox').hidden=true;const v=erZeig(f,t0),info=infoHol(f);last=f;sqSetup(f,v,info);v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})});closeSheet();goStep('result');$('post').hidden=false;$('finMsg').textContent='';
- $('recap').hidden=!mitText()||/_tech_/.test(f)||vidFor[f]!==(song?regKey():'-');$('post').classList.toggle('tech',/_tech_/.test(f));$('nextPart').hidden=!song;exportUI();loadLooks(f,info);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
+ $('recap').hidden=true;$('post').classList.toggle('tech',/_tech_/.test(f));$('nextPart').hidden=!song||TAB==='fertig';exportUI();loadLooks(f,info);$('rMsg').textContent='';curRating=null;$('up').classList.remove('on');$('down').classList.remove('on')}
 async function recent(){const r=await api('/api/videos');$('recent').innerHTML='';r.forEach(x=>{const f=x.f||x,b=document.createElement('button');
  // v2.19: gesendete stehen mit ☁️ drin (liegen in der Cloud) – ansehen, neu rendern und danach nochmal senden geht
  b.textContent=(x.sent?'☁️ ':'')+f;b.title=x.sent?f+' – schon gesendet':f;if(x.sent)b.classList.add('sent');b.onclick=()=>{if(x.sent)sentF.add(f);show(f)};$('recent').appendChild(b)})}
@@ -19424,7 +19413,9 @@ async function loadLooks(f,info){$('lookBox').hidden=true;$('cutBox').hidden=tru
  const hc=$('histChips');hc.innerHTML='';(r.hist||[]).forEach(h=>{const b=document.createElement('button');b.type='button';
   b.textContent=h.t+' · '+h.look+(r.mode==='eins'?'':' · '+h.cut);b.title=h.n+' Schnitte';b.onclick=()=>{lookPrevClose();relook({restore:h.id})};hc.appendChild(b)});
  $('histBox').hidden=!(r.hist||[]).length;
- $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.caps?r.zl||[]:[]);ebUI();mixUI()}
+ $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.caps?r.zl||[]:[]);ebUI();mixUI();recapUI();$('erShots').style.background='';if(r.ganz)$('nextPart').hidden=true;if(r.ganz||r.mode==='eins'){api('/api/streifen',{file:f,c:-1}).then(x=>{if(f===last&&x.img)$('erShots').style.background='url("'+x.img+'") center/100% 100%'}).catch(()=>{})}}
+// „Text-Änderungen übernehmen“ nur, wenn im Text-Schritt wirklich etwas anderes steht als im Video
+function recapUI(){const z=c=>JSON.stringify((c||[]).map(x=>[x.t,(+x.s).toFixed(2),(+x.e).toFixed(2)]));$('recap').hidden=!(last&&curInfo&&curInfo.looks&&mitText()&&song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length&&z(capsOut())!==z(curInfo.zl))}
 async function relook(x){if(!last||!curInfo)return;if(x.remix||x.cut)x.keep=[...pinSet()];if(x.look&&!curInfo.ganz)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER&&ER.ruckt)await ER.ruckt;if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x.look&&typeof pkDazu==='function'?pkDazu():{},x));if(r.error){$('finMsg').textContent=r.error;return}
@@ -19472,7 +19463,7 @@ function vbLayout(){const b=$('vb'),st=$('stage');if(!b||!ER)return;const v=ER.v
  const ar=sq?sqW/(sqH||1080):v.videoWidth/v.videoHeight,w=Math.min(sq?sw*sqW/1920:sw,sh*ar);b.style.width=Math.floor(w)+'px';b.style.height=Math.floor(w/ar)+'px'}
 new ResizeObserver(()=>vbLayout()).observe($('stage'));
 function erShot(t){return ER?ER.shots.findIndex(s=>t>=s.a-1e-3&&t<s.b-1e-3):-1}
-function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=!me.shots.length;d.querySelectorAll('.sh').forEach(x=>x.remove());me.shots.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='sh'+(s.k===me.k?' on':'')+(me.tausch.has(s.k)?' neu':'')+(pinSet().has(s.k)?' pin':'');b.dataset.k=s.k;b.style.flexGrow=s.b-s.a;
+function erLeiste(){const me=ER,d=$('erShots');$('ebTipp').hidden=false;$('ebTipp').textContent=me.shots.length?'Tippe unten auf einen Clip, um ihn zu behalten, zu tauschen oder zu verschieben.':'Dieses Video besteht aus einem einzigen Clip.';d.querySelectorAll('.sh').forEach(x=>x.remove());me.shots.forEach(s=>{const b=document.createElement('button');b.type='button';b.className='sh'+(s.k===me.k?' on':'')+(me.tausch.has(s.k)?' neu':'')+(pinSet().has(s.k)?' pin':'');b.dataset.k=s.k;b.style.flexGrow=s.b-s.a;
  const q=me.tausch.get(s.k);b.title=(q||s).term+' · '+(s.b-s.a).toFixed(1).replace('.',',')+' s';b.setAttribute('aria-label','Clip '+(s.k+1)+': '+(q||s).term+(pinSet().has(s.k)?', bleibt':''));const im=q&&q.img||s.img;if(im)b.style.backgroundImage='url("'+im+'")';d.insertBefore(b,$('erKopf'))})}
 // ---- jedes Bild: Abspielkopf, getauschte Einstellung, Text
 function erBild(me){const v=me.v,D=v.duration||0;if(me.grob||v.paused||v.seeking)me.t=v.currentTime;const t=me.t;
@@ -19754,14 +19745,14 @@ const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.par
    Clips mit „Behalten“ bleiben beim Mischen genau an ihrer Stelle, mit ihren Effekten; alles andere wird neu verteilt. */
 const PIN=new Map(),pinSet=()=>PIN.get(last)||new Set();
 function pinStart(me){if(!PIN.has(me.f))PIN.set(me.f,new Set(me.shots.filter(s=>s.keep).map(s=>s.k)))}
-let mixAlt='';   // Datei, zu der „Alten Schnitt zurückholen“ gehört
+let mixAlt='',mixFx=false;   // Datei, zu der „Alten Schnitt zurückholen“ gehört
 function pinWeiter(alt,neu,was){const p=PIN.get(alt);PIN.delete(alt);PIN.delete(neu);if(/mischt|Schnitt/i.test(was))mixAlt=neu;else{mixAlt='';if(p&&!/frühere/.test(was))PIN.set(neu,p)}}
 function pinUI(){const me=ER;if(!me||me.k<0)return;const an=pinSet().has(me.k),b=$('tsPin');b.classList.toggle('on',an);b.setAttribute('aria-pressed',an);b.textContent=an?'✓ Bleibt so':'Behalten';$('tsPinH').textContent=an?'„Neu mischen“ lässt diesen Clip in Ruhe.':''}
 $('tsPin').onclick=()=>{const me=ER;if(!me||me.k<0)return;const p=pinSet();p.has(me.k)?p.delete(me.k):p.add(me.k);PIN.set(last,p);ev('behalten',{k:me.k,an:p.has(me.k)});pinUI();erLeiste();mixUI()};
-function mixUI(){const me=ER,r=curInfo,z=$('mixZ');z.hidden=!me||!r||!r.looks||!r.looks.length||!me.shots.length;if(z.hidden)return;const n=pinSet().size,alle=n>=me.shots.length,h=(r.hist||[])[0],war=mixAlt===last&&h;
+function mixUI(){const me=ER,r=curInfo,z=$('mixZ');z.hidden=!me||!r||!r.looks||!r.looks.length||!r.ganz&&r.mode!=='eins'&&!me.shots.length;if(z.hidden)return;const n=pinSet().size,alle=me.shots.length>0&&n>=me.shots.length,h=(r.hist||[])[0],war=mixAlt===last&&h;
  $('remix').hidden=r.ganz;$('remix').disabled=alle;$('remix').textContent=n?'Rest neu mischen':'Neu mischen';$('mixAlt').hidden=!war;
- $('mixH').textContent=r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+((r.mosh||'aus')!=='aus'||n?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
-$('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';relook({remix:1})};
+ $('mixH').textContent=r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
+$('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';mixFx=(curInfo.mosh||'aus')!=='aus';relook({remix:1})};
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
 function erClip(k){if(!curInfo||curInfo.ganz)return;if(EB!=='schnitt'){ebGeh('schnitt');if(EB!=='schnitt')return}tsAuf(k)}
@@ -20412,8 +20403,9 @@ function spaceKey(){
 /* ---------- Was machst du? ----------
    v3.0: text = Clips zusammenschneiden (jedes Format, auch „Gestaucht“), fertig = fertiges Video ohne Schnitt, mini, studio = Tech */
 const FONTS=__FONTS__;let TAB='text',CAPS=[],WORDS=[],capsFor='',capFont='anton';
-function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig'))fvLage(t==='fertig');if(k0!==capKey())capLoad();
- $('recap').hidden=!mitText()||!last||vidFor[last]!==(song?regKey():'-');document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
+function setTab(t){const was=TAB,k0=capKey();TAB=t;try{localStorage.setItem('tab',t)}catch(e){}if((was==='fertig')!==(t==='fertig')){fvLage(t==='fertig');$('txGo').textContent=txGoN()}if(k0!==capKey())capLoad();
+ recapUI();document.body.dataset.tab=t;startUI();mtUI();renderStepper();buildLabel()}
+const txGoN=()=>TAB==='fertig'?'Text aus dem Video erkennen':'Text aus dem Ausschnitt erkennen';
 /* ---------- Schritte ---------- */
 const STEPS=[['format','Format'],['song','Song'],['text','Text'],['clips','Clips'],['result','Video']];let STEP='format';
 // v2.27: Mini-Musikvideo = Format → Aufnahme → Text → Video (kein Song, keine Stock-Clips)
@@ -20426,7 +20418,7 @@ const steps=()=>({mini:MINI_STEPS,studio:TECH_STEPS,fertig:FERTIG_STEPS})[TAB]||
 // „Weiter“ und „Zurück“ überspringen den Text, wenn das Video keinen bekommt. Erreichbar bleibt der Schritt trotzdem
 function nachbar(d){const st=steps();let i=st.findIndex(x=>x[0]===STEP)+d;if(st[i]&&st[i][0]==='text'&&!mitText()&&(TAB==='text'||TAB==='fertig'))i+=d;return st[i]}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
- if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k!=='fv'&&!$('fvV').paused)$('fvV').pause();if(k==='fv')setTimeout(fvAuf,20);if(k==='format')setTimeout(startUI,20);if(k==='text'&&mitText())setTimeout(async()=>{if(TAB==='fertig'&&!await fvTon())return;const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
+ if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k!=='fv'&&!$('fvV').paused)$('fvV').pause();if(k==='fv')setTimeout(fvAuf,20);if(k==='format')setTimeout(startUI,20);if(k==='text'&&mitText())setTimeout(async()=>{if(TAB==='fertig'&&!await fvTon())return;const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);if(k==='result')recapUI();document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
  if(k==='song'){slOffen=false;songLib()}
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='studio')setTimeout(()=>tvSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
@@ -20476,7 +20468,7 @@ function startUI(){const v=TAB==='text'||TAB==='fertig',f=TAB==='fertig';$('stV'
  $('vfmts').hidden=f;$('stFx').hidden=!f;$('stTl').textContent=f?'Text, alle Arten':'Text, geht in jedem Format';vfUI();startBild()}
 // kleines Bild im gewählten Format: einer deiner Clips und deine Schrift, vom selben Code gesetzt wie im Video
 let stBN=0;async function startBild(){const P=$('stPrev');if(STEP!=='format'||!P.parentNode.clientWidth)return;const f=TAB==='fertig',sq=!f&&TAB==='text'&&VFMT==='squash',ar=f?(FV&&FV.ar||16/9):vfAr(),R=P.parentNode,bw=R.clientWidth,bh=R.clientHeight,z=sq?1920/408:ar,w=Math.min(bw,bh*z);
- P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/z)+'px';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb),im=$('stBild');im.hidden=!c;if(c&&im.dataset.u!==c.thumb){im.dataset.u=c.thumb;im.src=c.thumb;im.onerror=()=>{im.hidden=true}}
+ P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/ar)+'px';P.style.transform=sq?'scaleY('+ar/z+')':'';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb),im=$('stBild');im.hidden=!c;if(c&&im.dataset.u!==c.thumb){im.dataset.u=c.thumb;im.src=c.thumb;im.onerror=()=>{im.hidden=true}}
  const t=$('stText'),n=++stBN;if(!mitText()){t.hidden=true;return}try{const st=Object.assign(capStyle(),{anim:'aus',yoff:0}),r=await api('/api/capprev',{t:'wir fahren vorbei',style:st,pw:600,dur:2,ar});if(n!==stBN||!mitText())return;const s=r.steps&&r.steps[r.steps.length-1];t.hidden=!s;if(s){t.src=s.img;t.style.cssText='left:'+100*s.x+'%;top:'+100*s.y+'%;width:'+100*s.w+'%;height:'+100*s.h+'%'}}catch(e){t.hidden=true}}
 new ResizeObserver(()=>startBild()).observe($('stPrev').parentNode);
 // Übergänge vorschlagen lassen oder ganz ohne Effekte schneiden
@@ -20758,7 +20750,7 @@ async function memLoad(force){if(!song||memBusy)return;const k=regKey();if(!forc
   const r=await api('/api/lyrics?id='+encodeURIComponent(song.id)+'&start='+song.start+'&end='+song.end);if(regKey()!==k)return;
   MEM=r;LEARN=r.learn||LEARN;if(r.pasted&&!$('lyrics').value.trim())$('lyrics').value=r.pasted;
   capsFor=k;WORDS=[];VOICE=[];CAPS=(r.lines||[]).map(l=>{const c={t:l.t,s:l.s,e:l.e},T=capToks(l.t);if(l.u)c.k0=1;if(l.m)c.m=1;else if(l.u&&!l.w)c.k=1;if(l.a)c.a=l.a;if(l.w&&l.w.length===T.length)c.w=T.map((w,k)=>({w,s:l.w[k],e:k+1<T.length?l.w[k+1]:l.e}));if(c.w)(l.q||[]).forEach(k=>{if(c.w[k])c.w[k].q=1});return c});CAPS_EDITED=false;memDirty=false;capsUI();uBase('text');if(rtOffen().length)retimeSoon(null,60);
-  let m='';$('txGo').textContent='Text aus dem Ausschnitt erkennen';$('txMsg').classList.remove('warn');
+  let m='';$('txGo').textContent=txGoN();$('txMsg').classList.remove('warn');
   if(r.frac>=0.9){m='📚 Diesen Teil kennt er schon – '+CAPS.length+' Zeilen aus deinem Song-Gedächtnis. Nur noch drüberlesen.';$('txGo').textContent='Trotzdem neu erkennen'}
   else if(r.frac>0)m='📚 '+Math.round(r.frac*100)+' % schon da – Erkennen ergänzt den Rest.';
   else if(r.total_lines)m='📚 Von „'+r.name+'“ sind schon '+r.total_lines+' Zeilen gespeichert (andere Stellen). Dieser Teil ist neu.';
@@ -21141,7 +21133,7 @@ function txRein(res,key,full){uSync('text');WORDS=res.words||[];VOICE=res.voice|
   const fresh=group(WORDS,wpcN());const cov=(!full&&MEM&&MEM.covered)||[];
   const inCov=c=>cov.some(([a,b])=>(c.s+c.e)/2>=a&&(c.s+c.e)/2<=b);let kept=0;
   if(cov.length){const old=CAPS.filter(inCov);kept=old.length;CAPS=old.concat(fresh.filter(c=>!inCov(c))).sort((a,b)=>a.s-b.s)}else{CAPS=fresh;CAPS_EDITED=false}rtNo='';fresh.forEach(c=>c.a=1);if(rtOffen().length)retimeSoon(null,300);
-  capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent='Text aus dem Ausschnitt erkennen';
+  capsFor=key;capsUI();UNDO.text.lab='Text erkannt';memSoon(false);$('txGo').textContent=txGoN();
   $('txMsg').textContent=WORDS.length?WORDS.length+' Wörter erkannt'+(kept?' · '+kept+' Zeilen aus dem Gedächtnis behalten':'')+'.':'Kein Gesang erkannt.';
   ev('transcribed',{words:WORDS.length,lines:CAPS.length,kept,unsicher:WORDS.filter(w=>w.q).length})}
 let regSeen='',regAt=0;
@@ -21149,7 +21141,7 @@ setInterval(()=>{if(STEP!=='text'||!song||!mitText()&&(TAB==='text'||TAB==='fert
  if(k!==capsFor&&Date.now()-regAt>1200)memLoad()},500);
 $('lyrics').addEventListener('change',()=>memSoon(false));
 let recapNr=0;$('recap').onclick=async()=>{if(!last||!ER)return;const nr=++recapNr,me=ER,b=$('recap');b.textContent='Setzt Text …';const fertig=()=>{if(nr===recapNr)b.textContent='Text-Änderungen übernehmen'};   // v2.66: nie gesperrt, der neueste Klick zählt
- const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
+ const weg=erWart(me);try{await timingReady();if(nr!==recapNr||ER!==me)return;memSave(true);const c=capsOut(),st=capStyle(),e=await erText({captions:c,capstyle:st},$('erMsg'));if(e||nr!==recapNr||ER!==me)return;if(curInfo&&curInfo.looks){curInfo.zl=c;curInfo.caps=c.length>0;ebZeilen(c)}recapUI();ev('recaption',{file:me.f,lines:c.length,style:st})}finally{weg();fertig()}};
 capsUI();
 {let t='';try{t=localStorage.getItem('tab')||''}catch(e){}if(t==='squash'){t='text';VFMT='squash'}setTab(['text','fertig','mini','studio'].includes(t)?t:'text')}goStep('format');
 init();

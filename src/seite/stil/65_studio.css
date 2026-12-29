@@ -1,9 +1,4 @@
 /* v2.68: Tech-Video – vierte Kachel und Schritt „Stil“ */
-.tabs.big{grid-template-columns:repeat(4,minmax(0,1fr))!important}.tabs.big button{padding:24px}
-.tabs.big em.fr .tk{position:absolute;border:0;border-radius:2px;background:var(--acc);height:9%;width:var(--b);left:var(--x);top:var(--y);opacity:var(--o,1)}
-@media(max-width:1640px){.tabs.big .vfmts{gap:4px}.tabs.big .vfmts .vf b{display:none}}
-@media(max-width:1080px){.tabs.big{grid-template-columns:1fr 1fr!important}}
-@media(max-width:700px){.tabs.big{grid-template-columns:1fr!important}}
 /* Text-Schritt: die Text-Stile gelten hier nicht, der Stil bringt ihr eigenes Textfeld mit */
 body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .lay{grid-template-columns:minmax(0,1100px);justify-content:center}
 #p-studio .main{display:flex;flex-direction:column}

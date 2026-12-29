@@ -1,0 +1,34 @@
+/* ===== v3.0 Startseite: Was machst du? ===== */
+.start{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr 1fr;gap:var(--gap);margin-top:20px}
+.stV,.stK{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px}
+.stV{grid-row:span 2;display:flex;flex-direction:column;gap:18px;min-height:0}.stV.on,.stK.on{border-color:var(--acc)}
+#stV h3{text-transform:none;font-weight:700;font-size:24px;line-height:1.1;margin:0;color:var(--ink);letter-spacing:-.01em}.stV h4{font-size:14px;font-weight:600;color:var(--mut);margin:0 0 8px}
+.stK{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;gap:6px;text-align:left;height:auto;min-height:130px;margin:0}.stK b{font-size:20px;line-height:1.15}.stK span{font-size:15px;line-height:1.4;font-weight:400;color:var(--mut)}.stK:hover{border-color:#6a7090}
+.stArt{display:flex;flex-wrap:wrap;gap:8px}.stArt button{margin:0}.stArt button.on{background:var(--acc);border-color:var(--acc);color:#14121f}
+.vfmts{display:flex;flex-wrap:wrap;gap:8px}.vfmts[hidden]{display:none}
+.vf{flex:1 1 84px;max-width:128px;min-height:128px;margin:0;padding:12px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px}.vf .bx{flex:1;display:flex;align-items:center}.vf i{display:block;border:2px solid #8a90ad;border-radius:4px}
+.vf b{font-size:15px;line-height:1.2}.vf small{font-size:13px;line-height:1.2;font-weight:500;color:var(--mut)}.vf:hover{border-color:#6a7090}.vf.on{border-color:var(--acc);background:#2a2610}.vf.on i{border-color:var(--acc);background:rgba(255,214,0,.15)}.vf.on b{color:var(--acc)}
+#stFx{margin:0;font-size:15px;max-width:52ch}
+.stU{flex:1;min-height:180px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px}.stU .seg{width:200px}
+.stP{position:relative;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#stPrev{position:relative;background:linear-gradient(160deg,#2b3350,#141826);border-radius:10px;overflow:hidden;flex:none}#stPrev img{position:absolute}#stBild{inset:0;width:100%;height:100%;object-fit:cover}
+/* Fertiges Video */
+#p-fv .fvB{display:flex;justify-content:center;background:#000;border-radius:12px;overflow:hidden;margin-bottom:12px}#fvV{display:block;max-width:100%;height:min(56vh,620px)}
+#p-fv .card{width:100%}#fvDa .slKopf button{width:auto;margin:0 0 0 auto}
+.fvL{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.fvL button{padding:0;margin:0;min-height:0;overflow:hidden;text-align:left;border-radius:10px}.fvL img{display:block;width:100%;height:90px;object-fit:cover;background:#1d2236}.fvL span{display:block;padding:8px 10px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Text an oder aus */
+#txAn{width:220px;margin:0}#txOhne,#p-text.ohne .card.main>*:not(.chead):not(#txOhne),#p-text.ohne .side{display:none}#p-text.ohne #txOhne{display:block;font-size:15px}
+/* Fußleiste */
+.navW{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mut);white-space:nowrap}.navW[hidden]{display:none}.navW .seg{margin:0;width:auto}.navW .seg button{white-space:nowrap}
+/* Ergebnis */
+#mixZ{display:flex;align-items:center;gap:12px;margin-top:10px;min-height:44px}#mixZ[hidden]{display:none}#mixZ button{width:auto;margin:0;flex:none}#mixZ .hint{margin:0;font-size:14px;min-width:0}
+.ganzB{width:100%;margin:0 0 14px;text-align:left}#tsBox h3:first-of-type{margin-top:0}
+#tsPin{width:100%;margin:0}#tsPin.on{background:#183526;border-color:#2f8a55;color:#b6f0c9}#tsPinH:empty{display:none}#tsFx,#txtAus,#txtAn{width:100%;margin-top:14px}
+#erShots .sh.pin::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:#4cc27a}
+#erZl button.on{background:#ffd60a;color:#1a1500}
+#zlF input{margin-bottom:8px}#post.zeile .ebT #zlTipp{display:none}
+@media(max-width:1180px){.start{grid-template-columns:minmax(0,1fr) 230px}.vf{min-height:112px}}
+@media(max-width:900px){.start{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.stU{grid-template-columns:minmax(0,1fr)}.stP{height:220px}}
+@media(min-width:981px) and (min-height:600px){#p-format .start{flex:1;min-height:0}#p-fv .card{overflow:auto}}
+@media(max-height:820px){.stV{gap:12px;padding:18px}.vf{min-height:100px;padding:8px 4px}.vf .bx{zoom:.8}.stU{min-height:140px}}
+#zlTipp{margin:0 0 12px}

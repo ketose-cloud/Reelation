@@ -19,7 +19,7 @@ function startUI(){const v=TAB==='text'||TAB==='fertig',f=TAB==='fertig';$('stV'
  $('vfmts').hidden=f;$('stFx').hidden=!f;$('stTl').textContent=f?'Text, alle Arten':'Text, geht in jedem Format';vfUI();startBild()}
 // kleines Bild im gewählten Format: einer deiner Clips und deine Schrift, vom selben Code gesetzt wie im Video
 let stBN=0;async function startBild(){const P=$('stPrev');if(STEP!=='format'||!P.parentNode.clientWidth)return;const f=TAB==='fertig',sq=!f&&TAB==='text'&&VFMT==='squash',ar=f?(FV&&FV.ar||16/9):vfAr(),R=P.parentNode,bw=R.clientWidth,bh=R.clientHeight,z=sq?1920/408:ar,w=Math.min(bw,bh*z);
- P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/z)+'px';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb),im=$('stBild');im.hidden=!c;if(c&&im.dataset.u!==c.thumb){im.dataset.u=c.thumb;im.src=c.thumb;im.onerror=()=>{im.hidden=true}}
+ P.style.width=Math.round(w)+'px';P.style.height=Math.round(w/ar)+'px';P.style.transform=sq?'scaleY('+ar/z+')':'';const c=f&&FV?{thumb:recUrl(FV.id)+'.thumb.jpg'}:OWN.find(c=>c.thumb),im=$('stBild');im.hidden=!c;if(c&&im.dataset.u!==c.thumb){im.dataset.u=c.thumb;im.src=c.thumb;im.onerror=()=>{im.hidden=true}}
  const t=$('stText'),n=++stBN;if(!mitText()){t.hidden=true;return}try{const st=Object.assign(capStyle(),{anim:'aus',yoff:0}),r=await api('/api/capprev',{t:'wir fahren vorbei',style:st,pw:600,dur:2,ar});if(n!==stBN||!mitText())return;const s=r.steps&&r.steps[r.steps.length-1];t.hidden=!s;if(s){t.src=s.img;t.style.cssText='left:'+100*s.x+'%;top:'+100*s.y+'%;width:'+100*s.w+'%;height:'+100*s.h+'%'}}catch(e){t.hidden=true}}
 new ResizeObserver(()=>startBild()).observe($('stPrev').parentNode);
 // Übergänge vorschlagen lassen oder ganz ohne Effekte schneiden
