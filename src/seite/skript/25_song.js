@@ -77,15 +77,20 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
 // „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: Songs und Clips mit Ton stehen in EINER Liste, Clips haben ein Bild
 let LIB=[],slOffen=false;
-async function songLib(){const[a]=await Promise.all([api('/api/songs').catch(()=>[]),recLib()]);LIB=a;songListe()}
+async function songLib(){const[a]=await Promise.all([api('/api/songs').catch(()=>[]),recLib()]);LIB=a;songListe();songGleich()}
+// v3.3: Vergleicht er im Hintergrund noch, welche Songs gleich sind? Dann die Liste danach neu holen
+let sgT=0,sgNr=null;async function songGleich(){clearTimeout(sgT);let r;try{r=await api('/api/gleich')}catch(e){return}
+ if(sgNr!==null&&r.nr!==sgNr){sgNr=r.nr;songLib();songLyr();return}sgNr=r.nr;if(r.rechnet)sgT=setTimeout(songGleich,3000)}
 const songVid=id=>RECLIB.some(x=>x.id===id);
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
 function songListe(){const zu=!!song&&!slOffen,tech=TAB==='studio',A=tech?LIB:LIB.concat(RECLIB.map(x=>({...x,vid:1}))).sort((a,b)=>b.t-a.t),w=$('songLib');
  $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!songVid(song.id);$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
  $('slNeuV').hidden=tech;
- $('slSuch').hidden=A.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+ $('slSuch').hidden=A.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),da=x=>x.name.toLowerCase().includes(q);w.innerHTML='';
+ // v3.3: ein Eintrag je Song. Andere Fassungen (zu, ohne Bild) stecken im neuesten, Clips mit dem Song stehen eingerückt darunter
+ const id=new Set(A.map(x=>x.id)),frei=x=>!x.zu||!id.has(x.zu),L=[];A.filter(frei).forEach(k=>{const G=A.filter(x=>!frei(x)&&x.zu===k.id);if([k,...G].some(da)){k.mit=G.filter(x=>!x.vid).map(x=>x.id);L.push(k,...G.filter(x=>x.vid).map(x=>({...x,ein:1,stellen:[]})))}});
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length+(x.mehr||0);b.type='button';b.className='sl'+(x.ein?' ein':'')+(song&&(song.id===x.id||(x.mit||[]).includes(song.id))?' on':'');b.title=x.name;
   b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.innerHTML='<span></span>';nm.firstChild.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
   tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
   if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});

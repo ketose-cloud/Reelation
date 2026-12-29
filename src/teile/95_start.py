@@ -65,6 +65,7 @@ def main():
     threading.Timer(20.0, wann_start).start()            # v2.97: Timing-Modell einmalig holen (355 MB)
     threading.Thread(target=own_watch, daemon=True).start()  # v2.21: Ordner Reel-Clips beobachten
     threading.Thread(target=tune_loop, daemon=True).start()  # v2.34: Erkennung testet sich selbst an deinen Korrekturen
+    threading.Thread(target=gleich_loop, daemon=True).start()  # v3.3: gleiche Songs erkennen
     if want_window() and webview_ready():
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         show_ui(url)                                      # blockiert, bis das Fenster zu ist

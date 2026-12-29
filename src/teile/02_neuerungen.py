@@ -1,6 +1,9 @@
 CHANGELOG = [
     ("3.4", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
+    ("3.3", ["Song-Auswahl: Ein Song ist jetzt ein Eintrag, auch wenn du ihn als V2, Remix oder unter anderem Namen geladen hast. Es gilt die zuletzt geladene Datei",
+             "Clips, in denen dein Song schon läuft, erkennt die App am Ton. Sie stehen eingerückt unter dem Song",
+             "Die Textstellen aus allen Fassungen und Clips werden zusammengezählt. Der Text, den du irgendwo schon gesetzt hast, ist auch in der neuen Datei da"]),
     ("3.2", ["Der Schnitt sieht genauer hin: Er findet dich und andere Personen auch klein am Rand und lässt sie im Bild",
              "Nah rangeschnitten wird nur noch, wenn klar ist, worauf, und nie so, dass der Kopf fehlt",
              "Stecken in einem Clip schon Schnitte, legt er seine Einstellungen nicht mehr darüber",
