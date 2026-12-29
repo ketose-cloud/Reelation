@@ -8,17 +8,17 @@ const srcVon=q=>q&&(RECS.find(s=>s.id===q)||RECALL.get(q))||RECS[0]||null,srcOf=
 const SRC_FARBE=['#4fd6ff','#ff7ab8','#7ee787','#ffa94d','#b197fc','#f1f3f5'],srcFarbe=S=>SRC_FARBE[Math.max(0,RECS.indexOf(S))%6];
 // Ein Clip: das ganze Video mit Rahmen, wie bisher. Ab zwei Clips zeigt der Schnitt nur das fertige Bild (sonst spränge die Ansicht bei jedem Wechsel)
 const recNurBild=()=>RECS.length>1&&!recOffen;
-async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)});if(TAB==='mini'&&STEP==='song'&&slArt==='video')songListe()}
+async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
 // v2.28: große Dateien (ProRes 4K = mehrere GB) – Fortschritt zeigen, danach wird umgewandelt (dauert je nach Länge ½–2 min)
 function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
  Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
  x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
-async function loadRec(f,wo){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
- const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
+async function loadRec(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+ const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!nurTon&&!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
  try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
- if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';await useRec(j,f.name);recLib();return j}
+ if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';if(!nurTon)await useRec(j,f.name);recLib();return j}
 async function loadRecs(fs){for(const f of fs)await loadRec(f)}
 // v2.47 – Schnittplatz als echte Timeline (Bericht 22.12.: „muss funktionieren wie bei Premiere: schneiden, Stelle rausnehmen, das Video läuft
 // weiter, Teile nach vorne ziehen, wieder einfügen, länger/kürzer – und warum ist da ein ausgegrauter Bereich?“).

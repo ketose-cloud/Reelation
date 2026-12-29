@@ -56,11 +56,11 @@ let OWNSND=false;const ownSound=()=>OWNSND&&song&&RECF&&RECS.some(s=>s.id===song
 async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den Ton aus „'+name+'“ …';
  let r={};try{r=await api('/api/recaudio',{id:j.id})}catch(e){r={error:String(e)}}
  if(!r||r.error){w.textContent=(r&&r.error)||'Ging nicht.';return}
- if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
-// v2.97: Video aus der Liste. Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu
-async function recTonVon(j,name){if(RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
-$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0],w=$('songWait');if(!f)return;el.value='';w.textContent='Lade „'+f.name+'“ …';if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f,w);if(j&&j.id)recAsSong(j,f.name)};
-document.querySelectorAll('#slArt button').forEach(b=>b.onclick=()=>{slArt=b.dataset.a;$('slSuch').value='';songListe();if(slArt==='video')recLib()});
+ if(TAB==='mini'){if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true}await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
+// Clip aus der Liste. Im Mini kommt auch das Bild mit: Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu.
+// In „Video + Text“ und „Squash“ zählt nur der Ton, die Bilder kommen dort aus den Clips
+async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon(j,f.name)};
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();

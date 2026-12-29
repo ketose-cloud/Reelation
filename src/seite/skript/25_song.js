@@ -75,21 +75,22 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
-// v2.97 – „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: im Mini oben die Wahl Song / Ton aus dem Video, beides dieselbe Liste
-let LIB=[],slOffen=false,slArt='song';
-async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
+// „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: Songs und Clips mit Ton stehen in EINER Liste, Clips haben ein Bild
+let LIB=[],slOffen=false;
+async function songLib(){const[a]=await Promise.all([api('/api/songs').catch(()=>[]),recLib()]);LIB=a;songListe()}
+const songVid=id=>RECLIB.some(x=>x.id===id);
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
-function songListe(){const zu=!!song&&!slOffen,mini=TAB==='mini',vid=mini&&slArt==='video',A=vid?RECLIB:LIB,w=$('songLib');
- $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!ownSound();$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
- $('slArt').hidden=!mini;document.querySelectorAll('#slArt button').forEach(b=>b.classList.toggle('on',b.dataset.a===(vid?'video':'song')));$('slNeuS').hidden=vid;$('slNeuV').hidden=!vid;
- $('slSuch').hidden=A.length<8;$('slSuch').placeholder=vid?'Video suchen':'Song suchen';const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(vid?' vid':'')+(song&&song.id===x.id?' on':'');b.title=x.name;
-  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
+function songListe(){const zu=!!song&&!slOffen,tech=TAB==='studio',A=tech?LIB:LIB.concat(RECLIB.map(x=>({...x,vid:1}))).sort((a,b)=>b.t-a.t),w=$('songLib');
+ $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!songVid(song.id);$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
+ $('slNeuV').hidden=tech;
+ $('slSuch').hidden=A.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.innerHTML='<span></span>';nm.firstChild.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
   tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
   if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
-  if(vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};b.prepend(im)}
-  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(vid){recTonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
- if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':vid?'Noch keine Videos.':'Noch keine Songs.';w.appendChild(p)}}
+  if(x.vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};nm.prepend(im)}
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(x.vid){tonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}

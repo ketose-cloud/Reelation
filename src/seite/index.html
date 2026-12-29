@@ -50,9 +50,8 @@
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song</h2>
 <div class="slKopf" id="slKopf" hidden><b id="slName"></b><span id="slVon" hidden>Ton aus dem Video</span><button type="button" class="ghost" id="sClear" hidden>Ohne Song</button><button type="button" id="slAuf">Wechseln</button></div>
-<div id="songWahl"><div class="seg seg2" id="slArt" hidden><button type="button" data-a="song">Song</button><button type="button" data-a="video">Ton aus dem Video</button></div>
-<div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
-<label class="filebtn" id="slNeuS">+ Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV" hidden>+ Neues Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div id="songWahl"><div class="slOben"><label class="filebtn" id="slNeuS">Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV">Neuer Clip mit Ton<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<input type="text" id="slSuch" placeholder="Suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
 <div class="slListe" id="songLib"></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>

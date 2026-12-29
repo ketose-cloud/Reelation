@@ -18430,18 +18430,17 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .recSvg{display:block;margin:0 auto}
 .recDialR .chip,.recGridB{display:flex;align-items:center;justify-content:center;line-height:1}
 /* v2.96/v2.97 Song-Liste */
-#p-song #slArt{max-width:420px;margin:0 0 16px}#p-song #slArt button{min-height:40px;font-size:15px}
-.slOben{display:flex;gap:12px}.slOben input[type=text]{flex:1;min-width:0;min-height:44px;margin:0}.slOben .filebtn{width:auto;flex:none;margin:0;min-height:44px;padding:0 18px}.slOben input[hidden]+.filebtn,.slOben input[hidden]+.filebtn+.filebtn{margin-left:auto}
+.slOben{display:flex;gap:12px;margin:0 0 12px}.slOben .filebtn{flex:1;margin:0;min-height:44px;padding:0 18px}#p-song #slSuch{min-height:44px;margin:0 0 12px}
 .slKopf{display:flex;align-items:center;gap:12px}.slKopf b{flex:0 1 auto;min-width:0;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slKopf button{flex:none;width:auto;min-height:40px;font-size:14px;margin:0}
 .slKopf #slVon{flex:none;font-size:13px;color:var(--acc);border:1px solid currentColor;border-radius:999px;padding:3px 10px}.slKopf #sClear{margin-left:auto}.slKopf #sClear[hidden]+#slAuf{margin-left:auto}
 .slKopf+#songWahl{margin-top:16px}
 .slListe{display:flex;flex-direction:column;gap:2px;margin-top:12px;max-height:clamp(200px,100vh - 400px,560px);overflow:auto;overscroll-behavior:contain}
 .sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) clamp(90px,16vw,220px) 112px 92px;gap:20px;align-items:center;width:100%;min-height:46px;margin:0;padding:6px 14px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
-.sl.vid{grid-template-columns:64px minmax(0,1fr) clamp(90px,16vw,220px) 112px 92px;min-height:56px}.sl img{width:64px;height:40px;object-fit:cover;border-radius:6px;background:#20243a}
+.sl b{display:flex;align-items:center;gap:12px;min-width:0}.sl b span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl img{flex:none;width:34px;height:34px;object-fit:cover;border-radius:5px;background:#20243a}
 .sl:hover{background:rgba(255,255,255,.05)}.sl.on{border-color:var(--acc)}
 .sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px;white-space:nowrap}.sl .slT{color:var(--mut);font-size:14px;text-align:right;white-space:nowrap}
 .sl .slB{position:relative;height:5px;border-radius:3px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}
-@media(max-width:760px){.sl{grid-template-columns:minmax(0,1fr) 104px 84px;gap:12px}.sl.vid{grid-template-columns:64px minmax(0,1fr) 104px 84px}.sl .slB{display:none}.slOben{flex-wrap:wrap}}
+@media(max-width:760px){.sl{grid-template-columns:minmax(0,1fr) 104px 84px;gap:12px}.sl .slB{display:none}.slOben{flex-wrap:wrap}}
 #songUI .info{margin:0 0 0 6px;font-size:15px;font-variant-numeric:tabular-nums}
 .tabs.big button{gap:0}.tabs.big b{margin-top:14px}.tabs.big button>span{margin-top:6px}.tabs.big .vf b{margin-top:0}
 .tabs.big .vfmts,.tabs.big .vfgap{order:-1;margin:0;height:76px;min-height:76px}.tabs.big em.fr{order:-2}.tabs.big .vfgap{display:block;width:100%}
@@ -18653,9 +18652,8 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <section class="pane" id="p-song" hidden><div class="card main solo">
 <h2>Song</h2>
 <div class="slKopf" id="slKopf" hidden><b id="slName"></b><span id="slVon" hidden>Ton aus dem Video</span><button type="button" class="ghost" id="sClear" hidden>Ohne Song</button><button type="button" id="slAuf">Wechseln</button></div>
-<div id="songWahl"><div class="seg seg2" id="slArt" hidden><button type="button" data-a="song">Song</button><button type="button" data-a="video">Ton aus dem Video</button></div>
-<div class="slOben"><input type="text" id="slSuch" placeholder="Song suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
-<label class="filebtn" id="slNeuS">+ Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV" hidden>+ Neues Video<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<div id="songWahl"><div class="slOben"><label class="filebtn" id="slNeuS">Neuer Song<input type="file" id="fSong" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.aif,.aiff"></label><label class="filebtn" id="slNeuV">Neuer Clip mit Ton<input type="file" id="fRecA" accept="video/*,.mov,.mp4,.m4v"></label></div>
+<input type="text" id="slSuch" placeholder="Suchen" aria-label="Song suchen" autocomplete="off" autocorrect="off" spellcheck="false" hidden>
 <div class="slListe" id="songLib"></div></div>
 <p class="hint" id="songWait"></p>
 <div id="songUI" hidden>
@@ -19419,22 +19417,23 @@ async function useSong(j,name){stopSong();const w=$('songWait');w.textContent='S
  catch(e){w.textContent='Analyse fehlgeschlagen ('+(e&&e.message||e)+'). Schick mir den Log.';ev('song_error',{name,err:String(e&&e.message||e)})}}
 // v2.96 – „die Song-Auswahl nervt mich schon lange“: Liste statt Auswahlfeld. Zuletzt benutzt oben, dazu wie viele Stellen schon Text haben.
 // Der Balken ist der ganze Song, grün = hat Text. Ist ein Song gewählt, klappt die Liste zu
-// v2.97 – „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: im Mini oben die Wahl Song / Ton aus dem Video, beides dieselbe Liste
-let LIB=[],slOffen=false,slArt='song';
-async function songLib(){try{LIB=await api('/api/songs')}catch(e){LIB=[]}songListe()}
+// „einen Clip nehmen, wo die Musik schon drin ist, da ist es abgefuckt“: Songs und Clips mit Ton stehen in EINER Liste, Clips haben ein Bild
+let LIB=[],slOffen=false;
+async function songLib(){const[a]=await Promise.all([api('/api/songs').catch(()=>[]),recLib()]);LIB=a;songListe()}
+const songVid=id=>RECLIB.some(x=>x.id===id);
 function songWann(t){const d=new Date(t*1000),h=new Date(),tag=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()),n=Math.round((tag(h)-tag(d))/864e5);
  return n<=0?'heute':n===1?'gestern':n<7?'vor '+n+' Tagen':d.toLocaleDateString('de-DE',{day:'numeric',month:'short',...(d.getFullYear()!==h.getFullYear()?{year:'numeric'}:{})})}
-function songListe(){const zu=!!song&&!slOffen,mini=TAB==='mini',vid=mini&&slArt==='video',A=vid?RECLIB:LIB,w=$('songLib');
- $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!ownSound();$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
- $('slArt').hidden=!mini;document.querySelectorAll('#slArt button').forEach(b=>b.classList.toggle('on',b.dataset.a===(vid?'video':'song')));$('slNeuS').hidden=vid;$('slNeuV').hidden=!vid;
- $('slSuch').hidden=A.length<8;$('slSuch').placeholder=vid?'Video suchen':'Song suchen';const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
- L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(vid?' vid':'')+(song&&song.id===x.id?' on':'');b.title=x.name;
-  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
+function songListe(){const zu=!!song&&!slOffen,tech=TAB==='studio',A=tech?LIB:LIB.concat(RECLIB.map(x=>({...x,vid:1}))).sort((a,b)=>b.t-a.t),w=$('songLib');
+ $('songWahl').hidden=zu;$('songUI').hidden=!zu;$('slKopf').hidden=!song;if(song)$('slName').textContent=songKurz(song.name);$('slVon').hidden=!song||!songVid(song.id);$('sClear').hidden=zu;$('slAuf').textContent=zu?'Wechseln':'Schließen';
+ $('slNeuV').hidden=tech;
+ $('slSuch').hidden=A.length<8;const q=$('slSuch').hidden?'':$('slSuch').value.trim().toLowerCase(),L=A.filter(x=>x.name.toLowerCase().includes(q));w.innerHTML='';
+ L.forEach(x=>{const b=document.createElement('button'),st=x.stellen||[],n=st.length;b.type='button';b.className='sl'+(song&&song.id===x.id?' on':'');b.title=x.name;
+  b.innerHTML='<b></b><i class="slB" aria-hidden="true"></i><span class="slN"></span><span class="slT"></span>';const[nm,ba,tx,wa]=b.children;nm.innerHTML='<span></span>';nm.firstChild.textContent=songKurz(x.name);wa.textContent=x.t?songWann(x.t):'';
   tx.textContent=n?n+(n===1?' Textstelle':' Textstellen'):'';
   if(x.dur)st.forEach(([a,e])=>{const s=document.createElement('s');s.style.left=Math.min(99,a/x.dur*100)+'%';s.style.width=Math.max(.8,Math.min(100,e/x.dur*100)-a/x.dur*100)+'%';ba.appendChild(s)});
-  if(vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};b.prepend(im)}
-  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(vid){recTonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
- if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':vid?'Noch keine Videos.':'Noch keine Songs.';w.appendChild(p)}}
+  if(x.vid){const im=new Image();im.loading='lazy';im.alt='';im.src=recUrl(x.id+'.thumb.jpg');im.onerror=()=>{im.style.visibility='hidden'};nm.prepend(im)}
+  b.onclick=()=>{if(song&&song.id===x.id){slOffen=false;songListe();draw();return}if(x.vid){tonVon(x,x.name);return}$('fSong').value='';useSong(x,x.name)};w.appendChild(b)});
+ if(!L.length){const p=document.createElement('p');p.className='hint';p.textContent=q?'Nichts mit „'+$('slSuch').value.trim()+'“ gefunden.':'Noch keine Songs.';w.appendChild(p)}}
 function songKurz(n){return n.replace(/\.(mp3|wav|m4a|aac|flac|aiff?|ogg|mov|mp4|m4v)$/i,'')}
 const REC={fmt:'54',grade:'original',move:'rein'};try{Object.assign(REC,JSON.parse(localStorage.getItem('rec')||'{}'))}catch(e){}
 /* ---- v2.29 Mini-Musikvideo: Aufnahme = nur das Bild. Song + Stelle + Text wie im Reel, der Server legt den Song drunter */
@@ -19447,17 +19446,17 @@ const srcVon=q=>q&&(RECS.find(s=>s.id===q)||RECALL.get(q))||RECS[0]||null,srcOf=
 const SRC_FARBE=['#4fd6ff','#ff7ab8','#7ee787','#ffa94d','#b197fc','#f1f3f5'],srcFarbe=S=>SRC_FARBE[Math.max(0,RECS.indexOf(S))%6];
 // Ein Clip: das ganze Video mit Rahmen, wie bisher. Ab zwei Clips zeigt der Schnitt nur das fertige Bild (sonst spränge die Ansicht bei jedem Wechsel)
 const recNurBild=()=>RECS.length>1&&!recOffen;
-async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)});if(TAB==='mini'&&STEP==='song'&&slArt==='video')songListe()}
+async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLIB=[]}const s=$('recLib');s.length=1;RECLIB.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name;s.appendChild(o)})}
 // v2.28: große Dateien (ProRes 4K = mehrere GB) – Fortschritt zeigen, danach wird umgewandelt (dauert je nach Länge ½–2 min)
 function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
  Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
  x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
-async function loadRec(f,wo){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
- const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
+async function loadRec(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+ const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!nurTon&&!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
  try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
- if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';await useRec(j,f.name);recLib();return j}
+ if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';if(!nurTon)await useRec(j,f.name);recLib();return j}
 async function loadRecs(fs){for(const f of fs)await loadRec(f)}
 // v2.47 – Schnittplatz als echte Timeline (Bericht 22.12.: „muss funktionieren wie bei Premiere: schneiden, Stelle rausnehmen, das Video läuft
 // weiter, Teile nach vorne ziehen, wieder einfügen, länger/kürzer – und warum ist da ein ausgegrauter Bereich?“).
@@ -19875,11 +19874,11 @@ let OWNSND=false;const ownSound=()=>OWNSND&&song&&RECF&&RECS.some(s=>s.id===song
 async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den Ton aus „'+name+'“ …';
  let r={};try{r=await api('/api/recaudio',{id:j.id})}catch(e){r={error:String(e)}}
  if(!r||r.error){w.textContent=(r&&r.error)||'Ging nicht.';return}
- if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true;await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
-// v2.97: Video aus der Liste. Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu
-async function recTonVon(j,name){if(RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
-$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0],w=$('songWait');if(!f)return;el.value='';w.textContent='Lade „'+f.name+'“ …';if(RECS.length&&!recEdited&&!RECX.some(x=>x.p))recNeu();const j=await loadRec(f,w);if(j&&j.id)recAsSong(j,f.name)};
-document.querySelectorAll('#slArt button').forEach(b=>b.onclick=()=>{slArt=b.dataset.a;$('slSuch').value='';songListe();if(slArt==='video')recLib()});
+ if(TAB==='mini'){if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true}await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
+// Clip aus der Liste. Im Mini kommt auch das Bild mit: Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu.
+// In „Video + Text“ und „Squash“ zählt nur der Ton, die Bilder kommen dort aus den Clips
+async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon(j,f.name)};
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();
@@ -20080,7 +20079,7 @@ const TECH_STEPS=[['format','Format'],['song','Song'],['text','Text'],['studio',
 function steps(){return TAB==='mini'?MINI_STEPS:TAB==='studio'?TECH_STEPS:STEPS.filter(x=>x[0]!=='rec'&&(x[0]!=='text'||TAB==='text'))}
 function goStep(k){if(!steps().some(x=>x[0]===k))k=steps()[1][0];if(k==='result'&&last&&!ER&&!jobRun){show(last);return}   // v2.66: nach einem Abbruch das letzte Video zeigen, nicht „Wird gebaut …“
  if(STEP==='result'&&k!=='result'&&jobRun)jobCancel();if(STEP==='rec'&&k!=='rec'&&typeof recStop==='function')recStop();if(STEP==='studio'&&k!=='studio')tvStop();if(STEP==='text'&&k!=='text'&&typeof memSave==='function')memSave(true);STEP=k;if(k==='text'&&typeof memLoad==='function')setTimeout(async()=>{const z=()=>{if(STEP==='text'&&!capSrc)try{prevBox();prevShow(CAPS[tlSel]||CAPS[0]||{t:'So sieht dein Text aus',s:0,e:2})}catch(e){}};setTimeout(z,70);await memLoad();z()},50);document.querySelectorAll('.pane').forEach(p=>p.hidden=p.id!=='p-'+k);renderStepper();window.scrollTo(0,0);
- if(k==='song'){slOffen=false;slArt=song&&ownSound()?'video':'song';songLib();if(TAB==='mini')recLib()}
+ if(k==='song'){slOffen=false;songLib()}
  if(k==='song'&&typeof song!=='undefined'&&song)setTimeout(()=>{try{draw()}catch(e){}},30);
  if(k==='text')setTimeout(()=>{try{tlDraw();prevShow(null)}catch(e){}},60);if(k==='rec'&&TAB==='mini')setTimeout(()=>recSetup(),40);if(k==='studio')setTimeout(()=>tvSetup(),40);if(k==='clips'&&typeof ownLoad==='function')ownLoad(true);if(k==='clips'&&typeof showRow==='function'&&Object.keys(pools).length){const n=perPage();if(n!==PER){PER=n;$('rows').style.setProperty('--per',PER);Object.keys(pools).forEach(t=>{pos[t]=Math.floor(pos[t]/PER)*PER;showRow(t)})}}}
 function renderStepper(){const st=steps(),i=st.findIndex(x=>x[0]===STEP),nav=$('stepper');nav.innerHTML='';
