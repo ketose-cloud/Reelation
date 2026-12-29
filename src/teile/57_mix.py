@@ -266,7 +266,7 @@ def mix_plan(picks, grid, drop, note, w):
         if len(P) >= max(2, int(round(N / 110.0))):
             break
         m = picks[max(0, bisect.bisect_right(F, f + 2) - 1) if f + 2 < N else -1].get("cstat")
-        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL]
+        reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a != "tafel"]
         gut = [a for a in reihe if akz_passt(a, m) and arten.count(a) < 2] or reihe
         a = min(gut, key=arten.count)
         e = min(N, f + int(math.ceil(AKZ_LANG[a] * 30)) + 1)

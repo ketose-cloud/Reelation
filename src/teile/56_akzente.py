@@ -10,14 +10,14 @@
 #   roehre  – knapp eine Sekunde abgefilmter Bildschirm
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
-AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "stoss", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
+AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "fahrt", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
 AKZ_HALTEN = ("negativ", "roehre")      # auf einem ganzen Clip durchgehend, die anderen dort alle paar Schläge
-AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Zoom", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Reißschwenk", "unscharf": "Unschärfe",
-             "blitz": "Blitz", "glitch": "Glitch", "punch": "Zoom-Punch", "leck": "Licht-Leck"}
+AKZ_NAMEN = {"zug": "Dehnen", "linse": "Linse", "stoss": "Stoß", "hoch": "Säulen", "negativ": "Negativ", "tafel": "Schmal", "roehre": "Bildschirm", "schwenk": "Reißschwenk", "unscharf": "Unschärfe",
+             "blitz": "Blitz", "glitch": "Glitch", "punch": "Zoom-Punch", "fahrt": "Zoom", "leck": "Licht-Leck"}
 AKZ_VOR = 4                   # so viele Bilder vor dem Schnitt holt er schon aus (bei 30 Bildern/s)
 AKZ_VORN = {"leck": 14}       # Ausnahmen: Das Licht zieht schon vorher auf
 AKZ_LANG = {"zug": .95, "hoch": .85, "linse": .8, "stoss": .3, "negativ": .2, "tafel": .75, "roehre": .95, "schwenk": .36, "unscharf": .5,
-            "blitz": .24, "glitch": .3, "punch": .4, "leck": .5}      # Sekunden nach dem Treffer
+            "blitz": .24, "glitch": .3, "punch": .4, "fahrt": .3, "leck": .5}      # Sekunden nach dem Treffer
 AKZ_PAUSE = 1.25              # Sekunden bis zum nächsten Treffer mitten in einer Einstellung
 
 
@@ -46,7 +46,7 @@ def akz_passt(art, m):
     """Sieht die Art auf so einem Bild nach etwas aus? m = color_stats() der Einstellung (y Helligkeit, sy Kontrast, sat Farbigkeit)."""
     if not m:
         return True
-    if art == "stoss":
+    if art in ("stoss", "fahrt"):
         return m["y"] < .62                               # ein helles Bild wird nur eine weiße Fläche
     if art == "roehre":
         return m["y"] < .62 and m["sat"] > .05            # lebt von der Farbe
@@ -99,7 +99,7 @@ def akz_stellen(picks, grid, drop, stufe, art, note=None, fps=30):
         r, arten = random.Random(zlib.crc32(repr((N, len(picks), os.path.basename(str(picks[0].get("path"))), round(float(picks[0].get("start") or 0), 1))).encode())), []
         for t in T:
             m = picks[max(0, bisect.bisect_right(F, t + 2) - 1) if t + 2 < N else -1].get("cstat")
-            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a in AKZ_WAHL and (not arten or a != arten[-1])]
+            reihe = [a for a in r.sample(AKZ_ARTEN, len(AKZ_ARTEN)) if a != "tafel" and (not arten or a != arten[-1])]
             gut = [a for a in reihe if akz_passt(a, m)]
             arten.append(min(gut or reihe, key=arten.count))
     else:
@@ -190,7 +190,7 @@ class Akzente:
                 for t in takt:
                     if t - self.T[-1][0] >= max(.9, AKZ_LANG[art] + .1) * self.fps and n - t >= AKZ_LANG[art] * .7 * self.fps:
                         self.T.append((int(round(t)), art))
-        self.c, self.alt, self.misch = None, None, art == "mix"
+        self.c, self.alt = None, None
 
     def mitte(self, rgb):
         """Schwerpunkt dessen, was auffällt (Kanten, Bewegung) – da greift der Zug an. Läuft der Reihe nach."""
@@ -287,14 +287,18 @@ class Akzente:
             return _akz_licht(_akz_wisch(img, c[0], c[1], .16 if u >= 0 else .3), .35)
         return img
 
-    def _stoss(self, img, c, u, an, i):
+    def _fahrt(self, img, c, u, an, i):
+        """Zoom über den Schnitt: wie der Stoß, aber nur halb so hell."""
+        return self._stoss(img, c, u, an, 0, .5)
+
+    def _stoss(self, img, c, u, an, i, licht=1.0):
         e = an ** 1.5 if u < 0 else max(0.0, 1 - u / .27) ** 2.6
         if e < .02:
             return img
-        art = i % 3 if self.misch else 0                         # hinein, seitlich, schräg
+        art = i % 3                                              # hinein, seitlich, schräg
         q = e * self.s
         x = _akz_wisch(img, c[0], c[1], .75 * q) if art == 0 else _akz_wisch(img, .5, .5, .12 * q, .42 * q, 0 if art == 1 else -.2 * q)
-        return _akz_licht(x, .95 * e * min(1.0, self.s) * (1 if self.misch else .5))
+        return _akz_licht(x, .95 * e * min(1.0, self.s) * licht)
 
     def _schwenk(self, img, c, u, an, i):
         """Reißschwenk: Das alte Bild fährt weg, das neue kommt aus derselben Richtung an."""

@@ -8,7 +8,7 @@ const pkVor=q=>{const x=ER&&ER.pk&&pkArt(ER.pk,q);return x&&x.vor||4},pkArt=(P,q
 const pkF=q=>q.a==='akzente'&&q.g==null&&!q.e&&q.m>=pkVor(q)?q.m-pkVor(q):q.m,pkB=q=>q.m+q.n,pkKey=q=>[q.m,q.n,q.a,q.c||'',q.s||'',q.g==null?'':q.g,q.e?1:''].join('|');
 const pkPack=({m,n,a,c,s,g,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},e?{e:1}:{},v?{v:1}:{});
 // was an welcher Stelle zuerst steht; der Rest kommt hinter „Mehr Effekte“
-const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','stoss','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
+const PK_SCHNITT=['punch','blitz','leck','mosh','schwenk','fahrt','unscharf','glitch'],PK_CLIP=['riss','punkte','zeichen','dreiton','bewegung','brechung'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 function pkArten(P,z){const v=z.g!=null?PK_CLIP:PK_SCHNITT,A=P.arten.filter(x=>!(z.a&&x.a==='mosh')&&!(z.g!=null&&['schwenk','unscharf','blitz','leck'].includes(x.c))),i=x=>{const k=v.indexOf(pkWas(x));return k<0?99:k},S=[...A].sort((x,y)=>i(x)-i(y));return{L:S,n:S.filter(x=>i(x)<99).length}}
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?z.g:z.e?ER.pk.N-40:z.m;
@@ -71,7 +71,7 @@ function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused
  const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige
-const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:''};
+const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:FXCN[q.c]||FXN[q.a]||''};
 const pkOrtName=(P,z)=>{if(z.e)return'Ende';if(z.a||z.m===0)return'Anfang';if(z.g!=null){const G=[0,...P.fremd];return P.fremd.length?'Clip '+(G.indexOf(pkClip(P,z.g)[0])+1):'Ganzes Video'}const i=P.fremd.findIndex(m=>Math.abs(m-z.m)<=2);return i>=0?'Übergang zu Clip '+(i+2):'Stelle bei '+erUhr(z.m/30+.05)};
 function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>100*x/P.N+'%';d.querySelectorAll('.pk,.pks,.pkc,.fxw').forEach(x=>x.remove());
  if(z&&z.g!=null){const[a,b]=pkClip(P,z.g),c=document.createElement('span');c.className='pkc';c.style.left=pr(a);c.style.width=pr(b-a);d.append(c)}
