@@ -2,7 +2,7 @@
 # man muss links und rechts Abstand lassen. Oben und unten darf man deutlich näher dran, natürlich nicht auf Anschlag, so wie
 # es ein Mensch im Programm gesetzt hätte.“ Satzspiegel (Anteile: Rand links/rechts von W, oben, unten von H) je Format-Art.
 # Vorher genau andersrum: Vollschreiben/Collage bis 3,5 % an die Seiten, oben 11 % und unten 21 % frei.
-# v3.4 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
+# v3.5 – „die Texte gehen wieder zu weit runter und an die Seite, wo bei Insta und Co die Bedienelemente sind“ + zwei Schablonen: Im Hochformat gilt
 # jetzt das Strengere aus beiden (oben 11 %, unten 16 %, rechts 15 %), dazu die Ecke mit den Knöpfen (KNOPF). Links gleich viel, damit es mittig bleibt.
 TEXT_FRAME = {"hoch": (0.15, 0.11, 0.16), "fast": (0.08, 0.065, 0.075), "quer": (0.085, 0.065, 0.065)}
 
@@ -483,7 +483,8 @@ def cap_masks(text, style, W, H, reveal=None):
         key = P["font"]
         ref = " ".join(cap_case(w, P["case"], upr) for w in (CAP_REF + " " + CAP_REF).split())[:per[1]].strip()
         f200 = font_load(key, 200)
-        s = min(cap, 200 * T / max(1.0, f200.getlength(ref)))   # Satzgröße: eine volle Zeile (per[1] Zeichen) füllt die Breite
+        Ts = min(P["maxw"] * BW_ * min(1.3, sz_f), 0.8 * W) if P.get("minref") and W < 0.7 * H else T   # v3.5: Untertitel bleiben so groß wie bisher, nur lange Zeilen weichen aus
+        s = min(cap, 200 * Ts / max(1.0, f200.getlength(ref)))   # Satzgröße: eine volle Zeile (per[1] Zeichen) füllt die Breite
         tref = min(T, f200.getlength(ref) * s / 200.0)
         maxl = P.get("maxl") or 4
         s0 = s
@@ -513,7 +514,7 @@ def cap_masks(text, style, W, H, reveal=None):
         f = font_load(k, s)
         gaps = [f.getlength(" ") * wsf] * (len(l) - 1)
         full, nxt, bl = _cap_line_mask(l, f, gaps, sy, None, cnt)    # nxt = Wörter/Zeichen bis hierher (über alle Zeilen)
-        if r == 1 and W < 0.7 * H:                       # v3.4: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
+        if r == 1 and W < 0.7 * H:                       # v3.5: die Schwünge der Schreibschrift ragen über die gemessene Breite hinaus
             ib = full.rotate(7, resample=Image.BICUBIC, expand=True).getbbox()
             tb = ib[2] - ib[0] if ib else 0
             if tb > fx1 - fx0:
@@ -560,7 +561,7 @@ def cap_masks(text, style, W, H, reveal=None):
         else:
             px = (BW - full.width) / 2
         pos.append((px, base - bl, base))
-    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.4: reicht der Block bis neben die Knöpfe → schmaler setzen
+    if W < 0.7 * H and max(BW, tinte) > (2 * KNOPF[0] - 1) * W + 1 and not style.get("_eng"):      # v3.5: reicht der Block bis neben die Knöpfe → schmaler setzen
         tief = 1.0 if style.get("pos") == "untertitel" else cap_mitte(style) + 0.5 * (pos[-1][2] / H)
         if tief > KNOPF[1] - 0.02:
             return cap_masks(text, dict(style, _eng=1), W, H, reveal)

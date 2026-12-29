@@ -770,7 +770,7 @@
 - [ ] Auf dem Mac: Download, Rechenzeit, Treffer an seinen eigenen Songs
 - [ ] Falsch verstandene Slang-Wörter lernen (eigenes Thema)
 
-## v3.4 – Text und App-Knöpfe (29.12.2026)
+## v3.5 – Text und App-Knöpfe (29.12.2026)
 - [x] Hochformat: sichere Fläche nach Gabriels Schablonen, Sternchen dichter
 - [ ] 4:5 und 1:1 haben weiter die knappen Ränder aus v2.46 (keine Schablone dafür)
 

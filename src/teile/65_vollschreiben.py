@@ -110,7 +110,7 @@ def fill_plan(caps, W, H, style):
         k = 1.0
     ge = fill_geo(W, H, style, True)
 
-    def satz(words, *rest):                              # v3.4: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
+    def satz(words, *rest):                              # v3.5: geht die Seite bis neben die Knöpfe, dieselbe Seite in der schmaleren Spalte
         r = fill_satz(words, g, k, *rest)
         capH, lh = fill_metrics(r[1] * k)[1:]
         h = capH + (len(r[2]) - 1) * lh

@@ -615,7 +615,7 @@ def cap_image(text, style, W, H, color, rnd, boost=0.0, reveal=None):
         # v2.31 – „darf nicht springen“: die ERSTE Zeile steht fest. Platz für 2 Zeilen; deren Unterkante bei 89 % der Höhe.
         # Eine Zeile steht oben im Zwei-Zeilen-Platz, eine zweite kommt darunter dazu (auch bei „2 Zeilen zusammen“).
         fh = rows[0][1] - rows[0][0]
-        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.4: im Hochformat über der Beschreibung
+        unten = text_frame(W, H)[3] / H if W < 0.7 * H else 0.89       # v3.5: im Hochformat über der Beschreibung
         y0 = int(round(H * (unten + yoff) - meta["lh"] * max(1, meta["lines"] - 1) - fh - (rows[0][0] - y_a)))
         y0 = max(0, min(y0, H - bh))           # nach unten geschoben: nie aus dem Bild
     else:

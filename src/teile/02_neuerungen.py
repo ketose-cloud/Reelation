@@ -1,5 +1,5 @@
 CHANGELOG = [
-    ("3.4", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
+    ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
     ("3.3", ["Song-Auswahl: Ein Song ist jetzt ein Eintrag, auch wenn du ihn als V2, Remix oder unter anderem Namen geladen hast. Es gilt die zuletzt geladene Datei",
              "Clips, in denen dein Song schon läuft, erkennt die App am Ton. Sie stehen eingerückt unter dem Song",

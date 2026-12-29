@@ -110,7 +110,7 @@ def streu_layout(items, W, H, style, rnd):
                     ix = max(0.0, min(x + bw + gm, px + pw) - max(x - gm, px))
                     iy = max(0.0, min(y + bh + gm, py + ph) - max(y - gm, py))
                     ovr += ix * iy / max(1.0, min(bw * bh, pw * ph))
-                if W < 0.7 * H:                           # v3.4: Ecke mit den Knöpfen der Apps frei lassen
+                if W < 0.7 * H:                           # v3.5: Ecke mit den Knöpfen der Apps frei lassen
                     ovr += max(0.0, x + bw - KNOPF[0] * W) * max(0.0, y + bh - KNOPF[1] * H) / max(1.0, bw * bh)
                 sc = -30.0 * ovr - 1.1 * abs(y + bh / 2 - yt) / (bot - top) \
                     - 0.5 * abs(x + bw / 2 - xt) / (x1 - x0) + rnd.uniform(0, 0.25)
