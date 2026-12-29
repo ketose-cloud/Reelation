@@ -98,12 +98,13 @@ def _mix_wer(p):
 
 
 def mix_halt(punkte, picks):
-    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben; Anfang und Ende immer."""
+    """Effekte auf behaltenen Clips → [[Punkt, Clip, Clip davor, Abstand]]. Ein Übergang bleibt nur, wenn beide Clips bleiben, einer am Anfang oder Ende mit dem ersten bzw. letzten Clip."""
     F, _, _, _ = mix_raster(picks, None)
     aus = []
     for q in punkt_fenster(punkte):
         if q.get("e") or q["m"] == 0 and q.get("g") is None:
-            aus.append([q, None, None, 0])
+            if picks and picks[-1 if q.get("e") else 0].get("keep"):
+                aus.append([q, None, None, 0])
             continue
         i = max(0, bisect.bisect_right(F, q["m"] + 2) - 1)
         if i >= len(picks) or not picks[i].get("keep"):
