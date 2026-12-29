@@ -637,7 +637,10 @@ class H(BaseHTTPRequestHandler):
             prev = src + ".preview.wav"
             if not os.path.isfile(prev):
                 try:
-                    run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", prev])
+                    if b.get("still") and not hat_ton(src):  # v3.0: fertiges Video ohne Ton – der Text-Schritt braucht trotzdem eine Zeitleiste
+                        run_ff(["-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono", "-t", "%.3f" % media_probe(src)[2], "-c:a", "pcm_s16le", prev])
+                    else:
+                        run_ff(["-i", src, "-vn", "-ac", "1", "-ar", "22050", "-c:a", "pcm_s16le", prev])
                 except Exception as e:
                     logline("TON AUS VIDEO fehlgeschlagen %s: %s" % (sid, str(e)[-200:]))
                     return self.send_json({"error": "In dem Video finde ich keinen Ton."})
@@ -689,7 +692,8 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=_fp, daemon=True).start()
             rec = load_json(recipe_path(rec_name(name)), {})
             drop_base(src, keep_meta=True)
-            remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
+            if not (rec.get("o") or {}).get("fertig"):
+                remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
             record_event({"type": "export", "video": name})
             logline("GESENDET: %s → %s (vom Mac entfernt)" % (name, dest))
             return self.send_json({"file": name, "dir": os.path.basename(dest)})
@@ -750,11 +754,13 @@ class H(BaseHTTPRequestHandler):
             if any(j.state == "running" for j in JOBS.values()):
                 return self.send_json({"error": "Es läuft schon ein Video. Kurz warten."})
             c = load_json(CFG, {})
-            c["last"] = {k: v for k, v in b.items() if k not in ("captions", "selected", "lyrics")}
-            save_json(CFG, c)
+            zuletzt = {k: v for k, v in b.items() if k not in ("captions", "selected", "lyrics")}
+            if not b.get("fertig"):                      # v3.0: „nicht schneiden“ sagt nichts über Look und Schnitt des nächsten Videos
+                c["last"] = zuletzt
+                save_json(CFG, c)
             j = Job(b)
             JOBS[j.id] = j
-            record_event({"type": "generate", "opts": c["last"], "n_selected": len(b.get("selected") or []),
+            record_event({"type": "generate", "opts": zuletzt, "n_selected": len(b.get("selected") or []),
                           "selected": [{"id": x.get("id"), "src": src_key(x), "term": x.get("term"), "dur": x.get("dur")}
                                        for x in (b.get("selected") or []) if isinstance(x, dict)][:30],
                           "captions": len(b.get("captions") or [])})
@@ -849,7 +855,7 @@ class H(BaseHTTPRequestHandler):
                      "restore": str(b.get("restore") or "")[:16], "keep": [int(k) for k in (b.get("keep") or [])[:40]]})
             JOBS[j.id] = j
             old = load_json(recipe_path(name), {}) if name.endswith(".mp4") else {}
-            if b.get("look"):
+            if b.get("look") and not (old.get("o") or {}).get("fertig"):
                 remember_look(b.get("look"), (old.get("o") or {}).get("mode"))
             record_event({"type": "relook", "video": name, "look": b.get("look"), "cut": b.get("cut"), "remix": bool(b.get("remix")),
                           "restore": b.get("restore") or None, "keep": b.get("keep") or None, "tausch": tausch or None, "mosh": b.get("mosh"), "wirk": b.get("wirk"),

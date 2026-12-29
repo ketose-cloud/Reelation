@@ -1,6 +1,6 @@
 // v2.17 – Bericht 20:38: „aus Versehen im falschen Tab gerendert … du siehst nicht mehr, ob Hochformat oder Querformat“
-const fmtName=()=>TAB==='mini'?'Mini '+({'54':'5:4','45':'4:5','169':'16:9','239':'2,39:1','11':'1:1','916':'9:16'}[REC.fmt]||'frei'):TAB==='text'?'Video '+vfName():TAB==='studio'?'Tech '+vfName():'Squash 16:9';
-function buildLabel(){const n=sel.size;$('clear').hidden=!n;$('build').textContent=fmtName()+' bauen'+(n===1?' · 1 Clip':n>1?' · '+n+' Clips':'')}
+const fmtName=()=>TAB==='mini'?'Mini '+({'54':'5:4','45':'4:5','169':'16:9','239':'2,39:1','11':'1:1','916':'9:16'}[REC.fmt]||'frei'):TAB==='fertig'?'Nicht schneiden':TAB==='studio'?'Tech '+(VFMT==='squash'?'16:9':vfName()):VFMT==='squash'?'Gestaucht':'Format '+vfName();
+function buildLabel(){const n=sel.size;$('clear').hidden=!n;$('build').textContent='Schneiden'+(n===1?' · 1 Clip':n>1?' · '+n+' Clips':'')}
 let curInfo=null;
 // v2.9 „Look-Bereich zu viel – man will rumprobieren, was zur Footage passt, vorher Text (weiß, flackern …) festlegen“:
 // 1 · Text (Schnell-Stile, Sekunden), 2 · Look als bewegte Vorschau – antippen = groß im Player, nochmal/„Nehmen“ = rendern.
@@ -22,24 +22,26 @@ function lookKacheln(r){const g=$('looks');g.innerHTML='';
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
   const im=b.querySelector('video,img');b.classList.toggle('laedt',!l.img);if(l.vid){im.src=l.vid;im.poster=l.img}else if(l.img)im.src=l.img;im.style.aspectRatio=r.ratio;
   b.querySelector('span').textContent=l.name+(l.key===r.look?' ✓':'');b.onclick=()=>{if(l.key===r.look||!l.img){lookPrevClose();return}lookPrev(l,b)};g.appendChild(b)});}
-async function loadLooks(f){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;let r={};try{r=await api('/api/lookprev?nur=1&file='+encodeURIComponent(f))}catch(e){}
+// Angaben zum Video ohne Vorschau-Bilder (Format, Text, Verlauf …), einmal je show()
+const infoHol=f=>api('/api/lookprev?nur=1&file='+encodeURIComponent(f)).catch(()=>({}));
+async function loadLooks(f,info){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;const r=await(info||infoHol(f))||{};
  if(f!==last)return;const tc=$('txtChips');tc.innerHTML='';
- if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}ebUI();return}
+ if(!r.looks||!r.looks.length){if(r.caps){curInfo=r;PRESETS3.filter(p=>r.mini||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});$('txtBox').hidden=false;txtUI(r.capstyle)}ebUI();mixUI();return}
  curInfo=r;
- PRESETS3.filter(p=>!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
+ PRESETS3.filter(p=>r.ganz||!nurMini(p[1].look)).map(p=>p[0]).forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.dataset.n=n;b.onclick=()=>txtApply(n,b);tc.appendChild(b)});
  $('txtBox').hidden=!r.caps;txtUI(r.capstyle);
  lookKacheln(r);
  const hc=$('histChips');hc.innerHTML='';(r.hist||[]).forEach(h=>{const b=document.createElement('button');b.type='button';
   b.textContent=h.t+' · '+h.look+(r.mode==='eins'?'':' · '+h.cut);b.title=h.n+' Schnitte';b.onclick=()=>{lookPrevClose();relook({restore:h.id})};hc.appendChild(b)});
  $('histBox').hidden=!(r.hist||[]).length;
- $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('ebMisch').hidden=(r.mosh||'aus')==='aus';$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.zeilen||[]);ebUI()}
-async function relook(x){if(!last||!curInfo)return;if(x.look)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
+ $('lookBox').hidden=false;wirkMarken(r.mosh==='voll'?[]:r.wo||[]);$('cutBox').hidden=r.mode==='eins';document.querySelectorAll('#cutBtns button').forEach(b=>b.classList.toggle('on',b.dataset.c===r.cut));if(r.lofi)finUI(r.lofi);ebZeilen(r.caps?r.zl||[]:[]);ebUI();mixUI()}
+async function relook(x){if(!last||!curInfo)return;if(x.remix||x.cut)x.keep=[...pinSet()];if(x.look&&!curInfo.ganz)$(curInfo.mode==='eins'?'lookEins':'lookMulti').value=x.look;if(x.cut)$('cut').value=x.cut;
  if(ER&&ER.ruckt)await ER.ruckt;if(ER){if(x.look&&ER.tausch.size)x=Object.assign({tausch:[...ER.tausch].map(([k,q])=>({k,c:q.c,start:q.start}))},x);const e=await erBrennen(ER);if(e){$('finMsg').textContent=e;return}}
  const r=await api('/api/relook',Object.assign({file:last},x.look&&typeof pkDazu==='function'?pkDazu():{},x));if(r.error){$('finMsg').textContent=r.error;return}
  ev('relook_ui',x);ebBau(r.id,x.restore?'Holt die frühere Fassung zurück':x.look?'Neuer Look':x.remix?'Mischt neu':'Neuer Schnitt')}
 document.querySelectorAll('#cutBtns button').forEach(b=>b.onclick=()=>{if(curInfo&&b.dataset.c!==curInfo.cut)relook({cut:b.dataset.c})});
 function wirkMarken(w){const me=ER,mal=()=>{if(ER!==me)return;const D=me.v.duration;$('erShots').querySelectorAll('.fxw').forEach(x=>x.remove());if(D)w.forEach(x=>{if(me.pk)return;const m=document.createElement('span');m.className='fxw';m.style.left=100*x.a/D+'%';m.style.width=100*(x.b-x.a)/D+'%';$('erShots').append(m)})};if(!me)return;me.v.readyState>=1?mal():me.v.addEventListener('loadedmetadata',mal,{once:true})}
-$('remix').onclick=()=>{if(curInfo)relook({remix:1})};$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
+$('clear').onclick=()=>{[...sel.values()].forEach(c=>ev('deselect',{clip:slim(c)}));sel.clear();upd()};
 let curRating=null;
 function rate(v){const c=$('rComment').value.trim();if(v!=='comment'&&v===curRating)return;if(v==='comment'&&!c)return;
  if(v!=='comment'){curRating=v;$('up').classList.toggle('on',v==='up');$('down').classList.toggle('on',v==='down')}

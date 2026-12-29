@@ -7,12 +7,22 @@
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
 <section class="pane" id="p-format"><div class="hero">
-<div class="hkopf"><h2>Was für ein Video machst du?</h2><button type="button" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button></div>
-<div class="tabs big" id="tabs">
-<button type="button" data-t="squash"><em class="fr"><i style="--w:236px;--h:50px"></i></em><b>Squash</b><span>Stock-Clips im Takt, flach gestaucht.</span><span class="vfgap"></span></button>
-<button type="button" data-t="text"><em class="fr"><i id="vfIcon" style="--w:98px;--h:174px"><u></u><u class="l2"></u></i><s id="vfCap">Reel · 9:16</s></em><b>Video + Text</b><span>Stock-Clips im Takt, dein Text drauf.</span><span class="vfmts" id="vfmts"></span></button>
-<button type="button" data-t="mini"><em class="fr"><i style="--w:160px;--h:128px"><u class="sub"></u></i></em><b>Mini-Musikvideo</b><span>Dein Video, dein Song, Untertitel.</span><span class="vfgap"></span></button>
-<button type="button" data-t="studio"><em class="fr"><i style="--w:150px;--h:150px"><u class="tk" style="--x:8%;--y:14%;--b:26%"></u><u class="tk" style="--x:38%;--y:30%;--b:18%"></u><u class="tk" style="--x:60%;--y:22%;--b:30%"></u><u class="tk" style="--x:8%;--y:54%;--b:40%;--o:.45"></u><u class="tk" style="--x:52%;--y:54%;--b:40%;--o:.45"></u><u class="tk" style="--x:8%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:29%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:50%;--y:78%;--b:9%;--o:.7"></u><u class="tk" style="--x:71%;--y:78%;--b:9%;--o:.7"></u></i></em><b>Tech-Video</b><span>Ableton oder FL Studio, animiert.</span><span class="vfgap"></span></button></div></div></section>
+<div class="hkopf"><h2>Was machst du?</h2><button type="button" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button></div>
+<div class="start" id="tabs">
+<div class="stV" id="stV"><h3>Video</h3>
+<div class="stArt" id="stArt" role="group" aria-label="Art"><button type="button" data-v="text">Clips zusammenschneiden</button><button type="button" data-v="fertig">Fertiges Video, nicht schneiden</button></div>
+<div class="vfmts" id="vfmts" role="group" aria-label="Format"></div>
+<p class="hint" id="stFx" hidden>Für ein Video, das schon fertig ist, zum Beispiel eine Bildschirmaufnahme. Es behält Bild, Ton und Länge.</p>
+<div class="stU"><div><h4 id="stTl">Text, geht in jedem Format</h4><div class="seg seg2 mtSeg" role="group" aria-label="Text"><button type="button" data-v="0">Ohne</button><button type="button" data-v="1">Mit</button></div></div>
+<div class="stP"><div id="stPrev"><img id="stBild" alt="" hidden><img id="stText" alt="" hidden></div></div></div></div>
+<button type="button" class="stK" data-t="mini"><b>Mini-Musikvideo</b><span>Eine Aufnahme von dir selbst schneiden, Song und Text drüber.</span></button>
+<button type="button" class="stK" data-t="studio"><b>Tech</b><span>Dein Ableton- oder FL-Projekt als Animation.</span></button></div></div></section>
+
+<section class="pane" id="p-fv" hidden><div class="card main solo"><h2>Dein Video</h2>
+<div class="recDrop" id="fvDrop"><em><svg class="ic" viewBox="0 0 20 20" width="44" height="44" aria-hidden="true"><path d="M10 13.5v-10M6 7.2l4-4 4 4M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg></em><b>Video hier reinziehen</b><span>Es wird nicht geschnitten.</span><div class="recPick"><label class="filebtn pri">Video wählen<input type="file" id="fFv" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
+<div id="fvDa" hidden><div class="fvB"><video id="fvV" controls playsinline preload="metadata"></video></div><div class="slKopf"><b id="fvN"></b><span class="hint" id="fvI"></span><button type="button" id="fvX">Anderes Video</button></div></div>
+<p class="hint" id="fvMsg"></p>
+<div id="fvFr" hidden><h3>Frühere Aufnahmen</h3><div class="fvL" id="fvL"></div></div></div></section>
 
 <section class="pane" id="p-rec" hidden><div class="lay">
 <div class="card main"><div class="chead" id="recKopf"><h2>Deine Clips</h2><div class="recBar" id="recBar"><select id="recLib"><option value="">Frühere Aufnahme …</option></select><input type="file" id="fRec2" accept="video/*,.mov,.mp4,.m4v" multiple hidden></div></div>
@@ -62,7 +72,7 @@
 </div></div></section>
 
 <section class="pane" id="p-text" hidden><div id="textCard"><div class="lay">
-<div class="card main"><div class="chead"><h2>Text</h2><span class="hint" id="txMsg"></span></div>
+<div class="card main"><div class="chead"><h2>Text</h2><div class="seg seg2 mtSeg" id="txAn" role="group" aria-label="Text"><button type="button" data-v="0">Ohne Text</button><button type="button" data-v="1">Mit Text</button></div><span class="hint" id="txMsg"></span></div><p class="hint" id="txOhne">Dieses Video bekommt keinen Text. Deine Zeilen bleiben gespeichert.</p>
 <div class="txtop"><div><label for="lang">Sprache</label><select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option><option value="">Automatisch</option></select></div>
 <div><label for="quality">Erkennung</label><select id="quality"><option value="best">Sehr genau</option><option value="fast">Schnell</option></select></div>
 <div class="txgo"><button class="pri" id="txGo">Text aus dem Ausschnitt erkennen</button></div></div>
@@ -131,42 +141,42 @@
 
 <section class="pane" id="p-result" hidden><div class="lay">
 <div class="card main" id="resCard"><div class="stage" id="stage"><div class="empty">Noch kein Video.</div></div>
-<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erSpur"><div id="erShots"><i id="erKopf"></i></div><div id="erZl" hidden></div></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><p class="hint" id="erMsg"></p>
+<div id="spiel" hidden><button type="button" id="erPlay" aria-label="Abspielen"><svg class="pl" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></svg><svg class="pa" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button><div id="erSpur"><div id="erShots"><i id="erKopf"></i></div><div id="erZl" hidden></div></div><span id="erZeit"></span><button type="button" id="erVoll" aria-label="Vollbild" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zM15 4h5v5h-2V6h-3zM4 15h2v3h3v2H4zM18 15h2v5h-5v-2h3z"/></svg></button></div><div id="mixZ" hidden><button type="button" id="remix" title="Gleiche Clips, neu geschnitten">Neu mischen</button><span class="hint" id="mixH" role="status"></span><button type="button" id="mixAlt" hidden>Alten Schnitt zurückholen</button></div><p class="hint" id="erMsg"></p>
 <div class="bar"><i id="barI"></i></div><details class="help" id="logBox"><summary>Protokoll</summary><div id="log"></div></details>
 <div id="vbox"></div></div>
 <aside class="card side" id="post" hidden>
-<div id="ebTabs" role="tablist" aria-label="Ebene"><button type="button" role="tab" data-e="schnitt">Schnitt</button><button type="button" role="tab" data-e="effekte">Effekte</button><button type="button" role="tab" data-e="look">Look</button><button type="button" role="tab" data-e="text">Text</button></div>
-<div id="tsBox" hidden><div class="tsK"><h3 id="tsH">Einstellung</h3><button type="button" id="tsX" title="Fertig (Esc)" aria-label="Schließen">✕</button></div><div id="tsG"></div><div class="pkR" id="tsRuck"><button type="button" id="tsL">← Früher</button><button type="button" id="tsR">Später →</button></div>
+<div id="ebTabs" role="tablist" aria-label="Ebene"><button type="button" role="tab" data-e="schnitt">Schnitt</button><button type="button" role="tab" data-e="effekte">Effekte</button><button type="button" role="tab" data-e="text">Text</button><button type="button" role="tab" data-e="look">Look</button></div>
+<div id="tsBox" hidden><button type="button" class="ganzB" id="tsX" title="Esc">← Zurück zum ganzen Video</button><h3 id="tsH">Clip</h3><button type="button" id="tsPin" aria-pressed="false">Behalten</button><p class="hint" id="tsPinH"></p><div class="pkR" id="tsRuck"><button type="button" id="tsL">← Früher</button><button type="button" id="tsR">Später →</button></div><h3>Tauschen gegen</h3><div id="tsG"></div>
 <div id="tsSl"><h3>Inhalt verschieben</h3><div id="tsS" tabindex="0" role="slider" aria-label="Stelle im Clip"><div id="tsW"></div></div></div>
-<p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button></div>
+<p class="hint" id="tsMsg"></p><button type="button" id="tsOk" class="pri" hidden>Übernehmen</button><button type="button" id="tsWeg" hidden>Verwerfen</button><button type="button" class="ghost" id="tsFx">Effekt auf diesen Clip</button></div>
 <div id="pkBox" hidden><div class="tsK"><h3 id="pkH">Effekte setzen</h3><button type="button" id="pkX" title="Schließen" aria-label="Schließen">✕</button></div>
 <p class="hint" id="pkLeer">Tippe unten auf einen Effekt oder geh an eine Stelle und setz einen neuen.</p>
 <div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><div class="fxcols" id="pkCol"></div></div><p class="hint" id="pkMsg"></p>
 <div class="pkFuss"><button type="button" id="pkPlus" class="ghost" title="Setzt an der Stelle, die du gerade siehst, einen Effekt">＋ Effekt hier</button><div class="pkR"><button type="button" id="pkDel" title="Effekt entfernen (⌫)">Löschen</button><button type="button" id="pkUndo" title="Rückgängig (⌘Z)">Rückgängig</button></div>
 <div class="pkR"><button type="button" id="pkX2" hidden>Verwerfen</button><button type="button" id="pkOk" class="pri" hidden>Übernehmen</button></div></div></div>
-<div class="ebS"><p class="hint" id="ebTipp">Tippe unten auf eine Einstellung, um sie zu tauschen oder zu verschieben.</p>
-<div id="cutBox" hidden><h3>Tempo</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Weich<small>lang, ruhig</small></button><button type="button" data-c="normal">Normal<small>im Takt</small></button><button type="button" data-c="hart">Hart<small>schnell, Salven</small></button></div><button type="button" class="ghost" id="remix" title="Gleiche Clips, neu geschnitten">🎲 Neu mischen</button><p class="hint" id="ebMisch" hidden>Deine Effekte gehen dabei raus, weil sie zum alten Schnitt gehören. Unter „Frühere Fassungen“ kommt alles zurück.</p></div>
+<div class="ebS"><p class="hint" id="ebTipp">Tippe unten auf einen Clip, um ihn zu behalten, zu tauschen oder zu verschieben.</p>
+<div id="cutBox" hidden><h3>Tempo</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Ruhig</button><button type="button" data-c="normal">Normal</button><button type="button" data-c="hart">Schnell</button></div></div>
 <div id="histBox" hidden><h3>Frühere Fassungen</h3><div class="presets" id="histChips"></div></div>
 </div>
 <div class="ebE"><button type="button" id="wirkSetz" class="ghost">Effekte öffnen</button><p class="hint" id="wirkMsg"></p></div>
 <div class="ebL"><div id="lookBox" hidden><div class="looks" id="looks"></div></div>
 <div id="finBox"><h3>Finish</h3><div class="seg" id="finBtns"><button type="button" data-l="aus">Sauber</button><button type="button" data-l="leicht">Lo-Fi</button><button type="button" data-l="stark">Lo-Fi stark</button></div>
 <p class="hint" id="finMsg"></p></div>
-<div id="sqBox" hidden><h3>Stauchen</h3><div class="sqGrid" id="sqGrid"></div>
+<div id="sqBox" hidden><h3>Gestaucht, wie flach</h3><div class="sqGrid" id="sqGrid"></div>
 <label for="sqH">Höhe: <b id="sqHv">408</b> px</label><input type="range" id="sqH" min="150" max="1080" step="2" value="408">
 <label for="sqW">Breite: <b id="sqWv">1920</b> px</label><input type="range" id="sqW" min="300" max="1920" step="2" value="1920">
-<div class="btns"><button id="sqOff">Ungestaucht</button><span class="hint" id="sqMsg" style="align-self:center"></span></div></div>
 </div>
-<div class="ebT"><div id="txtBox" hidden><div class="presets" id="txtChips"></div>
+</div>
+<div class="ebT"><div id="zlBox" hidden><button type="button" class="ganzB" id="zlX" title="Esc">← Zurück zum ganzen Video</button><h3 id="zlH">Zeile</h3><div id="zlF"></div><h3>Schrift, für alle Zeilen</h3></div><div id="txtBox" hidden><p class="hint" id="zlTipp">Tippe unten auf eine Zeile, um ein Wort zu ändern.</p><div class="presets" id="txtChips"></div>
 <label for="resCapY" title="Doppelklick = zurück auf 0">Höhe <b class="capYV">±0</b></label><input type="range" id="resCapY" class="capYr" min="-15" max="15" step="0.5" value="0"><p class="hint" id="txtMsg"></p>
-<button type="button" class="ghost" id="ebZeilen" hidden>Zeilen und Timing ändern</button></div>
+<button type="button" class="ghost" id="ebZeilen" hidden>Alle Zeilen und Timing</button><button type="button" class="ghost" id="txtAus">Text ausschalten</button></div><div id="txtLeer" hidden><p class="hint">Dieses Video hat gerade keinen Text.</p><button type="button" class="ghost" id="txtAn">Text einschalten</button></div>
 <button id="recap" hidden style="width:100%;margin-top:12px">Text-Änderungen übernehmen</button></div>
 <div id="ebFuss"><button id="nextPart" hidden>Gleicher Song, nächste Stelle</button>
 <div class="ebFb"><button id="up" aria-label="Gefällt mir">👍</button><button id="down" aria-label="Gefällt mir nicht">👎</button><input type="text" id="rComment" placeholder="Was soll anders sein?"><button id="rSend">Senden</button></div><span class="hint" id="rMsg"></span>
 <button id="reveal" class="link">Im Finder zeigen</button></div>
 </aside></div></section>
 
-<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button><button id="newVid" hidden title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button><button id="exportBtn" class="pri" hidden>An Clip Transfer senden</button></div>
+<div class="navrow" id="navrow"><button id="navBack">← Zurück</button><span class="hint" id="navHint"></span><div class="navW" id="navFx" hidden><span>Übergänge</span><div class="seg seg2" id="fxVor" role="group" aria-label="Übergänge"><button type="button" data-v="0">Keine Effekte</button><button type="button" data-v="1" title="Höchstens drei, jeder lässt sich danach einzeln ändern oder wegnehmen">Vorschlagen</button></div></div><div class="navW" id="navSq" hidden><span>Stauchen</span><div class="seg seg2" id="sqAn" role="group" aria-label="Stauchen"><button type="button" data-v="0">Aus</button><button type="button" data-v="1">An</button></div></div><button id="navTxt" class="pri" hidden title="Gleiches Video, gleiche Schnitte – nur der Text wird neu gesetzt">Text ins Video</button><button id="navNext" class="pri">Weiter →</button><button id="newVid" hidden title="Auswahl, Suchen, Song und Video-Ansicht leeren – nichts wird gelöscht">＋ Neues Video</button><button id="exportBtn" class="pri" hidden>An Clip Transfer senden</button></div>
 
 <input type="hidden" id="cut" value="normal"><input type="hidden" id="lookEins" value="y2k"><input type="hidden" id="lookMulti" value="y2k"><input type="hidden" id="lofi" value="leicht">
 

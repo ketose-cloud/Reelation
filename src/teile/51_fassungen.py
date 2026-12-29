@@ -335,6 +335,7 @@ def look_previews(name, bilder=True):
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
+            "zl": m.get("captions") or m.get("captions_aus") or [],
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
             "looks": [{"key": k, "name": LOOK_NAMES.get(k, k), "img": "/lp/" + out[k] if k in out else "",
                        "vid": ("/lp/" + vids[k]) if k in vids else ""} for k in ["orig"] + PICK_LOOKS if k in out or not bilder]}

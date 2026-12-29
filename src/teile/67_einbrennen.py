@@ -126,6 +126,10 @@ def _finish_video(video, captions, capstyle, lofi, seed):
     except Exception:
         pass
     if captions is not None:
+        if captions:
+            m.pop("captions_aus", None)
+        elif m.get("captions"):                          # v3.0: Text ausschalten wirft die Zeilen nicht weg
+            m["captions_aus"] = m["captions"]
         m["captions"] = captions
     if capstyle is not None:
         m["capstyle"] = capstyle
