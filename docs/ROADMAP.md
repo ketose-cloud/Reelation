@@ -758,3 +758,9 @@
 - [x] Sieben kurze Akzente auf Schnitten, im Wechsel und passend zu Helligkeit, Kontrast und Farbe
 - [ ] Auf dem Mac ansehen (Rechenzeit, dezent genug?)
 - [x] „Passend“ kann sie vorschlagen
+
+## v3.0 – neuer Ablauf (2026-12-29)
+- [x] Startseite, vier Ebenen im Ergebnis, Clips behalten, Vorschläge statt Automatik, fertiges Video, Gestaucht = 16:9
+- [ ] Auf dem Mac prüfen: Tempo der Effekt-Vorschauen, Bedienung in WebKit
+- [ ] Fertiges Video: Bildrate des Originals behalten (heute immer 30 Bilder/s, stört bei 60er-Bildschirmaufnahmen)
+- [ ] Behalten bei nur einem Clip oder sehr wenig Material: eine Stelle kann doppelt vorkommen

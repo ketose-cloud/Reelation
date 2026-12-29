@@ -21,7 +21,8 @@ function lookKacheln(r){const g=$('looks');g.innerHTML='';
  r.looks.forEach(l=>{const b=document.createElement('button');b.type='button';b.className='lk'+(l.key===r.look?' on':'');
   b.innerHTML=(l.vid?'<video muted loop autoplay playsinline preload="auto"></video>':'<img alt="">')+'<span></span>';
   const im=b.querySelector('video,img');b.classList.toggle('laedt',!l.img);if(l.vid){im.src=l.vid;im.poster=l.img}else if(l.img)im.src=l.img;im.style.aspectRatio=r.ratio;
-  b.querySelector('span').textContent=l.name+(l.key===r.look?' ✓':'');b.onclick=()=>{if(l.key===r.look||!l.img){lookPrevClose();return}lookPrev(l,b)};g.appendChild(b)});}
+  b.querySelector('span').textContent=l.name+(l.key===r.look?' ✓':'');b.onclick=()=>{r.will=null;if(l.key===r.look)return lookPrevClose();if(!l.img){lookPrevClose();r.will=l.key;b.classList.add('prev');return}lookPrev(l,b)};g.appendChild(b);
+  if(r.will===l.key&&l.img&&EB==='look'){r.will=null;lookPrev(l,b)}});}      // schon angetippt, bevor das Bild da war
 // Angaben zum Video ohne Vorschau-Bilder (Format, Text, Verlauf …), einmal je show()
 const infoHol=f=>api('/api/lookprev?nur=1&file='+encodeURIComponent(f)).catch(()=>({}));
 async function loadLooks(f,info){$('lookBox').hidden=true;$('cutBox').hidden=true;$('txtBox').hidden=true;$('histBox').hidden=true;lookPrevClose();curInfo=null;const r=await(info||infoHol(f))||{};

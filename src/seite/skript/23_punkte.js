@@ -27,24 +27,25 @@ function pkOrdne(P,q){if(q&&q.g==null){for(const x of P.p.filter(x=>x!==q&&x.g==
  P.p.sort((x,y)=>x.m-y.m)}
 function pkFang(P,m,r){let b=null;for(const x of P.F)if(Math.abs(x-m)<=r&&(b===null||Math.abs(x-m)<Math.abs(b-m)))b=x;if(b===null)for(const x of P.beats)if(Math.abs(x-m)<=r*.7&&(b===null||Math.abs(x-m)<Math.abs(b-m)))b=x;return b===null?m:b}
 const pkKopie=P=>JSON.stringify([P.p,P.ziel]);
-function pkMerk(P,s){P.zur.push(s||pkKopie(P));if(P.zur.length>60)P.zur.shift()}
+function pkMerk(P,s){pkKlar(ER,P);P.zur.push(s||pkKopie(P));if(P.zur.length>60)P.zur.shift()}
 function pkZurueck(){const P=ER&&ER.pk;if(!P||!P.zur.length)return;[P.p,P.ziel]=JSON.parse(P.zur.pop());pkSuch(P);pkMal();pkRechne()}
 // welcher Effekt sitzt auf dem Ziel?
 function pkSuch(P){const z=P.ziel;P.sel=!z?-1:z.e?P.p.findIndex(q=>q.e):z.g!=null?P.p.findIndex(q=>q.g===z.g):P.p.findIndex(q=>q.g==null&&!q.e&&Math.abs(q.m-z.m)<=2)}
 async function pkAuf(m){const me=ER;if(!me||me.pkAuf)return;const d=$('wirkSetz'),w=t=>{const x=$('wirkMsg');if(x)x.textContent=t||''};
  if(me.pk){if(!me.pk.zu)return;me.pk.zu=false;pkZeig(true);pkMal();return pkRechne()}
- me.pkAuf=true;$('finMsg').textContent='';w('');if(d){d.disabled=true;d.textContent='Macht auf …'}pkZeig(true);$('pkLeer').textContent='Macht auf …';$('pkLeer').hidden=false;$('pkWahl').hidden=true;$('pkMsg').textContent='';
+ me.pkAuf=true;$('finMsg').textContent='';w('');if(d){d.disabled=true;d.textContent='Macht auf …'}pkZeig(true);$('pkLeer').textContent='Macht auf …';$('pkLeer').hidden=false;$('pkWahl').hidden=true;$('pkMsg').textContent='';$('pkH').textContent='Effekte';['pkX','pkUeber','pkPlus','pkKraft','pkWeg','pkUndo','pkOk','pkX2','pkCol','pkWarum'].forEach(i=>$(i).hidden=true);
  const fertig=e=>{me.pkAuf=false;if(d){d.disabled=false;d.textContent='Effekte öffnen'}if(ER!==me)return;if(e){w(e);if(!d)$('pkLeer').textContent=e;else pkZeig(false)}};
  let r;try{if(me.tausch.size){const e=await tsNehmen();return fertig(e)}const e=await erBrennen(me);if(e)return fertig(e);r=await api('/api/punkte',{file:me.f})}catch(x){r={error:'Das hat nicht geklappt.'}}
  if(ER!==me)return fertig();if(r.error)return fertig(r.error);
- if(r.text)await erLive().catch(()=>false);if(ER!==me)return fertig();if(!await erSwap(me,r.klar+'?t='+Date.now()))return fertig('Die Vorschau lässt sich nicht öffnen.');
- fertig();me.istOhne=true;tsZu();const zu=$('pkBox').hidden;me.pk=Object.assign(r,{sel:-1,ziel:null,film:new Map(),kach:new Map(),ov:new Map(),zur:[],nr:0,zu});me.pk.war=pkStand(me.pk);ev('punkte_auf',{n:r.p.length});if(zu)return pkZu();
+ fertig();tsZu();const zu=$('pkBox').hidden;me.pk=Object.assign(r,{sel:-1,ziel:null,film:new Map(),kach:new Map(),ov:new Map(),zur:[],nr:0,zu});me.pk.war=pkStand(me.pk);ev('punkte_auf',{n:r.p.length});if(zu)return pkZu();
  pkZeig(true);if(m!=null){const q=r.p.find(q=>Math.abs(pkF(q)-m)<=6);if(q)return pkZiel(pkVon(q))}pkMal();pkRechne()}
+// Das fertige Video bleibt stehen, bis die Effekte einzeln da sind oder sich etwas ändert; erst dann liegt die kleine Fassung ohne Effekte darunter
+function pkKlar(me,P){return P.kl||(P.kl=(async()=>{const weg=()=>ER!==me||me.pk!==P;if(P.text)await erLive().catch(()=>false);if(weg())return;const ok=await erSwap(me,P.klar+'?t='+Date.now());if(weg())return;if(!ok){P.kl=null;$('pkMsg').textContent='Die Vorschau lässt sich nicht öffnen.';return}me.istOhne=P.da=true})())}
 const pkVon=q=>q.e?{e:1}:q.g!=null?{g:q.g}:q.m===0?{m:0,a:1}:{m:q.m};
 function pkZeig(an){$('pkBox').hidden=!an;$('post').classList.toggle('punkte',an);$('spiel').classList.toggle('punkte',an);if(an)$('post').scrollTop=0;else $('erShots').querySelectorAll('.pk,.pks,.pkc').forEach(x=>x.remove())}
 // Reiter verlassen: Offenes bleibt gemerkt und läuft weiter über dem Bild
 function pkZu(){const me=ER;if(!me)return;pkZeig(false);const P=me.pk;if(!P)return;P.ziel=null;P.sel=-1;P.nr++;if(pkNeu(me)){P.zu=true;return}
- pkRaus();me.istOhne=false;erSwap(me,erUrl(me.f)).then(ok=>{if(ok&&ER===me&&me.schmutz)erLive({})}).catch(()=>{})}
+ const war=P.kl;pkRaus();if(!war)return;me.istOhne=false;war.then(()=>{if(ER===me&&!me.pk){me.istOhne=false;return erSwap(me,erUrl(me.f))}}).then(ok=>{if(ok&&ER===me&&me.schmutz)erLive({})}).catch(()=>{})}
 function pkRaus(){pkZeig(false);if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
 const pkAb=(P,z)=>Math.max(0,(z.e?P.N-55:(z.g!=null?z.g:z.m)-(z.g!=null?6:24))/30);
 function pkZiel(z){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z){me.v.currentTime=pkAb(P,z);if(!me.still)me.v.play().catch(()=>{})}pkMal();pkRechne()}
@@ -59,7 +60,7 @@ function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.s
 const pkOrt=z=>z.e?'e':z.g!=null?'g'+z.g:'m'+z.m;
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
  P.warte=setTimeout(()=>{const L=q?[q]:[];P.p.forEach(x=>{if(x!==q)L.push(x)});
-  const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr)pkTipp(me,P)});pkKlein(me,P)},P.film.size?160:0);if(!P.zu)pkKacheln()}
+  const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr){if(P.p.length)pkKlar(me,P);pkTipp(me,P)}});pkKlein(me,P)},P.film.size?160:0);if(!P.zu)pkKacheln()}
 function pkKlein(me,P){const z=P.ziel;if(!z)return;if(P.mehr&&!P.kach.has(pkOrt(z))){P.mehr=false;pkKlein(me,P);P.mehr=true}const o=pkOrt(z)+(P.mehr?'+':'');if(P.kach.has(o))return;const K={};P.kach.set(o,K);const m=pkWo(z),T=[[],[],[]],{L,n}=pkArten(P,z);(P.mehr?L.slice(n):L.slice(0,n)).forEach((x,i)=>T[i%3].push({a:x.a,c:x.c}));
  T.forEach(async t=>{for(let i=0;i<t.length;i+=2){if(ER!==me||me.pk!==P||!P.ziel||pkOrt(P.ziel)!==o.replace('+','')){if(P.kach.get(o)===K)P.kach.delete(o);return}
   const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:z.g,ende:!!z.e,arten:t.slice(i,i+2)}).catch(()=>null);t.slice(i,i+2).forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
@@ -68,7 +69,7 @@ function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkK
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}
 // jedes Bild: die Effekte über das Video legen (aufgerufen aus erBild)
 function pkBild(me,t){const P=me.pk,z=P.ziel,q=P.p[P.sel],v=me.v;if(z&&!v.paused&&!me.zieh){const g=z.g!=null,a=z.e?Math.max(0,(P.N-60)/30):Math.max(0,((g?z.g:z.m)-(g?10:30))/30),e=z.e?P.N:g?pkClip(P,z.g)[1]:q?pkB(q):z.m+24,b=Math.min(v.duration-.05,(e+(g?8:18))/30);if(v.currentTime>b||v.currentTime<a-.3)v.currentTime=a}
- const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
+ const an=new Set(P.p.map(pkKey));for(const[k,o]of P.ov){const a=o.f/30,x=t-a,da=P.da&&an.has(k)&&x>=-1e-3&&x<(o.b-o.f)/30-1e-3,w=o.v;if(!da){w.style.visibility='hidden';if(!w.paused)w.pause();if(w.currentTime>.02&&!w.seeking)w.currentTime=0;continue}
   if(Math.abs(w.currentTime-x)>(v.paused?.02:.1)&&!w.seeking)w.currentTime=Math.max(0,Math.min(w.duration-.02||0,x+(v.paused?.005:.03)));if(w.paused!==v.paused)v.paused?w.pause():w.play().catch(()=>{});w.style.visibility=w.readyState>=2?'visible':'hidden'}}
 // ---- Anzeige
 const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:FXCN[q.c]||FXN[q.a]||''};

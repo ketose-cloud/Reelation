@@ -1,4 +1,11 @@
 CHANGELOG = [
+    ("3.0", ["Neuer Ablauf: Vorne wählst du, was du machst, dein Format und ob Text drauf soll. Schnitt, Effekte, Text und Look sind danach getrennt, und was du an einem änderst, lässt die anderen in Ruhe",
+             "Schnitt: Tippe einen Clip an, um ihn zu behalten, zu tauschen oder zu verschieben. „Rest neu mischen“ ändert nur, was du nicht behalten hast, und „Alten Schnitt zurückholen“ macht es rückgängig",
+             "Effekte antippen und setzen: auf einen Übergang, einen ganzen Clip, an den Anfang oder ans Ende, in drei Stärken. Neu zum Setzen: Zoom-Punch, Blitz, Licht-Leck, Reißschwenk, Zoom, Unschärfe und Glitch",
+             "Nichts passiert mehr von selbst: Reelation schlägt höchstens drei schlichte Übergänge vor. Mit „Keine Effekte“ kommt ein sauberer Schnitt",
+             "Fertiges Video, zum Beispiel eine Bildschirmaufnahme: reinziehen, Text und Look drauf, geschnitten wird nichts",
+             "Gestaucht ist jetzt ein 16:9-Video, das du am Ende mit einem Tipp stauchst, mit oder ohne Text",
+             "Das Tempo macht wirklich einen Unterschied: „Ruhig“, „Normal“ und „Schnell“ liegen deutlich weiter auseinander"]),
     ("2.99", ["Song-Stelle: Tippst du irgendwo in die Welle, springt der ganze Kasten dorthin und bleibt gleich lang. Die Länge änderst du nur noch an den Griffen links und rechts",
               "Zurück (⌘Z) klappt bei der Song-Stelle jetzt vom ersten Klick an",
               "Der Drop-Strich ist weg. Er blieb oft einfach vom Song davor stehen und hat auch den Schnitt beeinflusst"]),
