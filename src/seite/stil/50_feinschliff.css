@@ -15,6 +15,7 @@
 .slListe{display:flex;flex-direction:column;gap:2px;margin-top:12px;max-height:clamp(200px,100vh - 400px,560px);overflow:auto;overscroll-behavior:contain}
 .sl{flex:none;display:grid;grid-template-columns:minmax(0,1fr) clamp(90px,16vw,220px) 112px 92px;gap:20px;align-items:center;width:100%;min-height:46px;margin:0;padding:6px 14px;text-align:left;font-weight:400;background:transparent;border-color:transparent}
 .sl b{display:flex;align-items:center;gap:12px;min-width:0}.sl b span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl img{flex:none;width:34px;height:34px;object-fit:cover;border-radius:5px;background:#20243a}
+.sl.ein{padding-left:34px;min-height:40px}.sl.ein b{font-size:14px;font-weight:500}.sl.ein img{width:28px;height:28px}.sl.ein .slB{visibility:hidden}
 .sl:hover{background:rgba(255,255,255,.05)}.sl.on{border-color:var(--acc)}
 .sl b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sl .slN{font-size:14px;white-space:nowrap}.sl .slT{color:var(--mut);font-size:14px;text-align:right;white-space:nowrap}
 .sl .slB{position:relative;height:5px;border-radius:3px;background:#20243a;overflow:hidden}.sl .slB s{position:absolute;top:0;bottom:0;background:#4ade80;border-right:1px solid var(--card);box-sizing:border-box}

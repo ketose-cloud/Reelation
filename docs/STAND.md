@@ -18,6 +18,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Clip tauschen: immer Vorschläge, dazu eigene Clips, die nicht im Video sind; ‹ › blättert, „Übernehmen“ lässt den Clip offen.
 - Offen: auf dem Mac ansehen. Gabriel findet das Tauschen und die Navigation dort noch mühselig.
 
+## Neu in v3.3
+- Song-Auswahl: ein Eintrag je Song (`77_gleich.py`). Clips und andere Dateien werden am Ton erkannt, V2/Remix auch am Namen, es gilt die zuletzt geladene Datei. Textstellen zählen zusammen, Text wandert mit.
+- Von Gabriel erfahren: Stimmen die Gruppen bei seinen Songs? Im Log steht je Treffer „GLEICHER SONG: …“ mit Punkten. Gezählt werden Textstellen, nicht Videos.
+
 ## Neu in v3.2
 - Schnitt: findet Personen, fremde Schnitte im Clip und Wackeln, schneidet nur noch mit klarem Motiv nah ran, „Digicam“ ohne weiße Flächen.
 - Von Gabriel erfahren: Gefällt der Schnitt mit seinen Clips? Ist er ihm ohne die vielen Ranschnitte zu ruhig?
