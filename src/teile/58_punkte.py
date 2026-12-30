@@ -7,8 +7,9 @@ PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 8, 60
 FLUSS_VOR = {"sanft": 7}    # v3.8: so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen (sonst 15)
 PUNKT_GROSS = MIX_GROSS + WIRK_PERSON
-PUNKT_LOCK, KACHEL_LOCK, MASKEN_LOCK = threading.Lock(), threading.Lock(), threading.Lock()
+PUNKT_LOCK = threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
+_OHNE_PERSON = set()        # Vorschauen, in denen ein Personen-Effekt niemanden gefunden hat
 
 
 def punkt_rez(name):
@@ -163,60 +164,11 @@ def punkt_film(name, schluessel, q):
     ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER, WIRK_VER, "echt"]).encode()).hexdigest()[:18])
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]))
-    return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
-
-
-KACHEL_KURZ, KACHEL_N, KACHEL_VOR = 216, 66, 20
-_KACHEL_BILDER, _KACHEL_MASKEN = {}, {}
-
-
-class KachelMasken:
-    """Die Personen-Masken einer Stelle: einmal gerechnet, alle Kacheln der Personen-Effekte nehmen sie (sonst stünde jede eine halbe Minute leer)."""
-
-    def __init__(self, B, key):
-        with MASKEN_LOCK:
-            if key not in _KACHEL_MASKEN:
-                _KACHEL_MASKEN.clear()
-                M, m = [], Matte()
-                for b in B:
-                    x = m(b)
-                    M.append((x, m.cut))
-                _KACHEL_MASKEN[key] = M
-            self.M = _KACHEL_MASKEN[key]
-        self.k, self.cut = 0, False
-        self.leer = max(float(x.mean()) for x, _ in self.M) < .012
-
-    def __call__(self, rgb):
-        x, self.cut = self.M[min(self.k, len(self.M) - 1)]
-        self.k += 1
-        return x if x.shape == rgb.shape[:2] else _fx_resize(x, rgb.shape[1], rgb.shape[0])
-
-
-def _yuv_rgb(d, w, h):
-    np = lazy_import("numpy", ["numpy"])
-    x = np.frombuffer(d, np.uint8).astype(np.float32)
-    n, c = w * h, (w // 2) * (h // 2)
-    y = (x[:n].reshape(h, w) - 16) * 1.164
-    u, v = (np.repeat(np.repeat(x[n + i * c:n + (i + 1) * c].reshape(h // 2, w // 2) - 128, 2, 0), 2, 1) for i in (0, 1))
-    return np.clip(np.stack([y + 1.596 * v, y - .392 * u - .813 * v, y + 2.017 * u], -1), 0, 255).astype(np.uint8)
-
-
-def kachel_bilder(klar, a):
-    """Die Bilder rund um eine Stelle im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
-    np = lazy_import("numpy", ["numpy"])
-    key = (klar, a)
-    with KACHEL_LOCK:
-        if key not in _KACHEL_BILDER:
-            pr = media_probe(klar)
-            w, h = pr[0], pr[1]
-            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-frames:v", str(KACHEL_VOR + KACHEL_N),
-                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-            n = len(r) // (w * h * 3)
-            while len(_KACHEL_BILDER) >= 3:
-                _KACHEL_BILDER.pop(next(iter(_KACHEL_BILDER)))
-            _KACHEL_BILDER[key] = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
-        return _KACHEL_BILDER[key]
+            info = {}
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]), info=info)
+            if info.get("person", 1) < .012:
+                _OHNE_PERSON.add(ziel)
+    return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c"), "ohne": ziel in _OHNE_PERSON}
 
 
 _TIPP = {}
@@ -237,89 +189,27 @@ def punkt_tipp(name, schluessel):
     return _TIPP[key]
 
 
-def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
-    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. Gerechnet wird im Speicher und so groß, dass es aussieht wie im
-    fertigen Video, verkleinert erst am Schluss. v2.98 rechnete gleich klein: Aus dichten Lichtpunkten wurde Geflacker, das es im Video nicht gab (Nachricht 30.12.)."""
-    np = lazy_import("numpy", ["numpy"])
-    pil = lazy_import("PIL.Image", ["pillow"])
-    klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
-    if not os.path.isfile(klar):
-        raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
-    rec, picks = punkt_rez(name)
-    W, H = rec["W"], rec["H"]
-    F, fremd, _, _ = mix_raster(picks, None)
-    m, ganz = max(0, min(F[-1] - 8, int(m or 0))), g is not None
-    a = max(0, F[-1] - KACHEL_N) if ende else max(0, m - (4 if ganz else KACHEL_VOR))
-    B = kachel_bilder(klar, a)
-    n, (h, w) = len(B), B.shape[1:3]
-    q_ = KACHEL_KURZ / float(min(w, h))
-    kw, kh = int(round(w * q_ / 2)) * 2, int(round(h * q_ / 2)) * 2
-    klein = lambda b: pil.fromarray(np.ascontiguousarray(b)).resize((kw, kh), pil.BOX)
-    gross = lambda b: np.asarray(pil.fromarray(b).resize((W, H), pil.BICUBIC))
-    B0 = [klein(b) for b in kachel_bilder(klar, 0)[:12:2]] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
-    takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
-    text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
-    ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
-    start = max(0, n - 40) if ende else min(m - a, n - 1)
-    aus, ohne = {}, []
+# v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
+# (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
+BEISPIEL_VER = 1            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
-    def eine(x):
-        art, c = str(x.get("a")), x.get("c")
-        if art == "mosh":
-            mw, mh = mosh_mass(W, H)
-            if not ende:
-                von_, bis_ = max(1, m - 15), min(a + n, min([f for f in fremd if f > m] + [F[-1]]), m + 42)
-                if m not in fremd or von_ <= a or bis_ - m < 8:
-                    return None
-                f_ = MoshFluss(klar, ab, von_, m, bis_, [m] + [f for f in F if m < f < bis_] + [bis_], w, h, mw, mh, ("30", 30.0), 30, False)
-                L = [klein(b) for b in B]
-                for k in range(von_ - a, bis_ - a):
-                    d = f_.read(w * h * 3 // 2)
-                    if len(d) < w * h * 3 // 2:
-                        break
-                    if k % 2 == 0:
-                        L[k] = klein(_yuv_rgb(d, w, h))
-                f_.kill()
-                f_.wait()
-                return L[::2]
-            st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
-            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d:flags=area,format=rgb24" % (kw, kh), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
-            M = np.frombuffer(r[:len(r) // (kw * kh * 3) * kw * kh * 3], np.uint8).reshape(-1, kh, kw, 3)
-            return [klein(B[k]) if k < start or k - start >= len(M) else pil.fromarray(M[k - start]) for k in range(0, n, 2)] + B0
-        wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
-        if not wahl:
-            return None
-        n_ = min(len(B), start + 44)
-        von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
-        glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
-        mk = KachelMasken(B[von:n_], (klar, a, von)) if wahl[0] in WIRK_PERSON else None
-        if mk and mk.leer:
-            return "leer"
-        echt = wahl[0] in WIRK_ECHT or wahl[1] in WIRK_ECHT
-        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n_ - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""), masken=mk)
-        L = [klein(B[k]) for k in range(0, von, 2)]
-        with ThreadPoolExecutor(3) as ex:                 # gemalt wird nebeneinander, vor() braucht die Reihenfolge und jedes Bild
-            T = []
-            for k in range(von, n_):
-                b = gross(B[k]) if echt else B[k]
-                z = W_.vor(b)
-                if k % 2 == 0:
-                    T.append(ex.submit(lambda b, z, k: klein(W_.bild(b, z, k)), b, z, k - von))
-            L += [t.result() for t in T]
-        return L + B0
 
-    for x in (arten if isinstance(arten, list) else [])[:20]:
-        if not isinstance(x, dict):
-            continue
-        try:
-            L = eine(x)
-        except Exception as e:  # noqa
-            logline("KACHEL %s: %s" % (x, str(e)[-200:]))
-            L = None
-        if L == "leer":
-            ohne.append(x.get("a"))
-        elif L:
-            P, q = L, io.BytesIO()
-            P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
-            aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
-    return {"img": aus, "ohne": ohne}
+def beispiel_bild(name):
+    """Pfad zum Beispielbild eines Effekts, beim ersten Mal geladen, oder None (dann steht nur der Name da)."""
+    name = re.sub(r"[^a-z0-9]", "", name)
+    d = os.path.join(HOME, "beispiele", str(BEISPIEL_VER))
+    ziel, rel = os.path.join(d, name + ".webp"), "beispiele/%s.webp" % name
+    lokal = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), rel)      # beim Entwickeln gleich vom Ordner daneben
+    if os.path.isfile(lokal):
+        return lokal
+    if os.path.isfile(ziel):
+        return ziel
+    os.makedirs(d, exist_ok=True)
+    teil = "%s.%s" % (ziel, uuid.uuid4().hex[:8])
+    try:
+        download("https://raw.githubusercontent.com/ketose-cloud/Reelation/main/%s?v=%d" % (rel, BEISPIEL_VER), teil)
+        os.replace(teil, ziel)
+        return ziel
+    except OSError as e:
+        logline("Beispielbild %s nicht ladbar: %r" % (name, e))
+        return None

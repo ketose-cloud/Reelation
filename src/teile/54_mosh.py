@@ -376,12 +376,13 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None, masken=None):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None, masken=None, info=None):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
     nur = (von, bis): schreibt nur diese Bilder, ohne Ton (Vorschau eines Punkts). echt = Maße des fertigen Videos: Die Vorschau rechnet darin und
-    verkleinert erst danach, sonst sehen Punkte, Zeichen und Blöcke anders aus als im Ergebnis."""
+    verkleinert erst danach, sonst sehen Punkte, Zeichen und Blöcke anders aus als im Ergebnis.
+    info = dict: bekommt bei Personen-Effekten „person“ = größter Anteil der Person am Bild."""
     pr = media_probe(src)
     W, H = pr[0], pr[1]
     eW, eH = echt or (W, H)
@@ -453,6 +454,8 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             if p:
                 p.wait()
     os.replace(tmp, dst)
+    if info is not None and getattr(getattr(dek, "w", None), "matte", None):
+        info["person"] = dek.w.person
     if nur:
         return n - nur[0]
     logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),

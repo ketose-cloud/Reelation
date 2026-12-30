@@ -160,6 +160,7 @@ class Wirkung:
         self.text = re.sub(r"\s+", " ", text or "").strip().upper()
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = (masken or Matte(say)) if art in WIRK_PERSON else None
+        self.person = 0.0
         self.war, self.pal, self.k = [], None, 0              # für die Personen-Effekte aus dem Mini: Masken der letzten 0,8 s, Farben, Bildnummer
         self.z = None
         self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft, ende, hin, look) if art == "akzente" else None
@@ -183,9 +184,12 @@ class Wirkung:
         if self.akz:
             return self.akz.mitte(rgb)
         if self.art == "gravur":
-            return self.matte(rgb)
+            m = self.matte(rgb)
+            self.person = max(self.person, float(m.mean()))
+            return m
         if self.matte:                                       # v3.8: Leuchten, Glitzer, Wärmebild, Nachzieher, Strahlen – dieselbe Rechnung wie im Mini (fx_video)
             m = self.matte(rgb)
+            self.person = max(self.person, float(m.mean()))
             if self.matte.cut:
                 self.war, self.pal = [], None
             self.war = (self.war + [m])[-6 * FX_EGAP:]
