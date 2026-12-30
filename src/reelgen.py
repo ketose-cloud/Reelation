@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.15"
+VERSION = "3.16"
 
 
 CHANGELOG = [
+    ("3.16", ["Schnittstudio räumt auf: Sobald du fürs nächste Video den ersten neuen Clip reinziehst, gehen die großen Import-Kopien der alten Projekte in den Papierkorb. Deine Originale und fertigen Videos bleiben, Effekte, Text und Look kannst du dort weiter ändern",
+              "„Neues Video“ leert jetzt auch das Schnittstudio. Mit „↺ Letztes Video“ holst du die Clips zurück, solange du noch nichts Neues geladen hast"]),
     ("3.15", ["Schnittstudio: Einzelne Szenen näher ranholen. Tippe ein Stück in der Timeline an, zieh es im Bild mit zwei Fingern größer und schieb es hin. Geht auch mit ＋ im Bild oder dem Regler rechts",
               "Der große Zuschnitt vom ganzen Clip bleibt dabei, wie er ist. Text, Effekte und Masken passen sich an"]),
     ("3.14", ["Schnittstudio: Nach dem Bauen kannst du jetzt auf jeden Schnitt Übergänge und Effekte legen und den Look wechseln, wie bei den anderen Videos. Deine Masken bleiben drin",
@@ -8090,7 +8092,8 @@ def look_previews(name, bilder=True):
         with ThreadPoolExecutor(4) as ex:
             list(ex.map(one, ["orig"] + PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "schnitt": bool((rec["o"].get("fertig") or {}).get("schnitt")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "schnitt": bool((rec["o"].get("fertig") or {}).get("schnitt")),
+            "clips": sorted({p["roh"][0] for p in rec.get("picks") or [] if p.get("roh")}), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "zl": m.get("captions") or m.get("captions_aus") or [],
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
@@ -18626,6 +18629,55 @@ def cleanup_files(say=None):
     return res
 
 
+def noch_gebraucht():
+    """Dateien, auf die Rezepte lebender Videos zeigen (auch gesendete der letzten Tage): Clips und Song."""
+    need, vids = set(), {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
+    for f in vids | {n for t, n in sent_videos() if time.time() - t < KEEP_DAYS * 86400}:
+        rec = load_json(recipe_path(rec_name(f)), None) or {}
+        song = (rec.get("o") or {}).get("song") or {}
+        for p in [s_.get("path") for s_ in rec.get("sources") or []] + [song.get("path")]:
+            if p:
+                need.add(os.path.abspath(p))
+        if song.get("id"):
+            need.add(os.path.abspath(os.path.join(SONGS, os.path.basename(str(song["id"])))))
+    return need
+
+
+def aufnahmen_weg(behalten):
+    """v3.16 („sobald man das nächste Video anfängt, dann irgendwie wieder löscht“): Arbeitskopien früherer Schnittstudio-Projekte in den Papierkorb.
+    Nur was wirklich im Schnittstudio lag (dort entsteht der Filmstreifen), nie das aktuelle Projekt und nichts, was ein vorhandenes Video noch braucht.
+    Originale kennt diese Funktion gar nicht. Der Songtext bleibt: Er hängt am Dateinamen und ist beim nächsten Laden wieder da."""
+    bleibt = {os.path.basename(str(x)) for x in behalten or [] if x}
+    if not any(os.path.isfile(os.path.join(SONGS, x)) for x in bleibt):
+        return {"weg": [], "frei": 0}                    # ohne aktuelles Projekt nie aufräumen
+    if any(j.state == "running" for j in JOBS.values()):
+        return {"weg": [], "frei": 0, "warten": 1}
+    need, weg, frei = noch_gebraucht(), [], 0
+    for f in sorted(os.listdir(SONGS)):
+        sid = f[:-5]
+        rec = os.path.join(SONGS, sid)
+        if not f.endswith(".json") or f.endswith((".beats.json", ".ton.json")) or sid in bleibt or not os.path.isfile(rec) \
+                or os.path.abspath(rec) in need or not load_json(rec + ".json", {}).get("mini") \
+                or not (os.path.isfile(rec + ".strip2.jpg") or os.path.isfile(rec + ".strip.jpg")):
+            continue
+        b = to_trash(rec)
+        if not b:
+            continue
+        weg.append(sid)
+        frei += b
+        if os.path.isfile(rec + ".stimme.wav"):          # von dir geladene Gesangsspur: auch nur in den Papierkorb
+            frei += to_trash(rec + ".stimme.wav")
+        for e in (".json", ".thumb.jpg", ".strip.jpg", ".strip2.jpg", ".preview.wav", ".ton.json", ".beats.json"):
+            try:
+                frei += os.path.getsize(rec + e)
+                os.remove(rec + e)
+            except OSError:
+                pass
+    if weg:
+        logline("AUFGERÄUMT: %d alte Import-Kopien vom Schnittstudio in den Papierkorb, %.2f GB: %s" % (len(weg), frei / 1e9, ", ".join(weg)))
+    return {"weg": weg, "frei": frei}
+
+
 def sent_videos(limit=40):
     """v2.19: Gesendete Videos (im iCloud-Ordner), die hier gebaut wurden (es gibt ein Rezept) – neueste zuerst.
     Bericht 10.12.: „da sind die letzten Videos nicht drin“ – gesendete lagen nicht mehr in videos/ und fehlten im Verlauf."""
@@ -21441,7 +21493,7 @@ function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  stand();sel.clear();upd();closeModal();ergLeer();
- if(typeof song!=='undefined'&&song)$('sClear').onclick();fvReset();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
+ if(typeof song!=='undefined'&&song)$('sClear').onclick();fvReset();if(RECS.length)recNeu();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
  goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}
@@ -21771,7 +21823,7 @@ document.addEventListener('keydown',e=>{const P=ER&&ER.pk;if(!P||P.zu||STEP!=='r
    tut, was zur offenen Ebene gehört. Neu rechnen passiert an Ort und Stelle: das Video bleibt stehen, die Stelle auch. */
 let EB='schnitt',ebVon='';
 // v3.13: Video aus dem Schnittstudio, der Schnitt dazu ist noch offen → „Schnitt“ führt dorthin zurück
-const ebStudio=()=>!!(curInfo&&curInfo.schnitt&&TAB==='mini'&&RECF);
+const ebStudio=()=>!!(curInfo&&curInfo.schnitt&&TAB==='mini'&&RECF&&(curInfo.clips||[]).some(id=>RECS.some(s=>s.id===id)));
 const ebDa=k=>k==='text'?!$('txtBox').hidden||!$('recap').hidden||!!(curInfo&&curInfo.looks&&curInfo.looks.length):k==='schnitt'&&curInfo&&curInfo.ganz?ebStudio():!$('post').classList.contains('tech')&&(k==='look'||!!(curInfo&&curInfo.looks&&curInfo.looks.length));
 function ebZeig(){$('post').dataset.eb=EB;document.querySelectorAll('#ebTabs button').forEach(b=>{const an=b.dataset.e===EB;b.classList.toggle('on',an);b.setAttribute('aria-selected',an);b.hidden=!ebDa(b.dataset.e)})}
 // aufgerufen, wenn die Angaben zum Video da sind (nach jedem show())
@@ -21946,13 +21998,22 @@ async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLI
 function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
  Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
  x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
-async function loadRec(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+async function loadRec(f,wo,nurTon){recLaedt++;try{const neu=TAB==='mini'&&!RECS.length,j=await loadRecJ(f,wo,nurTon);if(neu&&j&&j.id)recPutzen(3000);return j}finally{recLaedt--}}
+async function loadRecJ(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
  const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!nurTon&&!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
  try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
  if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';if(!nurTon)await useRec(j,f.name);recLib();return j}
 async function loadRecs(fs){for(const f of fs)await loadRec(f)}
+// v3.16 – „sobald man das nächste Video anfängt, dann irgendwie wieder löscht“: Mit dem ersten frisch geladenen Clip eines neuen Projekts gehen die
+// Arbeitskopien der alten in den Papierkorb. RECDA = alles, was in DIESEM Projekt schon da war (auch rausgenommen – ⌘Z holt es zurück). Aus „Frühere …“ oder
+// „Letztes Video“ geöffnet zählt nicht als neu, sonst wären beim Wiederholen die übrigen Clips des Projekts weg.
+const RECDA=new Set();let recLaedt=0,recPutzT=0;
+function recPutzen(ms){clearTimeout(recPutzT);recPutzT=setTimeout(async()=>{if(!RECS.length)return;if(recLaedt||jobRun)return recPutzen(5000);
+ const s=standHolen(),b=[...RECDA,...RECS.map(x=>x.id),song&&song.id,FV&&FV.id,s&&s.fv&&s.fv.id,...Object.values(fvAlt).map(x=>x&&x.song&&x.song.id)].filter(Boolean);
+ let r;try{r=await api('/api/aufnahmen_weg',{behalten:[...new Set(b)]})}catch(e){return}if(r.warten)return recPutzen(10000);if(!r.weg||!r.weg.length)return;
+ r.weg.forEach(id=>RECALL.delete(id));await recLib();try{songListe()}catch(e){}if(!$('recMsg').textContent)recMsg('Alte Import-Kopien im Papierkorb · '+(r.frei/1e9>=.1?(r.frei/1e9).toFixed(1).replace('.',',')+' GB':Math.max(1,Math.round(r.frei/1e6))+' MB'))},ms)}
 // v2.47 – Schnittplatz als echte Timeline (Bericht 22.12.: „muss funktionieren wie bei Premiere: schneiden, Stelle rausnehmen, das Video läuft
 // weiter, Teile nach vorne ziehen, wieder einfügen, länger/kürzer – und warum ist da ein ausgegrauter Bereich?“).
 // Das GANZE Video liegt auf V1 (RECE = Stücke {a,b,fx} in Video-Zeit, immer lückenlos: Löschen → der Rest rückt nach und läuft weiter).
@@ -21965,7 +22026,7 @@ const recUrl=id=>'/song/'+encodeURIComponent(id);
 // Clip dazu. Der erste legt die Timeline an, jeder weitere wartet in der Leiste – was davon in den Schnitt kommt, suchst du selbst aus
 async function useRec(j,name){const g=j.neu&&RECALL.get(j.id);if(g){g.mm=null;if(RECS.includes(g)){await recMasse(g).catch(()=>{});recLayout();mmLade(g)}else g.dur=0}      // v3.14: die Arbeitskopie ist jetzt volles 4K
  let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
- S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);
+ S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);RECDA.add(S.id);
  if(erst){recClear();recOffen=false;MM.aus=false;RECF=S;$('recDrop').hidden=true;$('recStage').hidden=false;const v=$('recVid');v.src=recUrl(S.id);v.dataset.q=S.id;$('recVid2').src=v.src;$('recVid2').dataset.q=S.id;$('recVid2').style.opacity=0}
  recKlips();ev('mini_rec',{name:S.name,n:RECS.length});
  try{if(!S.dur)await recMasse(S)}catch(e){recWeg(S,true);recMsg('„'+S.name+'“ lässt sich nicht lesen');return null}
@@ -21982,7 +22043,7 @@ function recWeg(S,still){if(!still&&ownSound()&&S.id===song.id){recMsg('Aus dies
  if(RECS.length===1){recNeu();return}const haupt=!i,weg=x=>(x.q||RECS[0].id)===S.id;const E=RECE.filter(x=>!weg(x)),V=RECV.filter(x=>!weg(x)),X=RECX.filter(x=>!weg(x));RECS.splice(i,1);RECE=E;RECV=V;RECX=X;recSel=null;
  if(RECF===S)RECF=RECS[0];if(haupt)recKey='';mmStart();cropAlle();if(!RECE.length){recEdited=false;recDefault()}recLayout();if(haupt)recSetup();if(!still)recChanged('Clip entfernt',S.name);recKlips();recMerken();recShowTl(recT)}
 // alles raus, von vorn
-function recNeu(){recStop();RECS=[];RECF=null;recOffen=false;recClear();MM.an=false;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');$('recDrop').hidden=false;$('recStage').hidden=true;$('recWait').textContent='ProRes, 4K, iPhone';recKlips();recInfo();recMerken();renderStepper();prevBox()}
+function recNeu(){recStop();RECS=[];RECDA.clear();clearTimeout(recPutzT);RECF=null;recOffen=false;recClear();MM.an=false;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');$('recDrop').hidden=false;$('recStage').hidden=true;$('recWait').textContent='ProRes, 4K, iPhone';recKlips();recInfo();recMerken();recLastUI();renderStepper();prevBox()}
 // Merken: Clips, Stellen und der Schnitt – „Letztes Video“ holt alles zurück
 let recMT=0;function recMerken(){clearTimeout(recMT);recMT=setTimeout(()=>{if(!RECS.length)return;try{const D=UDOM.rec;localStorage.setItem('recLast',JSON.stringify({id:RECS[0].id,name:RECS[0].name,clips:RECS.map(s=>({id:s.id,name:s.name,prep:s.prep,crop:s.crop})),X:RECX.filter(x=>x.p),key:D.key(),snap:recEdited?D.snap():null}))}catch(e){}},400)}
 let recWieder=null;async function recHol(r){const L=(r.clips&&r.clips.length?r.clips:[r]).filter(c=>RECLIB.some(x=>x.id===c.id));if(!L.length)return;recWieder=L.length===(r.clips||[r]).length?r:null;for(const c of L)await useRec(c,c.name);
@@ -22374,8 +22435,8 @@ async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den T
  if(TAB==='mini'){if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true}await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
 // Clip aus der Liste. Im Mini kommt auch das Bild mit: Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu.
 // In „Video + Text“ und „Squash“ zählt nur der Ton, die Bilder kommen dort aus den Clips
-async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
-$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon(j,f.name)};
+async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p)){recNeu();await recAsSong(j,name);if(j.neuGeladen)recPutzen(3000);return}await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon({...j,neuGeladen:1},f.name)};
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();
@@ -25473,6 +25534,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Es läuft gerade etwas – danach nochmal."})
             r = cleanup_files()
             self.send_json(dict(r, **storage_info()))
+        elif u.path == "/api/aufnahmen_weg":
+            self.send_json(aufnahmen_weg(b.get("behalten")))
         elif u.path == "/api/quit":
             logline("BEENDET über den Knopf")
             self.send_json({"ok": True})

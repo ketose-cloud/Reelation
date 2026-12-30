@@ -59,8 +59,8 @@ async function recAsSong(j,name){const w=$('songWait');w.textContent='Hole den T
  if(TAB==='mini'){if(!RECS.some(s=>s.id===j.id))await useRec(j,name);OWNSND=true}await useSong({id:r.id,preview:r.preview},name);ev('own_sound',{name});}
 // Clip aus der Liste. Im Mini kommt auch das Bild mit: Liegt schon ein unbearbeiteter anderer Clip da, ersetzt er ihn, sonst kommt er dazu.
 // In „Video + Text“ und „Squash“ zählt nur der Ton, die Bilder kommen dort aus den Clips
-async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p))recNeu();await recAsSong(j,name)}
-$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon(j,f.name)};
+async function tonVon(j,name){if(TAB==='mini'&&RECS.length&&!RECS.some(s=>s.id===j.id)&&!recEdited&&!RECX.some(x=>x.p)){recNeu();await recAsSong(j,name);if(j.neuGeladen)recPutzen(3000);return}await recAsSong(j,name)}
+$('fRecA').onchange=async e=>{const el=e.target,f=el.files[0];if(!f)return;el.value='';stopSong();const j=await loadRec(f,$('songWait'),true);if(j&&j.id)tonVon({...j,neuGeladen:1},f.name)};
 // Mit Ton aus dem Video gehört der Text zur Video-Zeit: jede Zeile wandert dorthin, wo ihre Stelle in der Timeline liegt
 // (erste Stelle, falls doppelt); Zeilen in rausgenommenen Stellen fallen weg. Mit Song bleibt der Text, wie er ist.
 function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recStarts();

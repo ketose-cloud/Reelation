@@ -138,7 +138,7 @@ function resetAll(){if(finding)findCancel();if(cur&&$('go').disabled)return;ev('
  try{if(STEP==='text'&&typeof memSave==='function')memSave(true)}catch(e){}
  pools={};more={};pg={};pos={};allMode={};loading={};IDEAS={};$('terms').value='';$('typeIdeas').innerHTML='';drawRows();ownPool();$('ownMsg').textContent=ownHint();
  stand();sel.clear();upd();closeModal();ergLeer();
- if(typeof song!=='undefined'&&song)$('sClear').onclick();fvReset();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
+ if(typeof song!=='undefined'&&song)$('sClear').onclick();fvReset();if(RECS.length)recNeu();CAPS=[];WORDS=[];capsFor='';$('lyrics').value='';try{capsUI()}catch(e){}
  goStep('format');weiterUI()}
 $('newVid').onclick=resetAll;
 function closeModal(){$('modal').hidden=true;freeIn($('mBody'));$('mBody').innerHTML='';modalClip=null}

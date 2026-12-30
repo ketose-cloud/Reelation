@@ -13,13 +13,22 @@ async function recLib(){try{RECLIB=await api('/api/songs?mini=1')}catch(e){RECLI
 function upXhr(url,f,hdr,onp){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST',url);x.setRequestHeader('X-RG-Token',TOKEN);
  Object.entries(hdr).forEach(([k,v])=>x.setRequestHeader(k,v));x.upload.onprogress=e=>{if(e.lengthComputable)onp(e.loaded/e.total)};x.upload.onload=()=>onp(1);
  x.onload=()=>{try{res(JSON.parse(x.responseText))}catch(e){rej(e)}};x.onerror=()=>rej(new Error('Netz'));x.send(f)})}
-async function loadRec(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
+async function loadRec(f,wo,nurTon){recLaedt++;try{const neu=TAB==='mini'&&!RECS.length,j=await loadRecJ(f,wo,nurTon);if(neu&&j&&j.id)recPutzen(3000);return j}finally{recLaedt--}}
+async function loadRecJ(f,wo,nurTon){const w=wo||(RECS.length?$('recLadt'):$('recWait')),mb=f.size/1e6,big=mb>400||/\.mov$/i.test(f.name);let j;
  const sz=mb>1000?(mb/1000).toFixed(1)+' GB':Math.round(mb)+' MB';if(!nurTon&&!RECS.length){$('recDrop').hidden=false;$('recStage').hidden=true}w.textContent='Lade „'+f.name+'“ ('+sz+') …';
  try{j=await upXhr('/api/song',f,{'X-Filename':encodeURIComponent(f.name),'X-Mini':'1'},p=>{w.textContent=p<1?'Lade „'+f.name+'“ ('+sz+') … '+Math.round(p*100)+' %':
    big?'Bereite vor: ProRes/4K wird in eine schnelle Arbeitskopie umgewandelt … kann 1–2 Minuten dauern':'Bereite vor …'})}
  catch(e){w.textContent='Hochladen hat nicht geklappt. Läuft das Programm noch?';return}
  if(j.error){w.textContent=j.error;return}w.textContent=w===$('recWait')?'ProRes, 4K, iPhone':'';if(!nurTon)await useRec(j,f.name);recLib();return j}
 async function loadRecs(fs){for(const f of fs)await loadRec(f)}
+// v3.16 – „sobald man das nächste Video anfängt, dann irgendwie wieder löscht“: Mit dem ersten frisch geladenen Clip eines neuen Projekts gehen die
+// Arbeitskopien der alten in den Papierkorb. RECDA = alles, was in DIESEM Projekt schon da war (auch rausgenommen – ⌘Z holt es zurück). Aus „Frühere …“ oder
+// „Letztes Video“ geöffnet zählt nicht als neu, sonst wären beim Wiederholen die übrigen Clips des Projekts weg.
+const RECDA=new Set();let recLaedt=0,recPutzT=0;
+function recPutzen(ms){clearTimeout(recPutzT);recPutzT=setTimeout(async()=>{if(!RECS.length)return;if(recLaedt||jobRun)return recPutzen(5000);
+ const s=standHolen(),b=[...RECDA,...RECS.map(x=>x.id),song&&song.id,FV&&FV.id,s&&s.fv&&s.fv.id,...Object.values(fvAlt).map(x=>x&&x.song&&x.song.id)].filter(Boolean);
+ let r;try{r=await api('/api/aufnahmen_weg',{behalten:[...new Set(b)]})}catch(e){return}if(r.warten)return recPutzen(10000);if(!r.weg||!r.weg.length)return;
+ r.weg.forEach(id=>RECALL.delete(id));await recLib();try{songListe()}catch(e){}if(!$('recMsg').textContent)recMsg('Alte Import-Kopien im Papierkorb · '+(r.frei/1e9>=.1?(r.frei/1e9).toFixed(1).replace('.',',')+' GB':Math.max(1,Math.round(r.frei/1e6))+' MB'))},ms)}
 // v2.47 – Schnittplatz als echte Timeline (Bericht 22.12.: „muss funktionieren wie bei Premiere: schneiden, Stelle rausnehmen, das Video läuft
 // weiter, Teile nach vorne ziehen, wieder einfügen, länger/kürzer – und warum ist da ein ausgegrauter Bereich?“).
 // Das GANZE Video liegt auf V1 (RECE = Stücke {a,b,fx} in Video-Zeit, immer lückenlos: Löschen → der Rest rückt nach und läuft weiter).
@@ -32,7 +41,7 @@ const recUrl=id=>'/song/'+encodeURIComponent(id);
 // Clip dazu. Der erste legt die Timeline an, jeder weitere wartet in der Leiste – was davon in den Schnitt kommt, suchst du selbst aus
 async function useRec(j,name){const g=j.neu&&RECALL.get(j.id);if(g){g.mm=null;if(RECS.includes(g)){await recMasse(g).catch(()=>{});recLayout();mmLade(g)}else g.dur=0}      // v3.14: die Arbeitskopie ist jetzt volles 4K
  let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
- S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);
+ S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);RECDA.add(S.id);
  if(erst){recClear();recOffen=false;MM.aus=false;RECF=S;$('recDrop').hidden=true;$('recStage').hidden=false;const v=$('recVid');v.src=recUrl(S.id);v.dataset.q=S.id;$('recVid2').src=v.src;$('recVid2').dataset.q=S.id;$('recVid2').style.opacity=0}
  recKlips();ev('mini_rec',{name:S.name,n:RECS.length});
  try{if(!S.dur)await recMasse(S)}catch(e){recWeg(S,true);recMsg('„'+S.name+'“ lässt sich nicht lesen');return null}
@@ -49,7 +58,7 @@ function recWeg(S,still){if(!still&&ownSound()&&S.id===song.id){recMsg('Aus dies
  if(RECS.length===1){recNeu();return}const haupt=!i,weg=x=>(x.q||RECS[0].id)===S.id;const E=RECE.filter(x=>!weg(x)),V=RECV.filter(x=>!weg(x)),X=RECX.filter(x=>!weg(x));RECS.splice(i,1);RECE=E;RECV=V;RECX=X;recSel=null;
  if(RECF===S)RECF=RECS[0];if(haupt)recKey='';mmStart();cropAlle();if(!RECE.length){recEdited=false;recDefault()}recLayout();if(haupt)recSetup();if(!still)recChanged('Clip entfernt',S.name);recKlips();recMerken();recShowTl(recT)}
 // alles raus, von vorn
-function recNeu(){recStop();RECS=[];RECF=null;recOffen=false;recClear();MM.an=false;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');$('recDrop').hidden=false;$('recStage').hidden=true;$('recWait').textContent='ProRes, 4K, iPhone';recKlips();recInfo();recMerken();renderStepper();prevBox()}
+function recNeu(){recStop();RECS=[];RECDA.clear();clearTimeout(recPutzT);RECF=null;recOffen=false;recClear();MM.an=false;MM.plan=null;MM.sig='';MM.mk=null;MM.tx=null;$('recBox').classList.remove('mot');$('recDrop').hidden=false;$('recStage').hidden=true;$('recWait').textContent='ProRes, 4K, iPhone';recKlips();recInfo();recMerken();recLastUI();renderStepper();prevBox()}
 // Merken: Clips, Stellen und der Schnitt – „Letztes Video“ holt alles zurück
 let recMT=0;function recMerken(){clearTimeout(recMT);recMT=setTimeout(()=>{if(!RECS.length)return;try{const D=UDOM.rec;localStorage.setItem('recLast',JSON.stringify({id:RECS[0].id,name:RECS[0].name,clips:RECS.map(s=>({id:s.id,name:s.name,prep:s.prep,crop:s.crop})),X:RECX.filter(x=>x.p),key:D.key(),snap:recEdited?D.snap():null}))}catch(e){}},400)}
 let recWieder=null;async function recHol(r){const L=(r.clips&&r.clips.length?r.clips:[r]).filter(c=>RECLIB.some(x=>x.id===c.id));if(!L.length)return;recWieder=L.length===(r.clips||[r]).length?r:null;for(const c of L)await useRec(c,c.name);

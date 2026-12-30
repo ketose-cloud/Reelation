@@ -102,6 +102,55 @@ def cleanup_files(say=None):
     return res
 
 
+def noch_gebraucht():
+    """Dateien, auf die Rezepte lebender Videos zeigen (auch gesendete der letzten Tage): Clips und Song."""
+    need, vids = set(), {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
+    for f in vids | {n for t, n in sent_videos() if time.time() - t < KEEP_DAYS * 86400}:
+        rec = load_json(recipe_path(rec_name(f)), None) or {}
+        song = (rec.get("o") or {}).get("song") or {}
+        for p in [s_.get("path") for s_ in rec.get("sources") or []] + [song.get("path")]:
+            if p:
+                need.add(os.path.abspath(p))
+        if song.get("id"):
+            need.add(os.path.abspath(os.path.join(SONGS, os.path.basename(str(song["id"])))))
+    return need
+
+
+def aufnahmen_weg(behalten):
+    """v3.16 („sobald man das nächste Video anfängt, dann irgendwie wieder löscht“): Arbeitskopien früherer Schnittstudio-Projekte in den Papierkorb.
+    Nur was wirklich im Schnittstudio lag (dort entsteht der Filmstreifen), nie das aktuelle Projekt und nichts, was ein vorhandenes Video noch braucht.
+    Originale kennt diese Funktion gar nicht. Der Songtext bleibt: Er hängt am Dateinamen und ist beim nächsten Laden wieder da."""
+    bleibt = {os.path.basename(str(x)) for x in behalten or [] if x}
+    if not any(os.path.isfile(os.path.join(SONGS, x)) for x in bleibt):
+        return {"weg": [], "frei": 0}                    # ohne aktuelles Projekt nie aufräumen
+    if any(j.state == "running" for j in JOBS.values()):
+        return {"weg": [], "frei": 0, "warten": 1}
+    need, weg, frei = noch_gebraucht(), [], 0
+    for f in sorted(os.listdir(SONGS)):
+        sid = f[:-5]
+        rec = os.path.join(SONGS, sid)
+        if not f.endswith(".json") or f.endswith((".beats.json", ".ton.json")) or sid in bleibt or not os.path.isfile(rec) \
+                or os.path.abspath(rec) in need or not load_json(rec + ".json", {}).get("mini") \
+                or not (os.path.isfile(rec + ".strip2.jpg") or os.path.isfile(rec + ".strip.jpg")):
+            continue
+        b = to_trash(rec)
+        if not b:
+            continue
+        weg.append(sid)
+        frei += b
+        if os.path.isfile(rec + ".stimme.wav"):          # von dir geladene Gesangsspur: auch nur in den Papierkorb
+            frei += to_trash(rec + ".stimme.wav")
+        for e in (".json", ".thumb.jpg", ".strip.jpg", ".strip2.jpg", ".preview.wav", ".ton.json", ".beats.json"):
+            try:
+                frei += os.path.getsize(rec + e)
+                os.remove(rec + e)
+            except OSError:
+                pass
+    if weg:
+        logline("AUFGERÄUMT: %d alte Import-Kopien vom Schnittstudio in den Papierkorb, %.2f GB: %s" % (len(weg), frei / 1e9, ", ".join(weg)))
+    return {"weg": weg, "frei": frei}
+
+
 def sent_videos(limit=40):
     """v2.19: Gesendete Videos (im iCloud-Ordner), die hier gebaut wurden (es gibt ein Rezept) – neueste zuerst.
     Bericht 10.12.: „da sind die letzten Videos nicht drin“ – gesendete lagen nicht mehr in videos/ und fehlten im Verlauf."""

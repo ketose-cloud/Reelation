@@ -1,9 +1,9 @@
-# Stand 30.12.2026 – v3.15
+# Stand 30.12.2026 – v3.16
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.15 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.16 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -12,9 +12,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
+## Neu in v3.16
+- Schnittstudio: Mit dem ersten neuen Clip im nächsten Projekt gehen die Import-Kopien der alten in den Papierkorb (`aufnahmen_weg()`, `recPutzen()`). „Neues Video“ leert auch das Schnittstudio.
+- Papierkorb leeren muss Gabriel selbst, erst dann ist der Platz frei.
+
 ## Neu in v3.15
 - Schnittstudio: einzelne Szenen näher ranholen, direkt im Bild (`36_naeher.js`, Stück.n = {z, x, y}).
-- Offen: große Import-Kopien wegräumen, sobald das nächste Video anfängt. Gabriel ist gefragt, ob der alte Schnitt dabei verloren gehen darf.
 - Von Gabriel erfahren: Geht das Ziehen mit zwei Fingern auf seinem Trackpad, und reichen 3-fach?
 
 ## Neu in v3.14

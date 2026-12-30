@@ -844,6 +844,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "Es läuft gerade etwas – danach nochmal."})
             r = cleanup_files()
             self.send_json(dict(r, **storage_info()))
+        elif u.path == "/api/aufnahmen_weg":
+            self.send_json(aufnahmen_weg(b.get("behalten")))
         elif u.path == "/api/quit":
             logline("BEENDET über den Knopf")
             self.send_json({"ok": True})
