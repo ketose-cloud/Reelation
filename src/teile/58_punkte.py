@@ -6,7 +6,7 @@
 PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 8, 60
 FLUSS_VOR = {"sanft": 7}    # v3.8: so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen (sonst 15)
-PUNKT_GROSS = MIX_GROSS + WIRK_PERSON
+PUNKT_GROSS = MIX_GROSS + WIRK_PERSON + ("zeit",)
 PUNKT_LOCK = threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
 _OHNE_PERSON = set()        # Vorschauen, in denen ein Personen-Effekt niemanden gefunden hat
@@ -191,7 +191,7 @@ def punkt_tipp(name, schluessel):
 
 # v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
 # (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
-BEISPIEL_VER = 1            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
+BEISPIEL_VER = 2            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
 
 def beispiel_bild(name):

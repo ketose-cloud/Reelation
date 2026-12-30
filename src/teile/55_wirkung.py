@@ -11,12 +11,14 @@
 # Gerechnet wird nur hier: „Video + Text“ setzt die Bilder ins fertige Video, der Mini-Schnittplatz bekommt sie wie Datamosh als kleine Videodatei.
 WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
-              "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente"}
+              "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente",
+              "chrom": "Chrom", "zeit": "Zeit", "klone": "Klone"}
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
+               "chrom": ("perle", "silber", "gold", "rot"), "zeit": ("alles",), "klone": ("bunt", "szene", "rot", "weiss"),      # v3.12: 55_szene.py
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
-WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur")      # brauchen eine Person im Bild
+WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur", "chrom", "klone")      # brauchen eine Person im Bild
 WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre", "partikel", "strahlen", "gravur")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
@@ -183,6 +185,8 @@ class Wirkung:
         np = lazy_import("numpy", ["numpy"])
         if self.akz:
             return self.akz.mitte(rgb)
+        if self.art in SZENE:
+            return SZENE[self.art][0](self, rgb)
         if self.art == "gravur":
             m = self.matte(rgb)
             self.person = max(self.person, float(m.mean()))
@@ -216,6 +220,9 @@ class Wirkung:
     def mal(self, rgb, x, k):
         np = lazy_import("numpy", ["numpy"])
         img = rgb.astype(np.float32) / 255.0
+        if self.art in SZENE:
+            y = np.clip(SZENE[self.art][1](self, img, x, k), 0, 1)
+            return img * .5 + y * .5 if self.sanft and self.art == "chrom" else y
         y = fx_frame(img, x[0], self.art, np.random.default_rng(7000 + k), k, x[1] if self.art == "echo" else None, self.farbe, x[2]) if self.art in FX_COLS else getattr(self, "_" + self.art)(img, x, k)
         if self.sanft and self.art != "brechung":             # das gefilmte Bild scheint durch
             y = img * .5 + np.clip(y, 0, 1) * .5

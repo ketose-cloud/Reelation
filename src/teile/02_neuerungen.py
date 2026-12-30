@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("3.12", ["Drei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
+              "Chrom: Die Person wird flüssiges Metall. Klone: Auf jedem Schlag bleibt ein Ausschnitt von ihr stehen und rückt nach außen",
+              "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),
     ("3.11", ["Effekte setzen rechnet viel weniger: Die kleinen Vorschauen sind jetzt feste Beispiele, die einfach laufen. Erst der Effekt, den du antippst, wird auf deinem Clip gerechnet",
               "Alle Effekt-Vorschauen sind sofort da, statt nacheinander aufzutauchen"]),
     ("3.10", ["Ein Effekt auf einem Clip lässt sich teilen: „1. Hälfte“, „2. Hälfte“ oder unten in der Leiste an seinen Rändern ziehen. Er rastet auf dem Takt ein",
