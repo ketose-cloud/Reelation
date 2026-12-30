@@ -93,7 +93,7 @@ def eine(a):
         raise SystemExit("%s: Bilder fehlen" % a)
     B = [Image.fromarray(b) for b in bilder(voll)[::2]]
     ziel = os.path.join(arg.ziel, a + ".webp")
-    B[0].save(ziel, "WEBP", save_all=True, append_images=B[1:], duration=67, loop=0, quality=55, method=6)
+    B[0].save(ziel, "WEBP", save_all=True, append_images=B[1:], duration=67, loop=0, quality=82, method=6)
     print("%-10s %3d Bilder %4d KB" % (a, len(B), os.path.getsize(ziel) // 1024), flush=True)
     return a, B
 
