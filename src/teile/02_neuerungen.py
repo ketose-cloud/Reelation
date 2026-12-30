@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.6", ["Datamosh blendet am Ende nicht mehr weich über. Es läuft bis zum nächsten Schnitt, dann ist das Bild sofort sauber",
+             "Effekte setzen: Die kleinen Bilder und die Vorschau zeigen jetzt genau das, was nachher im Video ist. Lichtpunkte, Riss und Zeichen sahen vorher anders aus"]),
     ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
     ("3.4", ["Startseite repariert: kein kaputtes Bild mehr, nichts läuft mehr unten in die Leiste",

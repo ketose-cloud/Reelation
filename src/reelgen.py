@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.5"
+VERSION = "3.6"
 
 
 CHANGELOG = [
+    ("3.6", ["Datamosh blendet am Ende nicht mehr weich über. Es läuft bis zum nächsten Schnitt, dann ist das Bild sofort sauber",
+             "Effekte setzen: Die kleinen Bilder und die Vorschau zeigen jetzt genau das, was nachher im Video ist. Lichtpunkte, Riss und Zeichen sahen vorher anders aus"]),
     ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
              "Text-Stil „Sternchen“: Die Zeilen stehen dichter untereinander"]),
     ("3.4", ["Startseite repariert: kein kaputtes Bild mehr, nichts läuft mehr unten in die Leiste",
@@ -8754,9 +8756,10 @@ MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts g
 MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt", "mix": "Mix"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
-MOSH_VER = 4                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_VER = 5                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 MOSH_ZEICHNEN = 12          # v2.94: so viele Bilder lang zeichnet sich das neue Motiv ins alte Bild
-MOSH_HEILEN = 16            # so viele Bilder lang geht es danach weich ins saubere Bild über (endet es auf einem Schnitt: gar nicht)
+# Am Ende springt es hart ins saubere Bild, wie bei echtem Datamosh, wenn das nächste ganze Bild kommt. Klötze (v2.94: „hässlich, pixelig“) und eine weiche
+# Überblendung (v2.98: „wieder so komische Fades“) sind beide durchgefallen – nicht wieder einbauen.
 MOSH_KRAFT = {"sanft": 24, "krass": 37}      # v2.98: je gröber die neue Szene gespeichert ist, desto länger bleiben die alten Farben stehen (sonst 30)
 MOSH_X264 = ("ref=1:bframes=0:keyint=infinite:scenecut=0:weightp=0:threads=1:slices=1:sliced-threads=0:mbtree=0:rc-lookahead=0:"
              "me=umh:subme=7:merange=48:partitions=all")          # jedes Bild baut nur auf dem Bild direkt davor auf → Bilder lassen sich umhängen
@@ -8873,7 +8876,7 @@ def mosh_strom(basis, szenen, art, w, h, fps=30.0, malen=False, grob=30):
         still = sum(reg) / max(1, len(reg)) < MOSH_STILL
         vf = (vf + "," if vf else "") + "hqdn3d=3:2:5:4"      # Korn weg: sonst hält der Encoder Rauschen für Bewegung und das Bild wird schmutzig
         if still and malen:                               # v2.94: Kamera fährt zurück und kommt genau im sauberen Bild an, dann passt am Ende alles aufeinander
-            e = max(8, min(n - MOSH_HEILEN, int(1.4 * fps)))
+            e = max(8, min(n - 16, int(1.4 * fps)))
             vf += (",scale=%d:%d,setsar=1,zoompan=z='1+0.24*pow(max(0,1-on/%d),1.4)':d=1:x='(iw-iw/zoom)*(0.5%s0.3*sin(on/%d*3))':y='(ih-ih/zoom)*0.45':s=%dx%d:fps=%.4f"
                    % (w * 2, h * 2, e, "-+"[k % 2], e, w, h, fps))
         elif still:                                       # steht fast still → es gibt nichts, was schieben könnte: eine Kamera schwankt mit,
@@ -8916,36 +8919,6 @@ def mosh_dekoder(strom, W, H, fps_txt="30"):
     return p
 
 
-class MoshHeilen:
-    """Hört Datamosh mitten in einer Einstellung auf, läuft es weich ins saubere Bild aus – zuerst da, wo im neuen Bild etwas ist.
-    v2.94 tauschte dafür Klötze aus; Nachricht 28.12.: „ein ganz hässlicher, pixeliger Übergangseffekt, der es wieder kaputt macht“."""
-
-    def __init__(self, W, H, n):
-        self.W, self.H, self.n, self.rang = W, H, n, None
-
-    def __call__(self, zer, klar, k):
-        """k = 0 … n−1; beide Bilder yuv420p als Bytes."""
-        np = lazy_import("numpy", ["numpy"])
-        W, H = self.W, self.H
-        a, b = np.frombuffer(zer, np.uint8), np.frombuffer(klar, np.uint8)
-        if self.rang is None:
-            w, h = max(16, W // 24), max(16, H // 24)
-            y = _fx_resize(b[:W * H].reshape(H, W)[::4, ::4].astype(np.float32), w, h)
-            d = np.abs(y - _w_weich(y, 2))
-            z = .6 * (1 - np.argsort(np.argsort(_w_weich(d, 2).ravel())).reshape(h, w) / float(h * w)) + .4 * _w_feld(h, w, 4, 4, W + H)
-            z = _w_weich(z.astype(np.float32), 2)
-            z = _fx_resize((z - z.min()) / max(1e-3, float(z.max() - z.min())), W // 2, H // 2)
-            self.rang = np.repeat(np.repeat(z, 2, 0), 2, 1), z
-        t = (k + 1.0) / (self.n + 1) * 1.6
-        aus = []
-        for von, form, z in ((0, (H, W), self.rang[0]), (W * H, (H // 2, W // 2), self.rang[1]), (W * H * 5 // 4, (H // 2, W // 2), self.rang[1])):
-            m = np.clip((t - z) / .6, 0, 1)
-            m = m * m * (3 - 2 * m)
-            x, y = (q[von:von + form[0] * form[1]].reshape(form).astype(np.float32) for q in (a, b))
-            aus.append((x + (y - x) * m + .5).astype(np.uint8).tobytes())
-        return b"".join(aus)
-
-
 def mosh_rueck(src, n):
     """Die ersten Bilder eines Videos rückwärts als kleine Datei: Läuft das Ende darüber aus, kommt es genau beim Anfang an → Pfad."""
     ziel = os.path.join(TMP, "rueck_%s.mp4" % hashlib.sha1(json.dumps([os.path.abspath(src), os.path.getmtime(src), os.path.getsize(src), n]).encode()).hexdigest()[:16])
@@ -8957,21 +8930,17 @@ def mosh_rueck(src, n):
 
 
 class MoshSchleife:
-    """Datamosh am Ende: Der Anfang des Videos malt sich in das letzte Bild und wird sauber, dann springt die Schleife nicht. Benutzt wie ein Dekoder."""
+    """Datamosh am Ende: Der Anfang des Videos malt sich in das letzte Bild, mit dem ersten Bild der Schleife ist es sauber. Benutzt wie ein Dekoder."""
 
     def __init__(self, src, basis, n, W, H, w, h, fps, grob):
         r = ["-i", mosh_rueck(src, n)]
         self.dek = mosh_dekoder(mosh_strom((basis, ""), [(r, "", n)], "malen", w, h, fps[1], malen=True, grob=grob), W, H, fps[0])
         self.rd = subprocess.Popen([FFMPEG, "-v", "error"] + r + ["-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
-        z = min(MOSH_HEILEN + 4, n // 2)
-        self.k, self.ab, self.heil, self.stdout = 0, n - z, MoshHeilen(W, H, z - 1), self
+        self.stdout = self
 
     def read(self, gr):
         a, b = self.dek.stdout.read(gr), self.rd.stdout.read(gr)
-        k, self.k = self.k, self.k + 1
-        if len(a) < gr or len(b) < gr:
-            return b
-        return a if k < self.ab else b if k - self.ab >= self.heil.n else self.heil(a, b, k - self.ab)
+        return a if len(a) == gr else b
 
     def poll(self):
         return None
@@ -9002,25 +8971,28 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look=""):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
-    nur = (von, bis): schreibt nur diese Bilder, ohne Ton (Vorschau eines Punkts)."""
+    nur = (von, bis): schreibt nur diese Bilder, ohne Ton (Vorschau eines Punkts). echt = Maße des fertigen Videos: Die Vorschau rechnet darin und
+    verkleinert erst danach, sonst sehen Punkte, Zeichen und Blöcke anders aus als im Ergebnis."""
     pr = media_probe(src)
     W, H = pr[0], pr[1]
-    w, h = mosh_mass(W, H)
+    eW, eH = echt or (W, H)
+    w, h = mosh_mass(eW, eH)
     gr = W * H * 3 // 2
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / fps[1]), "-i", src]
-    ev, heil, farbe = {}, {}, farb_angaben(src)
+    ev, farbe = {}, farb_angaben(src)
     for k, (a, b, art, gz) in enumerate(ereignisse):
         glas = None
         if art[0] == "brechung":                          # v2.75: das Glas ist der Clip davor, sonst eine Stelle weit weg im Video
             von, n_ = (max(0, a - 90), min(90, a)) if a >= 15 else ((a + b) // 2, 90)
             glas = (ab(von), "trim=end_frame=%d" % n_)
         if not isinstance(art, str):                      # v2.73: Riss, Lichtpunkte, Zeichen, Gravur
-            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz: WirkBilder(ab(a), "", b - a, W, H, fps[0], Wirkung(art[0], art[1], W, H, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a, kraft=art[2] if len(art) > 2 else "",
-                                                                                                             ende="ende" in art, hin=-1 if "links" in art else 1, look=look), farbe))
+            gw, gh = (eW, eH) if art[0] in WIRK_ECHT or art[1] in WIRK_ECHT else (W, H)
+            ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz, gw=gw, gh=gh: WirkBilder(ab(a), "", b - a, gw, gh, fps[0], Wirkung(art[0], art[1], gw, gh, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a, kraft=art[2] if len(art) > 2 else "",
+                                                                                                             ende="ende" in art, hin=-1 if "links" in art else 1, look=look), farbe, (W, H)))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
         art, _, kraft = art.partition(":")
@@ -9028,9 +9000,6 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             ev[a] = (b, lambda a=a, b=b, kraft=kraft: MoshSchleife(src, ab(a - 1), b - a, W, H, w, h, fps, MOSH_KRAFT.get(kraft, 30)))
             say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
             continue
-        if art == "malen" and b not in gz:                # endet es auf einem Schnitt, ist der Schnitt selbst der sauberste Schluss
-            z = min(MOSH_HEILEN, (b - a) // 3)
-            heil[a] = (b - z, MoshHeilen(W, H, z))
         basis = a - 1 if a > 0 else 0
         strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1], malen=art == "malen" or malen and art != "ziehen", grob=MOSH_KRAFT.get(kraft, 30))
         ev[a] = (b, lambda strom=strom: mosh_dekoder(strom, W, H, fps[0]))
@@ -9042,7 +9011,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
                           ["-i", "-"] + ([] if nur else ["-i", src]) + (["-filter_complex", ";".join(fc), "-map", cur] if fc else ["-map", "0:v", "-vf", "setsar=1"] if nur else ["-map", "0:v"]) +
                           ([] if nur else ["-map", "1:a?", "-c:a", "copy"]) + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19" if nur else "18", "-pix_fmt", "yuv420p", "-r", fps[0]]
                           + farbe + ["-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
-    n, bis, dek, fehlt, hl = nur[0] if nur else 0, -1, None, 0, None
+    n, bis, dek, fehlt = nur[0] if nur else 0, -1, None, 0
     try:
         while True:
             x = rd.stdout.read(gr)
@@ -9052,12 +9021,11 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
                 if dek:
                     dek.kill()
                 bis = ev[n][0]
-                hl = heil.get(n)
                 dek = ev.pop(n)[1]()
             if n < bis:
                 y = dek.stdout.read(gr)
                 if len(y) == gr:
-                    x = hl[1](y, x, n - hl[0]) if hl and n >= hl[0] else y
+                    x = y
                 else:
                     fehlt += 1
             wr.stdin.write(x)
@@ -9341,6 +9309,7 @@ WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene",
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
@@ -9841,13 +9810,13 @@ def wirk_text(caps):
 class WirkBilder:
     """Rechnet n Bilder und gibt sie als yuv420p über stdout – benutzt wie der Dekoder in mosh_video()/mosh_stueck()."""
 
-    def __init__(self, ein, vf, n, W, H, fps_txt, w, farben):
+    def __init__(self, ein, vf, n, W, H, fps_txt, w, farben, aus=None):
         self.w, self.n, self.gr, self.halt = w, n, W * H * 3, False
         self.rd = subprocess.Popen([FFMPEG, "-v", "error"] + ein + ["-an", "-vf", (vf + "," if vf else "") + "scale=%d:%d:flags=lanczos,setsar=1" % (W, H), "-frames:v", str(n),
                                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
         m7 = "bt709" if "bt709" in farben else "bt601"
         self.wr = subprocess.Popen([FFMPEG, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", fps_txt, "-i", "-", "-vf",
-                                    "scale=out_color_matrix=%s:out_range=%s,format=yuv420p" % (m7, "pc" if "pc" in farben else "tv"), "-f", "rawvideo", "-"],
+                                    ("scale=%d:%d:flags=area," % aus if aus and aus != (W, H) else "") + "scale=out_color_matrix=%s:out_range=%s,format=yuv420p" % (m7, "pc" if "pc" in farben else "tv"), "-f", "rawvideo", "-"],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.stdout, self.form, self.fehler = self.wr.stdout, (H, W, 3), None
         threading.Thread(target=self.lauf, daemon=True).start()
@@ -10107,7 +10076,8 @@ class Akzente:
     def mitte(self, rgb):
         """Schwerpunkt dessen, was auffällt (Kanten, Bewegung) – da greift der Zug an. Läuft der Reihe nach."""
         np = lazy_import("numpy", ["numpy"])
-        a = _fx_resize(rgb[::4, ::4].astype(np.float32) / 255.0, 96, max(16, round(96 * self.H / self.W)))
+        from PIL import Image                                   # gemittelt, nicht jeder 4. Bildpunkt: sonst greift er in der Vorschau woanders an als im Video
+        a = np.asarray(Image.fromarray(np.ascontiguousarray(rgb)).resize((96, max(16, round(96 * self.H / self.W))), Image.BOX), np.float32) / 255.0
         y = _fx_luma(a)
         h, w = y.shape
         neu = self.alt is None or float(np.abs(y - self.alt).mean()) > .09
@@ -11009,10 +10979,10 @@ def punkt_film(name, schluessel, q):
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     grid = punkt_grid(rec, picks)
     takt = [x * 30 for x in (grid or {}).get("beats") or []]
-    ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER]).encode()).hexdigest()[:18])
+    ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER, WIRK_VER, "echt"]).encode()).hexdigest()[:18])
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""))
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]))
     return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
 
 
@@ -11021,18 +10991,17 @@ _KACHEL_BILDER = {}
 
 
 def kachel_bilder(klar, a):
-    """Die Bilder rund um eine Stelle, klein im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
+    """Die Bilder rund um eine Stelle im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
     np = lazy_import("numpy", ["numpy"])
     key = (klar, a)
     with KACHEL_LOCK:
         if key not in _KACHEL_BILDER:
             pr = media_probe(klar)
-            k = KACHEL_KURZ / float(min(pr[0], pr[1]))
-            w, h = int(round(pr[0] * k / 2)) * 2, int(round(pr[1] * k / 2)) * 2
-            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-vf", "scale=%d:%d:flags=area" % (w, h), "-frames:v", str(KACHEL_VOR + KACHEL_N),
+            w, h = pr[0], pr[1]
+            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-frames:v", str(KACHEL_VOR + KACHEL_N),
                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
             n = len(r) // (w * h * 3)
-            while len(_KACHEL_BILDER) >= 6:
+            while len(_KACHEL_BILDER) >= 3:
                 _KACHEL_BILDER.pop(next(iter(_KACHEL_BILDER)))
             _KACHEL_BILDER[key] = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
         return _KACHEL_BILDER[key]
@@ -11057,19 +11026,25 @@ def punkt_tipp(name, schluessel):
 
 
 def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
-    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.98: Vorher war jede Kachel ein eigenes Video in voller
-    Vorschau-Größe, auf dem Mac standen nach Sekunden noch 12 von 14 leer. Hier wird klein und direkt im Speicher gerechnet."""
+    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. Gerechnet wird im Speicher und so groß, dass es aussieht wie im
+    fertigen Video, verkleinert erst am Schluss. v2.98 rechnete gleich klein: Aus dichten Lichtpunkten wurde Geflacker, das es im Video nicht gab (Nachricht 30.12.)."""
     np = lazy_import("numpy", ["numpy"])
+    pil = lazy_import("PIL.Image", ["pillow"])
     klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
     if not os.path.isfile(klar):
         raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
     rec, picks = punkt_rez(name)
+    W, H = rec["W"], rec["H"]
     F, fremd, _, _ = mix_raster(picks, None)
     m, ganz = max(0, min(F[-1] - 8, int(m or 0))), g is not None
     a = max(0, F[-1] - KACHEL_N) if ende else max(0, m - (4 if ganz else KACHEL_VOR))
     B = kachel_bilder(klar, a)
     n, (h, w) = len(B), B.shape[1:3]
-    B0 = kachel_bilder(klar, 0)[:12] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
+    q_ = KACHEL_KURZ / float(min(w, h))
+    kw, kh = int(round(w * q_ / 2)) * 2, int(round(h * q_ / 2)) * 2
+    klein = lambda b: pil.fromarray(np.ascontiguousarray(b)).resize((kw, kh), pil.BOX)
+    gross = lambda b: np.asarray(pil.fromarray(b).resize((W, H), pil.BICUBIC))
+    B0 = [klein(b) for b in kachel_bilder(klar, 0)[:12:2]] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
     takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
@@ -11079,38 +11054,32 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
     def eine(x):
         art, c = str(x.get("a")), x.get("c")
         if art == "mosh":
-            mw, mh = mosh_mass(w, h)
+            mw, mh = mosh_mass(W, H)
             if ende:
-                x_ = MoshSchleife(klar, ab(a + start - 1), n - start, w, h, mw, mh, ("30", 30.0), 30)
-                try:
-                    M = [np.frombuffer(x_.read(w * h * 3 // 2), np.uint8) for _ in range(n - start)]
-                finally:
-                    x_.kill()
-                pil_ = lazy_import("PIL.Image", ["pillow"])
-                q = [np.asarray(pil_.merge("YCbCr", [pil_.fromarray(z).resize((w, h)) for z in (y[:w * h].reshape(h, w), y[w * h:w * h * 5 // 4].reshape(h // 2, w // 2), y[w * h * 5 // 4:].reshape(h // 2, w // 2))]).convert("RGB")) for y in M if len(y)]
-                return [B[k] if k < start or k - start >= len(q) else q[k - start] for k in range(0, n, 2)] + list(B0[::2])
-            st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
-            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d,format=rgb24" % (w, h), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
-            M = np.frombuffer(r[:len(r) // (w * h * 3) * w * h * 3], np.uint8).reshape(-1, h, w, 3)
-            return [B[k] if k < start or k - start >= len(M) else M[k - start] for k in range(0, n, 2)]
+                st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
+            else:
+                st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
+            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d:flags=area,format=rgb24" % (kw, kh), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
+            M = np.frombuffer(r[:len(r) // (kw * kh * 3) * kw * kh * 3], np.uint8).reshape(-1, kh, kw, 3)
+            return [klein(B[k]) if k < start or k - start >= len(M) else pil.fromarray(M[k - start]) for k in range(0, n, 2)] + B0
         wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
         if not wahl:
             return None
         von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
         glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
-        W_ = Wirkung(wahl[0], wahl[1], w, h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
-        L = []
-        for k in range(n):
-            if k < von:
+        echt = wahl[0] in WIRK_ECHT or wahl[1] in WIRK_ECHT
+        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
+        L = [klein(B[k]) for k in range(0, von, 2)]
+        with ThreadPoolExecutor(3) as ex:                 # gemalt wird nebeneinander, vor() braucht die Reihenfolge und jedes Bild
+            T = []
+            for k in range(von, n):
+                b = gross(B[k]) if echt else B[k]
+                z = W_.vor(b)
                 if k % 2 == 0:
-                    L.append(B[k])
-                continue
-            z = W_.vor(B[k])                              # merkt sich die Bilder davor, deshalb jedes; gemalt nur jedes zweite
-            if k % 2 == 0:
-                L.append(W_.bild(B[k], z, k - von))
-        return L + list(B0[::2])
+                    T.append(ex.submit(lambda b, z, k: klein(W_.bild(b, z, k)), b, z, k - von))
+            L += [t.result() for t in T]
+        return L + B0
 
-    pil = lazy_import("PIL.Image", ["pillow"])
     for x in (arten if isinstance(arten, list) else [])[:20]:
         if not isinstance(x, dict):
             continue
@@ -11120,7 +11089,7 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
             logline("KACHEL %s: %s" % (x, str(e)[-200:]))
             L = None
         if L:
-            P, q = [pil.fromarray(np.ascontiguousarray(b)) for b in L], io.BytesIO()
+            P, q = L, io.BytesIO()
             P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
             aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
     return {"img": aus}
@@ -21059,8 +21028,8 @@ const pkStand=P=>JSON.stringify([...P.p].sort((x,y)=>x.m-y.m).map(pkPack)),pkNeu
 function pkDazu(){const me=ER;if(!me||!pkNeu(me))return{};const p=me.pk.p.map(pkPack);return p.length?{mosh:'mix',wirk:{p}}:{mosh:'aus'}}
 // ein Clip = alles zwischen zwei Schnitten zu einem anderen Clip
 function pkClip(P,m){const G=[0,...P.fremd,P.N];let i=0;while(i<G.length-2&&m>=G[i+1])i++;return[G[i],G[i+1]]}
-// wie lange ein großer Effekt an einem Schnitt dauert: Datamosh bis zum nächsten Schnitt, sonst bis zu einem Schlag nach etwa anderthalb Sekunden
-function pkLang(P,m,a,c){if(a==='akzente'){const x=P.arten.find(x=>x.a===a&&x.c===c);return x?x.l:20}const bis=P.fremd.find(x=>x>m+8)||P.N;if(a==='mosh'&&bis-m<=80)return bis-m;
+// wie lange ein großer Effekt an einem Schnitt dauert: Datamosh immer bis zu einem Schnitt (mittendrin aufhören sieht man), sonst bis zu einem Schlag nach etwa anderthalb Sekunden
+function pkLang(P,m,a,c){if(a==='akzente'){const x=P.arten.find(x=>x.a===a&&x.c===c);return x?x.l:20}const bis=P.fremd.find(x=>x>m+8)||P.N;if(a==='mosh'){const s=[...P.F,P.N].find(x=>x>=m+36&&x<=bis)||bis;if(s-m<=165)return s-m}
  const z=a==='mosh'?60:45,x=[...P.beats,...P.F,P.N].filter(b=>b>=m+26&&b<=m+z+21&&b<=bis),e=x.length?x.reduce((p,b)=>Math.abs(b-m-z)<Math.abs(p-m-z)?b:p):Math.min(bis,m+z);return Math.max(8,(P.N-e<10?P.N:e)-m)}
 // q kommt neu dazu oder hat sich geändert: Nachbarn machen Platz
 function pkOrdne(P,q){if(q&&q.g==null){for(const x of P.p.filter(x=>x!==q&&x.g==null).sort((x,y)=>x.m-y.m)){if(pkB(x)<=pkF(q)||pkF(x)>=pkB(q))continue;let weg;
@@ -21104,9 +21073,9 @@ const pkOrt=z=>z.e?'e':z.g!=null?'g'+z.g:'m'+z.m;
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
  P.warte=setTimeout(()=>{const L=q?[q]:[];P.p.forEach(x=>{if(x!==q)L.push(x)});
   const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr){if(P.p.length)pkKlar(me,P);pkTipp(me,P)}});pkKlein(me,P)},P.film.size?160:0);if(!P.zu)pkKacheln()}
-function pkKlein(me,P){const z=P.ziel;if(!z)return;if(P.mehr&&!P.kach.has(pkOrt(z))){P.mehr=false;pkKlein(me,P);P.mehr=true}const o=pkOrt(z)+(P.mehr?'+':'');if(P.kach.has(o))return;const K={};P.kach.set(o,K);const m=pkWo(z),T=[[],[],[]],{L,n}=pkArten(P,z);(P.mehr?L.slice(n):L.slice(0,n)).forEach((x,i)=>T[i%3].push({a:x.a,c:x.c}));
- T.forEach(async t=>{for(let i=0;i<t.length;i+=2){if(ER!==me||me.pk!==P||!P.ziel||pkOrt(P.ziel)!==o.replace('+','')){if(P.kach.get(o)===K)P.kach.delete(o);return}
-  const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:z.g,ende:!!z.e,arten:t.slice(i,i+2)}).catch(()=>null);t.slice(i,i+2).forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
+function pkKlein(me,P){const z=P.ziel;if(!z)return;if(P.mehr&&!P.kach.has(pkOrt(z))){P.mehr=false;pkKlein(me,P);P.mehr=true}const o=pkOrt(z)+(P.mehr?'+':'');if(P.kach.has(o))return;const K={};P.kach.set(o,K);const m=pkWo(z),{L,n}=pkArten(P,z),S=x=>x.a!=='akzente'||x.c==='roehre',A=(P.mehr?L.slice(n):L.slice(0,n)).map(x=>({a:x.a,c:x.c})),T=[...A.filter(x=>!S(x)),...A.filter(S)];      // die schnellen zuerst, dann stehen die meisten gleich da
+ [0,1,2].forEach(async()=>{while(T.length){const t=T.splice(0,S(T[0])||!T[1]||S(T[1])?1:2);if(ER!==me||me.pk!==P||!P.ziel||pkOrt(P.ziel)!==o.replace('+','')){if(P.kach.get(o)===K)P.kach.delete(o);return}
+  const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:z.g,ende:!!z.e,arten:t}).catch(()=>null);t.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
 function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkKey(q),f=P.film.get(alt),o=P.war===pkStand(P);q.c=r.c;P.film.set(pkKey(q),f);if(o)P.war=pkStand(P);if(!P.zu)pkMal()}
  const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load();
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}

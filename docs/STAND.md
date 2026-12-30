@@ -1,9 +1,9 @@
-# Stand 29.12.2026 – v3.5
+# Stand 30.12.2026 – v3.6
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.5 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.6 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Startseite „Was machst du?“: Video (Clips zusammenschneiden oder fertiges Video, jedes Format, mit oder ohne Text), Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v3.6
+- Datamosh endet auf einem Schnitt und ohne Überblendung. Effekt-Kacheln und Vorschau rechnen groß genug und sehen deshalb aus wie das fertige Video.
+- Von Gabriel erfahren: Passt das Ende vom Datamosh jetzt, und kommen die Vorschauen auf dem Mac schnell genug?
 
 ## Neu in v3.5
 - Text im Hochformat: Abstand zu den Knöpfen der Apps (Schablonen von Gabriel), bleibt mittig. „Sternchen“ dichter.
@@ -61,7 +65,7 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 
 ## Neu in v2.94
 - Knopf „Mix“ (`57_mix.py`): je 9 s höchstens ein großer Effekt (jeder nur einmal), dazwischen Akzente, dazwischen sauberes Bild. Nochmal tippen = andere Idee. Ersetzt „Passend“; alte Videos damit bleiben, wie sie sind. Einzelne Effekte sind eingeklappt.
-- Datamosh neu (`mosh_strom(malen=True)`, `MoshHeilen`) und je Stelle vorher klein zur Probe gerechnet (`mosh_probe()`).
+- Datamosh neu (`mosh_strom(malen=True)`) und je Stelle vorher klein zur Probe gerechnet (`mosh_probe()`).
 - Von ihm erfahren: passt die Auswahl an seinen Clips? Im Log steht „MIX n: …“ mit den Punktzahlen.
 
 ## Neu in v2.93

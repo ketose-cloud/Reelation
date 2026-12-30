@@ -153,10 +153,10 @@ def punkt_film(name, schluessel, q):
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     grid = punkt_grid(rec, picks)
     takt = [x * 30 for x in (grid or {}).get("beats") or []]
-    ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER]).encode()).hexdigest()[:18])
+    ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER, WIRK_VER, "echt"]).encode()).hexdigest()[:18])
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""))
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]))
     return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
 
 
@@ -165,18 +165,17 @@ _KACHEL_BILDER = {}
 
 
 def kachel_bilder(klar, a):
-    """Die Bilder rund um eine Stelle, klein im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
+    """Die Bilder rund um eine Stelle im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
     np = lazy_import("numpy", ["numpy"])
     key = (klar, a)
     with KACHEL_LOCK:
         if key not in _KACHEL_BILDER:
             pr = media_probe(klar)
-            k = KACHEL_KURZ / float(min(pr[0], pr[1]))
-            w, h = int(round(pr[0] * k / 2)) * 2, int(round(pr[1] * k / 2)) * 2
-            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-vf", "scale=%d:%d:flags=area" % (w, h), "-frames:v", str(KACHEL_VOR + KACHEL_N),
+            w, h = pr[0], pr[1]
+            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-frames:v", str(KACHEL_VOR + KACHEL_N),
                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
             n = len(r) // (w * h * 3)
-            while len(_KACHEL_BILDER) >= 6:
+            while len(_KACHEL_BILDER) >= 3:
                 _KACHEL_BILDER.pop(next(iter(_KACHEL_BILDER)))
             _KACHEL_BILDER[key] = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
         return _KACHEL_BILDER[key]
@@ -201,19 +200,25 @@ def punkt_tipp(name, schluessel):
 
 
 def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
-    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. v2.98: Vorher war jede Kachel ein eigenes Video in voller
-    Vorschau-Größe, auf dem Mac standen nach Sekunden noch 12 von 14 leer. Hier wird klein und direkt im Speicher gerechnet."""
+    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. Gerechnet wird im Speicher und so groß, dass es aussieht wie im
+    fertigen Video, verkleinert erst am Schluss. v2.98 rechnete gleich klein: Aus dichten Lichtpunkten wurde Geflacker, das es im Video nicht gab (Nachricht 30.12.)."""
     np = lazy_import("numpy", ["numpy"])
+    pil = lazy_import("PIL.Image", ["pillow"])
     klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
     if not os.path.isfile(klar):
         raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
     rec, picks = punkt_rez(name)
+    W, H = rec["W"], rec["H"]
     F, fremd, _, _ = mix_raster(picks, None)
     m, ganz = max(0, min(F[-1] - 8, int(m or 0))), g is not None
     a = max(0, F[-1] - KACHEL_N) if ende else max(0, m - (4 if ganz else KACHEL_VOR))
     B = kachel_bilder(klar, a)
     n, (h, w) = len(B), B.shape[1:3]
-    B0 = kachel_bilder(klar, 0)[:12] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
+    q_ = KACHEL_KURZ / float(min(w, h))
+    kw, kh = int(round(w * q_ / 2)) * 2, int(round(h * q_ / 2)) * 2
+    klein = lambda b: pil.fromarray(np.ascontiguousarray(b)).resize((kw, kh), pil.BOX)
+    gross = lambda b: np.asarray(pil.fromarray(b).resize((W, H), pil.BICUBIC))
+    B0 = [klein(b) for b in kachel_bilder(klar, 0)[:12:2]] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
     takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
@@ -223,38 +228,32 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
     def eine(x):
         art, c = str(x.get("a")), x.get("c")
         if art == "mosh":
-            mw, mh = mosh_mass(w, h)
+            mw, mh = mosh_mass(W, H)
             if ende:
-                x_ = MoshSchleife(klar, ab(a + start - 1), n - start, w, h, mw, mh, ("30", 30.0), 30)
-                try:
-                    M = [np.frombuffer(x_.read(w * h * 3 // 2), np.uint8) for _ in range(n - start)]
-                finally:
-                    x_.kill()
-                pil_ = lazy_import("PIL.Image", ["pillow"])
-                q = [np.asarray(pil_.merge("YCbCr", [pil_.fromarray(z).resize((w, h)) for z in (y[:w * h].reshape(h, w), y[w * h:w * h * 5 // 4].reshape(h // 2, w // 2), y[w * h * 5 // 4:].reshape(h // 2, w // 2))]).convert("RGB")) for y in M if len(y)]
-                return [B[k] if k < start or k - start >= len(q) else q[k - start] for k in range(0, n, 2)] + list(B0[::2])
-            st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
-            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d,format=rgb24" % (w, h), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
-            M = np.frombuffer(r[:len(r) // (w * h * 3) * w * h * 3], np.uint8).reshape(-1, h, w, 3)
-            return [B[k] if k < start or k - start >= len(M) else M[k - start] for k in range(0, n, 2)]
+                st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
+            else:
+                st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
+            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d:flags=area,format=rgb24" % (kw, kh), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
+            M = np.frombuffer(r[:len(r) // (kw * kh * 3) * kw * kh * 3], np.uint8).reshape(-1, kh, kw, 3)
+            return [klein(B[k]) if k < start or k - start >= len(M) else pil.fromarray(M[k - start]) for k in range(0, n, 2)] + B0
         wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
         if not wahl:
             return None
         von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
         glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
-        W_ = Wirkung(wahl[0], wahl[1], w, h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
-        L = []
-        for k in range(n):
-            if k < von:
+        echt = wahl[0] in WIRK_ECHT or wahl[1] in WIRK_ECHT
+        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
+        L = [klein(B[k]) for k in range(0, von, 2)]
+        with ThreadPoolExecutor(3) as ex:                 # gemalt wird nebeneinander, vor() braucht die Reihenfolge und jedes Bild
+            T = []
+            for k in range(von, n):
+                b = gross(B[k]) if echt else B[k]
+                z = W_.vor(b)
                 if k % 2 == 0:
-                    L.append(B[k])
-                continue
-            z = W_.vor(B[k])                              # merkt sich die Bilder davor, deshalb jedes; gemalt nur jedes zweite
-            if k % 2 == 0:
-                L.append(W_.bild(B[k], z, k - von))
-        return L + list(B0[::2])
+                    T.append(ex.submit(lambda b, z, k: klein(W_.bild(b, z, k)), b, z, k - von))
+            L += [t.result() for t in T]
+        return L + B0
 
-    pil = lazy_import("PIL.Image", ["pillow"])
     for x in (arten if isinstance(arten, list) else [])[:20]:
         if not isinstance(x, dict):
             continue
@@ -264,7 +263,7 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
             logline("KACHEL %s: %s" % (x, str(e)[-200:]))
             L = None
         if L:
-            P, q = [pil.fromarray(np.ascontiguousarray(b)) for b in L], io.BytesIO()
+            P, q = L, io.BytesIO()
             P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
             aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
     return {"img": aus}

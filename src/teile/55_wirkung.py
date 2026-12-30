@@ -16,6 +16,7 @@ WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene",
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
+WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
@@ -516,13 +517,13 @@ def wirk_text(caps):
 class WirkBilder:
     """Rechnet n Bilder und gibt sie als yuv420p über stdout – benutzt wie der Dekoder in mosh_video()/mosh_stueck()."""
 
-    def __init__(self, ein, vf, n, W, H, fps_txt, w, farben):
+    def __init__(self, ein, vf, n, W, H, fps_txt, w, farben, aus=None):
         self.w, self.n, self.gr, self.halt = w, n, W * H * 3, False
         self.rd = subprocess.Popen([FFMPEG, "-v", "error"] + ein + ["-an", "-vf", (vf + "," if vf else "") + "scale=%d:%d:flags=lanczos,setsar=1" % (W, H), "-frames:v", str(n),
                                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
         m7 = "bt709" if "bt709" in farben else "bt601"
         self.wr = subprocess.Popen([FFMPEG, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H), "-r", fps_txt, "-i", "-", "-vf",
-                                    "scale=out_color_matrix=%s:out_range=%s,format=yuv420p" % (m7, "pc" if "pc" in farben else "tv"), "-f", "rawvideo", "-"],
+                                    ("scale=%d:%d:flags=area," % aus if aus and aus != (W, H) else "") + "scale=out_color_matrix=%s:out_range=%s,format=yuv420p" % (m7, "pc" if "pc" in farben else "tv"), "-f", "rawvideo", "-"],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.stdout, self.form, self.fehler = self.wr.stdout, (H, W, 3), None
         threading.Thread(target=self.lauf, daemon=True).start()

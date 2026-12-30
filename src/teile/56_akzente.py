@@ -195,7 +195,8 @@ class Akzente:
     def mitte(self, rgb):
         """Schwerpunkt dessen, was auffällt (Kanten, Bewegung) – da greift der Zug an. Läuft der Reihe nach."""
         np = lazy_import("numpy", ["numpy"])
-        a = _fx_resize(rgb[::4, ::4].astype(np.float32) / 255.0, 96, max(16, round(96 * self.H / self.W)))
+        from PIL import Image                                   # gemittelt, nicht jeder 4. Bildpunkt: sonst greift er in der Vorschau woanders an als im Video
+        a = np.asarray(Image.fromarray(np.ascontiguousarray(rgb)).resize((96, max(16, round(96 * self.H / self.W))), Image.BOX), np.float32) / 255.0
         y = _fx_luma(a)
         h, w = y.shape
         neu = self.alt is None or float(np.abs(y - self.alt).mean()) > .09
