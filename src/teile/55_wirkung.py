@@ -552,6 +552,8 @@ class WirkBilder:
         except Exception as e:  # noqa
             self.fehler = e
         finally:
+            if hasattr(self.w, "zu"):
+                self.w.zu()
             if self.fehler:
                 logline("WIRKUNG FEHLER: %r" % (self.fehler,))
             try:

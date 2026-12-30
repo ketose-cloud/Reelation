@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.6"
+VERSION = "3.7"
 
 
 CHANGELOG = [
+    ("3.7", ["Mini-Musikvideo: Datamosh mit Personen-Erkennung. „Um dich herum“ = du bleibst sauber und die Umgebung zerfließt, „In dir“ = der Clip davor läuft in dir weiter",
+             "Gemalt wird aus dem Clip davor, sonst aus einem anderen geladenen Clip, sonst aus einer anderen Stelle derselben Aufnahme"]),
     ("3.6", ["Datamosh blendet am Ende nicht mehr weich über. Es läuft bis zum nächsten Schnitt, dann ist das Bild sofort sauber",
              "Effekte setzen: Die kleinen Bilder und die Vorschau zeigen jetzt genau das, was nachher im Video ist. Lichtpunkte, Riss und Zeichen sahen vorher anders aus"]),
     ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",
@@ -8753,6 +8755,7 @@ def tausch_anwenden(rec, liste):
 # floss in sich selbst. Jetzt H.264 wie bei ihm (Blöcke bis 4×4, weiche Kanten: das neue Motiv wird aus dem alten Bild gemalt), nur an
 # Schnitten zu einem ANDEREN Clip und bis zum nächsten Schnitt.
 MOSH_ARTEN = ("beides", "schmelzen", "ziehen")   # die erste gilt, wenn nichts gewählt ist: Schmelzen allein sieht man bei einer Aufnahme am Stück kaum
+MOSH_MASKE = ("umher", "innen")     # v3.7, nur Mini: Datamosh um die Person herum bzw. nur in ihr
 MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt", "mix": "Mix"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
@@ -8903,10 +8906,10 @@ def mosh_strom(basis, szenen, art, w, h, fps=30.0, malen=False, grob=30):
     return b"".join(b"\x00\x00\x00\x01" + x for x in aus)
 
 
-def mosh_dekoder(strom, W, H, fps_txt="30"):
+def mosh_dekoder(strom, W, H, fps_txt="30", form="format=yuv420p"):
     """Rohstrom → yuv420p-Bilder in fertiger Größe (Prozess, stdout). Das Ausgangsbild vorn ist schon weg."""
     p = subprocess.Popen([FFMPEG, "-v", "quiet", "-f", "h264", "-framerate", fps_txt, "-i", "-", "-vf",
-                          "trim=start_frame=1,setpts=N/(30*TB),scale=%d:%d:flags=bicubic,format=yuv420p" % (W, H), "-r", "30", "-f", "rawvideo", "-"],
+                          "trim=start_frame=1,setpts=N/(30*TB),scale=%d:%d:flags=bicubic%s" % (W, H, form if form[0] == ":" else "," + form), "-r", "30", "-f", "rawvideo", "-"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def rein():
@@ -8917,6 +8920,69 @@ def mosh_dekoder(strom, W, H, fps_txt="30"):
             pass
     threading.Thread(target=rein, daemon=True).start()
     return p
+
+
+def mosh_abschnitte(n, takt, fps):
+    """Bei langen Stücken verläuft das alte Bild irgendwann zu Brei → nach gut drei Sekunden kommt auf einem Schlag ein frisches."""
+    g = [0]
+    while n - g[-1] > 4.4 * fps:
+        z = g[-1] + 3.2 * fps
+        g.append(int(next((t for t in takt or [] if z <= t <= z + 1.2 * fps), z)))
+    return g + [n]
+
+
+def mosh_quellen(q, anzahl):
+    """Aus welchen Bildern der andere Clip kommt: je Abschnitt ein Stück weiter, am Ende wieder von vorn."""
+    d = max(0.1, ((media_probe(q[0]) or (0, 0, 1.0))[2] or 1.0) - 0.5)
+    return [q[:4] + (round((q[4] + 1.7 * j) % d, 4),) for j in range(anzahl)]
+
+
+class MoshMaske:
+    """Datamosh mit Personen-Maske (v3.7): „umher“ = die Person bleibt sauber und die Umgebung wird aus einem anderen Clip gemalt, „innen“ = umgekehrt.
+    Läuft in WirkBilder: vor() der Reihe nach, bild() nebeneinander."""
+
+    def __init__(self, art, q, andere, n, W, H, fps, fps_txt, takt, farben):
+        self.art, self.q, self.W, self.H, self.fps, self.fps_txt = art, q, W, H, fps, fps_txt
+        self.g = mosh_abschnitte(n, takt, fps)
+        self.andere = mosh_quellen(andere, len(self.g) - 1)
+        self.farbe = ":in_color_matrix=%s:in_range=%s,format=rgb24" % ("bt709" if "bt709" in farben else "bt601", "pc" if "pc" in farben else "tv")
+        self.k, self.dek, self.y, self.da, self.matte = 0, None, None, 0.0, Matte()
+
+    def vor(self, a):
+        np = lazy_import("numpy", ["numpy"])
+        if self.k in self.g[:-1]:
+            j, w, h = self.g.index(self.k), *mosh_mass(self.W, self.H)
+            von, bis = self.g[j], self.g[j + 1]
+            self.zu()
+            szene = _mosh_ein(self.q[:4] + (self.q[4] + von / self.fps,), bis - von, self.fps_txt) + (bis - von,)
+            self.dek = mosh_dekoder(mosh_strom(_mosh_ein(self.andere[j], 1, self.fps_txt), [szene], "schmelzen", w, h, self.fps, malen=True), self.W, self.H, self.fps_txt, self.farbe)
+        self.k += 1
+        b = self.dek.stdout.read(a.size)
+        if len(b) == a.size:
+            self.y = np.frombuffer(b, np.uint8).reshape(a.shape)
+        m = self.matte(a)
+        self.da = max(self.da, float(m.mean()))
+        return m, self.y if self.y is not None else a
+
+    def bild(self, a, x, k):
+        np = lazy_import("numpy", ["numpy"])
+        m, y = x[0][..., None], x[1].astype(np.float32)
+        a = a.astype(np.float32)
+        return (np.clip(y + (a - y) * m if self.art == "umher" else a + (y - a) * m, 0, 255) + 0.5).astype(np.uint8)
+
+    def zu(self):
+        if self.k >= self.g[-1] and self.da < 0.004:
+            logline("DATAMOSH Maske: keine Person gefunden")
+        if self.dek:
+            self.dek.kill()
+            self.dek.wait()
+            self.dek = None
+
+
+def mosh_masken_bilder(art, q, andere, n, W, H, fps, fps_txt, takt):
+    farben = farb_angaben(q[0])
+    ein, vf = _mosh_ein(q, n, fps_txt)
+    return WirkBilder(ein, vf, n, W, H, fps_txt, MoshMaske(art, q, andere, n, W, H, fps, fps_txt, takt, farben), farben)
 
 
 def mosh_rueck(src, n):
@@ -8971,7 +9037,7 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None, masken=None):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
@@ -8993,6 +9059,9 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             gw, gh = (eW, eH) if art[0] in WIRK_ECHT or art[1] in WIRK_ECHT else (W, H)
             ev[a] = (b, lambda a=a, b=b, art=art, glas=glas, gz=gz, gw=gw, gh=gh: WirkBilder(ab(a), "", b - a, gw, gh, fps[0], Wirkung(art[0], art[1], gw, gh, fps[1], [t - a for t in takt or []], text, glas=glas, n=b - a, schnitte=[g_ - a for g_ in gz], saat=a, kraft=art[2] if len(art) > 2 else "",
                                                                                                              ende="ende" in art, hin=-1 if "links" in art else 1, look=look), farbe, (W, H)))
+            continue
+        if art in MOSH_MASKE:                             # v3.7: masken = {erstes Bild: (Aufnahme dieses Stücks, anderer Clip)}
+            ev[a] = (b, lambda a=a, b=b, art=art: mosh_masken_bilder(art, *masken[a], b - a, W, H, fps[1], fps[0], [t - a for t in takt or []]))
             continue
         g = [a] + [x for x in gz if a < x < b] + [b]
         art, _, kraft = art.partition(":")
@@ -9211,11 +9280,14 @@ def mosh_mini(b):
         wahl = wirk_wahl(x.get("wirk"), True)
         t = {"q": quelle(x), "n": max(1, min(20000, int(x["n"]))), "art": wahl or (x.get("art") if x.get("art") in MOSH_ARTEN else MOSH_ARTEN[0]),
              "takt": [int(v) for v in (x.get("takt") or [])[:600]] if wahl else [], "text": str(x.get("text") or "")[:1500] if wahl else "", "W": W, "H": H, "fps": fps, "fpsT": fps_txt}
-        t["glas"] = quelle(x["glas"]) if wahl and wahl[0] == "brechung" and isinstance(x.get("glas"), dict) else None
-        v = None if wahl else x.get("vor")
+        mk = not wahl and x.get("art") in MOSH_MASKE       # v3.7
+        if mk:
+            t["art"], t["takt"] = x["art"], [int(v) for v in (x.get("takt") or [])[:600]]
+        t["glas"] = quelle(x["glas"]) if (mk or wahl and wahl[0] == "brechung") and isinstance(x.get("glas"), dict) else t["q"] if mk else None
+        v = None if wahl or mk else x.get("vor")
         t["vor"] = teile[v]["datei"] if isinstance(v, int) and 0 <= v < len(teile) else quelle(v) if isinstance(v, dict) else None
         t["vorN"] = teile[v]["n"] if isinstance(v, int) and 0 <= v < len(teile) else 0
-        t["datei"] = "mosh_%s.mp4" % hashlib.sha1(repr((MOSH_VER, t["q"], t["n"], t["art"], W, H, fps_txt, t["vor"]) + ((WIRK_VER, t["takt"], t["text"], t["glas"]) if wahl else ())).encode()).hexdigest()[:16]
+        t["datei"] = "mosh_%s.mp4" % hashlib.sha1(repr((MOSH_VER, t["q"], t["n"], t["art"], W, H, fps_txt, t["vor"]) + ((WIRK_VER, t["takt"], t["text"], t["glas"]) if wahl else ("maske", t["takt"], t["glas"]) if mk else ())).encode()).hexdigest()[:16]
         teile.append(t)
     with MOSH_LOCK:
         MOSH["will"] = teile
@@ -9262,6 +9334,8 @@ def mosh_stueck(t):
         ein, vf = _mosh_ein(t["q"], t["n"], t["fpsT"])
         w = Wirkung(t["art"][0], t["art"][1], W, H, t["fps"], t["takt"], t["text"], lambda m, *a: logline(m), glas=_mosh_ein(t["glas"], 90, t["fpsT"]) if t.get("glas") else None, n=t["n"], saat=int(t["q"][4] * 10))
         return mosh_datei(t, WirkBilder(ein, vf, t["n"], W, H, t["fpsT"], w, farb_angaben(t["q"][0])), t["art"][0], t0)
+    if t["art"] in MOSH_MASKE:
+        return mosh_datei(t, mosh_masken_bilder(t["art"], t["q"], t["glas"], t["n"], W, H, t["fps"], t["fpsT"], t["takt"]), t["art"], t0)
     w, h = mosh_mass(W, H)
     szene = _mosh_ein(t["q"], t["n"], t["fpsT"]) + (t["n"],)
     if isinstance(t["vor"], str):                         # das Stück davor zerfließt auch: an seinem letzten Bild weitermachen
@@ -9845,6 +9919,8 @@ class WirkBilder:
         except Exception as e:  # noqa
             self.fehler = e
         finally:
+            if hasattr(self.w, "zu"):
+                self.w.zu()
             if self.fehler:
                 logline("WIRKUNG FEHLER: %r" % (self.fehler,))
             try:
@@ -16474,12 +16550,22 @@ def build_mini(job):
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
-        zer = [(f0, f1, (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
+        zer = [(f0, f1, fx["c"] if fx.get("c") in MOSH_MASKE else (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
         zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.73
         pieces = [(f0, f1, None if fx and fx["m"] in WIRK_NAMEN else fx, cont) for f0, f1, fx, cont in pieces]
+        masken = {}
+        for i, (f0, f1, _, cont, j) in enumerate(frames):   # v3.7: welcher Clip die Person bzw. die Umgebung füllt – dieselbe Regel wie im Fenster (mmAndere)
+            if any(z[0] == f0 and z[2] in MOSH_MASKE for z in zer):
+                nr = segfx[j][4] if j < len(segfx) and segfx[j][4] else 0
+                cj = frames[i - 1][4] if i else j
+                cv = segfx[cj][4] if cj < len(segfx) and segfx[cj][4] else 0
+                an = cv if cv != nr else next((x for x in range(len(qs)) if x != nr), nr)
+                za = segs[cj][1] - 1 / fps[1] if an == cv != nr else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
+                qu = lambda x, a: (qs[x]["rec"], 0, qs[x]["crop"] or (cw, ch, cx, cy) if x == 0 else qs[x]["crop"] or mini_crop(qs[x]["rec"], 0.0, min(8.0, qs[x]["dur"]), qs[x]["sw"], qs[x]["sh"], OW / OH), qs[x]["rot"], max(0.0, a))
+                masken[f0] = (qu(nr, segs[j][0]), qu(an, za))
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())
             mosh_video(out, out, zer, fps, say=lambda m, p=None: job.say("Video %d/%d: %s" % (k + 1, len(plans), m), p0 + 28 / len(plans)),
-                       takt=[b * fps[1] for b in ((beat_grid(song, L) or {}).get("beats") or [])] if not own else None, text=wirk_text(o.get("captions")), malen=True)
+                       takt=[b * fps[1] for b in ((beat_grid(song, L) or {}).get("beats") or [])] if not own else None, text=wirk_text(o.get("captions")), malen=True, masken=masken)
         fxl = [(FX_MODES[p_[2]["m"]], p_[0] / fps[1], p_[1] / fps[1]) for p_ in pieces if p_[2]]
         if fxl:                                         # v2.41/2.42: Effekte mit Personen-Maske, je Stück ein eigener
             job.say("Video %d/%d: Effekte – %s …" % (k + 1, len(plans), ", ".join("%s %s–%s" % (m_, fmt_t(a_), fmt_t(b_)) for m_, a_, b_ in fxl[:6])),
@@ -21773,16 +21859,16 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  bewegung:[['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['weiss','#fff2e0'],['gruen','#40ff66']],
  dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
  akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre'],['punch'],['blitz'],['leck'],['schwenk'],['fahrt']],
- mosh:[['beides'],['schmelzen'],['ziehen']]};   // v2.71: statt Farben die Art
+ mosh:[['beides'],['schmelzen'],['ziehen'],['umher'],['innen']]};   // v2.71: statt Farben die Art
 const fxArten=m=>(FXC[m]||[]).length>1&&FXC[m][0].length<2;   // Knöpfe mit Namen statt Farbpunkten
-const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',fahrt:'Zoom',schwenk:'Schwenk',blitz:'Blitz',punch:'Zoom-Punch',leck:'Licht-Leck',hoch:'Säulen',negativ:'Negativ',tafel:'Schmal',roehre:'Bildschirm',blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
+const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',fahrt:'Zoom',schwenk:'Schwenk',blitz:'Blitz',punch:'Zoom-Punch',leck:'Licht-Leck',hoch:'Säulen',negativ:'Negativ',tafel:'Schmal',roehre:'Bildschirm',blaurot:'Blau und Rot',geist:'Silber und Blau',gift:'Grün und Blau',schmelzen:'Schmelzen',ziehen:'Ziehen',beides:'Beides',umher:'Um dich herum',innen:'In dir',blau:'Blau',weiss:'Warmweiß',rot:'Rot',lila:'Lila',gruen:'Grün',cyan:'Cyan',pink:'Pink',gold:'Gold',regenbogen:'Regenbogen',glut:'Glut',nacht:'Nachtsicht',bunt:'Bunt',szene:'Farben aus deinem Video'};
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
 function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
  $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
  const cb=$('recFxCol'),mo=!!f&&fxArten(f.m);cb.hidden=!f||(FXC[f.m]||[]).length<2;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
-  if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen'}[k]||''}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
+  if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen',umher:'Du bleibst sauber, die Umgebung zerfließt aus dem anderen Clip',innen:'Der andere Clip läuft in dir weiter, die Umgebung bleibt sauber'}[k]||''}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
  $('recFxTr').hidden=!f||FXS.has(f.m);if(f)$('recFxHard').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===fxTr(f)));
  $('recFxAll').hidden=!f||!recSel||N<2;if(f&&!$('recFxImg').hidden)return;if(!f)$('recFxImg').hidden=true}
 function fxSet(ch){const T=fxTargets(),base=recFx()||{m:'leuchten'};T.forEach(x=>{if(ch.m==='aus'){delete x.fx;return}x.fx=Object.assign({},x.fx||base,ch);if(ch.m&&x.fx.m!==base.m)delete x.fx.c;if(ch.m)x.fx.m=ch.m});
@@ -23050,9 +23136,12 @@ const mmClip=S=>({S,rahmen:mmRahmen(S),neigung:S.crop&&S.crop.r||0,sw:S.mm.sw,sh
 const MO={da:new Map(),nr:0,t:0};
 // Schläge des Songs in diesem Stück, in Bildern ab seinem Anfang (einer davor und dahinter, damit er weiß, wo im Schlag es losgeht)
 function mmTakt(f0,n,fps){const b=!recOwn()&&song&&song.an&&song.an.beats||[],o=b.map(t=>Math.round((t-song.start)*fps)-f0),i=o.findIndex(t=>t>0),j=o.findIndex(t=>t>=n);return i<0?[]:o.slice(Math.max(0,i-1),j<0?o.length:j+1)}
+// v3.7 – Datamosh mit Maske: woraus gemalt wird. Der Clip davor, sonst ein anderer geladener, sonst eine weit entfernte Stelle derselben Aufnahme
+function mmAndere(S,p,t0,fps){const r4=v=>+Math.max(0,v).toFixed(4),V=p&&srcOf(recObj(p)),G=RECS.find(r=>r!==S);if(p&&V!==S)return{rec:V.id,crop:V.crop,a:r4(p.a+p.t1-p.t0-1/fps)};
+ if(G)return{rec:G.id,crop:G.crop,a:r4((G.dur||6)/2-1.5)};const d=S.dur||6;return{rec:S.id,crop:S.crop,a:r4((t0+d/2)%d)}}
 function mmMoshTeile(F,fps,N,W,H){const o=[];F.forEach((x,k)=>{const ob=recObj(x);if(!ob.fx||!FXS.has(ob.fx.m))return;const wi=ob.fx.m!=='mosh';const f0=Math.round(x.t0*fps),n=Math.min(N,Math.round(x.t1*fps))-f0;if(n<1)return;const S=srcOf(ob),p=F[k-1],r4=v=>+Math.max(0,v).toFixed(4);let vor=null;
-  if(!wi&&p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:srcOf(recObj(p)).crop,a:r4(p.a-p.t0+(f0-1)/fps)}}
-  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'beides',vor};if(wi){t.art=null;t.wirk={a:ob.fx.m,c:ob.fx.c||null};t.takt=mmTakt(f0,n,fps);if(ob.fx.m==='zeichen')t.text=fxWorte();if(ob.fx.m==='brechung'){const G=RECS.find(r=>r!==S);t.glas=G?{rec:G.id,crop:G.crop,a:r4(Math.max(0,(G.dur||6)/2-1.5))}:null}}o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
+  const mk=!wi&&['umher','innen'].includes(ob.fx.c);if(!wi&&!mk&&p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:srcOf(recObj(p)).crop,a:r4(p.a-p.t0+(f0-1)/fps)}}
+  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'beides',vor};if(mk){t.glas=mmAndere(S,p,t.a,fps);t.takt=mmTakt(f0,n,fps)}if(wi){t.art=null;t.wirk={a:ob.fx.m,c:ob.fx.c||null};t.takt=mmTakt(f0,n,fps);if(ob.fx.m==='zeichen')t.text=fxWorte();if(ob.fx.m==='brechung'){const G=RECS.find(r=>r!==S);t.glas=G?{rec:G.id,crop:G.crop,a:r4(Math.max(0,(G.dur||6)/2-1.5))}:null}}o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
 async function mmMoshHol(P,neu){const r=await api('/api/motor/mosh',{w:P.W,h:P.H,fpsT:RECS[0].mm.fpsT,teile:P.mosh.map(x=>x.t),neu:neu?1:0});if(r.error)throw Error(r.error);
  r.teile.forEach((x,j)=>{const k=P.mosh[j].key;if(!x.ix||MO.da.has(k))return;MO.da.set(k,{id:x.datei,nr:1000+MO.nr++%1000,crop:null,mm:{q:new MotorQuelle('/motor/'+x.datei,x.ix),fps:P.fps,vrot:0,sw:P.W,sh:P.H}});while(MO.da.size>70)MO.da.delete(MO.da.keys().next().value)});
  return{da:P.mosh.filter(x=>MO.da.has(x.key)).length,von:P.mosh.length,fehler:r.fehler}}

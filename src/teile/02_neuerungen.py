@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.7", ["Mini-Musikvideo: Datamosh mit Personen-Erkennung. „Um dich herum“ = du bleibst sauber und die Umgebung zerfließt, „In dir“ = der Clip davor läuft in dir weiter",
+             "Gemalt wird aus dem Clip davor, sonst aus einem anderen geladenen Clip, sonst aus einer anderen Stelle derselben Aufnahme"]),
     ("3.6", ["Datamosh blendet am Ende nicht mehr weich über. Es läuft bis zum nächsten Schnitt, dann ist das Bild sofort sauber",
              "Effekte setzen: Die kleinen Bilder und die Vorschau zeigen jetzt genau das, was nachher im Video ist. Lichtpunkte, Riss und Zeichen sahen vorher anders aus"]),
     ("3.5", ["Text im Hochformat hält Abstand zu den Bedienelementen von TikTok und Instagram: oben, unten und rechts bei den Knöpfen. Er bleibt dabei in der Bildmitte",

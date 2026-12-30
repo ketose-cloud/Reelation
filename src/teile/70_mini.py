@@ -492,12 +492,22 @@ def build_mini(job):
         save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
-        zer = [(f0, f1, (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
+        zer = [(f0, f1, fx["c"] if fx.get("c") in MOSH_MASKE else (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
         zer = sorted(zer + [(f0, f1, wirk_wahl({"a": fx["m"], "c": fx.get("c")}, True), []) for f0, f1, fx, cont in pieces if fx and fx["m"] in WIRK_FARBEN], key=lambda e: e[0])   # v2.73
         pieces = [(f0, f1, None if fx and fx["m"] in WIRK_NAMEN else fx, cont) for f0, f1, fx, cont in pieces]
+        masken = {}
+        for i, (f0, f1, _, cont, j) in enumerate(frames):   # v3.7: welcher Clip die Person bzw. die Umgebung füllt – dieselbe Regel wie im Fenster (mmAndere)
+            if any(z[0] == f0 and z[2] in MOSH_MASKE for z in zer):
+                nr = segfx[j][4] if j < len(segfx) and segfx[j][4] else 0
+                cj = frames[i - 1][4] if i else j
+                cv = segfx[cj][4] if cj < len(segfx) and segfx[cj][4] else 0
+                an = cv if cv != nr else next((x for x in range(len(qs)) if x != nr), nr)
+                za = segs[cj][1] - 1 / fps[1] if an == cv != nr else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
+                qu = lambda x, a: (qs[x]["rec"], 0, qs[x]["crop"] or (cw, ch, cx, cy) if x == 0 else qs[x]["crop"] or mini_crop(qs[x]["rec"], 0.0, min(8.0, qs[x]["dur"]), qs[x]["sw"], qs[x]["sh"], OW / OH), qs[x]["rot"], max(0.0, a))
+                masken[f0] = (qu(nr, segs[j][0]), qu(an, za))
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())
             mosh_video(out, out, zer, fps, say=lambda m, p=None: job.say("Video %d/%d: %s" % (k + 1, len(plans), m), p0 + 28 / len(plans)),
-                       takt=[b * fps[1] for b in ((beat_grid(song, L) or {}).get("beats") or [])] if not own else None, text=wirk_text(o.get("captions")), malen=True)
+                       takt=[b * fps[1] for b in ((beat_grid(song, L) or {}).get("beats") or [])] if not own else None, text=wirk_text(o.get("captions")), malen=True, masken=masken)
         fxl = [(FX_MODES[p_[2]["m"]], p_[0] / fps[1], p_[1] / fps[1]) for p_ in pieces if p_[2]]
         if fxl:                                         # v2.41/2.42: Effekte mit Personen-Maske, je Stück ein eigener
             job.say("Video %d/%d: Effekte – %s …" % (k + 1, len(plans), ", ".join("%s %s–%s" % (m_, fmt_t(a_), fmt_t(b_)) for m_, a_, b_ in fxl[:6])),
