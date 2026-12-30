@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.10"
+VERSION = "3.11"
 
 
 CHANGELOG = [
+    ("3.11", ["Effekte setzen rechnet viel weniger: Die kleinen Vorschauen sind jetzt feste Beispiele, die einfach laufen. Erst der Effekt, den du antippst, wird auf deinem Clip gerechnet",
+              "Alle Effekt-Vorschauen sind sofort da, statt nacheinander aufzutauchen"]),
     ("3.10", ["Ein Effekt auf einem Clip lässt sich teilen: „1. Hälfte“, „2. Hälfte“ oder unten in der Leiste an seinen Rändern ziehen. Er rastet auf dem Takt ein",
               "In einem Clip gehen jetzt mehrere Effekte nacheinander: einfach auf das freie Stück daneben tippen"]),
     ("3.9", ["Neue Startseite: eine Wand aus deinen Clips. Jedes Format ist ein Bild in seiner echten Form, alle gleich groß. Antippen macht es größer, dann Text an oder aus und weiter",
@@ -9133,12 +9135,13 @@ def farb_angaben(path):
     return aus
 
 
-def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None, masken=None):
+def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, p=None: None, takt=None, text="", malen=False, nur=None, look="", echt=None, masken=None, info=None):
     """Datamosh ins fertig geschnittene Video. ereignisse = [(erstes Bild, Ende-Bild, Art, [Grenzen der Szenen darin])], nicht überlappend.
     Art = eine aus MOSH_ARTEN oder (Wirkung, Farbe) aus 55_wirkung.py; takt = Schläge in Bildern, text = Songtext dafür.
     filt = (Filterliste ab [0:v], letzter Name) läuft im selben Durchgang (Akzente). Ton wird übernommen.
     nur = (von, bis): schreibt nur diese Bilder, ohne Ton (Vorschau eines Punkts). echt = Maße des fertigen Videos: Die Vorschau rechnet darin und
-    verkleinert erst danach, sonst sehen Punkte, Zeichen und Blöcke anders aus als im Ergebnis."""
+    verkleinert erst danach, sonst sehen Punkte, Zeichen und Blöcke anders aus als im Ergebnis.
+    info = dict: bekommt bei Personen-Effekten „person“ = größter Anteil der Person am Bild."""
     pr = media_probe(src)
     W, H = pr[0], pr[1]
     eW, eH = echt or (W, H)
@@ -9210,6 +9213,8 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             if p:
                 p.wait()
     os.replace(tmp, dst)
+    if info is not None and getattr(getattr(dek, "w", None), "matte", None):
+        info["person"] = dek.w.person
     if nur:
         return n - nur[0]
     logline("BILD-EFFEKT %s: %s%s" % (os.path.basename(dst), ", ".join("%s %.1f–%.1f s" % (e[2] if isinstance(e[2], str) else "/".join(e[2]), e[0] / fps[1], e[1] / fps[1]) for e in ereignisse),
@@ -9628,6 +9633,7 @@ class Wirkung:
         self.text = re.sub(r"\s+", " ", text or "").strip().upper()
         self.fl = WirkFlaeche() if art == "riss" else None
         self.matte = (masken or Matte(say)) if art in WIRK_PERSON else None
+        self.person = 0.0
         self.war, self.pal, self.k = [], None, 0              # für die Personen-Effekte aus dem Mini: Masken der letzten 0,8 s, Farben, Bildnummer
         self.z = None
         self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft, ende, hin, look) if art == "akzente" else None
@@ -9651,9 +9657,12 @@ class Wirkung:
         if self.akz:
             return self.akz.mitte(rgb)
         if self.art == "gravur":
-            return self.matte(rgb)
+            m = self.matte(rgb)
+            self.person = max(self.person, float(m.mean()))
+            return m
         if self.matte:                                       # v3.8: Leuchten, Glitzer, Wärmebild, Nachzieher, Strahlen – dieselbe Rechnung wie im Mini (fx_video)
             m = self.matte(rgb)
+            self.person = max(self.person, float(m.mean()))
             if self.matte.cut:
                 self.war, self.pal = [], None
             self.war = (self.war + [m])[-6 * FX_EGAP:]
@@ -11035,8 +11044,9 @@ PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 8, 60
 FLUSS_VOR = {"sanft": 7}    # v3.8: so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen (sonst 15)
 PUNKT_GROSS = MIX_GROSS + WIRK_PERSON
-PUNKT_LOCK, KACHEL_LOCK, MASKEN_LOCK = threading.Lock(), threading.Lock(), threading.Lock()
+PUNKT_LOCK = threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
+_OHNE_PERSON = set()        # Vorschauen, in denen ein Personen-Effekt niemanden gefunden hat
 
 
 def punkt_rez(name):
@@ -11191,60 +11201,11 @@ def punkt_film(name, schluessel, q):
     ziel = os.path.join(TMP, "lp_pk_%s.mp4" % hashlib.sha1(json.dumps([os.path.basename(klar), st, text, MOSH_VER, WIRK_VER, "echt"]).encode()).hexdigest()[:18])
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]))
-    return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
-
-
-KACHEL_KURZ, KACHEL_N, KACHEL_VOR = 216, 66, 20
-_KACHEL_BILDER, _KACHEL_MASKEN = {}, {}
-
-
-class KachelMasken:
-    """Die Personen-Masken einer Stelle: einmal gerechnet, alle Kacheln der Personen-Effekte nehmen sie (sonst stünde jede eine halbe Minute leer)."""
-
-    def __init__(self, B, key):
-        with MASKEN_LOCK:
-            if key not in _KACHEL_MASKEN:
-                _KACHEL_MASKEN.clear()
-                M, m = [], Matte()
-                for b in B:
-                    x = m(b)
-                    M.append((x, m.cut))
-                _KACHEL_MASKEN[key] = M
-            self.M = _KACHEL_MASKEN[key]
-        self.k, self.cut = 0, False
-        self.leer = max(float(x.mean()) for x, _ in self.M) < .012
-
-    def __call__(self, rgb):
-        x, self.cut = self.M[min(self.k, len(self.M) - 1)]
-        self.k += 1
-        return x if x.shape == rgb.shape[:2] else _fx_resize(x, rgb.shape[1], rgb.shape[0])
-
-
-def _yuv_rgb(d, w, h):
-    np = lazy_import("numpy", ["numpy"])
-    x = np.frombuffer(d, np.uint8).astype(np.float32)
-    n, c = w * h, (w // 2) * (h // 2)
-    y = (x[:n].reshape(h, w) - 16) * 1.164
-    u, v = (np.repeat(np.repeat(x[n + i * c:n + (i + 1) * c].reshape(h // 2, w // 2) - 128, 2, 0), 2, 1) for i in (0, 1))
-    return np.clip(np.stack([y + 1.596 * v, y - .392 * u - .813 * v, y + 2.017 * u], -1), 0, 255).astype(np.uint8)
-
-
-def kachel_bilder(klar, a):
-    """Die Bilder rund um eine Stelle im Speicher – alle Kacheln der Stelle rechnen darauf, ohne das Video nochmal zu lesen."""
-    np = lazy_import("numpy", ["numpy"])
-    key = (klar, a)
-    with KACHEL_LOCK:
-        if key not in _KACHEL_BILDER:
-            pr = media_probe(klar)
-            w, h = pr[0], pr[1]
-            r = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.4f" % max(0.0, (a - .4) / 30.0), "-i", klar, "-an", "-frames:v", str(KACHEL_VOR + KACHEL_N),
-                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
-            n = len(r) // (w * h * 3)
-            while len(_KACHEL_BILDER) >= 3:
-                _KACHEL_BILDER.pop(next(iter(_KACHEL_BILDER)))
-            _KACHEL_BILDER[key] = np.frombuffer(r[:n * w * h * 3], np.uint8).reshape(n, h, w, 3)
-        return _KACHEL_BILDER[key]
+            info = {}
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]), info=info)
+            if info.get("person", 1) < .012:
+                _OHNE_PERSON.add(ziel)
+    return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c"), "ohne": ziel in _OHNE_PERSON}
 
 
 _TIPP = {}
@@ -11265,92 +11226,30 @@ def punkt_tipp(name, schluessel):
     return _TIPP[key]
 
 
-def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
-    """Alle Effekte an einer Stelle als kleine bewegte Bilder → {img: {"a|c": Bild}}. Gerechnet wird im Speicher und so groß, dass es aussieht wie im
-    fertigen Video, verkleinert erst am Schluss. v2.98 rechnete gleich klein: Aus dichten Lichtpunkten wurde Geflacker, das es im Video nicht gab (Nachricht 30.12.)."""
-    np = lazy_import("numpy", ["numpy"])
-    pil = lazy_import("PIL.Image", ["pillow"])
-    klar = os.path.join(TMP, "lp_klar_%s.mp4" % re.sub(r"[^0-9a-f]", "", str(schluessel or "")))
-    if not os.path.isfile(klar):
-        raise UserError("Die Vorschau ist abgelaufen. Bitte nochmal öffnen.")
-    rec, picks = punkt_rez(name)
-    W, H = rec["W"], rec["H"]
-    F, fremd, _, _ = mix_raster(picks, None)
-    m, ganz = max(0, min(F[-1] - 8, int(m or 0))), g is not None
-    a = max(0, F[-1] - KACHEL_N) if ende else max(0, m - (4 if ganz else KACHEL_VOR))
-    B = kachel_bilder(klar, a)
-    n, (h, w) = len(B), B.shape[1:3]
-    q_ = KACHEL_KURZ / float(min(w, h))
-    kw, kh = int(round(w * q_ / 2)) * 2, int(round(h * q_ / 2)) * 2
-    klein = lambda b: pil.fromarray(np.ascontiguousarray(b)).resize((kw, kh), pil.BOX)
-    gross = lambda b: np.asarray(pil.fromarray(b).resize((W, H), pil.BICUBIC))
-    B0 = [klein(b) for b in kachel_bilder(klar, 0)[:12:2]] if ende else []      # am Ende sieht man auch, wie es wieder von vorn losgeht
-    takt = [x * 30 - a for x in (punkt_grid(rec, picks) or {}).get("beats") or []]
-    text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
-    ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
-    start = max(0, n - 40) if ende else min(m - a, n - 1)
-    aus, ohne = {}, []
+# v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
+# (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
+BEISPIEL_VER = 1            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
-    def eine(x):
-        art, c = str(x.get("a")), x.get("c")
-        if art == "mosh":
-            mw, mh = mosh_mass(W, H)
-            if not ende:
-                von_, bis_ = max(1, m - 15), min(a + n, min([f for f in fremd if f > m] + [F[-1]]), m + 42)
-                if m not in fremd or von_ <= a or bis_ - m < 8:
-                    return None
-                f_ = MoshFluss(klar, ab, von_, m, bis_, [m] + [f for f in F if m < f < bis_] + [bis_], w, h, mw, mh, ("30", 30.0), 30, False)
-                L = [klein(b) for b in B]
-                for k in range(von_ - a, bis_ - a):
-                    d = f_.read(w * h * 3 // 2)
-                    if len(d) < w * h * 3 // 2:
-                        break
-                    if k % 2 == 0:
-                        L[k] = klein(_yuv_rgb(d, w, h))
-                f_.kill()
-                f_.wait()
-                return L[::2]
-            st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
-            r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d:flags=area,format=rgb24" % (kw, kh), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
-            M = np.frombuffer(r[:len(r) // (kw * kh * 3) * kw * kh * 3], np.uint8).reshape(-1, kh, kw, 3)
-            return [klein(B[k]) if k < start or k - start >= len(M) else pil.fromarray(M[k - start]) for k in range(0, n, 2)] + B0
-        wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
-        if not wahl:
-            return None
-        n_ = min(len(B), start + 44)
-        von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
-        glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
-        mk = KachelMasken(B[von:n_], (klar, a, von)) if wahl[0] in WIRK_PERSON else None
-        if mk and mk.leer:
-            return "leer"
-        echt = wahl[0] in WIRK_ECHT or wahl[1] in WIRK_ECHT
-        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n_ - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""), masken=mk)
-        L = [klein(B[k]) for k in range(0, von, 2)]
-        with ThreadPoolExecutor(3) as ex:                 # gemalt wird nebeneinander, vor() braucht die Reihenfolge und jedes Bild
-            T = []
-            for k in range(von, n_):
-                b = gross(B[k]) if echt else B[k]
-                z = W_.vor(b)
-                if k % 2 == 0:
-                    T.append(ex.submit(lambda b, z, k: klein(W_.bild(b, z, k)), b, z, k - von))
-            L += [t.result() for t in T]
-        return L + B0
 
-    for x in (arten if isinstance(arten, list) else [])[:20]:
-        if not isinstance(x, dict):
-            continue
-        try:
-            L = eine(x)
-        except Exception as e:  # noqa
-            logline("KACHEL %s: %s" % (x, str(e)[-200:]))
-            L = None
-        if L == "leer":
-            ohne.append(x.get("a"))
-        elif L:
-            P, q = L, io.BytesIO()
-            P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
-            aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
-    return {"img": aus, "ohne": ohne}
+def beispiel_bild(name):
+    """Pfad zum Beispielbild eines Effekts, beim ersten Mal geladen, oder None (dann steht nur der Name da)."""
+    name = re.sub(r"[^a-z0-9]", "", name)
+    d = os.path.join(HOME, "beispiele", str(BEISPIEL_VER))
+    ziel, rel = os.path.join(d, name + ".webp"), "beispiele/%s.webp" % name
+    lokal = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), rel)      # beim Entwickeln gleich vom Ordner daneben
+    if os.path.isfile(lokal):
+        return lokal
+    if os.path.isfile(ziel):
+        return ziel
+    os.makedirs(d, exist_ok=True)
+    teil = "%s.%s" % (ziel, uuid.uuid4().hex[:8])
+    try:
+        download("https://raw.githubusercontent.com/ketose-cloud/Reelation/main/%s?v=%d" % (rel, BEISPIEL_VER), teil)
+        os.replace(teil, ziel)
+        return ziel
+    except OSError as e:
+        logline("Beispielbild %s nicht ladbar: %r" % (name, e))
+        return None
 
 
 # ---------------------------------------------------------------- Fertiges Video, nicht schneiden (v3.1)
@@ -20459,9 +20358,8 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #erShots .fxw{position:absolute;bottom:0;height:5px;background:linear-gradient(90deg,#7c5cff,#ff5fc8);pointer-events:none;z-index:1}
 /* ===== v2.95 Effekt-Punkte selbst setzen ===== */
 #post.punkte>*:not(#pkBox):not(#ebTabs){display:none!important}#wirkSetz{width:100%;margin-top:10px}#wirkMsg:empty,#pkMsg:empty{display:none}
-.pkFuss{position:sticky;bottom:calc(-1*var(--pad));z-index:3;margin-top:12px;padding:10px 0 var(--pad);background:var(--card);box-shadow:0 -12px 14px -4px var(--card)}.pkFuss>button{width:100%;margin:0}#pkG{grid-template-columns:repeat(3,1fr);gap:8px}#pkG .ts span{font-size:11.5px;padding:16px 4px 5px}.pkR{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.pkR button{margin:0}#pkCol{margin:12px 0 2px}
+.pkFuss{position:sticky;bottom:calc(-1*var(--pad));z-index:3;margin-top:12px;padding:10px 0 var(--pad);background:var(--card);box-shadow:0 -12px 14px -4px var(--card)}.pkFuss>button{width:100%;margin:0}#pkG{--ar:.8;grid-template-columns:repeat(3,1fr);gap:8px}#pkG .ts span{font-size:11.5px;padding:16px 4px 5px}.pkR{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.pkR button{margin:0}#pkCol{margin:12px 0 2px}
 #pkTeil{margin:0 0 8px}#pkTeil button{font-size:13px}#pkKraft{margin:0}#pkMehr,#pkUeber>.ghost{width:100%;margin-top:10px}#pkUeber{display:grid;gap:6px}#pkUeber h4{margin:14px 0 2px;font-size:13px;color:var(--mut);font-weight:600}.pkZ{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;text-align:left;border-left:4px solid #7c5cff}.pkZ.vor{border-left-style:dashed}.pkZ small{color:var(--mut);white-space:nowrap}.pkFuss>button+button{margin-top:8px}
-#pkG .ts.leer{background:linear-gradient(100deg,#1d2236 30%,#2a3150 50%,#1d2236 70%) 0 0/300% 100%;animation:pkL 1.4s linear infinite}@keyframes pkL{from{background-position:100% 0}to{background-position:-50% 0}}
 #spiel.punkte #erShots{height:60px;overflow:visible}#spiel.punkte #erShots .sh{height:44px;align-self:flex-end}#spiel.punkte #erShots .sh:hover{opacity:1}
 #erShots .pkc{position:absolute;bottom:0;height:44px;box-shadow:inset 0 0 0 2px var(--acc);border-radius:6px;pointer-events:none;z-index:2}
 #erShots .pk{position:absolute;bottom:0;height:18px;min-height:0;min-width:10px!important;margin:0;padding:0 5px;border:0;border-radius:5px;background:#7c5cff;color:#fff;font:600 10px/18px system-ui,sans-serif;text-align:left;white-space:nowrap;overflow:hidden;cursor:grab;z-index:3;touch-action:none;box-sizing:border-box;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
@@ -21277,7 +21175,7 @@ document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidd
  if(e.key==='Escape'&&(ER.k>=0||ER.zl!=null)){tsZu();zlZu();e.preventDefault()}else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&document.activeElement!==$('tsS')){e.preventDefault();ER.v.currentTime=Math.max(0,Math.min((ER.v.duration||1)-.04,ER.v.currentTime+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?1:1/30)))}});
 /* ---------- v2.98: Effekte selbst setzen ----------
    Nachricht 28.12.: „dass ich am Ende die Effekte selber lege … dass ich dann halt anklicke, wo es sich anbietet“, auf einen Übergang oder einen ganzen Clip.
-   Unten in der Leiste tippt man einen Schnitt (Punkt) oder einen Clip an = Ziel; rechts laufen alle Effekte klein an genau dieser Stelle. Antippen setzt, tauscht, entfernt.
+   Unten in der Leiste tippt man einen Schnitt (Punkt) oder einen Clip an = Ziel; rechts laufen alle Effekte klein als feste Beispiele (v3.11). Antippen setzt, tauscht, entfernt.
    Dabei läuft das Video ohne Effekte (klein, mit Song und Text), jeder Effekt liegt als eigenes kurzes Video darüber; in voller Größe gerechnet wird erst bei „Einbauen“,
    beim Senden oder mit dem nächsten Look. Punkt = {m: Bild, n: Bilder ab da, a: Effekt, c: Farbe/Art, s: Stärke, g: erstes Bild des Clips, wenn er auf dem ganzen Clip liegt, t: [von, bis] = nur dieser Teil des Clips, null = bis zum Rand, e: 1 = läuft bis zum letzten Bild, v: 1 = Vorschlag der App}. */
 // Ziel = {m} Schnitt/Stelle, {g} ganzer Clip, {m: 0, a: 1} Anfang, {e: 1} Ende
@@ -21328,7 +21226,7 @@ async function pkAuf(m){const me=ER;if(!me||me.pkAuf)return;const d=$('wirkSetz'
  const fertig=e=>{me.pkAuf=false;if(d){d.disabled=false;d.textContent='Effekte öffnen'}if(ER!==me)return;if(e){w(e);if(!d)$('pkLeer').textContent=e;else pkZeig(false)}};
  let r;try{if(me.tausch.size){const e=await tsNehmen();return fertig(e)}const e=await erBrennen(me);if(e)return fertig(e);r=await api('/api/punkte',{file:me.f})}catch(x){r={error:'Das hat nicht geklappt.'}}
  if(ER!==me)return fertig();if(r.error)return fertig(r.error);
- fertig();tsZu();const zu=$('pkBox').hidden;me.pk=Object.assign(r,{sel:-1,ziel:null,film:new Map(),kach:new Map(),ov:new Map(),zur:[],nr:0,zu});me.pk.war=pkStand(me.pk);ev('punkte_auf',{n:r.p.length});if(zu)return pkZu();
+ fertig();tsZu();const zu=$('pkBox').hidden;me.pk=Object.assign(r,{sel:-1,ziel:null,film:new Map(),ov:new Map(),zur:[],nr:0,zu});me.pk.war=pkStand(me.pk);ev('punkte_auf',{n:r.p.length});if(zu)return pkZu();
  pkZeig(true);if(m!=null){const q=r.p.find(q=>Math.abs(pkF(q)-m)<=6);if(q)return pkZiel(pkVon(q))}pkMal();pkRechne()}
 // Das fertige Video bleibt stehen, bis die Effekte einzeln da sind oder sich etwas ändert; erst dann liegt die kleine Fassung ohne Effekte darunter
 function pkKlar(me,P){return P.kl||(P.kl=(async()=>{const weg=()=>ER!==me||me.pk!==P;if(P.text)await erLive().catch(()=>false);if(weg())return;const ok=await erSwap(me,P.klar+'?t='+Date.now());if(weg())return;if(!ok){P.kl=null;$('pkMsg').textContent='Die Vorschau lässt sich nicht öffnen.';return}me.istOhne=P.da=true})())}
@@ -21347,15 +21245,12 @@ function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z)return;if(q
  else{const m=z.e?0:z.g!=null?z.g:q?q.m:z.m,n=q||{m};if(!q)P.p.push(n);delete n.v;ev(q?'punkt_art':'punkt_neu',{m,a,c,ganz:z.g!=null?1:0,von:q?q.a+'/'+q.c:null});Object.assign(n,{a,c:c||null,s:n.s||null,g:z.g!=null?z.g:null});if(!q&&z.t)n.t=z.t;if(z.e){n.e=1;n.n=a==='akzente'?pkLang(P,0,a,c)-1:45;n.m=P.N-n.n}else if(z.g==null)n.n=Math.min(pkLang(P,m,a,c,n.s),P.N-m);pkOrdne(P,n)}
  pkSuch(P);erAb(pkAb(P,P.ziel));pkMal();pkRechne()}
 function pkSetz(k,w){const P=ER.pk,q=P.p[P.sel];if(!q||(q[k]||null)===(w||null))return;pkMerk(P);q[k]=w||null;delete q.v;if(k==='s'&&pkFl(q)){q.n=Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m);pkOrdne(P,q)}ev('punkt_'+k,{m:q.m,a:q.a,w});pkMal();pkRechne()}
-// ---- Rechnen: der gewählte Effekt zuerst, daneben die kleinen Bilder aller Effekte an dieser Stelle
+// ---- Rechnen: der gewählte Effekt zuerst, dann die übrigen gesetzten. Die Kacheln sind feste Beispielbilder und rechnen nichts
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:pkPack(q)}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
 const pkOrt=z=>z.e?'e':z.g!=null?'g'+pkClip(ER.pk,z.g)[0]:'m'+z.m;
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
  P.warte=setTimeout(()=>{const L=q?[q]:[];P.p.forEach(x=>{if(x!==q)L.push(x)});
-  const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr){if(P.p.length)pkKlar(me,P);pkTipp(me,P)}});pkKlein(me,P)},P.film.size?160:0);if(!P.zu)pkKacheln()}
-function pkKlein(me,P){const z=P.ziel;if(!z)return;if(P.mehr&&!P.kach.has(pkOrt(z))){P.mehr=false;pkKlein(me,P);P.mehr=true}const o=pkOrt(z)+(P.mehr?'+':'');if(P.kach.has(o))return;const K={};P.kach.set(o,K);const m=pkWo(z),{L,n}=pkArten(P,z),S=x=>x.a!=='akzente'||x.c==='roehre',Q=x=>PK_PERSON.includes(x.a),A=(P.mehr?L.slice(n):L.slice(0,n)).map(x=>({a:x.a,c:x.c})),T=[...A.filter(x=>!S(x)),...A.filter(x=>S(x)&&!Q(x)),...A.filter(Q)];      // die schnellen zuerst, dann stehen die meisten gleich da
- [0,1,2].forEach(async()=>{while(T.length){const t=T.splice(0,S(T[0])||!T[1]||S(T[1])?1:2);if(ER!==me||me.pk!==P||!P.ziel||pkOrt(P.ziel)!==o.replace('+','')){if(P.kach.get(o)===K)P.kach.delete(o);return}
-  const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:m,ende:!!z.e,arten:t}).catch(()=>null);if(r&&r.ohne&&r.ohne.length)(P.ohne=P.ohne||new Set()).add(o.replace('+',''));t.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
+  const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(r.ohne&&x.g!=null){(P.ohne=P.ohne||new Set()).add(pkOrt(x));if(!P.zu)pkMal()}if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr){if(P.p.length)pkKlar(me,P);pkTipp(me,P)}})},P.film.size?160:0);if(!P.zu)pkKacheln()}
 function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkKey(q),f=P.film.get(alt),o=P.war===pkStand(P);q.c=r.c;P.film.set(pkKey(q),f);if(o)P.war=pkStand(P);if(!P.zu)pkMal()}
  const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load();
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}
@@ -21384,10 +21279,10 @@ function pkListe(P){const d=$('pkUeber'),zeile=(z,n,wo,cl)=>{const b=document.cr
  if(P.p.length){const b=document.createElement('button');b.type='button';b.className='ghost';b.textContent='Alle entfernen';b.onclick=()=>{pkMerk(P);ev('punkte_leer',{n:P.p.length});P.p=[];pkSuch(P);pkMal();pkRechne()};d.append(b)}
  const t=P.tipp;if(t&&t.m!=null&&!P.p.some(q=>q.a==='mosh'||q.g==null&&!q.e&&Math.abs(q.m-t.m)<30)){const h=document.createElement('h4');h.textContent='Hier würde Datamosh gut passen';d.append(h);zeile({m:t.m},'Ansehen',pkOrtName(P,{m:t.m}))}}
 function pkTipp(me,P){if(P.tipp||P.fremd.length<1)return;P.tipp={};api('/api/tipp',{file:me.f,schluessel:P.schluessel}).then(r=>{if(ER===me&&me.pk===P&&r&&!r.error){P.tipp=r;if(!P.zu)pkMal()}}).catch(()=>{})}
-function pkKacheln(){const me=ER,P=me&&me.pk,z=P&&P.ziel,q=P&&P.p[P.sel],g=$('pkG');if(!z)return;g.style.setProperty('--ar',Math.max(.8,Math.min(1.78,me.v.videoWidth/me.v.videoHeight||.8)));
- const{L,n}=pkArten(P,z),drin=q&&L.findIndex(x=>x.a===q.a&&(q.a!=='akzente'||x.c===q.c))>=n;if(drin&&!P.mehr){P.mehr=true;pkKlein(me,P)}const A=P.mehr?L:L.slice(0,n),sig=A.map(pkWas).join();$('pkMehr').hidden=!!P.mehr||L.length<=n;
- if(g.dataset.sig!==sig){g.dataset.sig=sig;g.innerHTML='';A.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.onclick=()=>pkNimm(x.a,x.c);g.append(b)})}
- const K=Object.assign({},P.kach.get(pkOrt(z)),P.mehr&&P.kach.get(pkOrt(z)+'+'));A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c),k=x.a+'|'+(x.c||''),u=K[k]?'url("'+K[k]+'")':'';b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('leer',!(k in K));b.classList.toggle('ohne',PK_PERSON.includes(x.a)&&!!P.ohne&&P.ohne.has(pkOrt(z)));if(b._u!==u){b._u=u;b.style.backgroundImage=u}})}
+function pkKacheln(){const me=ER,P=me&&me.pk,z=P&&P.ziel,q=P&&P.p[P.sel],g=$('pkG');if(!z)return;
+ const{L,n}=pkArten(P,z),drin=q&&L.findIndex(x=>x.a===q.a&&(q.a!=='akzente'||x.c===q.c))>=n;if(drin&&!P.mehr)P.mehr=true;const A=P.mehr?L:L.slice(0,n),sig=A.map(pkWas).join();$('pkMehr').hidden=!!P.mehr||L.length<=n;
+ if(g.dataset.sig!==sig){g.dataset.sig=sig;g.innerHTML='';A.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='ts';const s=document.createElement('span');s.textContent=x.n;b.append(s);b.style.backgroundImage='url("/beispiel/'+pkWas(x)+'.webp")';b.onclick=()=>pkNimm(x.a,x.c);g.append(b)})}
+ A.forEach((x,i)=>{const b=g.children[i],an=!!q&&x.a===q.a&&(x.a!=='akzente'||x.c===q.c);b.classList.toggle('on',an);b.classList.toggle('laedt',an&&!P.ov.has(pkKey(q)));b.classList.toggle('ohne',PK_PERSON.includes(x.a)&&!!P.ohne&&P.ohne.has(pkOrt(z)))})}
 async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P||!pkNeu(me))return'';if(me.baut)return me.baut;const auf=!P.zu;
  return me.baut=(async()=>{const m=$('pkMsg'),ok=$('pkOk');$('post').inert=true;$('spiel').inert=true;const frei=()=>{$('post').inert=false;$('spiel').inert=false;me.baut=null;ok.textContent='Einbauen'};
   let s;try{const r=await api('/api/relook',Object.assign({file:me.f},pkDazu()));s=r;
@@ -21396,7 +21291,7 @@ async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P||!pkNeu(me))return'';if(
   ev('punkte_fertig',{n:P.p.length,p:P.p.map(pkPack)});sentF.delete(me.f);if(vidFor[me.f])vidFor[s.file]=vidFor[me.f];if(ER===me){const t=me.v.currentTime,p=me.v.paused;pkRaus();show(s.file,t);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}recent();return''})()}
 $('pkPlus').onclick=()=>{const me=ER,P=me&&me.pk;if(!P)return;const m=pkFang(P,Math.min(P.N-12,Math.round(me.v.currentTime*30)),5),q=P.p.find(q=>q.g==null&&m>=pkF(q)&&m<pkB(q));pkZiel(q?pkVon(q):{m})};
 {const d=$('wirkSetz');if(d)d.onclick=()=>pkAuf()}
-$('pkOk').onclick=()=>pkNehmen();$('pkX').onclick=()=>pkZiel(null);$('pkWeg').onclick=()=>pkNimm(null);$('pkMehr').onclick=()=>{const P=ER&&ER.pk;if(!P)return;P.mehr=true;pkKacheln();pkKlein(ER,P)};$('pkUndo').onclick=()=>pkZurueck();
+$('pkOk').onclick=()=>pkNehmen();$('pkX').onclick=()=>pkZiel(null);$('pkWeg').onclick=()=>pkNimm(null);$('pkMehr').onclick=()=>{const P=ER&&ER.pk;if(!P)return;P.mehr=true;pkKacheln()};$('pkUndo').onclick=()=>pkZurueck();
 document.querySelectorAll('#pkTeil button').forEach(b=>b.onclick=()=>{const P=ER.pk,q=P.p[P.sel];if(!q||q.g==null||b.classList.contains('on'))return;const h=pkHalb(P,q.g),w=b.dataset.t;pkMerk(P);delete q.v;pkTeil(P,q,w==='1'?[null,h]:w==='2'?[h,null]:[null,null]);ev('punkt_teil',{m:q.m,n:q.n,a:q.a,w:w||'ganz'});pkZiel(pkVon(q))});
 $('pkX2').onclick=()=>{const P=ER&&ER.pk;if(!P)return;pkMerk(P);P.p=JSON.parse(P.war).map(q=>Object.assign({s:null,g:null},q));pkSuch(P);pkMal();pkRechne()};
 document.querySelectorAll('#pkKraft button').forEach(b=>b.onclick=()=>pkSetz('s',b.dataset.s));
@@ -24450,6 +24345,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path.startswith("/stueck/"):
             f = os.path.join(STUECKE, os.path.basename(u.path))
             self.serve_file(f) if f.endswith(".mp4") and os.path.isfile(f) else self.send_error(404)
+        elif u.path.startswith("/beispiel/"):             # v3.11: kleine Bilder der Effekte
+            f = beispiel_bild(os.path.basename(u.path)[:-5])
+            self.serve_file(f) if f else self.send_error(404)
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
             if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
@@ -24502,7 +24400,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "audio/wav" if path.endswith(".wav") else "font/ttf" if path.endswith((".ttf", ".otf")) else "video/mp4")
+        self.send_header("Content-Type", "audio/wav" if path.endswith(".wav") else "image/webp" if path.endswith(".webp") else "font/ttf" if path.endswith((".ttf", ".otf")) else "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
@@ -25088,12 +24986,11 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
-        elif u.path in ("/api/punkte", "/api/punkt", "/api/kacheln", "/api/tipp"):    # v2.95: Effekt-Punkte selbst setzen
+        elif u.path in ("/api/punkte", "/api/punkt", "/api/tipp"):    # v2.95: Effekt-Punkte selbst setzen
             f = os.path.basename(str(b.get("file") or ""))
             try:
                 r = (punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p")) if u.path == "/api/punkt"
-                     else punkt_tipp(f, b.get("schluessel")) if u.path == "/api/tipp"
-                     else punkt_kacheln(f, b.get("schluessel"), b.get("m"), b.get("g"), b.get("arten"), bool(b.get("ende"))))
+                     else punkt_tipp(f, b.get("schluessel")))
             except UserError as e:
                 r = {"error": str(e)}
             except Exception as e:

@@ -1,0 +1,8 @@
+Die Bilder in diesem Ordner sind mit scripts/effekt_beispiele.py aus zwei Videos gebaut:
+
+    head-pose-face-detection-female.mp4
+    driver-action-recognition.mp4
+
+Quelle: „sample-videos“ von intel-iot-devkit, https://github.com/intel-iot-devkit/sample-videos
+Lizenz: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Geändert: Ausschnitt gewählt, zugeschnitten, Farben angepasst, Effekte von Reelation darübergelegt, verkleinert.

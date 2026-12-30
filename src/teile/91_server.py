@@ -219,6 +219,9 @@ class H(BaseHTTPRequestHandler):
         elif u.path.startswith("/stueck/"):
             f = os.path.join(STUECKE, os.path.basename(u.path))
             self.serve_file(f) if f.endswith(".mp4") and os.path.isfile(f) else self.send_error(404)
+        elif u.path.startswith("/beispiel/"):             # v3.11: kleine Bilder der Effekte
+            f = beispiel_bild(os.path.basename(u.path)[:-5])
+            self.serve_file(f) if f else self.send_error(404)
         elif u.path.startswith("/lp/"):
             f = os.path.join(TMP, os.path.basename(u.path[4:]))
             if f.endswith(".mp4") and os.path.basename(f).startswith("lp_") and os.path.isfile(f):
@@ -271,7 +274,7 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "audio/wav" if path.endswith(".wav") else "font/ttf" if path.endswith((".ttf", ".otf")) else "video/mp4")
+        self.send_header("Content-Type", "audio/wav" if path.endswith(".wav") else "image/webp" if path.endswith(".webp") else "font/ttf" if path.endswith((".ttf", ".otf")) else "video/mp4")
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
@@ -857,12 +860,11 @@ class H(BaseHTTPRequestHandler):
                           "from_look": old.get("look"), "from_cut": old.get("cut")})
             threading.Thread(target=run_job, args=(j,), daemon=True).start()
             self.send_json({"id": j.id})
-        elif u.path in ("/api/punkte", "/api/punkt", "/api/kacheln", "/api/tipp"):    # v2.95: Effekt-Punkte selbst setzen
+        elif u.path in ("/api/punkte", "/api/punkt", "/api/tipp"):    # v2.95: Effekt-Punkte selbst setzen
             f = os.path.basename(str(b.get("file") or ""))
             try:
                 r = (punkte_info(f) if u.path == "/api/punkte" else punkt_film(f, b.get("schluessel"), b.get("p")) if u.path == "/api/punkt"
-                     else punkt_tipp(f, b.get("schluessel")) if u.path == "/api/tipp"
-                     else punkt_kacheln(f, b.get("schluessel"), b.get("m"), b.get("g"), b.get("arten"), bool(b.get("ende"))))
+                     else punkt_tipp(f, b.get("schluessel")))
             except UserError as e:
                 r = {"error": str(e)}
             except Exception as e:
