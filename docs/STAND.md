@@ -1,9 +1,9 @@
-# Stand 30.12.2026 – v3.12
+# Stand 30.12.2026 – v3.14
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.12 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.14 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -17,6 +17,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - „Schnitt“ führt zurück in die Timeline, Effekte wandern beim Neubauen mit. Aufnahmen bleiben in vollem 4K (vorher 1440 px).
 - Offen: „Zuschnitt“ je Szene, drei Entwürfe liegen bei Gabriel (`schnittstudio/zuschnitt-entwuerfe.png` in den Projektdateien).
 - Von Gabriel erfahren: Läuft die Timeline mit 4K flüssig, und wie warm wird der Mac?
+
+## Neu in v3.13
+- Datamosh wischt nur noch in eine Richtung, auch über den Schnitt; „Zoom“ fährt durch statt zurück. Offen: Datamosh am Ende (Schleife) dreht an der Naht um.
+- Von Gabriel erfahren: Fühlt sich das Zerfließen in seinem Schnittstudio-Video jetzt richtig an?
 
 ## Neu in v3.12
 - Szene: neue Effekte „Zeit“ und „Chrom“ (`55_szene.py`), auch im Schnittstudio. Fünf schwächere liegen hinter „Mehr“.
