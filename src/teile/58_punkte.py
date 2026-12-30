@@ -5,7 +5,9 @@
 # Im Fenster heißt ein Punkt {m: Bild, auf dem er sitzt, n: Bilder ab da, a: Effekt, c: Farbe/Art}, im Rezept wie beim Mix {f, b, a, c}.
 PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 8, 60
-PUNKT_LOCK, KACHEL_LOCK = threading.Lock(), threading.Lock()
+FLUSS_VOR = {"sanft": 7}    # v3.8: so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen (sonst 15)
+PUNKT_GROSS = MIX_GROSS + WIRK_PERSON
+PUNKT_LOCK, KACHEL_LOCK, MASKEN_LOCK = threading.Lock(), threading.Lock(), threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
 
 
@@ -26,7 +28,7 @@ def punkt_rezept(liste, N):
             m, n, a, c = int(q["m"]), int(q.get("n") or MIX_LANG), str(q["a"]), q.get("c")
         except (KeyError, TypeError, ValueError):
             continue
-        if a not in MIX_GROSS + ("akzente",) or not 0 <= m < N - 5:
+        if a not in PUNKT_GROSS + ("akzente",) or not 0 <= m < N - 5:
             continue
         w = None if a == "mosh" else wirk_wahl({"a": a, "c": c})
         dazu = {"s": q["s"]} if q.get("s") in WIRK_KRAFT else {}
@@ -38,7 +40,9 @@ def punkt_rezept(liste, N):
             n = N // 2 if n > N // 2 else max(PUNKT_MIN, n)
             aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k != "g"}})
             continue
-        if a == "akzente":
+        if a == "mosh" and c == "fluss" and "g" not in dazu:
+            aus.append({"f": max(1, m - FLUSS_VOR.get(q.get("s"), 15)), "b": min(N, m + max(PUNKT_MIN, n)), "k": m, "a": a, "c": c, **dazu})
+        elif a == "akzente":
             c = w[1] if w[1] in AKZ_NAMEN else "linse"
             f = m - akz_vor(c) if m >= akz_vor(c) and "g" not in dazu else m if "g" in dazu else 0
             m = m if f else 0
@@ -55,7 +59,7 @@ def punkt_fenster(P):
     """Punkte aus dem Rezept → fürs Fenster."""
     aus = []
     for q in P or []:
-        m = q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q["f"] and q.get("g") is None and not q.get("e") else 0)
+        m = q["k"] if "k" in q else q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q["f"] and q.get("g") is None and not q.get("e") else 0)
         aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "e": q.get("e"), "v": q.get("v")})
     return aus
 
@@ -133,7 +137,7 @@ def punkte_info(name):
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"N": F[-1], "F": F[:-1], "fremd": fremd, "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
-            "text": bool(m.get("captions")), "arten": [{"a": a, "c": None, "n": WIRK_NAMEN[a]} for a in MIX_GROSS] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
+            "text": bool(m.get("captions")), "arten": [{"a": "mosh", "c": "fluss", "n": "Datamosh", "vor": 15}] + [{"a": a, "c": None, "n": WIRK_NAMEN.get(a) or FX_MODES[a]} for a in PUNKT_GROSS if a != "mosh"] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
 
 
 def punkt_film(name, schluessel, q):
@@ -160,8 +164,39 @@ def punkt_film(name, schluessel, q):
     return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c")}
 
 
-KACHEL_KURZ, KACHEL_N, KACHEL_VOR = 216, 44, 10
-_KACHEL_BILDER = {}
+KACHEL_KURZ, KACHEL_N, KACHEL_VOR = 216, 66, 20
+_KACHEL_BILDER, _KACHEL_MASKEN = {}, {}
+
+
+class KachelMasken:
+    """Die Personen-Masken einer Stelle: einmal gerechnet, alle Kacheln der Personen-Effekte nehmen sie (sonst stünde jede eine halbe Minute leer)."""
+
+    def __init__(self, B, key):
+        with MASKEN_LOCK:
+            if key not in _KACHEL_MASKEN:
+                _KACHEL_MASKEN.clear()
+                M, m = [], Matte()
+                for b in B:
+                    x = m(b)
+                    M.append((x, m.cut))
+                _KACHEL_MASKEN[key] = M
+            self.M = _KACHEL_MASKEN[key]
+        self.k, self.cut = 0, False
+        self.leer = max(float(x.mean()) for x, _ in self.M) < .012
+
+    def __call__(self, rgb):
+        x, self.cut = self.M[min(self.k, len(self.M) - 1)]
+        self.k += 1
+        return x if x.shape == rgb.shape[:2] else _fx_resize(x, rgb.shape[1], rgb.shape[0])
+
+
+def _yuv_rgb(d, w, h):
+    np = lazy_import("numpy", ["numpy"])
+    x = np.frombuffer(d, np.uint8).astype(np.float32)
+    n, c = w * h, (w // 2) * (h // 2)
+    y = (x[:n].reshape(h, w) - 16) * 1.164
+    u, v = (np.repeat(np.repeat(x[n + i * c:n + (i + 1) * c].reshape(h // 2, w // 2) - 128, 2, 0), 2, 1) for i in (0, 1))
+    return np.clip(np.stack([y + 1.596 * v, y - .392 * u - .813 * v, y + 2.017 * u], -1), 0, 255).astype(np.uint8)
 
 
 def kachel_bilder(klar, a):
@@ -195,7 +230,7 @@ def punkt_tipp(name, schluessel):
             W = list(ex.map(lambda f: mosh_probe(picks[F.index(f)], picks[F.index(f) - 1]), wo))
         w, f = max(zip(W, wo), default=(0, 0))
         _TIPP.clear()
-        _TIPP[key] = {"m": f, "w": w} if w >= MIX_AB else {}
+        _TIPP[key] = dict({"m": f, "w": w} if w >= MIX_AB else {}, gleich=[f for f in wo if picks[F.index(f)]["probe"].get("gleich")])
     return _TIPP[key]
 
 
@@ -223,30 +258,46 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
     text = wirk_text(load_json(base_paths(os.path.join(OUT, name))[1], {}).get("captions"))
     ab = lambda f: ["-ss", "%.4f" % max(0.0, (f - 0.4) / 30.0), "-i", klar]
     start = max(0, n - 40) if ende else min(m - a, n - 1)
-    aus = {}
+    aus, ohne = {}, []
 
     def eine(x):
         art, c = str(x.get("a")), x.get("c")
         if art == "mosh":
             mw, mh = mosh_mass(W, H)
-            if ende:
-                st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
-            else:
-                st = mosh_strom((ab(max(0, m - 1)), ""), [(ab(m), "", n - start)], "malen" if m in fremd else "ziehen", mw, mh, malen=m in fremd)
+            if not ende:
+                von_, bis_ = max(1, m - 15), min(a + n, min([f for f in fremd if f > m] + [F[-1]]), m + 42)
+                if m not in fremd or von_ <= a or bis_ - m < 8:
+                    return None
+                f_ = MoshFluss(klar, ab, von_, m, bis_, [m] + [f for f in F if m < f < bis_] + [bis_], w, h, mw, mh, ("30", 30.0), 30, False)
+                L = [klein(b) for b in B]
+                for k in range(von_ - a, bis_ - a):
+                    d = f_.read(w * h * 3 // 2)
+                    if len(d) < w * h * 3 // 2:
+                        break
+                    if k % 2 == 0:
+                        L[k] = klein(_yuv_rgb(d, w, h))
+                f_.kill()
+                f_.wait()
+                return L[::2]
+            st = mosh_strom((ab(a + start - 1), ""), [(["-i", mosh_rueck(klar, n - start)], "", n - start)], "malen", mw, mh, malen=True)
             r = subprocess.run([FFMPEG, "-v", "quiet", "-f", "h264", "-i", "-", "-vf", "trim=start_frame=1,scale=%d:%d:flags=area,format=rgb24" % (kw, kh), "-f", "rawvideo", "-"], input=st, stdout=subprocess.PIPE).stdout
             M = np.frombuffer(r[:len(r) // (kw * kh * 3) * kw * kh * 3], np.uint8).reshape(-1, kh, kw, 3)
             return [klein(B[k]) if k < start or k - start >= len(M) else pil.fromarray(M[k - start]) for k in range(0, n, 2)] + B0
         wahl = wirk_wahl({"a": art, "c": c or (passt_farbe(art, picks, m) if art != "akzente" else None)})
         if not wahl:
             return None
+        n_ = min(len(B), start + 44)
         von = 0 if art == "akzente" else start            # Akzente holen schon vor dem Schnitt aus
         glas = (ab(max(0, m - 90)), "trim=end_frame=%d" % min(90, m)) if art == "brechung" and m >= 15 else (ab((m + F[-1]) // 2), "") if art == "brechung" else None
+        mk = KachelMasken(B[von:n_], (klar, a, von)) if wahl[0] in WIRK_PERSON else None
+        if mk and mk.leer:
+            return "leer"
         echt = wahl[0] in WIRK_ECHT or wahl[1] in WIRK_ECHT
-        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""))
+        W_ = Wirkung(wahl[0], wahl[1], W if echt else w, H if echt else h, 30.0, [t - von for t in takt], text, glas=glas, n=n_ - von, schnitte=[start - von], saat=m, ende=ende, look=str(rec["o"].get("look") or ""), masken=mk)
         L = [klein(B[k]) for k in range(0, von, 2)]
         with ThreadPoolExecutor(3) as ex:                 # gemalt wird nebeneinander, vor() braucht die Reihenfolge und jedes Bild
             T = []
-            for k in range(von, n):
+            for k in range(von, n_):
                 b = gross(B[k]) if echt else B[k]
                 z = W_.vor(b)
                 if k % 2 == 0:
@@ -262,8 +313,10 @@ def punkt_kacheln(name, schluessel, m, g, arten, ende=False):
         except Exception as e:  # noqa
             logline("KACHEL %s: %s" % (x, str(e)[-200:]))
             L = None
-        if L:
+        if L == "leer":
+            ohne.append(x.get("a"))
+        elif L:
             P, q = L, io.BytesIO()
             P[0].save(q, "WEBP", save_all=True, append_images=P[1:], duration=[67] * (len(P) - 1) + [400], loop=0, quality=60, method=0)
             aus["%s|%s" % (x.get("a"), x.get("c") or "")] = "data:image/webp;base64," + base64.b64encode(q.getvalue()).decode()
-    return {"img": aus}
+    return {"img": aus, "ohne": ohne}

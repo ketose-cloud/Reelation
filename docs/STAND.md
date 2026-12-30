@@ -1,9 +1,9 @@
-# Stand 30.12.2026 – v3.7
+# Stand 30.12.2026 – v3.8
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.7 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.8 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,11 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Startseite „Was machst du?“: Video (Clips zusammenschneiden oder fertiges Video, jedes Format, mit oder ohne Text), Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v3.8
+- Datamosh im Ergebnis ist ein Übergang (`MoshFluss` in `54_mosh.py`, Art `fluss`): 15 Bilder vor dem Schnitt bis 42 danach, „Kurz“ 7 und 19. Nur zwischen verschiedenen Clips.
+- Effekte in zwei Gruppen (`PK_SCHNITT`, `PK_CLIP` in `23_punkte.js`), in der Szene auch die Personen-Effekte aus dem Mini.
+- Von Gabriel erfahren: Verbinden sich seine Clips so gut wie beim Turm, und wie lange rechnen die Personen-Kacheln auf dem Mac?
 
 ## Neu in v3.7
 - Mini: Datamosh-Arten „Um dich herum“ und „In dir“ (`MoshMaske` in `54_mosh.py`), von Gabriel aus drei Proben gewählt.

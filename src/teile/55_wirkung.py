@@ -16,7 +16,8 @@ WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene",
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
-WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
+WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur")      # brauchen eine Person im Bild
+WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre", "partikel", "strahlen", "gravur")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
 _DREI = {"rot": (1.0, 0.07, 0.03), "blau": (0.08, 0.2, 1.0), "gruen": (0.0, 0.78, 0.32), "pink": (1.0, 0.16, 0.56), "gold": (1.0, 0.55, 0.0)}
@@ -151,14 +152,15 @@ class WirkFlaeche:
 class Wirkung:
     """Ein Effekt über ein Stück: vor() der Reihe nach (merkt sich die Bilder davor), mal() darf nebeneinander laufen."""
 
-    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0, kraft="", ende=False, hin=0, look=""):
+    def __init__(self, art, farbe, W, H, fps=30.0, takt=None, text="", say=lambda m, *a: None, glas=None, n=0, schnitte=(), saat=0, kraft="", ende=False, hin=0, look="", masken=None):
         self.sanft, self.krass = kraft == "sanft", kraft == "krass"
         self.art, self.W, self.H, self.fps = art, W, H, fps
-        self.farbe = farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
+        self.farbe = fx_col(art, farbe)[0] if art in FX_COLS else farbe if farbe in WIRK_FARBEN[art] else WIRK_FARBEN[art][0]
         self.takt = sorted(float(t) for t in (takt or []))  # Schläge in Bildern ab Anfang
         self.text = re.sub(r"\s+", " ", text or "").strip().upper()
         self.fl = WirkFlaeche() if art == "riss" else None
-        self.matte = Matte(say) if art == "gravur" else None
+        self.matte = (masken or Matte(say)) if art in WIRK_PERSON else None
+        self.war, self.pal, self.k = [], None, 0              # für die Personen-Effekte aus dem Mini: Masken der letzten 0,8 s, Farben, Bildnummer
         self.z = None
         self.akz = Akzente(self.farbe, W, H, fps, n, schnitte, self.takt, saat, kraft, ende, hin, look) if art == "akzente" else None
         self.glas = self.glas_laden(glas) if art == "brechung" and glas else None      # [(ffmpeg-Eingabe, Filter)] des zweiten Clips
@@ -182,6 +184,16 @@ class Wirkung:
             return self.akz.mitte(rgb)
         if self.art == "gravur":
             return self.matte(rgb)
+        if self.matte:                                       # v3.8: Leuchten, Glitzer, Wärmebild, Nachzieher, Strahlen – dieselbe Rechnung wie im Mini (fx_video)
+            m = self.matte(rgb)
+            if self.matte.cut:
+                self.war, self.pal = [], None
+            self.war = (self.war + [m])[-6 * FX_EGAP:]
+            if self.art == "echo" and (self.pal is None or self.k % 3 == 0):
+                neu = fx_palette(rgb[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
+                self.pal = neu if self.pal is None else .85 * self.pal + .15 * neu
+            self.k += 1
+            return m, [self.war[-1 - FX_EGAP * q] for q in range(1, 7) if FX_EGAP * q < len(self.war)], self.pal
         if self.art == "riss":
             return self.fl(rgb.astype(np.float32) / 255.0)
         if self.art == "zeichen":
@@ -200,7 +212,7 @@ class Wirkung:
     def mal(self, rgb, x, k):
         np = lazy_import("numpy", ["numpy"])
         img = rgb.astype(np.float32) / 255.0
-        y = getattr(self, "_" + self.art)(img, x, k)
+        y = fx_frame(img, x[0], self.art, np.random.default_rng(7000 + k), k, x[1] if self.art == "echo" else None, self.farbe, x[2]) if self.art in FX_COLS else getattr(self, "_" + self.art)(img, x, k)
         if self.sanft and self.art != "brechung":             # das gefilmte Bild scheint durch
             y = img * .5 + np.clip(y, 0, 1) * .5
         return np.clip(y, 0, 1)
@@ -505,7 +517,9 @@ class Wirkung:
 def wirk_wahl(x, mini=False):
     """Angabe aus der Oberfläche/dem Rezept → (Art, Farbe) oder None (dann gilt Datamosh)."""
     a = x.get("a") if isinstance(x, dict) else None
-    if a not in WIRK_FARBEN or a == "gravur" and not mini:
+    if a in FX_COLS and not mini:                         # v3.8: Personen-Effekte auch bei Video + Text; im Mini rechnet sie der Bildmotor
+        return a, fx_col(a, x.get("c"))[0]
+    if a not in WIRK_FARBEN:
         return None
     return a, x.get("c") if x.get("c") in WIRK_FARBEN[a] else WIRK_FARBEN[a][0]
 

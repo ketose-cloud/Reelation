@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("3.8", ["Datamosh ist jetzt ein Übergang: Es fängt schon im alten Clip an, das neue Motiv taucht darin auf und der Rest fließt hinterher. Mit „Kurz“ und „Lang“ umschalten",
+             "Datamosh gibt es nur noch zwischen zwei verschiedenen Clips. Sehen sich zwei Clips sehr ähnlich, sagt die App das dazu",
+             "Effekte sind getrennt: Auf einem Schnitt stehen nur Übergänge, in einem Clip nur Effekte für die Szene",
+             "Neu in der Szene, mit Personen-Erkennung wie im Mini: Leuchten, Glitzer, Nachzieher, Wärmebild, Strahlen und Gravur"]),
     ("3.7", ["Mini-Musikvideo: Datamosh mit Personen-Erkennung. „Um dich herum“ = du bleibst sauber und die Umgebung zerfließt, „In dir“ = der Clip davor läuft in dir weiter",
              "Gemalt wird aus dem Clip davor, sonst aus einem anderen geladenen Clip, sonst aus einer anderen Stelle derselben Aufnahme"]),
     ("3.6", ["Datamosh blendet am Ende nicht mehr weich über. Es läuft bis zum nächsten Schnitt, dann ist das Bild sofort sauber",

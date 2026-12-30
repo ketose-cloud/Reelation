@@ -273,6 +273,93 @@ class MoshSchleife:
         self.rd.wait()
 
 
+class MoshFluss:
+    """Datamosh als Übergang (v3.8, Nachricht 30.12.: „dass der Datamosh beginnt und in den nächsten Clip reinmoscht und es sich dadurch miteinander verbindet“).
+    Bild a…k: der alte Clip fängt an, sich zu verziehen. Ab k (dem Schnitt) malt sich der neue in seine Farben. Danach kommt das saubere Bild nicht auf einmal,
+    sondern Stelle für Stelle: zuerst, wo sich im neuen Clip etwas tut, der Rand läuft an den Formen des alten Bilds entlang. Benutzt wie ein Dekoder."""
+
+    def __init__(self, src, ab, a, k, b, grenzen, W, H, w, h, fps, grob, sanft):
+        np = lazy_import("numpy", ["numpy"])
+        self.W, self.H, self.i, self.T = W, H, 0, None
+        self.halt = k - a + max(2, int(round(.29 * (b - k))))          # bis hier malt es nur, danach wird es sauber
+        self.lang = max(1, b - a - self.halt)
+        korn, vor = "hqdn3d=3:2:5:4", k - a
+        sps, pps, b0, bits = _mosh_bilder(_mosh_roh(ab(a - 1), "", w, h, 1, 12))
+        aus, nr = [sps, pps, b0[0]], 0
+        teile = []
+        if vor:                                           # die stärkste Bewegung gleich am Anfang läuft einfach weiter: das alte Bild zieht Schlieren
+            reg = _mosh_regung(ab(a - 1), "", vor + 1)
+            m = max(range(1, min(3 if sanft else 6, len(reg), vor + 1)), key=lambda i: reg[i], default=1)
+            teile.append((ab(a - 1), korn, vor + 1, list(range(1, m + 1)) + [m] * (vor - m)))
+        for j, (x, y) in enumerate(zip(grenzen, grenzen[1:])):
+            vf = korn
+            if j == 0:
+                vf += (",scale=%d:%d:flags=area,setsar=1,format=yuv420p,split[scharf][x];[x]gblur=sigma=%.1f[weich];[scharf][weich]blend=all_expr='A+(B-A)*max(0,1-N/%d)':shortest=1"
+                       % (w, h, 18 * min(w, h) / 864.0, max(2, min(MOSH_ZEICHNEN, (y - x) // 2))))
+            teile.append((ab(x), vf, y - x, list(range(y - x))))
+        with ThreadPoolExecutor(3) as ex:
+            fertig = list(ex.map(lambda t: _mosh_bilder(_mosh_roh(t[0], t[1], w, h, t[2], grob)), teile))
+        for t, (_, pps, P, _) in zip(teile, fertig):
+            if len(P) > 1:
+                aus.append(pps)
+            for i in t[3]:
+                nr = (nr + 1) % (1 << bits)
+                aus.append(_mosh_nummer(P[max(1, min(len(P) - 1, i))] if len(P) > 1 else aus[-1], bits, nr))
+        self.kw, self.kh = max(16, int(round(W * 270 / min(W, H)))), max(16, int(round(H * 270 / min(W, H))))
+        r = subprocess.run([FFMPEG, "-v", "error"] + ab(max(k, a + self.halt - 10)) + ["-an", "-vf", "scale=%d:%d:flags=area,format=gray" % (self.kw, self.kh), "-frames:v", str(self.lang + 10), "-f", "rawvideo", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        g = np.frombuffer(r[:len(r) // (self.kw * self.kh) * self.kw * self.kh], np.uint8).reshape(-1, self.kh, self.kw).astype(np.float32)
+        self.regt = (sum(np.abs(g[i + 2] - g[i]) for i in range(0, len(g) - 2, 3)) if len(g) > 2 else np.zeros((self.kh, self.kw), np.float32), g[-1] if len(g) else np.zeros((self.kh, self.kw), np.float32), max(1, len(range(0, len(g) - 2, 3))))
+        self.dek = mosh_dekoder(b"".join(b"\x00\x00\x00\x01" + x for x in aus), W, H, fps[0])
+        self.rd = subprocess.Popen([FFMPEG, "-v", "error"] + ab(a) + ["-an", "-frames:v", str(b - a), "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+        self.stdout = self
+
+    def reihenfolge(self, y):
+        """Welche Stelle wann sauber wird (0…1)."""
+        np = lazy_import("numpy", ["numpy"])
+
+        def rang(x):
+            o = np.empty(x.size, np.float32)
+            o[np.argsort(x.ravel(), kind="stable")] = np.linspace(0, 1, x.size, dtype=np.float32)
+            return o.reshape(x.shape)
+        akt, bild, n = self.regt
+        still = 1 - min(1.0, max(.3, float(akt.mean()) / n / 2.0))       # regt sich kaum etwas, zählt mit, wo überhaupt etwas zu sehen ist
+        motiv = (1 - still) * rang(_w_weich(akt, 8)) + still * rang(_w_weich(np.abs(bild - _w_weich(bild, 20)), 8))
+        t = rang(1 - rang(motiv) + .45 * rang(_w_weich(_fx_resize(y.astype(np.float32), self.kw, self.kh), 2.5)))
+        W, H = self.W, self.H
+        return np.clip(_fx_resize(t, W, H), 0, 1), np.clip(_fx_resize(t, W // 2, H // 2), 0, 1)
+
+    def read(self, gr):
+        np = lazy_import("numpy", ["numpy"])
+        a, b = self.dek.stdout.read(gr), self.rd.stdout.read(gr)
+        i, self.i = self.i - self.halt, self.i + 1
+        if len(a) < gr or len(b) < gr:
+            return b
+        if i < 0:
+            return a
+        W, H = self.W, self.H
+        y, x = np.frombuffer(a, np.uint8), np.frombuffer(b, np.uint8)
+        if self.T is None:
+            self.T = self.reihenfolge(y[:W * H].reshape(H, W))
+        p = (i + 1) / (self.lang + 1.0)
+        p = p * p * (3 - 2 * p) * 1.1
+        m0, m1 = (np.clip((p - t) * 10, 0, 1).ravel() for t in self.T)
+        m = np.concatenate((m0, m1, m1))
+        return (y + (x.astype(np.float32) - y) * m + .5).astype(np.uint8).tobytes()
+
+    def poll(self):
+        return None
+
+    def kill(self):
+        for p in (self.dek, self.rd):
+            if p.poll() is None:
+                p.kill()
+
+    def wait(self):
+        self.dek.wait()
+        self.rd.wait()
+
+
 def farb_angaben(path):
     """Farb-Kennzeichnung eines Videos als ffmpeg-Angaben – durch den Rohbild-Umweg geht sie sonst verloren."""
     t = subprocess.run([FFMPEG, "-hide_banner", "-i", path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE).stderr.decode("utf-8", "ignore")
@@ -319,6 +406,11 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
         art, _, kraft = art.partition(":")
         if art == "schleife":
             ev[a] = (b, lambda a=a, b=b, kraft=kraft: MoshSchleife(src, ab(a - 1), b - a, W, H, w, h, fps, MOSH_KRAFT.get(kraft, 30)))
+            say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
+            continue
+        if art == "fluss":                                # v3.8: gz = [Schnitt, weitere Schnitte im neuen Clip]
+            k_, z = gz[0], [x for x in gz[1:] if gz[0] < x < b]
+            ev[a] = (b, lambda a=a, b=b, k_=k_, z=z, kraft=kraft: MoshFluss(src, ab, a, k_, b, [k_] + z + [b], W, H, w, h, fps, 30, kraft == "sanft"))
             say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
             continue
         basis = a - 1 if a > 0 else 0

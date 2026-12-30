@@ -14,7 +14,7 @@ def mosh_probe(p, vor):
     ist es kein grauer oder schwarzer Brei? → 0…1 (steht danach im Rezept)."""
     ab = lambda x, t: round(max(0.0, x["start"] + t * x.get("speed", 1.0)), 2)
     at = [os.path.basename(vor["path"]), ab(vor, vor["L"] - .1), os.path.basename(p["path"]), ab(p, 0)]
-    if (p.get("probe") or {}).get("at") == at:
+    if (p.get("probe") or {}).get("at") == at and "gleich" in p["probe"]:
         return p["probe"]["w"]
     np = lazy_import("numpy", ["numpy"])
     n, g = 34, (288, 288)
@@ -29,10 +29,12 @@ def mosh_probe(p, vor):
              for q, vf, s in ((["-f", "h264", "-i", "-"], "", strom), (ein(p, at[3])[0], ein(p, at[3])[1] + ",", None))]
         M, B = (np.frombuffer(x[:len(x) // 27648 * 27648], np.uint8).reshape(-1, 96, 96, 3).astype(np.float32) for x in r)
         w = mosh_note(M[1:], B)
+        x = min(len(M), len(B)) - 1
+        gleich = float(np.abs(M[0].mean((0, 1)) - B[x].mean((0, 1))).max()) < 26 and float(np.abs(M[0] - B[x]).mean()) < 48      # v3.8: drei Koala-Clips in Grün: der Übergang sah aus wie ein Clip in sich selbst
     except Exception as e:  # noqa
         logline("Datamosh-Probe: %s" % str(e)[-200:])
-        w = 0.3
-    p["probe"] = {"at": at, "w": round(w, 3)}
+        w, gleich = 0.3, False
+    p["probe"] = {"at": at, "w": round(w, 3), "gleich": gleich}
     return p["probe"]["w"]
 
 
@@ -295,6 +297,11 @@ def mix_stellen(punkte, picks):
             a = aus[-1][1]
         if b - a < 6:
             continue
+        if q.get("a") == "mosh" and q.get("c") == "fluss" and not q.get("e"):      # v3.8: nur zwischen zwei verschiedenen Clips, nie in sich selbst
+            k = min((f for f in fremd if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
+            if k is not None:
+                aus.append((a, b, "fluss" + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), [k] + [f for f in F if k < f < b]))
+            continue
         if q.get("a") == "mosh":
             aus.append((a, b, ("schleife" if q.get("e") and b == N else "malen" if a in fremd else "ziehen") + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), F[1:]))
             continue
@@ -323,5 +330,5 @@ def mix_wo(punkte, stellen, note):
     for a, b, w, g in stellen:
         art = "mosh" if isinstance(w, str) else w[0]
         warum = note(art, g[0] if art == "akzente" and g else a)[2] if note else ""
-        aus.append({"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "n": AKZ_NAMEN.get(w[1], "") if art == "akzente" else WIRK_NAMEN[art], "t": warum})
+        aus.append({"a": round(a / 30.0, 2), "b": round(b / 30.0, 2), "n": AKZ_NAMEN.get(w[1], "") if art == "akzente" else WIRK_NAMEN.get(art) or FX_MODES[art], "t": warum})
     return aus
