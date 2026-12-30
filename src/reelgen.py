@@ -21286,10 +21286,10 @@ const pkF=q=>pkFl(q)?Math.max(1,q.m-pkVor(q)):q.a==='akzente'&&q.g==null&&!q.e&&
 const pkPack=({m,n,a,c,s,g,t,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},g!=null&&t&&(t[0]!=null||t[1]!=null)?{t}:{},e?{e:1}:{},v?{v:1}:{});
 // v3.8, Nachricht 30.12.: „entweder ein nicer Übergang oder ein cooler Effekt in der Szene … ein Swoosh ist nicht cool für mittendrin“. Auf einem Schnitt gibt es nur Übergänge,
 // in einem Clip nur, was die Person maskiert oder das ganze Bild verwandelt. Die ersten 9 Übergänge stehen gleich da, der Rest hinter „Mehr“.
-const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=[...PK_PERSON,'dreiton','zeichen','punkte','riss','bewegung','brechung','negativ','roehre'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
+const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=[...PK_PERSON,'dreiton','zeichen','riss','punkte','bewegung','brechung','negativ','roehre'],PK_VORN=9,pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 const pkSzene=(P,z)=>z.g!=null||!z.a&&!z.e&&z.m!==0&&!P.F.some(m=>Math.abs(m-z.m)<=2);
 function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.fremd.length>0:!z.a&&z.m!==0&&P.fremd.some(m=>Math.abs(m-z.m)<=2),
- L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.length:Math.min(9,L.length)}}
+ L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.filter(x=>i(x)<PK_VORN).length:Math.min(9,L.length)}}      // 30.12., Karte „Aussortieren, dann Szene stärker“: Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen hinter „Mehr“
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?pkClip(ER.pk,z.g)[0]:z.e?ER.pk.N-40:z.m;
 const pkStand=P=>JSON.stringify([...P.p].sort((x,y)=>x.m-y.m).map(pkPack)),pkNeu=me=>!!(me.pk&&pkStand(me.pk)!==me.pk.war);
