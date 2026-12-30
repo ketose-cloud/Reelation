@@ -1,13 +1,9 @@
-# ---------------------------------------------------------------- Chrom, Zeit, Klone (v3.12)
-# Karten 30.12.: „Aussortieren, dann Szene stärker“. Drei Effekte für einen ganzen Clip oder einen Teil davon, gerechnet aus Wirkung (55_wirkung.py):
+# ---------------------------------------------------------------- Chrom, Zeit (v3.12)
+# Karten 30.12.: „Aussortieren, dann Szene stärker“. Zwei Effekte für einen ganzen Clip oder einen Teil davon, gerechnet aus Wirkung (55_wirkung.py):
 #   chrom – die Person wird flüssiges Metall. Umriss und Falten ergeben eine Wölbung, darin spiegelt sich ein Studio mit hellem Himmel und harter Kante
 #   zeit  – jede Stelle im Bild zeigt einen anderen Moment (bis 0,8 s früher). Was sich bewegt, verbiegt sich; was steht, bleibt sauber. Braucht keine Person
-#   klone – auf jedem Schlag bleibt ein Ausschnitt der Person stehen und rückt hinter ihr nach außen
 # Alle Maße hängen an der kurzen Bildseite, deshalb sehen Vorschau und Video gleich aus.
 CHROM_TON = {"perle": (1.0, 1.0, 1.0), "silber": (0.97, 0.99, 1.04), "gold": (1.12, 0.80, 0.36), "rot": (1.15, 0.22, 0.20)}
-KLON_FARBEN = {"bunt": ((1.0, .18, .10), (1.0, .86, .12), (.10, .35, 1.0), (.96, .96, .93)), "rot": ((.95, .08, .06), (.96, .96, .93), (.10, .10, .11), (.96, .96, .93)),
-               "weiss": ((.96, .96, .93), (.12, .12, .13), (.70, .70, .69), (.30, .30, .31))}
-KLON_ZAHL = 6
 
 
 def _sz_glatt(x, r):
@@ -142,59 +138,4 @@ def zeit_mal(w, img, x, k):
     return out
 
 
-# ---- Klone
-def klone_vor(w, rgb):
-    np = lazy_import("numpy", ["numpy"])
-    m = w.matte(rgb)
-    w.person = max(w.person, float(m.mean()))
-    if w.matte.cut:
-        w.war, w.pal = [], None
-    if w.pal is None and w.farbe == "szene":
-        a, b = fx_palette(rgb[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
-        w.pal = (tuple(a), (.96, .96, .93), tuple(b), (.13, .13, .14))
-    n, seit, takt = w.schlag(w.k)
-    if not w.war or w.war[-1][0] != n:                       # neuer Schlag: Ausschnitt einfrieren
-        w.war = (w.war + [(n, rgb, m)])[-KLON_ZAHL - 1:]
-    w.k += 1
-    return m, list(w.war), seit / max(1.0, takt), w.pal or KLON_FARBEN[w.farbe]
-
-
-def klone_mal(w, img, x, k):
-    from PIL import Image
-    np = lazy_import("numpy", ["numpy"])
-    m, alle, f, farben = x
-    H, W = img.shape[:2]
-    S = float(min(H, W))
-    ez = 1 - (1 - min(1.0, f * 2.6)) ** 3
-    key = (alle[-1][0], len(alle)) if ez >= 1 else None      # bis zum nächsten Schlag steht alles still
-    lage = w.z[1] if key and w.z and w.z[0] == key else None
-    if lage is None:
-        col, durch = np.zeros((H, W, 3), np.float32), np.ones((H, W, 1), np.float32)
-        for q in range(len(alle) - 1, -1, -1):
-            n, bild, mk = alle[len(alle) - 1 - q]
-            ys, xs = np.nonzero(mk[::8, ::8] > .5)
-            if len(ys) < 20:
-                continue
-            s, cx = 1 + (q + ez) * (.10 if w.sanft else .24 if w.krass else .17), float(xs.mean() * 8)
-            T = (1 / s, 0, cx - cx / s, 0, 1 / s, H - H / s)
-            zieh = lambda a: np.asarray(a.transform((W, H), Image.AFFINE, T, Image.BILINEAR))
-            a = zieh(Image.fromarray((mk * 255).astype(np.uint8))).astype(np.float32) / 255.0
-            rand = np.clip((_w_weich(a, S * .007) - .06) * 9, 0, 1)[..., None]
-            c = np.array(farben[n % 4], np.float32)
-            if n % 2:
-                fl = np.broadcast_to(c, (H, W, 3))
-            else:                                            # jeder zweite zeigt das Bild in seiner Farbe, mit hellem Schnittrand
-                l = np.clip((_fx_luma(zieh(Image.fromarray(bild)).astype(np.float32) / 255.0) - .12) * 1.35, 0, 1)[..., None]
-                fl = c * (.22 + .95 * l) * a[..., None] + np.array((.98, .98, .95), np.float32) * (1 - a[..., None])
-            sch = 1 - .55 * np.clip(_w_weich(a, S * .03), 0, 1)[..., None] * (1 - rand)
-            col, durch = col * sch * (1 - rand) + fl * rand, durch * sch * (1 - rand)
-        lage = (col, durch)
-        if key:
-            w.z = (key, lage)
-    da = max([_sz_da(m)] + [_sz_da(a[2]) for a in alle])                 # sobald Ausschnitte stehen, bleibt der Raum dunkel
-    out = (_fx_luma(img)[..., None] * np.array((.17, .17, .19), np.float32) * da + img * (1 - da)) * lage[1] + lage[0]
-    out = out * (1 - .6 * np.clip(_w_weich(m, S * .035), 0, 1)[..., None])
-    return out * (1 - m[..., None]) + img * m[..., None]
-
-
-SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal), "klone": (klone_vor, klone_mal)}
+SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal)}

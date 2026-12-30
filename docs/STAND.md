@@ -13,8 +13,8 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
 ## Neu in v3.12
-- Szene: neue Effekte „Zeit“, „Chrom“, „Klone“ (`55_szene.py`), auch im Schnittstudio. Fünf schwächere liegen hinter „Mehr“.
-- Von Gabriel erfahren: Wie wirken die drei auf seinen Clips, und welche alten fliegen ganz raus?
+- Szene: neue Effekte „Zeit“ und „Chrom“ (`55_szene.py`), auch im Schnittstudio. Fünf schwächere liegen hinter „Mehr“.
+- Von Gabriel erfahren: Wie wirken die beiden auf seinen Clips, und welche alten fliegen ganz raus?
 
 ## Neu in v3.11
 - Effekt-Kacheln sind feste Beispielbilder (`beispiele/`, `scripts/effekt_beispiele.py`, `BEISPIEL_VER`), nur der angetippte Effekt rechnet auf dem Clip.

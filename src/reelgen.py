@@ -53,8 +53,8 @@ VERSION = "3.12"
 
 
 CHANGELOG = [
-    ("3.12", ["Drei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
-              "Chrom: Die Person wird flüssiges Metall. Klone: Auf jedem Schlag bleibt ein Ausschnitt von ihr stehen und rückt nach außen",
+    ("3.12", ["Zwei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
+              "Chrom: Die Person wird flüssiges Metall.",
               "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),
     ("3.11", ["Effekte setzen rechnet viel weniger: Die kleinen Vorschauen sind jetzt feste Beispiele, die einfach laufen. Erst der Effekt, den du antippst, wird auf deinem Clip gerechnet",
               "Alle Effekt-Vorschauen sind sofort da, statt nacheinander aufzutauchen"]),
@@ -9474,16 +9474,12 @@ def mosh_datei(t, dek, art, t0):
     logline("BILD-EFFEKT Mini: %d Bilder %s in %.1f s" % (t["n"], art, time.time() - t0))
 
 
-# ---------------------------------------------------------------- Chrom, Zeit, Klone (v3.12)
-# Karten 30.12.: „Aussortieren, dann Szene stärker“. Drei Effekte für einen ganzen Clip oder einen Teil davon, gerechnet aus Wirkung (55_wirkung.py):
+# ---------------------------------------------------------------- Chrom, Zeit (v3.12)
+# Karten 30.12.: „Aussortieren, dann Szene stärker“. Zwei Effekte für einen ganzen Clip oder einen Teil davon, gerechnet aus Wirkung (55_wirkung.py):
 #   chrom – die Person wird flüssiges Metall. Umriss und Falten ergeben eine Wölbung, darin spiegelt sich ein Studio mit hellem Himmel und harter Kante
 #   zeit  – jede Stelle im Bild zeigt einen anderen Moment (bis 0,8 s früher). Was sich bewegt, verbiegt sich; was steht, bleibt sauber. Braucht keine Person
-#   klone – auf jedem Schlag bleibt ein Ausschnitt der Person stehen und rückt hinter ihr nach außen
 # Alle Maße hängen an der kurzen Bildseite, deshalb sehen Vorschau und Video gleich aus.
 CHROM_TON = {"perle": (1.0, 1.0, 1.0), "silber": (0.97, 0.99, 1.04), "gold": (1.12, 0.80, 0.36), "rot": (1.15, 0.22, 0.20)}
-KLON_FARBEN = {"bunt": ((1.0, .18, .10), (1.0, .86, .12), (.10, .35, 1.0), (.96, .96, .93)), "rot": ((.95, .08, .06), (.96, .96, .93), (.10, .10, .11), (.96, .96, .93)),
-               "weiss": ((.96, .96, .93), (.12, .12, .13), (.70, .70, .69), (.30, .30, .31))}
-KLON_ZAHL = 6
 
 
 def _sz_glatt(x, r):
@@ -9618,62 +9614,7 @@ def zeit_mal(w, img, x, k):
     return out
 
 
-# ---- Klone
-def klone_vor(w, rgb):
-    np = lazy_import("numpy", ["numpy"])
-    m = w.matte(rgb)
-    w.person = max(w.person, float(m.mean()))
-    if w.matte.cut:
-        w.war, w.pal = [], None
-    if w.pal is None and w.farbe == "szene":
-        a, b = fx_palette(rgb[::4, ::4].astype(np.float32) / 255.0, m[::4, ::4])
-        w.pal = (tuple(a), (.96, .96, .93), tuple(b), (.13, .13, .14))
-    n, seit, takt = w.schlag(w.k)
-    if not w.war or w.war[-1][0] != n:                       # neuer Schlag: Ausschnitt einfrieren
-        w.war = (w.war + [(n, rgb, m)])[-KLON_ZAHL - 1:]
-    w.k += 1
-    return m, list(w.war), seit / max(1.0, takt), w.pal or KLON_FARBEN[w.farbe]
-
-
-def klone_mal(w, img, x, k):
-    from PIL import Image
-    np = lazy_import("numpy", ["numpy"])
-    m, alle, f, farben = x
-    H, W = img.shape[:2]
-    S = float(min(H, W))
-    ez = 1 - (1 - min(1.0, f * 2.6)) ** 3
-    key = (alle[-1][0], len(alle)) if ez >= 1 else None      # bis zum nächsten Schlag steht alles still
-    lage = w.z[1] if key and w.z and w.z[0] == key else None
-    if lage is None:
-        col, durch = np.zeros((H, W, 3), np.float32), np.ones((H, W, 1), np.float32)
-        for q in range(len(alle) - 1, -1, -1):
-            n, bild, mk = alle[len(alle) - 1 - q]
-            ys, xs = np.nonzero(mk[::8, ::8] > .5)
-            if len(ys) < 20:
-                continue
-            s, cx = 1 + (q + ez) * (.10 if w.sanft else .24 if w.krass else .17), float(xs.mean() * 8)
-            T = (1 / s, 0, cx - cx / s, 0, 1 / s, H - H / s)
-            zieh = lambda a: np.asarray(a.transform((W, H), Image.AFFINE, T, Image.BILINEAR))
-            a = zieh(Image.fromarray((mk * 255).astype(np.uint8))).astype(np.float32) / 255.0
-            rand = np.clip((_w_weich(a, S * .007) - .06) * 9, 0, 1)[..., None]
-            c = np.array(farben[n % 4], np.float32)
-            if n % 2:
-                fl = np.broadcast_to(c, (H, W, 3))
-            else:                                            # jeder zweite zeigt das Bild in seiner Farbe, mit hellem Schnittrand
-                l = np.clip((_fx_luma(zieh(Image.fromarray(bild)).astype(np.float32) / 255.0) - .12) * 1.35, 0, 1)[..., None]
-                fl = c * (.22 + .95 * l) * a[..., None] + np.array((.98, .98, .95), np.float32) * (1 - a[..., None])
-            sch = 1 - .55 * np.clip(_w_weich(a, S * .03), 0, 1)[..., None] * (1 - rand)
-            col, durch = col * sch * (1 - rand) + fl * rand, durch * sch * (1 - rand)
-        lage = (col, durch)
-        if key:
-            w.z = (key, lage)
-    da = max([_sz_da(m)] + [_sz_da(a[2]) for a in alle])                 # sobald Ausschnitte stehen, bleibt der Raum dunkel
-    out = (_fx_luma(img)[..., None] * np.array((.17, .17, .19), np.float32) * da + img * (1 - da)) * lage[1] + lage[0]
-    out = out * (1 - .6 * np.clip(_w_weich(m, S * .035), 0, 1)[..., None])
-    return out * (1 - m[..., None]) + img * m[..., None]
-
-
-SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal), "klone": (klone_vor, klone_mal)}
+SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal)}
 
 
 # ---------------------------------------------------------------- Riss, Lichtpunkte, Zeichen, Gravur (v2.73)
@@ -9690,13 +9631,13 @@ SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal), "klone":
 WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
               "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente",
-              "chrom": "Chrom", "zeit": "Zeit", "klone": "Klone"}
+              "chrom": "Chrom", "zeit": "Zeit"}
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "chrom": ("perle", "silber", "gold", "rot"), "zeit": ("alles",), "klone": ("bunt", "szene", "rot", "weiss"),      # v3.12: 55_szene.py
+               "chrom": ("perle", "silber", "gold", "rot"), "zeit": ("alles",),      # v3.12: 55_szene.py
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
-WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur", "chrom", "klone")      # brauchen eine Person im Bild
+WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur", "chrom")      # brauchen eine Person im Bild
 WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre", "partikel", "strahlen", "gravur")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}
@@ -16921,7 +16862,7 @@ SEG_LOCK = threading.Lock()
 FX_MODES = {"leuchten": "Leuchten", "partikel": "Glitzer", "waerme": "Wärmebild", "echo": "Nachzieher", "strahlen": "Strahlen",
             "mosh": "Datamosh",          # v2.71: keine Maske, siehe 54_mosh.py
             "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
-            "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente", "chrom": "Chrom", "zeit": "Zeit", "klone": "Klone"}      # v2.73: 55_wirkung.py
+            "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente", "chrom": "Chrom", "zeit": "Zeit"}      # v2.73: 55_wirkung.py
 # v2.42 – „bei den Modi die Farben einstellen können“: je Modus ein paar Farben (erste = Standard, wie bisher)
 FX_COLS = {"leuchten": [("blau", (0.35, 0.62, 1.0)), ("weiss", (1.0, 0.92, 0.78)), ("rot", (1.0, 0.25, 0.2)), ("lila", (0.72, 0.38, 1.0)), ("gruen", (0.35, 1.0, 0.55))],
            "partikel": [("blau", (0.25, 0.5, 1.0)), ("cyan", (0.2, 0.95, 1.0)), ("pink", (1.0, 0.32, 0.8)), ("gold", (1.0, 0.75, 0.25))],
@@ -20744,7 +20685,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <div class="nurSchnitt"><h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
 <h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
-<h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><em class="fxg">Nur du</em><button type="button" data-v="chrom" title="Du als flüssiges Metall">Chrom</button><button type="button" data-v="klone" title="Auf jedem Schlag bleibt ein Ausschnitt von dir hinter dir stehen">Klone</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Glitzer</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="echo">Nachzieher</button><button type="button" data-v="strahlen">Strahlen</button><button type="button" data-v="gravur" title="Du als Kupferstich, der Rest bleibt gefilmt">Gravur</button><em class="fxg">Ganzes Bild</em><button type="button" data-v="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-v="mosh" title="Das Bild davor zerfließt in dieses Stück">Datamosh</button><button type="button" data-v="zeit" title="Jede Stelle zeigt einen anderen Moment, Bewegungen verbiegen sich">Zeit</button><button type="button" data-v="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-v="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-v="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-v="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-v="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-v="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div>
+<h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><em class="fxg">Nur du</em><button type="button" data-v="chrom" title="Du als flüssiges Metall">Chrom</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Glitzer</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="echo">Nachzieher</button><button type="button" data-v="strahlen">Strahlen</button><button type="button" data-v="gravur" title="Du als Kupferstich, der Rest bleibt gefilmt">Gravur</button><em class="fxg">Ganzes Bild</em><button type="button" data-v="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-v="mosh" title="Das Bild davor zerfließt in dieses Stück">Datamosh</button><button type="button" data-v="zeit" title="Jede Stelle zeigt einen anderen Moment, Bewegungen verbiegen sich">Zeit</button><button type="button" data-v="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-v="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-v="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-v="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-v="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-v="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div>
 <div class="fxcols" id="recFxCol" hidden></div>
 <div id="recFxTr" hidden><h3>Übergang</h3><div class="seg fxseg" id="recFxHard"><button type="button" data-v="weich" title="Blendet weich rein und raus">Weich</button><button type="button" data-v="hart" title="Schlagartig an der Schnittstelle">Hart</button><button type="button" data-v="flackern" title="Springt an wie eine Röhre">Flackern</button><button type="button" data-v="scan" title="Eine Lichtlinie fährt durchs Bild und schaltet um">Scan</button><button type="button" data-v="glitch" title="Bildstreifen springen einzeln um">Glitch</button></div></div>
 <button type="button" class="chip fxall" id="recFxAll" hidden>Auf alle Stücke</button></div>
@@ -21396,7 +21337,7 @@ const pkF=q=>pkFl(q)?Math.max(1,q.m-pkVor(q)):q.a==='akzente'&&q.g==null&&!q.e&&
 const pkPack=({m,n,a,c,s,g,t,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},g!=null&&t&&(t[0]!=null||t[1]!=null)?{t}:{},e?{e:1}:{},v?{v:1}:{});
 // v3.8, Nachricht 30.12.: „entweder ein nicer Übergang oder ein cooler Effekt in der Szene … ein Swoosh ist nicht cool für mittendrin“. Auf einem Schnitt gibt es nur Übergänge,
 // in einem Clip nur, was die Person maskiert oder das ganze Bild verwandelt. Die ersten 9 Übergänge stehen gleich da, der Rest hinter „Mehr“.
-const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['chrom','klone','leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=['zeit',...PK_PERSON,'dreiton','zeichen','riss','punkte','bewegung','brechung','negativ','roehre'],PK_VORN=12,pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
+const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['chrom','leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=['zeit',...PK_PERSON,'dreiton','zeichen','riss','punkte','bewegung','brechung','negativ','roehre'],PK_VORN=11,pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 const pkSzene=(P,z)=>z.g!=null||!z.a&&!z.e&&z.m!==0&&!P.F.some(m=>Math.abs(m-z.m)<=2);
 function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.fremd.length>0:!z.a&&z.m!==0&&P.fremd.some(m=>Math.abs(m-z.m)<=2),
  L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.filter(x=>i(x)<PK_VORN).length:Math.min(9,L.length)}}      // 30.12., Karte „Aussortieren, dann Szene stärker“: Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen hinter „Mehr“
@@ -22147,9 +22088,9 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
-const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur',brechung:'Brechung',bewegung:'Bewegung',dreiton:'Dreiton',akzente:'Akzente',chrom:'Chrom',zeit:'Zeit',klone:'Klone'};
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur',brechung:'Brechung',bewegung:'Bewegung',dreiton:'Dreiton',akzente:'Akzente',chrom:'Chrom',zeit:'Zeit'};
 // v2.73: diese Effekte rechnet der Server (54_mosh.py, 55_wirkung.py) und legt jedes Stück als kleine Videodatei ab; Übergänge haben sie keine
-const FXS=new Set(['mosh','riss','punkte','zeichen','gravur','brechung','bewegung','dreiton','akzente','chrom','zeit','klone']);
+const FXS=new Set(['mosh','riss','punkte','zeichen','gravur','brechung','bewegung','dreiton','akzente','chrom','zeit']);
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
@@ -22164,7 +22105,6 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
  chrom:[['perle','linear-gradient(90deg,#ffd9f4,#b9e6ff,#d8c4ff)'],['silber','linear-gradient(90deg,#fff,#5a5e68,#e8ebf2)'],['gold','linear-gradient(90deg,#ffe7a0,#8a5a10,#ffd257)'],['rot','linear-gradient(90deg,#ff8a80,#6a0806,#ff3b30)']],
  zeit:[['alles','#9db8dc']],
- klone:[['bunt','linear-gradient(90deg,#ff2e1a 25%,#ffdb1f 0 50%,#1a59ff 0 75%,#f5f5ed 0)'],['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['rot','linear-gradient(90deg,#f21410 33%,#f5f5ed 0 66%,#1a1a1c 0)'],['weiss','linear-gradient(90deg,#f5f5ed 33%,#1f1f21 0 66%,#b3b3b0 0)']],
  akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre'],['punch'],['blitz'],['leck'],['schwenk'],['fahrt']],
  mosh:[['beides'],['schmelzen'],['ziehen'],['umher'],['innen']]};   // v2.71: statt Farben die Art
 const fxArten=m=>(FXC[m]||[]).length>1&&FXC[m][0].length<2;   // Knöpfe mit Namen statt Farbpunkten

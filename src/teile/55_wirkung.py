@@ -12,13 +12,13 @@
 WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
               "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente",
-              "chrom": "Chrom", "zeit": "Zeit", "klone": "Klone"}
+              "chrom": "Chrom", "zeit": "Zeit"}
 WIRK_FARBEN = {"riss": ("blaurot", "glut", "geist", "gift"), "punkte": ("szene", "weiss", "blau", "gold"),
                "zeichen": ("szene", "rot", "gruen", "weiss"), "gravur": ("szene", "weiss"),
                "brechung": ("splitter",), "bewegung": ("szene", "glut", "weiss", "gruen"), "dreiton": ("rot", "blau", "gruen", "pink", "gold"),
-               "chrom": ("perle", "silber", "gold", "rot"), "zeit": ("alles",), "klone": ("bunt", "szene", "rot", "weiss"),      # v3.12: 55_szene.py
+               "chrom": ("perle", "silber", "gold", "rot"), "zeit": ("alles",),      # v3.12: 55_szene.py
                "akzente": ("mix", "zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre", "schwenk", "unscharf", "blitz", "glitch", "punch", "leck", "fahrt")}      # v2.92: 56_akzente.py, statt einer Farbe die Art
-WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur", "chrom", "klone")      # brauchen eine Person im Bild
+WIRK_PERSON = ("leuchten", "partikel", "echo", "waerme", "strahlen", "gravur", "chrom")      # brauchen eine Person im Bild
 WIRK_ECHT = ("punkte", "zeichen", "bewegung", "roehre", "partikel", "strahlen", "gravur")      # v3.6: hängen an der Bildgröße, die Vorschau rechnet sie deshalb so groß wie das Video. Die anderen stimmen ab 540 px (≤ 4 von 255)
 WIRK_KRAFT = ("sanft", "krass")      # v2.98: Stärke je Effekt; nichts = normal
 WIRK_TON = {"weiss": (1.0, 0.97, 0.9), "blau": (0.4, 0.66, 1.0), "gold": (1.0, 0.72, 0.3)}

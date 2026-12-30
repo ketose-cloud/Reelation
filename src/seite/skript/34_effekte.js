@@ -1,9 +1,9 @@
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
-const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur',brechung:'Brechung',bewegung:'Bewegung',dreiton:'Dreiton',akzente:'Akzente',chrom:'Chrom',zeit:'Zeit',klone:'Klone'};
+const FXN={leuchten:'Leuchten',partikel:'Glitzer',waerme:'Wärmebild',echo:'Nachzieher',strahlen:'Strahlen',mosh:'Datamosh',riss:'Riss',punkte:'Lichtpunkte',zeichen:'Zeichen',gravur:'Gravur',brechung:'Brechung',bewegung:'Bewegung',dreiton:'Dreiton',akzente:'Akzente',chrom:'Chrom',zeit:'Zeit'};
 // v2.73: diese Effekte rechnet der Server (54_mosh.py, 55_wirkung.py) und legt jedes Stück als kleine Videodatei ab; Übergänge haben sie keine
-const FXS=new Set(['mosh','riss','punkte','zeichen','gravur','brechung','bewegung','dreiton','akzente','chrom','zeit','klone']);
+const FXS=new Set(['mosh','riss','punkte','zeichen','gravur','brechung','bewegung','dreiton','akzente','chrom','zeit']);
 const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['lila','#b861ff'],['gruen','#59ff8c']],
  partikel:[['blau','#4080ff'],['cyan','#33f2ff'],['pink','#ff52cc'],['gold','#ffbf40']],
  waerme:[['regenbogen','linear-gradient(90deg,#30123b,#1ae4b6,#faba39,#7a0403)'],['glut','linear-gradient(90deg,#1a0010,#d92650,#ff8010,#fff2a0)'],['nacht','#2cff50']],
@@ -18,7 +18,6 @@ const FXC={leuchten:[['blau','#5a9eff'],['weiss','#ffebc7'],['rot','#ff4033'],['
  dreiton:[['rot','linear-gradient(90deg,#000 33%,#ff1208 0 67%,#fff9f0 0)'],['blau','linear-gradient(90deg,#000 33%,#1433ff 0 67%,#fff9f0 0)'],['gruen','linear-gradient(90deg,#000 33%,#00c752 0 67%,#fff9f0 0)'],['pink','linear-gradient(90deg,#000 33%,#ff298f 0 67%,#fff9f0 0)'],['gold','linear-gradient(90deg,#000 33%,#ff8c00 0 67%,#fff9f0 0)']],
  chrom:[['perle','linear-gradient(90deg,#ffd9f4,#b9e6ff,#d8c4ff)'],['silber','linear-gradient(90deg,#fff,#5a5e68,#e8ebf2)'],['gold','linear-gradient(90deg,#ffe7a0,#8a5a10,#ffd257)'],['rot','linear-gradient(90deg,#ff8a80,#6a0806,#ff3b30)']],
  zeit:[['alles','#9db8dc']],
- klone:[['bunt','linear-gradient(90deg,#ff2e1a 25%,#ffdb1f 0 50%,#1a59ff 0 75%,#f5f5ed 0)'],['szene','conic-gradient(#c9785a 0 33%,#e8d9c0 0 66%,#5f9c9b 0)'],['rot','linear-gradient(90deg,#f21410 33%,#f5f5ed 0 66%,#1a1a1c 0)'],['weiss','linear-gradient(90deg,#f5f5ed 33%,#1f1f21 0 66%,#b3b3b0 0)']],
  akzente:[['mix'],['zug'],['linse'],['stoss'],['hoch'],['negativ'],['roehre'],['punch'],['blitz'],['leck'],['schwenk'],['fahrt']],
  mosh:[['beides'],['schmelzen'],['ziehen'],['umher'],['innen']]};   // v2.71: statt Farben die Art
 const fxArten=m=>(FXC[m]||[]).length>1&&FXC[m][0].length<2;   // Knöpfe mit Namen statt Farbpunkten
