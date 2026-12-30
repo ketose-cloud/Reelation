@@ -76,8 +76,8 @@ def media_probe(path):
 
 # v2.28 – Bericht 14.12.: „ProRes-Video ließ sich nicht reinladen“ (handling_1_00103174.mov, Upload-Grenze 300 MB, kein Log).
 # Profi-Material (ProRes, 10 Bit, HDR/HLG vom iPhone, 4K) wird beim Laden EINMAL in eine Arbeitskopie umgewandelt – wie die
-# „optimierten Medien/Proxys“ in Schnittprogrammen: H.264, 8 Bit, Rec.709 (SDR), höchstens 1440 px an der kurzen Seite (reicht für
-# 1350×1080 und 1080×1920 mit Ausschnitt), Ton AAC. Danach läuft alles wie mit Handy-Videos; das Ergebnis hat die normale Größe.
+# „optimierten Medien/Proxys“ in Schnittprogrammen: H.264, 8 Bit, Rec.709 (SDR), seit v3.14 volles 4K (kurze Seite bis 2160 px,
+# vorher 1440: beim Ranholen wurde es weich), Ton AAC. Danach läuft alles wie mit Handy-Videos; das Ergebnis hat die normale Größe.
 _FF_CAPS = {}
 
 
@@ -194,17 +194,17 @@ def sdr_chain(col):
             % ff_quote(hdr_lut(col["hdr"])))
 
 
-def h264_args(q="hq"):
+def h264_args(q="hq", mb=26):
     """Schnellster gute Encoder: Apple-Chip (videotoolbox) wenn da, sonst x264."""
     if ff_has("encoders", "h264_videotoolbox"):
-        return ["-c:v", "h264_videotoolbox", "-b:v", "26M" if q == "hq" else "12M", "-allow_sw", "1"]
+        return ["-c:v", "h264_videotoolbox", "-b:v", "%dM" % mb if q == "hq" else "12M", "-allow_sw", "1"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"]
 
 
-def ff_h264(pre, post, q="hq"):
+def ff_h264(pre, post, q="hq", mb=26):
     """ffmpeg mit H.264 – erst Apple-Chip-Encoder, wenn der scheitert, x264."""
     try:
-        run_ff(pre + h264_args(q) + post)
+        run_ff(pre + h264_args(q, mb) + post)
     except Exception as e:
         if "videotoolbox" not in " ".join(h264_args(q)):
             raise
@@ -212,7 +212,7 @@ def ff_h264(pre, post, q="hq"):
         run_ff(pre + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"] + post)
 
 
-def rec_prepare(src, dst, short=1440, audio=True, say=None):
+def rec_prepare(src, dst, short=2160, audio=True, say=None):
     """Arbeitskopie für Profi-Material. Gibt (Pfad, Beschreibung) zurück; normales H.264-SDR bleibt unangetastet."""
     pr = media_probe(src)
     if not pr:
@@ -235,7 +235,7 @@ def rec_prepare(src, dst, short=1440, audio=True, say=None):
     args = ["-i", src, "-map", "0:v:0"] + (["-map", "0:a:0?"] if audio else []) + ["-vf", vf]
     tail = (["-c:a", "aac", "-b:a", "256k"] if audio else ["-an"]) + ["-movflags", "+faststart",
                                                                        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", dst]
-    ff_h264(args, tail)
+    ff_h264(args, tail, mb=55 if min(W, H) > 1600 else 26)    # v3.14: volles 4K (vorher 1440), damit Ranholen scharf bleibt
     desc += " (%.0f s)" % (time.time() - t0)
     logline("ARBEITSKOPIE: %s ← %s" % (desc, os.path.basename(src)))
     return dst, desc

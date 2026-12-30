@@ -7,7 +7,7 @@ const mmAn=()=>MM.an&&TAB==='mini',mmGewollt=()=>localStorage.getItem('motorAus'
 const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804],'11':[1080,1080],'916':[1080,1920]};
 function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;MM.aus=true;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
 async function mmLade(S){if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
- try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
+ try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id)+'?v='+r.ix.w,r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
    S.mm={q,fps:r.fps,fpsT:r.fpsT,vrot:r.ix.rot,sw:r.ix.rot%180?r.ix.h:r.ix.w,sh:r.ix.rot%180?r.ix.w:r.ix.h}}
   if(RECS.includes(S))mmStart()}catch(e){if(RECS.includes(S))mmFehler(e,'Laden')}}
 // läuft nur, wenn der Motor ALLE geladenen Clips lesen kann – sonst zeigt die Vorschau (wie bis v2.50) die Videos selbst

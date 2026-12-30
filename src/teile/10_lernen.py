@@ -121,7 +121,7 @@ def learn_video(name, weight, why):
     """Starkes Signal für ein ganzes Video: gesendet (+3), 👍 (+2), 👎 (−2), Look ersetzt (−1).
     Wirkt auf Look/Schnitt/Effekte/Format (Varianten-Vorschläge) und auf die benutzten Clips/Quellen (Suche)."""
     rec = load_json(recipe_path(rec_name(os.path.basename(str(name)))), None) if str(name).endswith(".mp4") else None
-    if not rec:
+    if not rec or ((rec.get("o") or {}).get("fertig") or {}).get("schnitt"):       # v3.13: selbst geschnitten, sagt nichts über Schnitt und Look der App
         return
     with _PLOCK:
         P = load_json(PREFS, {})

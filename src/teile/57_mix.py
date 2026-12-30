@@ -63,11 +63,16 @@ def mix_raster(picks, grid):
     """→ (Schnitte in Bildern, davon die zu einem anderen Clip, Schläge, Taktanfänge)"""
     F, fremd = [0], []
     for i, p in enumerate(picks):
-        if i and p.get("path") != picks[i - 1].get("path"):
+        if i and p.get("wer", p.get("path")) != picks[i - 1].get("wer", picks[i - 1].get("path")):      # v3.13: im Schnittstudio ist jedes Stück ein eigener Clip
             fremd.append(F[-1])
         F.append(F[-1] + int(round(p["L"] * 30)))
     r = lambda k: [int(round(b * 30)) for b in (grid or {}).get(k) or []]
     return F, fremd, r("beats"), r("downs")
+
+
+def mix_mosh_da(picks, F, fremd):
+    """Schnitte, an denen Datamosh etwas zu tun hat: nicht dort, wo dasselbe Bild einfach weiterläuft (Schnittstudio, nur geteilt)."""
+    return [f for f in fremd if not picks[F.index(f)].get("naht")]
 
 
 def mix_bis(f, F, fremd, beats, lang=MIX_LANG):
@@ -302,7 +307,7 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh" and q.get("c") == "fluss" and not q.get("e"):      # v3.8: nur zwischen zwei verschiedenen Clips, nie in sich selbst
-            k = min((f for f in fremd if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
+            k = min((f for f in mix_mosh_da(picks, F, fremd) if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
             if k is not None:
                 aus.append((a, b, "fluss" + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), [k] + [f for f in F if k < f < b]))
             continue

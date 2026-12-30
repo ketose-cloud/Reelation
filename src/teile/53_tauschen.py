@@ -80,6 +80,11 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     if p.get("ganz"):                                    # v3.1: fertiges Video – kein Schnitt, keine Kamera, nur der Look
         vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
                       + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
+        if p.get("ab") is not None:                      # v3.13: ein Stück aus dem Schnittstudio, aufs Bild genau herausgeholt (eine halbe Sekunde Anlauf)
+            v = min(15, p["ab"])
+            vf = vf.replace("fps=30,", "fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=3,trim=start_frame=%d,setpts=PTS-STARTPTS," % v)
+            return ["-ss", "%.6f" % ((p["ab"] - v) / 30.0), "-t", "%.3f" % (p["L"] + v / 30.0 + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"]
         return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)

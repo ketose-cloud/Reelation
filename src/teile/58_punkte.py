@@ -104,8 +104,10 @@ def punkt_klar(rec, picks, P):
     trans, acc = mosh_ohne_fahrt(trans, picks, stellen), mix_ohne_akzente(acc, stellen)
     A = [stueck_args(p, i, len(picks), W, H, rec["look"], rec["chaos"], rec["seed"], (trans, acc, ramps, pans, grades)) for i, p in enumerate(picks)]
     song = o.get("song") or {}
-    ton = song.get("path") if os.path.isfile(song.get("path") or "") else None
-    ziel = os.path.join(TMP, "lp_klar_%s.mp4" % hashlib.sha1(json.dumps([[stueck_key(a) for a in A], acc, ton, song.get("start"), PUNKT_KURZ]).encode()).hexdigest()[:16])
+    ton, ab = song.get("path") if os.path.isfile(song.get("path") or "") else None, float(song.get("start") or 0)
+    if o.get("_ton"):                                    # v3.13: Schnittstudio – der fertige Ton
+        ton, ab = o["_ton"], 0.0
+    ziel = os.path.join(TMP, "lp_klar_%s.mp4" % hashlib.sha1(json.dumps([[stueck_key(a) for a in A], acc, ton, ab, PUNKT_KURZ]).encode()).hexdigest()[:16])
     with PUNKT_LOCK:
         if os.path.isfile(ziel):
             os.utime(ziel)
@@ -119,7 +121,7 @@ def punkt_klar(rec, picks, P):
         fc, cur = accent_filters("[0:v]", acc, W, H, total, rec["look"] if rec["look"] != "mix" else "dusk")
         w, h = punkt_mass(W, H)
         fc = list(fc) + ["%sscale=%d:%d:flags=area,setsar=1[klar]" % (cur, w, h)]
-        run_ff(["-f", "concat", "-safe", "0", "-i", lst] + (["-ss", "%.3f" % float(song.get("start") or 0), "-t", "%.3f" % total, "-i", ton] if ton else []) +
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst] + (["-ss", "%.3f" % ab, "-t", "%.3f" % total, "-i", ton] if ton else []) +
                ["-filter_complex", ";".join(fc), "-map", "[klar]"] + (["-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-shortest"] if ton else []) +
                ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "15", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", ziel + ".neu.mp4"])
         os.replace(ziel + ".neu.mp4", ziel)
@@ -140,7 +142,7 @@ def punkte_info(name):
     F, fremd, beats, _ = mix_raster(picks, grid)
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"N": F[-1], "F": F[:-1], "fremd": fremd, "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
+    return {"N": F[-1], "F": F[:-1], "fremd": fremd, "mosh": mix_mosh_da(picks, F, fremd), "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
             "text": bool(m.get("captions")), "arten": [{"a": "mosh", "c": "fluss", "n": "Datamosh", "vor": 15}] + [{"a": a, "c": None, "n": WIRK_NAMEN.get(a) or FX_MODES[a]} for a in PUNKT_GROSS if a != "mosh"] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
 
 
@@ -180,7 +182,7 @@ def punkt_tipp(name, schluessel):
     if key not in _TIPP:
         rec, picks = punkt_rez(name)
         F, fremd, _, _ = mix_raster(picks, None)
-        wo = [f for f in fremd if 20 <= f <= F[-1] - 26]
+        wo = [f for f in mix_mosh_da(picks, F, fremd) if 20 <= f <= F[-1] - 26]
         with ThreadPoolExecutor(2) as ex:
             W = list(ex.map(lambda f: mosh_probe(picks[F.index(f)], picks[F.index(f) - 1]), wo))
         w, f = max(zip(W, wo), default=(0, 0))

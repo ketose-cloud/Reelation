@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("3.14", ["Schnittstudio: Nach dem Bauen kannst du jetzt auf jeden Schnitt Übergänge und Effekte legen und den Look wechseln, wie bei den anderen Videos. Deine Masken bleiben drin",
+              "Mit „Schnitt“ kommst du zurück in die Timeline. Effekte bleiben überall, wo du den Schnitt nicht verändert hast",
+              "Aufnahmen vom iPhone bleiben jetzt in vollem 4K. Näher ranholen sieht dadurch schärfer aus. Clips, die schon drin sind, einfach nochmal reinziehen, dein Schnitt bleibt"]),
     ("3.12", ["Zwei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
               "Chrom: Die Person wird flüssiges Metall.",
               "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),

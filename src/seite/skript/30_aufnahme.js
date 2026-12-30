@@ -30,7 +30,8 @@ let RECE=[],RECV=[],RECX=[],recSel=null,recT=0,recOutL=null,recTool='v',recClip=
 function recClear(){recAt=null;recSyncAt=null;recKey='';RECE=[];RECV=[];RECX=[];recSel=null;recT=0;recOutL=null;recPps=0;recX0=0;recEdited=false}
 const recUrl=id=>'/song/'+encodeURIComponent(id);
 // Clip dazu. Der erste legt die Timeline an, jeder weitere wartet in der Leiste – was davon in den Schnitt kommt, suchst du selbst aus
-async function useRec(j,name){let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
+async function useRec(j,name){const g=j.neu&&RECALL.get(j.id);if(g){g.mm=null;if(RECS.includes(g)){await recMasse(g).catch(()=>{});recLayout();mmLade(g)}else g.dur=0}      // v3.14: die Arbeitskopie ist jetzt volles 4K
+ let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
  S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);
  if(erst){recClear();recOffen=false;MM.aus=false;RECF=S;$('recDrop').hidden=true;$('recStage').hidden=false;const v=$('recVid');v.src=recUrl(S.id);v.dataset.q=S.id;$('recVid2').src=v.src;$('recVid2').dataset.q=S.id;$('recVid2').style.opacity=0}
  recKlips();ev('mini_rec',{name:S.name,n:RECS.length});

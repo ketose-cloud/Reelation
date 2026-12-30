@@ -2,13 +2,15 @@
    Nach dem Bauen liegt ein sauberer Schnitt da. Darüber drei Ebenen: Effekte, Look, Text. Es ist immer nur eine offen, und die Leiste unter dem Bild
    tut, was zur offenen Ebene gehört. Neu rechnen passiert an Ort und Stelle: das Video bleibt stehen, die Stelle auch. */
 let EB='schnitt',ebVon='';
-const ebDa=k=>k==='text'?!$('txtBox').hidden||!$('recap').hidden||!!(curInfo&&curInfo.looks&&curInfo.looks.length):k==='schnitt'&&curInfo&&curInfo.ganz?false:!$('post').classList.contains('tech')&&(k==='look'||!!(curInfo&&curInfo.looks&&curInfo.looks.length));
+// v3.13: Video aus dem Schnittstudio, der Schnitt dazu ist noch offen → „Schnitt“ führt dorthin zurück
+const ebStudio=()=>!!(curInfo&&curInfo.schnitt&&TAB==='mini'&&RECF);
+const ebDa=k=>k==='text'?!$('txtBox').hidden||!$('recap').hidden||!!(curInfo&&curInfo.looks&&curInfo.looks.length):k==='schnitt'&&curInfo&&curInfo.ganz?ebStudio():!$('post').classList.contains('tech')&&(k==='look'||!!(curInfo&&curInfo.looks&&curInfo.looks.length));
 function ebZeig(){$('post').dataset.eb=EB;document.querySelectorAll('#ebTabs button').forEach(b=>{const an=b.dataset.e===EB;b.classList.toggle('on',an);b.setAttribute('aria-selected',an);b.hidden=!ebDa(b.dataset.e)})}
 // aufgerufen, wenn die Angaben zum Video da sind (nach jedem show())
-function ebUI(){if(last!==ebVon){ebVon=last;EB='schnitt'}if(!ebDa(EB))EB=['schnitt','text','look'].find(ebDa)||'look';ebZeig();$('ebTabs').hidden=$('post').classList.contains('tech');
+function ebUI(){if(last!==ebVon){ebVon=last;EB=curInfo&&curInfo.schnitt?'effekte':'schnitt'}if(!ebDa(EB))EB=['schnitt','text','look'].find(ebDa)||'look';ebZeig();$('ebTabs').hidden=$('post').classList.contains('tech');
  $('ebTipp').hidden=!(ER&&ER.shots.length);$('ebZeilen').hidden=!(mitText()&&song&&vidFor[last]===regKey());txtAnUI();ebAuf()}
 function ebAuf(){if(EB==='effekte'&&ER&&(!ER.pk||ER.pk.zu))pkAuf();if(EB==='look')ebBilder()}
-function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();ebAuf()}
+function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;if(k==='schnitt'&&ebStudio()){ev('ebene',{k,studio:1});goStep('rec');return}const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();ebAuf()}
 document.querySelectorAll('#ebTabs button').forEach(b=>b.onclick=()=>ebGeh(b.dataset.e));
 $('ebZeilen').onclick=()=>goStep('text');
 // Vorschauen der Looks erst rechnen, wenn man sie sehen will

@@ -12,6 +12,12 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
 
+## Neu in v3.14
+- Schnittstudio-Videos bekommen ein Rezept (`74_schnittebenen.py`): jedes Stück der Timeline ist eine Einstellung. Danach gehen Übergänge, Szenen-Effekte, Look und Text wie überall.
+- „Schnitt“ führt zurück in die Timeline, Effekte wandern beim Neubauen mit. Aufnahmen bleiben in vollem 4K (vorher 1440 px).
+- Offen: „Zuschnitt“ je Szene, drei Entwürfe liegen bei Gabriel (`schnittstudio/zuschnitt-entwuerfe.png` in den Projektdateien).
+- Von Gabriel erfahren: Läuft die Timeline mit 4K flüssig, und wie warm wird der Mac?
+
 ## Neu in v3.12
 - Szene: neue Effekte „Zeit“ und „Chrom“ (`55_szene.py`), auch im Schnittstudio. Fünf schwächere liegen hinter „Mehr“.
 - Von Gabriel erfahren: Wie wirken die beiden auf seinen Clips, und welche alten fliegen ganz raus?

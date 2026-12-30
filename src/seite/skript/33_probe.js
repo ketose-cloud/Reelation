@@ -71,9 +71,10 @@ function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recSta
 async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(recOffen)recZu();if(regKey()!==capsFor)await memLoad();$('navNext').disabled=true;await timingReady();$('navNext').disabled=false;memSave(true);if(!RECE.length)recDefault();
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
- $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const o={rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
+ const vor=last?{von:last,vonfx:ER&&ER.f===last?pkDazu():null}:{};       // v3.13: Effekte vom letzten Bauen kommen auf unveränderten Schnitten wieder mit
+ $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
+ const o=Object.assign(vor,{rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
  if(r.error)return jobNein(r.error);

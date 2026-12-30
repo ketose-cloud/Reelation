@@ -11,7 +11,7 @@ const pkPack=({m,n,a,c,s,g,t,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=
 // in einem Clip nur, was die Person maskiert oder das ganze Bild verwandelt. Die ersten 9 Übergänge stehen gleich da, der Rest hinter „Mehr“.
 const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['chrom','leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=['zeit',...PK_PERSON,'dreiton','zeichen','riss','punkte','bewegung','brechung','negativ','roehre'],PK_VORN=11,pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 const pkSzene=(P,z)=>z.g!=null||!z.a&&!z.e&&z.m!==0&&!P.F.some(m=>Math.abs(m-z.m)<=2);
-function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.fremd.length>0:!z.a&&z.m!==0&&P.fremd.some(m=>Math.abs(m-z.m)<=2),
+function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.mosh.length>0:!z.a&&z.m!==0&&P.mosh.some(m=>Math.abs(m-z.m)<=2),
  L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.filter(x=>i(x)<PK_VORN).length:Math.min(9,L.length)}}      // 30.12., Karte „Aussortieren, dann Szene stärker“: Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen hinter „Mehr“
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?pkClip(ER.pk,z.g)[0]:z.e?ER.pk.N-40:z.m;
@@ -127,7 +127,7 @@ document.querySelectorAll('#pkKraft button').forEach(b=>b.onclick=()=>pkSetz('s'
   z={q,R,x:e.clientX,m:q.m,n:q.n,rand:e.target.tagName==='I',alt:pkKopie(P)};b.setPointerCapture(e.pointerId);
   const bew=e=>{if(!z||gz&&!z.rand&&!links&&!q.t)return;const dx=e.clientX-z.x;if(!z.zug&&Math.abs(dx)<4)return;if(!z.zug){z.zug=true;ER.zieh=true;z.lief=!ER.v.paused;ER.v.pause()}const df=Math.round(dx/R.width*P.N),fang=e.metaKey||e.altKey?0:Math.max(2,Math.round(7/R.width*P.N));
    if(gz){const E=z.m+z.n,r=x=>pkFang(P,x,fang),g=(x,a,b)=>Math.max(a,Math.min(b,x));if(links){q.m=g(r(z.m+df),von,E-12);q.n=E-q.m}else if(z.rand)q.n=g(r(E+df),z.m+12,bis)-q.m;else q.m=g(r(z.m+df),von,bis-q.n)}
-   else if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.fremd.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p);      // sitzt immer zwischen zwei Clips
+   else if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.mosh.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p,z.m);      // sitzt immer zwischen zwei Clips
    else{q.m=Math.max(0,Math.min(P.N-q.n,pkFang(P,z.m+df,fang)));if(q.a==='akzente'&&q.m<pkVor(q))q.m=0}
    b.style.left=100*pkF(q)/P.N+'%';b.style.width=100*(pkB(q)-pkF(q))/P.N+'%';ER.v.currentTime=Math.min(ER.v.duration-.04,(z.rand&&!links?pkB(q)-1:q.m)/30)};
   const aus=()=>{b.removeEventListener('pointermove',bew);const w=z;z=null;if(!w||!ER||ER.pk!==P)return;ER.zieh=false;if(w.zug&&(q.m!==w.m||q.n!==w.n)){pkMerk(P,w.alt);delete q.v;if(gz)pkTeil(P,q,[q.m<=Z[0]+2?null:q.m,pkB(q)>=Z[1]-2?null:pkB(q)]);else if(!w.rand)q.n=q.a==='akzente'||pkFl(q)?Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m):q.n;pkOrdne(P,q);ev('punkt_zieh',{m:q.m,n:q.n,von:w.m})}if(w.lief)ER.still=false;pkZiel(pkVon(q))};

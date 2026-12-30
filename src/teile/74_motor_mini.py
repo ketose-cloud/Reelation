@@ -332,10 +332,11 @@ def mini_motor(job):
     save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
                               "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
                      "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
-    a0 = edl[0][0] if edl else 0.0
+    a0, (bw, bh) = edl[0][0] if edl else 0.0, video_size(base)
     job.files.append({"file": name, "name": "Video 1", "label": "ab %s im Video%s" % (fmt_t(a0), " · lippensynchron" if o.get("sync") else ""), "a": a0})
     job.file = name
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "motor": 1,
                   "at": a0, "synced": int(bool(o.get("sync"))), "videos": 1, "capstyle": style.get("look")})
     logline("MOTOR Export: %s" % json.dumps(dict(mo.get("info") or {}, abweichung=round(ab, 2)), ensure_ascii=False)[:600])
+    ebenen_fertig(job, out, qs, edl, fps[1], fps[0], n, bw, bh, int(mo.get("seed") or 1))
     job.say("Fertig: 1 Video", 100)

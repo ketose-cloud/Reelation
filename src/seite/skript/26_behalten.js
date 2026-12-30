@@ -8,7 +8,7 @@ function pinUI(){const me=ER;if(!me||me.k<0)return;const an=pinSet().has(me.k),b
 $('tsPin').onclick=()=>{const me=ER;if(!me||me.k<0)return;const p=pinSet();p.has(me.k)?p.delete(me.k):p.add(me.k);PIN.set(last,p);ev('behalten',{k:me.k,an:p.has(me.k)});pinUI();erLeiste();mixUI()};
 function mixUI(){const me=ER,r=curInfo,z=$('mixZ');z.hidden=!me||!r||!r.looks||!r.looks.length||!r.ganz&&r.mode!=='eins'&&!me.shots.length;if(z.hidden)return;const n=pinSet().size,alle=me.shots.length>0&&n>=me.shots.length,h=(r.hist||[])[0],war=mixAlt===last&&h;
  $('remix').hidden=r.ganz;$('remix').disabled=alle;$('remix').textContent=n?'Rest neu mischen':'Neu mischen';$('mixAlt').hidden=!war;
- $('mixH').textContent=r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
+ $('mixH').textContent=r.schnitt?'':r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
 $('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';mixFx=(curInfo.mosh||'aus')!=='aus'||pkNeu(ER);relook({remix:1})};
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist

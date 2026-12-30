@@ -514,13 +514,26 @@ class H(BaseHTTPRequestHandler):
                     meta["sha1"] = file_sha1(op)          # ältere Uploads ohne Prüfsumme nachtragen
                     save_json(os.path.join(SONGS, m), meta)
                 if meta.get("sha1") == digest:
+                    neu = 0
+                    m_ = re.search(r" (\d+)×(\d+).*→ H\.264 (\d+)×(\d+)", meta.get("prep") or "") if mini else None
+                    if m_ and min(int(m_.group(3)), int(m_.group(4))) < min(2160, int(m_.group(1)), int(m_.group(2))):      # v3.14: alte kleinere Arbeitskopie gegen volles 4K tauschen, dein Schnitt bleibt
+                        try:
+                            out, prep = rec_prepare(src, op + ".tmp.mp4")
+                            if out != src:
+                                os.replace(out, op)
+                                save_json(os.path.join(SONGS, m), dict(meta, prep=prep))
+                                neu = 1
+                        except Exception as e:
+                            logline("AUFNAHME 4K FEHLER %s: %s" % (raw, str(e)[-300:]))
+                            if os.path.isfile(op + ".tmp.mp4"):
+                                os.remove(op + ".tmp.mp4")
                     os.remove(src)
                     if not mini:                         # v3.3: nochmal geladen = wieder die aktuelle Fassung
                         os.utime(op + ".preview.wav")
                     logline("SONG geladen: %s (schon bekannt – nehme die gespeicherte Analyse)" % raw)
-                    return self.send_json({"id": old_sid, "name": raw, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
+                    return self.send_json({"id": old_sid, "name": raw, "neu": neu, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
             prep = ""
-            if mini:                                     # v2.28: ProRes/HDR/4K → Arbeitskopie (H.264, SDR, 1440 px kurze Seite)
+            if mini:                                     # v2.28: ProRes/HDR/4K → Arbeitskopie (H.264, SDR, kurze Seite bis 2160 px)
                 nsid = os.path.splitext(sid)[0] + ".mp4"
                 try:
                     out, prep = rec_prepare(src, os.path.join(SONGS, nsid + ".tmp.mp4"))

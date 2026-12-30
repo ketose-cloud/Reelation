@@ -454,7 +454,7 @@ def build_mini(job):
     seed = int(o.get("seed") or random.randint(1, 99999))
     lut = film_lut("kino") if o.get("grade") == "kino" else None
     move = o.get("move") if o.get("move") in MINI_MOVES else "aus"
-    fps = media_fps(rec)
+    fps, nach = media_fps(rec), []
     for k, pl in enumerate(plans):
         p0 = 20 + 78 * k / len(plans)
         name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
@@ -516,9 +516,14 @@ def build_mini(job):
         if caps:
             job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
         finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
+        if not any(r for _, _, r in segs):
+            eb_ = [(a, b, segfx[j][3] if j < len(segfx) else None, segfx[j][4] if j < len(segfx) and segfx[j][4] else 0) for j, (a, b, _) in enumerate(segs)]
+            nach.append((out, eb_, seed + k))
         job.files.append({"file": name, "name": "Video %d" % (k + 1),
                           "label": "ab %s im Video%s" % (fmt_t(segs[0][0]), " · lippensynchron" if pl["sync"] else ""), "a": segs[0][0]})
     job.file = job.files[0]["file"]
+    for out, eb_, sd_ in nach:                            # v3.13: Schnitte merken, damit danach Übergänge und Effekte drauf können
+        ebenen_fertig(job, out, qs, eb_, fps[1], fps[0], int(L * fps[1] + 0.5), OW, OH, sd_)
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": fmt,
                   "at": at, "synced": sum(1 for p_ in plans if p_["sync"]), "videos": len(job.files), "capstyle": style.get("look")})
     job.say("Fertig: %d Video%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)

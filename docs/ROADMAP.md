@@ -793,3 +793,9 @@
 - [x] Formate als Bilder in echter Form und gleicher Größe, Angetipptes wächst, der Rest bleibt möglichst liegen
 - [x] „Schnittstudio“ statt „Mini-Musikvideo“, größtes Feld; Merkhilfe zur Clip-Anzahl
 - [ ] Auf dem Mac ansehen (hier nur in Chromium geprüft)
+
+## v3.14 (Schnittstudio mit Effekten)
+- [x] Übergänge, Szenen-Effekte und Look auf Videos aus dem Schnittstudio, zurück in den Schnitt
+- [x] Arbeitskopie in vollem 4K, alte kleinere Kopien werden beim nochmaligen Reinziehen ersetzt
+- [ ] Zuschnitt je Szene (Entwurf wählen lassen)
+- [ ] Auf dem Mac prüfen: Timeline mit 4K flüssig, Dauer der Vorbereitung, Speicher (grob 400 MB je Minute)

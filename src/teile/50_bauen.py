@@ -520,6 +520,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             f.write("file '%s'\n" % s.replace("'", "'\\''"))
     name = "%s_%s%s.mp4" % (slug(terms[0] if terms else picks[0]["c"].get("term", "reel")), stamp,
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
+    name = o.get("_name") or name                        # v3.13: Schnittstudio behält seinen Namen
     final = os.path.join(OUT, name)
     roh = os.path.join(TMP, "neu_%s" % name)            # v2.56: das alte Video bleibt bis zuletzt abspielbar
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
@@ -542,7 +543,14 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", roh])
     shutil.rmtree(work, ignore_errors=True)
     song = o.get("song")
-    if song and song.get("path"):
+    if o.get("_ton"):                                    # v3.13: Schnittstudio – der Ton ist schon fertig, das Bild geht zurück in seine eigene Bildrate
+        a, b = (int(x) for x in (o["_fps"].split("/") + ["1"])[:2])
+        tmpf, n30 = roh[:-4] + ".audio.mp4", sum(int(round(p["L"] * 30)) for p in picks)
+        bild = ["-c:v", "copy"] if a == 30 * b else ["-vf", "fps=%s:start_time=0,tpad=stop_mode=clone:stop=2" % o["_fps"], "-frames:v", str(int(n30 * a / (30.0 * b) + 0.5)),
+                                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"]
+        run_ff(["-i", roh, "-i", o["_ton"], "-map", "0:v", "-map", "1:a?"] + bild + ["-c:a", "copy", "-movflags", "+faststart", tmpf])
+        os.replace(tmpf, roh)
+    elif song and song.get("path"):
         job.say("Lege deinen Song drunter …%s" % tag)
         vdur = sum(p["L"] for p in picks)
         tmpf = roh[:-4] + ".audio.mp4"
@@ -555,7 +563,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     lofi = o.get("lofi") or "leicht"
     if o.get("captions") or LOFI.get(lofi):
         job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
-    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=zlib.crc32(stamp.encode()) % 100000 + vi)
+    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=o["_seed"] if o.get("_seed") is not None else zlib.crc32(stamp.encode()) % 100000 + vi)
     if r["lines"]:
         job.say("  %d Textzeilen eingeblendet" % r["lines"] + (" · %d davon mit Schatten/Abdunklung, weil der Hintergrund hell oder unruhig ist"
                                                                % r["boosted"] if r.get("boosted") else ""))

@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.12"
+VERSION = "3.14"
 
 
 CHANGELOG = [
+    ("3.14", ["Schnittstudio: Nach dem Bauen kannst du jetzt auf jeden Schnitt Übergänge und Effekte legen und den Look wechseln, wie bei den anderen Videos. Deine Masken bleiben drin",
+              "Mit „Schnitt“ kommst du zurück in die Timeline. Effekte bleiben überall, wo du den Schnitt nicht verändert hast",
+              "Aufnahmen vom iPhone bleiben jetzt in vollem 4K. Näher ranholen sieht dadurch schärfer aus. Clips, die schon drin sind, einfach nochmal reinziehen, dein Schnitt bleibt"]),
     ("3.12", ["Zwei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
               "Chrom: Die Person wird flüssiges Metall.",
               "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),
@@ -789,7 +792,7 @@ def learn_video(name, weight, why):
     """Starkes Signal für ein ganzes Video: gesendet (+3), 👍 (+2), 👎 (−2), Look ersetzt (−1).
     Wirkt auf Look/Schnitt/Effekte/Format (Varianten-Vorschläge) und auf die benutzten Clips/Quellen (Suche)."""
     rec = load_json(recipe_path(rec_name(os.path.basename(str(name)))), None) if str(name).endswith(".mp4") else None
-    if not rec:
+    if not rec or ((rec.get("o") or {}).get("fertig") or {}).get("schnitt"):       # v3.13: selbst geschnitten, sagt nichts über Schnitt und Look der App
         return
     with _PLOCK:
         P = load_json(PREFS, {})
@@ -2977,8 +2980,8 @@ def media_probe(path):
 
 # v2.28 – Bericht 14.12.: „ProRes-Video ließ sich nicht reinladen“ (handling_1_00103174.mov, Upload-Grenze 300 MB, kein Log).
 # Profi-Material (ProRes, 10 Bit, HDR/HLG vom iPhone, 4K) wird beim Laden EINMAL in eine Arbeitskopie umgewandelt – wie die
-# „optimierten Medien/Proxys“ in Schnittprogrammen: H.264, 8 Bit, Rec.709 (SDR), höchstens 1440 px an der kurzen Seite (reicht für
-# 1350×1080 und 1080×1920 mit Ausschnitt), Ton AAC. Danach läuft alles wie mit Handy-Videos; das Ergebnis hat die normale Größe.
+# „optimierten Medien/Proxys“ in Schnittprogrammen: H.264, 8 Bit, Rec.709 (SDR), seit v3.14 volles 4K (kurze Seite bis 2160 px,
+# vorher 1440: beim Ranholen wurde es weich), Ton AAC. Danach läuft alles wie mit Handy-Videos; das Ergebnis hat die normale Größe.
 _FF_CAPS = {}
 
 
@@ -3095,17 +3098,17 @@ def sdr_chain(col):
             % ff_quote(hdr_lut(col["hdr"])))
 
 
-def h264_args(q="hq"):
+def h264_args(q="hq", mb=26):
     """Schnellster gute Encoder: Apple-Chip (videotoolbox) wenn da, sonst x264."""
     if ff_has("encoders", "h264_videotoolbox"):
-        return ["-c:v", "h264_videotoolbox", "-b:v", "26M" if q == "hq" else "12M", "-allow_sw", "1"]
+        return ["-c:v", "h264_videotoolbox", "-b:v", "%dM" % mb if q == "hq" else "12M", "-allow_sw", "1"]
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"]
 
 
-def ff_h264(pre, post, q="hq"):
+def ff_h264(pre, post, q="hq", mb=26):
     """ffmpeg mit H.264 – erst Apple-Chip-Encoder, wenn der scheitert, x264."""
     try:
-        run_ff(pre + h264_args(q) + post)
+        run_ff(pre + h264_args(q, mb) + post)
     except Exception as e:
         if "videotoolbox" not in " ".join(h264_args(q)):
             raise
@@ -3113,7 +3116,7 @@ def ff_h264(pre, post, q="hq"):
         run_ff(pre + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16" if q == "hq" else "18"] + post)
 
 
-def rec_prepare(src, dst, short=1440, audio=True, say=None):
+def rec_prepare(src, dst, short=2160, audio=True, say=None):
     """Arbeitskopie für Profi-Material. Gibt (Pfad, Beschreibung) zurück; normales H.264-SDR bleibt unangetastet."""
     pr = media_probe(src)
     if not pr:
@@ -3136,7 +3139,7 @@ def rec_prepare(src, dst, short=1440, audio=True, say=None):
     args = ["-i", src, "-map", "0:v:0"] + (["-map", "0:a:0?"] if audio else []) + ["-vf", vf]
     tail = (["-c:a", "aac", "-b:a", "256k"] if audio else ["-an"]) + ["-movflags", "+faststart",
                                                                        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", dst]
-    ff_h264(args, tail)
+    ff_h264(args, tail, mb=55 if min(W, H) > 1600 else 26)    # v3.14: volles 4K (vorher 1440), damit Ranholen scharf bleibt
     desc += " (%.0f s)" % (time.time() - t0)
     logline("ARBEITSKOPIE: %s ← %s" % (desc, os.path.basename(src)))
     return dst, desc
@@ -7671,6 +7674,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
             f.write("file '%s'\n" % s.replace("'", "'\\''"))
     name = "%s_%s%s.mp4" % (slug(terms[0] if terms else picks[0]["c"].get("term", "reel")), stamp,
                              "_" + slug(vname + "-" + label) if nv > 1 else "")
+    name = o.get("_name") or name                        # v3.13: Schnittstudio behält seinen Namen
     final = os.path.join(OUT, name)
     roh = os.path.join(TMP, "neu_%s" % name)            # v2.56: das alte Video bleibt bis zuletzt abspielbar
     padf = "scale=1080:-2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1" if o.get("pad916") and H < W else None
@@ -7693,7 +7697,14 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
         run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", roh])
     shutil.rmtree(work, ignore_errors=True)
     song = o.get("song")
-    if song and song.get("path"):
+    if o.get("_ton"):                                    # v3.13: Schnittstudio – der Ton ist schon fertig, das Bild geht zurück in seine eigene Bildrate
+        a, b = (int(x) for x in (o["_fps"].split("/") + ["1"])[:2])
+        tmpf, n30 = roh[:-4] + ".audio.mp4", sum(int(round(p["L"] * 30)) for p in picks)
+        bild = ["-c:v", "copy"] if a == 30 * b else ["-vf", "fps=%s:start_time=0,tpad=stop_mode=clone:stop=2" % o["_fps"], "-frames:v", str(int(n30 * a / (30.0 * b) + 0.5)),
+                                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"]
+        run_ff(["-i", roh, "-i", o["_ton"], "-map", "0:v", "-map", "1:a?"] + bild + ["-c:a", "copy", "-movflags", "+faststart", tmpf])
+        os.replace(tmpf, roh)
+    elif song and song.get("path"):
         job.say("Lege deinen Song drunter …%s" % tag)
         vdur = sum(p["L"] for p in picks)
         tmpf = roh[:-4] + ".audio.mp4"
@@ -7706,7 +7717,7 @@ def render_variant(job, picks, W, H, o, terms, chaos, stamp, vi, nv, look="dream
     lofi = o.get("lofi") or "leicht"
     if o.get("captions") or LOFI.get(lofi):
         job.say("Letzter Schliff: %s …%s" % (" + ".join(x for x in ("Text" if o.get("captions") else "", "Lo-Fi" if LOFI.get(lofi) else "") if x), tag))
-    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=zlib.crc32(stamp.encode()) % 100000 + vi)
+    r = finish_video(final, o.get("captions") or [], o.get("capstyle") or {}, lofi, seed=o["_seed"] if o.get("_seed") is not None else zlib.crc32(stamp.encode()) % 100000 + vi)
     if r["lines"]:
         job.say("  %d Textzeilen eingeblendet" % r["lines"] + (" · %d davon mit Schatten/Abdunklung, weil der Hintergrund hell oder unruhig ist"
                                                                % r["boosted"] if r.get("boosted") else ""))
@@ -8074,7 +8085,7 @@ def look_previews(name, bilder=True):
         with ThreadPoolExecutor(4) as ex:
             list(ex.map(one, ["orig"] + PICK_LOOKS))
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
+    return {"look": rec["look"], "cut": rec.get("cut") or "normal", "mode": rec["o"].get("mode"), "fmt": rec["o"].get("format") or "", "ganz": bool(rec["o"].get("fertig")), "schnitt": bool((rec["o"].get("fertig") or {}).get("schnitt")), "mosh": rec["o"].get("mosh") or "aus", "wirk": rec["o"].get("wirk") or None, "wo": rec["o"].get("_wo") or [], "zeilen": [[round(c[1], 2), round(c[2], 2), c[0]] for c in clean_caps(m.get("captions"))],
             "lofi": m.get("lofi") or "aus", "ratio": "%d/%d" % (W, H),
             "zl": m.get("captions") or m.get("captions_aus") or [],
             "caps": bool(clean_caps(m.get("captions"))), "capstyle": m.get("capstyle") or {}, "hist": hist_list(name),
@@ -8390,6 +8401,11 @@ def stueck_args(p, i, n, W, H, look, chaos, seed, plan):
     if p.get("ganz"):                                    # v3.1: fertiges Video – kein Schnitt, keine Kamera, nur der Look
         vf = ",".join([x for x in (p["c"].get("crop"), "scale=%d:%d" % (W, H)) if x] + look_chain(look, W, H, rnd, 0, L)
                       + ["fps=30,format=yuv420p,setsar=1,tpad=stop_mode=clone:stop_duration=3"])
+        if p.get("ab") is not None:                      # v3.13: ein Stück aus dem Schnittstudio, aufs Bild genau herausgeholt (eine halbe Sekunde Anlauf)
+            v = min(15, p["ab"])
+            vf = vf.replace("fps=30,", "fps=30:start_time=0,tpad=stop_mode=clone:stop_duration=3,trim=start_frame=%d,setpts=PTS-STARTPTS," % v)
+            return ["-ss", "%.6f" % ((p["ab"] - v) / 30.0), "-t", "%.3f" % (p["L"] + v / 30.0 + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"]
         return ["-ss", "0", "-t", "%.2f" % (p["need"] + 0.3), "-i", p["path"], "-frames:v", str(int(round(L * 30))), "-vf", vf, "-an", "-r", "30",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
     rev = bool(chaos) and rnd.random() < (0.2 if chaos in (True, "on") else 0.08)
@@ -10913,11 +10929,16 @@ def mix_raster(picks, grid):
     """→ (Schnitte in Bildern, davon die zu einem anderen Clip, Schläge, Taktanfänge)"""
     F, fremd = [0], []
     for i, p in enumerate(picks):
-        if i and p.get("path") != picks[i - 1].get("path"):
+        if i and p.get("wer", p.get("path")) != picks[i - 1].get("wer", picks[i - 1].get("path")):      # v3.13: im Schnittstudio ist jedes Stück ein eigener Clip
             fremd.append(F[-1])
         F.append(F[-1] + int(round(p["L"] * 30)))
     r = lambda k: [int(round(b * 30)) for b in (grid or {}).get(k) or []]
     return F, fremd, r("beats"), r("downs")
+
+
+def mix_mosh_da(picks, F, fremd):
+    """Schnitte, an denen Datamosh etwas zu tun hat: nicht dort, wo dasselbe Bild einfach weiterläuft (Schnittstudio, nur geteilt)."""
+    return [f for f in fremd if not picks[F.index(f)].get("naht")]
 
 
 def mix_bis(f, F, fremd, beats, lang=MIX_LANG):
@@ -11152,7 +11173,7 @@ def mix_stellen(punkte, picks):
         if b - a < 6:
             continue
         if q.get("a") == "mosh" and q.get("c") == "fluss" and not q.get("e"):      # v3.8: nur zwischen zwei verschiedenen Clips, nie in sich selbst
-            k = min((f for f in fremd if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
+            k = min((f for f in mix_mosh_da(picks, F, fremd) if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
             if k is not None:
                 aus.append((a, b, "fluss" + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), [k] + [f for f in F if k < f < b]))
             continue
@@ -11294,8 +11315,10 @@ def punkt_klar(rec, picks, P):
     trans, acc = mosh_ohne_fahrt(trans, picks, stellen), mix_ohne_akzente(acc, stellen)
     A = [stueck_args(p, i, len(picks), W, H, rec["look"], rec["chaos"], rec["seed"], (trans, acc, ramps, pans, grades)) for i, p in enumerate(picks)]
     song = o.get("song") or {}
-    ton = song.get("path") if os.path.isfile(song.get("path") or "") else None
-    ziel = os.path.join(TMP, "lp_klar_%s.mp4" % hashlib.sha1(json.dumps([[stueck_key(a) for a in A], acc, ton, song.get("start"), PUNKT_KURZ]).encode()).hexdigest()[:16])
+    ton, ab = song.get("path") if os.path.isfile(song.get("path") or "") else None, float(song.get("start") or 0)
+    if o.get("_ton"):                                    # v3.13: Schnittstudio – der fertige Ton
+        ton, ab = o["_ton"], 0.0
+    ziel = os.path.join(TMP, "lp_klar_%s.mp4" % hashlib.sha1(json.dumps([[stueck_key(a) for a in A], acc, ton, ab, PUNKT_KURZ]).encode()).hexdigest()[:16])
     with PUNKT_LOCK:
         if os.path.isfile(ziel):
             os.utime(ziel)
@@ -11309,7 +11332,7 @@ def punkt_klar(rec, picks, P):
         fc, cur = accent_filters("[0:v]", acc, W, H, total, rec["look"] if rec["look"] != "mix" else "dusk")
         w, h = punkt_mass(W, H)
         fc = list(fc) + ["%sscale=%d:%d:flags=area,setsar=1[klar]" % (cur, w, h)]
-        run_ff(["-f", "concat", "-safe", "0", "-i", lst] + (["-ss", "%.3f" % float(song.get("start") or 0), "-t", "%.3f" % total, "-i", ton] if ton else []) +
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst] + (["-ss", "%.3f" % ab, "-t", "%.3f" % total, "-i", ton] if ton else []) +
                ["-filter_complex", ";".join(fc), "-map", "[klar]"] + (["-map", "1:a", "-c:a", "aac", "-b:a", "160k", "-shortest"] if ton else []) +
                ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "15", "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", ziel + ".neu.mp4"])
         os.replace(ziel + ".neu.mp4", ziel)
@@ -11330,7 +11353,7 @@ def punkte_info(name):
     F, fremd, beats, _ = mix_raster(picks, grid)
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
-    return {"N": F[-1], "F": F[:-1], "fremd": fremd, "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
+    return {"N": F[-1], "F": F[:-1], "fremd": fremd, "mosh": mix_mosh_da(picks, F, fremd), "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
             "text": bool(m.get("captions")), "arten": [{"a": "mosh", "c": "fluss", "n": "Datamosh", "vor": 15}] + [{"a": a, "c": None, "n": WIRK_NAMEN.get(a) or FX_MODES[a]} for a in PUNKT_GROSS if a != "mosh"] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
 
 
@@ -11370,7 +11393,7 @@ def punkt_tipp(name, schluessel):
     if key not in _TIPP:
         rec, picks = punkt_rez(name)
         F, fremd, _, _ = mix_raster(picks, None)
-        wo = [f for f in fremd if 20 <= f <= F[-1] - 26]
+        wo = [f for f in mix_mosh_da(picks, F, fremd) if 20 <= f <= F[-1] - 26]
         with ThreadPoolExecutor(2) as ex:
             W = list(ex.map(lambda f: mosh_probe(picks[F.index(f)], picks[F.index(f) - 1]), wo))
         w, f = max(zip(W, wo), default=(0, 0))
@@ -16746,7 +16769,7 @@ def build_mini(job):
     seed = int(o.get("seed") or random.randint(1, 99999))
     lut = film_lut("kino") if o.get("grade") == "kino" else None
     move = o.get("move") if o.get("move") in MINI_MOVES else "aus"
-    fps = media_fps(rec)
+    fps, nach = media_fps(rec), []
     for k, pl in enumerate(plans):
         p0 = 20 + 78 * k / len(plans)
         name = "%s_mini_%s_%d.mp4" % (base, stamp, k + 1)
@@ -16808,9 +16831,14 @@ def build_mini(job):
         if caps:
             job.say("Video %d/%d: Text drauf (%d Zeilen) …" % (k + 1, len(plans), len(caps)), p0 + 55 / len(plans))
         finish_video(out, o.get("captions") or [], style, "aus", seed=seed + k)
+        if not any(r for _, _, r in segs):
+            eb_ = [(a, b, segfx[j][3] if j < len(segfx) else None, segfx[j][4] if j < len(segfx) and segfx[j][4] else 0) for j, (a, b, _) in enumerate(segs)]
+            nach.append((out, eb_, seed + k))
         job.files.append({"file": name, "name": "Video %d" % (k + 1),
                           "label": "ab %s im Video%s" % (fmt_t(segs[0][0]), " · lippensynchron" if pl["sync"] else ""), "a": segs[0][0]})
     job.file = job.files[0]["file"]
+    for out, eb_, sd_ in nach:                            # v3.13: Schnitte merken, damit danach Übergänge und Effekte drauf können
+        ebenen_fertig(job, out, qs, eb_, fps[1], fps[0], int(L * fps[1] + 0.5), OW, OH, sd_)
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": fmt,
                   "at": at, "synced": sum(1 for p_ in plans if p_["sync"]), "videos": len(job.files), "capstyle": style.get("look")})
     job.say("Fertig: %d Video%s" % (len(job.files), "" if len(job.files) == 1 else "s"), 100)
@@ -18217,13 +18245,160 @@ def mini_motor(job):
     save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
                               "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
                      "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
-    a0 = edl[0][0] if edl else 0.0
+    a0, (bw, bh) = edl[0][0] if edl else 0.0, video_size(base)
     job.files.append({"file": name, "name": "Video 1", "label": "ab %s im Video%s" % (fmt_t(a0), " · lippensynchron" if o.get("sync") else ""), "a": a0})
     job.file = name
     record_event({"type": "mini", "rec": os.path.basename(rec), "song": song.get("id"), "L": round(L, 2), "fmt": o.get("fmt"), "motor": 1,
                   "at": a0, "synced": int(bool(o.get("sync"))), "videos": 1, "capstyle": style.get("look")})
     logline("MOTOR Export: %s" % json.dumps(dict(mo.get("info") or {}, abweichung=round(ab, 2)), ensure_ascii=False)[:600])
+    ebenen_fertig(job, out, qs, edl, fps[1], fps[0], n, bw, bh, int(mo.get("seed") or 1))
     job.say("Fertig: 1 Video", 100)
+
+
+# ---------------------------------------------------------------- Schnittstudio-Videos mit Ebenen (v3.13)
+# Nachricht 30.12.: „wenn ich sage, okay, so passt mir das … dass man das dann rendern lässt und dann nochmal die Möglichkeit hat, die Übergänge und Effekte
+# drauf zu legen“. Das fertige Bild ohne Text (Masken, Zuschnitt und Farben stecken drin) wird zum Material, jedes Stück aus der Timeline zu einer Einstellung im
+# Rezept. Ab da laufen Effekte, Look, Text und Verlauf wie bei jedem anderen Video. Der Ton kommt unverändert aus dem fertigen Video.
+
+
+def ebenen_bild(f, fps):
+    """Bild im Video → Bild auf dem 30er-Raster der Effekte (dieselbe Rundung wie der fps-Filter)."""
+    return int(f * 30.0 / fps + 0.5)
+
+
+def ebenen_stuecke(edl, fps, n):
+    """Stücke der Timeline [(von, bis, Effekt, Clip-Nummer)] → [{f0, f1 (30er-Raster), a, b (Zeit im Clip), q, fx, naht}]."""
+    aus = []
+    for f0, f1, a, cont, j in mini_frames([(x[0], x[1], False) for x in edl], fps, [x[3] for x in edl]):
+        f0, f1, fx = f0, min(f1, n), edl[j][2]
+        A, B = ebenen_bild(f0, fps), ebenen_bild(f1, fps)
+        if B - A < 1:
+            continue
+        gleich = bool(aus) and (aus[-1]["fx"] or {}).get("m") == (fx or {}).get("m") and (aus[-1]["fx"] or {}).get("c") == (fx or {}).get("c")
+        aus.append({"f0": A, "f1": B, "a": round(a, 3), "b": round(a + (f1 - f0) / fps, 3), "q": edl[j][3], "fx": fx, "naht": 1 if cont and gleich else 0})
+    return aus
+
+
+def ebenen_merken(out, o, qs, edl, fps, fps_txt, n, W, H, seed):
+    """Rezept zu einem frisch gebauten Schnittstudio-Video. → (Rezept, Einstellungen) oder None."""
+    base, name = base_paths(out)[0], os.path.basename(out)
+    S = ebenen_stuecke(edl, fps, n)
+    if not S or not os.path.isfile(base):
+        return None
+    mat = os.path.join(TMP, "schnitt_" + name)           # base_… wird bei jedem neuen Look ersetzt, das hier bleibt
+    if os.path.exists(mat):
+        os.remove(mat)
+    try:
+        os.link(base, mat)
+    except OSError:
+        shutil.copyfile(base, mat)
+    N, song = S[-1]["f1"], o.get("song") or {}
+    own = os.path.basename(str(song.get("id") or "")) == os.path.basename(qs[0]["rec"])
+    quellen = [{"path": mat, "dur": round(N / 30.0, 3), "crop": None, "act": None, "cuts": [], "zooms": [], "term": "Clip %d" % (i + 1), "src": "Eigenes Video",
+                "page": "Datei: " + os.path.basename(q["rec"]), "id": "schnitt_" + os.path.splitext(os.path.basename(q["rec"]))[0][:60], "mixlook": "orig"} for i, q in enumerate(qs)]
+    picks = []
+    for i, s in enumerate(S):
+        L = (s["f1"] - s["f0"]) / 30.0
+        picks.append({"c": s["q"], "path": mat, "start": s["f0"] / 30.0, "L": L, "need": L, "speed": 1.0, "ganz": 1, "ab": s["f0"], "wer": i, "naht": s["naht"],
+                      "roh": [os.path.basename(qs[s["q"]]["rec"]), s["a"], s["b"]]})
+    k = len(picks)
+    rec = {"o": {"mode": "eins", "match": False, "trans": "off", "drop": 0, "cut": "normal", "fxaus": 1, "lofi": "aus", "fertig": {"schnitt": 1}, "_avoid": None, "_pre": 0,
+                 "_name": name, "_ton": mat, "_fps": fps_txt, "_seed": seed,
+                 "song": {"id": "" if own else song.get("id"), "path": mat, "start": float(song.get("start") or 0), "end": float(song.get("start") or 0) + N / 30.0, "name": song.get("name")},
+                 "_song": [os.path.basename(qs[0]["rec"]), song.get("id")]},
+           "sources": quellen, "picks": picks, "W": W, "H": H, "stamp": time.strftime("%Y%m%d-%H%M%S"), "vi": 0, "look": "orig", "style": "calm", "chaos": 0,
+           "terms": [os.path.splitext(name)[0]], "cut": "normal", "seed": seed, "plan": plan_merken([None] * k, [], [None] * k, [0] * k, [None] * k), "fx": {}}
+    save_recipe(name, rec)
+    return rec
+
+
+def ebenen_mitnehmen(alt, neu, P):
+    """Schnitt geändert: Effekte wandern mit. Ein Übergang bleibt an seinem Schnitt, wenn dort noch dieselben beiden Stellen aufeinandertreffen,
+    ein Effekt in der Szene bleibt an seiner Stelle im Clip. Was es nicht mehr gibt, fällt weg. → Punkte fürs neue Rezept."""
+    A, B = alt["picks"], neu["picks"]
+    FA, FB = mix_raster(A, None)[0], mix_raster(B, None)[0]
+    nah = lambda x, y, d=.07: x[0] == y[0] and abs(x[1] - y[1]) <= d
+    kante = lambda X, i: ((X[i - 1]["roh"][0], X[i - 1]["roh"][2]), (X[i]["roh"][0], X[i]["roh"][1]))
+    aus = []
+    for q in P:
+        q = dict(q)
+        if q.get("e"):
+            d = FB[-1] - FA[-1]
+        elif q.get("g") is None and q["f"] == 0:
+            d = 0
+        else:
+            m = q["k"] if "k" in q else q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q.get("g") is None else 0)
+            i = min(range(len(FA) - 1), key=lambda i: abs(FA[i] - m))
+            d = None
+            if q.get("g") is None and i and abs(FA[i] - m) <= 2:              # sitzt auf einem Schnitt
+                K = kante(A, i)
+                L = [FB[j] - FA[i] for j in range(1, len(B)) if nah(kante(B, j)[0], K[0]) and nah(kante(B, j)[1], K[1])]
+                d = min(L, key=abs) if L else None
+            else:                                         # sitzt in einer Szene
+                i = max(0, bisect.bisect_right(FA, m) - 1)
+                t = A[i]["roh"][1] + (m - FA[i]) / 30.0
+                L = [FB[j] + int(round((t - p["roh"][1]) * 30)) - m for j, p in enumerate(B) if p["roh"][0] == A[i]["roh"][0] and p["roh"][1] - .05 <= t < p["roh"][2]]
+                d = min(L, key=abs) if L else None
+        if d is None:
+            continue
+        voll = None
+        if q.get("g") is not None:                        # ganzer Clip oder ein Teil davon: Ränder neu
+            i = max(0, bisect.bisect_right(FA, q["f"]) - 1)
+            j = max(0, bisect.bisect_right(FB, q["f"] + d) - 1)
+            t = q.get("t") or [None, None]
+            voll = (FB[j] if t[0] is None and q["f"] <= FA[i] + 1 else q["f"] + d, FB[j + 1] if t[1] is None and q["b"] >= FA[i + 1] - 1 else q["b"] + d)
+            voll = (max(FB[j], voll[0]), min(FB[j + 1], voll[1]))
+            if q.get("t"):
+                q["t"] = [None if x is None else x + d for x in q["t"]]
+            q["g"] = max(FB[j], q["g"] + d) if q.get("t") else FB[j]
+        q["f"], q["b"] = voll or (max(0, q["f"] + d), min(FB[-1], q["b"] + d))
+        if "k" in q:
+            q["k"] += d
+        if q["b"] - q["f"] >= 6:
+            aus.append(q)
+    aus.sort(key=lambda q: q["f"])
+    for x, y in zip(aus, aus[1:]):
+        x["b"] = min(x["b"], y["f"])
+    return [q for q in aus if q["b"] - q["f"] >= 6]
+
+
+def ebenen_fertig(job, out, qs, edl, fps, fps_txt, n, W, H, seed):
+    """Nach dem Bauen: Rezept merken; kam das Video aus einem geänderten Schnitt, die Effekte und den Look von vorher wieder drauflegen."""
+    o = job.opts
+    try:
+        rec = ebenen_merken(out, o, qs, edl, fps, fps_txt, n, W, H, seed)
+    except Exception as e:  # noqa – ohne Rezept bleibt das Video trotzdem gut
+        logline("Schnitt-Ebenen FEHLER: %r" % e)
+        return
+    alt = load_json(recipe_path(os.path.basename(str(o.get("von") or "-.mp4"))), None) if rec and o.get("von") else None
+    if not alt or (alt.get("o") or {}).get("_song") != rec["o"]["_song"]:
+        return
+    NA = sum(int(round(p["L"] * 30)) for p in alt["picks"])
+    w, offen = alt["o"].get("wirk") or {}, o.get("vonfx")
+    P = (w.get("p") or []) if alt["o"].get("mosh") == "mix" else []
+    if isinstance(offen, dict) and offen.get("mosh"):    # im Fenster gesetzt, aber noch nicht eingebaut
+        P = punkt_rezept((offen.get("wirk") or {}).get("p"), NA) if offen["mosh"] == "mix" else []
+    Q, look = ebenen_mitnehmen(alt, rec, P), alt.get("look") if alt.get("look") in LOOK_NAMES else "orig"
+    if P:
+        job.say("Deine Effekte: %d von %d passen noch zum neuen Schnitt" % (len(Q), len(P)), 97)
+    if not Q and look == "orig":
+        return
+    if Q:
+        rec["o"].update(mosh="mix", _passt=2, wirk={"auto": 0, "hand": 1, "sig": None, "p": Q})
+    m = load_json(base_paths(out)[1], {})
+    rec["o"].update(captions=m.get("captions") or [], capstyle=m.get("capstyle") or {})
+    job.rec_sources, job.rec_sources_idx = rec["sources"], {id(s): i for i, s in enumerate(rec["sources"])}
+    dateien, job.files = job.files, []
+    try:
+        render_variant(job, [dict(p, c=rec["sources"][p["c"]]) for p in rec["picks"]], W, H, rec["o"], rec["terms"], 0, rec["stamp"], 0, 1, look, "calm", seed=rec["seed"], plan=rec["plan"])
+    except JobCancel:
+        raise
+    except Exception as e:  # noqa – das Video ohne Effekte steht schon
+        logline("Effekte mitnehmen FEHLER: %r" % e)
+        job.say("Die Effekte ließen sich nicht mitnehmen, dein Schnitt ist fertig.")
+    finally:
+        job.files = dateien
+        job.file = dateien[0]["file"]
 
 
 # v2.18 – Bericht 21:31: „ich weiß gar nicht, wo der die Videos speichert, die nicht benutzt wurden … nach jeder Session
@@ -21339,7 +21514,7 @@ const pkPack=({m,n,a,c,s,g,t,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=
 // in einem Clip nur, was die Person maskiert oder das ganze Bild verwandelt. Die ersten 9 Übergänge stehen gleich da, der Rest hinter „Mehr“.
 const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['chrom','leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=['zeit',...PK_PERSON,'dreiton','zeichen','riss','punkte','bewegung','brechung','negativ','roehre'],PK_VORN=11,pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
 const pkSzene=(P,z)=>z.g!=null||!z.a&&!z.e&&z.m!==0&&!P.F.some(m=>Math.abs(m-z.m)<=2);
-function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.fremd.length>0:!z.a&&z.m!==0&&P.fremd.some(m=>Math.abs(m-z.m)<=2),
+function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.mosh.length>0:!z.a&&z.m!==0&&P.mosh.some(m=>Math.abs(m-z.m)<=2),
  L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.filter(x=>i(x)<PK_VORN).length:Math.min(9,L.length)}}      // 30.12., Karte „Aussortieren, dann Szene stärker“: Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen hinter „Mehr“
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
 const pkWo=z=>z.g!=null?pkClip(ER.pk,z.g)[0]:z.e?ER.pk.N-40:z.m;
@@ -21455,7 +21630,7 @@ document.querySelectorAll('#pkKraft button').forEach(b=>b.onclick=()=>pkSetz('s'
   z={q,R,x:e.clientX,m:q.m,n:q.n,rand:e.target.tagName==='I',alt:pkKopie(P)};b.setPointerCapture(e.pointerId);
   const bew=e=>{if(!z||gz&&!z.rand&&!links&&!q.t)return;const dx=e.clientX-z.x;if(!z.zug&&Math.abs(dx)<4)return;if(!z.zug){z.zug=true;ER.zieh=true;z.lief=!ER.v.paused;ER.v.pause()}const df=Math.round(dx/R.width*P.N),fang=e.metaKey||e.altKey?0:Math.max(2,Math.round(7/R.width*P.N));
    if(gz){const E=z.m+z.n,r=x=>pkFang(P,x,fang),g=(x,a,b)=>Math.max(a,Math.min(b,x));if(links){q.m=g(r(z.m+df),von,E-12);q.n=E-q.m}else if(z.rand)q.n=g(r(E+df),z.m+12,bis)-q.m;else q.m=g(r(z.m+df),von,bis-q.n)}
-   else if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.fremd.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p);      // sitzt immer zwischen zwei Clips
+   else if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.mosh.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p,z.m);      // sitzt immer zwischen zwei Clips
    else{q.m=Math.max(0,Math.min(P.N-q.n,pkFang(P,z.m+df,fang)));if(q.a==='akzente'&&q.m<pkVor(q))q.m=0}
    b.style.left=100*pkF(q)/P.N+'%';b.style.width=100*(pkB(q)-pkF(q))/P.N+'%';ER.v.currentTime=Math.min(ER.v.duration-.04,(z.rand&&!links?pkB(q)-1:q.m)/30)};
   const aus=()=>{b.removeEventListener('pointermove',bew);const w=z;z=null;if(!w||!ER||ER.pk!==P)return;ER.zieh=false;if(w.zug&&(q.m!==w.m||q.n!==w.n)){pkMerk(P,w.alt);delete q.v;if(gz)pkTeil(P,q,[q.m<=Z[0]+2?null:q.m,pkB(q)>=Z[1]-2?null:pkB(q)]);else if(!w.rand)q.n=q.a==='akzente'||pkFl(q)?Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m):q.n;pkOrdne(P,q);ev('punkt_zieh',{m:q.m,n:q.n,von:w.m})}if(w.lief)ER.still=false;pkZiel(pkVon(q))};
@@ -21466,13 +21641,15 @@ document.addEventListener('keydown',e=>{const P=ER&&ER.pk;if(!P||P.zu||STEP!=='r
    Nach dem Bauen liegt ein sauberer Schnitt da. Darüber drei Ebenen: Effekte, Look, Text. Es ist immer nur eine offen, und die Leiste unter dem Bild
    tut, was zur offenen Ebene gehört. Neu rechnen passiert an Ort und Stelle: das Video bleibt stehen, die Stelle auch. */
 let EB='schnitt',ebVon='';
-const ebDa=k=>k==='text'?!$('txtBox').hidden||!$('recap').hidden||!!(curInfo&&curInfo.looks&&curInfo.looks.length):k==='schnitt'&&curInfo&&curInfo.ganz?false:!$('post').classList.contains('tech')&&(k==='look'||!!(curInfo&&curInfo.looks&&curInfo.looks.length));
+// v3.13: Video aus dem Schnittstudio, der Schnitt dazu ist noch offen → „Schnitt“ führt dorthin zurück
+const ebStudio=()=>!!(curInfo&&curInfo.schnitt&&TAB==='mini'&&RECF);
+const ebDa=k=>k==='text'?!$('txtBox').hidden||!$('recap').hidden||!!(curInfo&&curInfo.looks&&curInfo.looks.length):k==='schnitt'&&curInfo&&curInfo.ganz?ebStudio():!$('post').classList.contains('tech')&&(k==='look'||!!(curInfo&&curInfo.looks&&curInfo.looks.length));
 function ebZeig(){$('post').dataset.eb=EB;document.querySelectorAll('#ebTabs button').forEach(b=>{const an=b.dataset.e===EB;b.classList.toggle('on',an);b.setAttribute('aria-selected',an);b.hidden=!ebDa(b.dataset.e)})}
 // aufgerufen, wenn die Angaben zum Video da sind (nach jedem show())
-function ebUI(){if(last!==ebVon){ebVon=last;EB='schnitt'}if(!ebDa(EB))EB=['schnitt','text','look'].find(ebDa)||'look';ebZeig();$('ebTabs').hidden=$('post').classList.contains('tech');
+function ebUI(){if(last!==ebVon){ebVon=last;EB=curInfo&&curInfo.schnitt?'effekte':'schnitt'}if(!ebDa(EB))EB=['schnitt','text','look'].find(ebDa)||'look';ebZeig();$('ebTabs').hidden=$('post').classList.contains('tech');
  $('ebTipp').hidden=!(ER&&ER.shots.length);$('ebZeilen').hidden=!(mitText()&&song&&vidFor[last]===regKey());txtAnUI();ebAuf()}
 function ebAuf(){if(EB==='effekte'&&ER&&(!ER.pk||ER.pk.zu))pkAuf();if(EB==='look')ebBilder()}
-function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();ebAuf()}
+function ebGeh(k){if(!ER||k===EB||ER.baut||!ebDa(k))return;if(k==='schnitt'&&ebStudio()){ev('ebene',{k,studio:1});goStep('rec');return}const war=EB;EB=k;ev('ebene',{k});lookPrevClose();if(war==='schnitt')tsZu();if(war==='text')zlZu();ebZeig();$('post').scrollTop=0;if(war==='effekte'&&ER.pk)pkZu();ebAuf()}
 document.querySelectorAll('#ebTabs button').forEach(b=>b.onclick=()=>ebGeh(b.dataset.e));
 $('ebZeilen').onclick=()=>goStep('text');
 // Vorschauen der Looks erst rechnen, wenn man sie sehen will
@@ -21604,7 +21781,7 @@ function pinUI(){const me=ER;if(!me||me.k<0)return;const an=pinSet().has(me.k),b
 $('tsPin').onclick=()=>{const me=ER;if(!me||me.k<0)return;const p=pinSet();p.has(me.k)?p.delete(me.k):p.add(me.k);PIN.set(last,p);ev('behalten',{k:me.k,an:p.has(me.k)});pinUI();erLeiste();mixUI()};
 function mixUI(){const me=ER,r=curInfo,z=$('mixZ');z.hidden=!me||!r||!r.looks||!r.looks.length||!r.ganz&&r.mode!=='eins'&&!me.shots.length;if(z.hidden)return;const n=pinSet().size,alle=me.shots.length>0&&n>=me.shots.length,h=(r.hist||[])[0],war=mixAlt===last&&h;
  $('remix').hidden=r.ganz;$('remix').disabled=alle;$('remix').textContent=n?'Rest neu mischen':'Neu mischen';$('mixAlt').hidden=!war;
- $('mixH').textContent=r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
+ $('mixH').textContent=r.schnitt?'':r.ganz?'Dein Video bleibt ungeschnitten.':alle?'Du behältst alle Clips.':war?'Neuer Schnitt.'+(mixFx?' Effekte bleiben nur auf Clips, die du behalten hast.':''):n?(n===1?'1 Clip bleibt':n+' Clips bleiben')+', der Rest wird neu gemischt.':''}
 $('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='effekte')EB='schnitt';mixFx=(curInfo.mosh||'aus')!=='aus'||pkNeu(ER);relook({remix:1})};
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
@@ -21657,7 +21834,8 @@ let RECE=[],RECV=[],RECX=[],recSel=null,recT=0,recOutL=null,recTool='v',recClip=
 function recClear(){recAt=null;recSyncAt=null;recKey='';RECE=[];RECV=[];RECX=[];recSel=null;recT=0;recOutL=null;recPps=0;recX0=0;recEdited=false}
 const recUrl=id=>'/song/'+encodeURIComponent(id);
 // Clip dazu. Der erste legt die Timeline an, jeder weitere wartet in der Leiste – was davon in den Schnitt kommt, suchst du selbst aus
-async function useRec(j,name){let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
+async function useRec(j,name){const g=j.neu&&RECALL.get(j.id);if(g){g.mm=null;if(RECS.includes(g)){await recMasse(g).catch(()=>{});recLayout();mmLade(g)}else g.dur=0}      // v3.14: die Arbeitskopie ist jetzt volles 4K
+ let S=RECS.find(x=>x.id===j.id);if(S)return S;const erst=!RECS.length;
  S=RECALL.get(j.id)||{id:j.id,nr:++recNr,name:name||j.name||'Clip',prep:j.prep||'',crop:j.crop||null,dur:0,vw:0,vh:0,strip:null,ton:[],runs:null,runsFor:'',t:0,pps:0,x0:0};RECALL.set(S.id,S);RECS.push(S);
  if(erst){recClear();recOffen=false;MM.aus=false;RECF=S;$('recDrop').hidden=true;$('recStage').hidden=false;const v=$('recVid');v.src=recUrl(S.id);v.dataset.q=S.id;$('recVid2').src=v.src;$('recVid2').dataset.q=S.id;$('recVid2').style.opacity=0}
  recKlips();ev('mini_rec',{name:S.name,n:RECS.length});
@@ -22078,9 +22256,10 @@ function capsEdl(cs){if(!recOwn()||!RECE.length||!song)return cs;const st=recSta
 async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');return}recStop();if(recOffen)recZu();if(regKey()!==capsFor)await memLoad();$('navNext').disabled=true;await timingReady();$('navNext').disabled=false;memSave(true);if(!RECE.length)recDefault();
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
- $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Mini-Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const o={rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null};
+ const vor=last?{von:last,vonfx:ER&&ER.f===last?pkDazu():null}:{};       // v3.13: Effekte vom letzten Bauen kommen auf unveränderten Schnitten wieder mit
+ $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
+ const o=Object.assign(vor,{rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
  if(r.error)return jobNein(r.error);
@@ -23407,7 +23586,7 @@ const mmAn=()=>MM.an&&TAB==='mini',mmGewollt=()=>localStorage.getItem('motorAus'
 const MM_GR={'45':[1080,1350],'54':[1350,1080],'169':[1920,1080],'239':[1920,804],'11':[1080,1080],'916':[1080,1920]};
 function mmFehler(e,wo){const m=(wo?wo+': ':'')+((e&&e.message)||e);console.warn('Motor',m);MM.an=false;MM.aus=true;$('recBox').classList.remove('mot');$('recMot').innerHTML='';if(MM.bu){try{MM.bu.weg()}catch(x){}MM.bu=null}api('/api/motor/log',{m:'zurück auf den alten Weg – '+m}).catch(()=>{});if(!recProbe&&STEP==='rec'&&RECE.length)recShowTl(recT)}
 async function mmLade(S){if(!mmGewollt()||!window.VideoDecoder||!window.VideoEncoder||!window.DecompressionStream)return;
- try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id),r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
+ try{if(!S.mm){const r=await api('/api/motor/aufnahme',{id:S.id});if(r.error)throw Error(r.error);const q=new MotorQuelle('/song/'+encodeURIComponent(S.id)+'?v='+r.ix.w,r.ix);if(!await q.geht())throw Error('Video-Art '+r.ix.codec+' geht hier nicht');
    S.mm={q,fps:r.fps,fpsT:r.fpsT,vrot:r.ix.rot,sw:r.ix.rot%180?r.ix.h:r.ix.w,sh:r.ix.rot%180?r.ix.w:r.ix.h}}
   if(RECS.includes(S))mmStart()}catch(e){if(RECS.includes(S))mmFehler(e,'Laden')}}
 // läuft nur, wenn der Motor ALLE geladenen Clips lesen kann – sonst zeigt die Vorschau (wie bis v2.50) die Videos selbst
@@ -24795,13 +24974,26 @@ class H(BaseHTTPRequestHandler):
                     meta["sha1"] = file_sha1(op)          # ältere Uploads ohne Prüfsumme nachtragen
                     save_json(os.path.join(SONGS, m), meta)
                 if meta.get("sha1") == digest:
+                    neu = 0
+                    m_ = re.search(r" (\d+)×(\d+).*→ H\.264 (\d+)×(\d+)", meta.get("prep") or "") if mini else None
+                    if m_ and min(int(m_.group(3)), int(m_.group(4))) < min(2160, int(m_.group(1)), int(m_.group(2))):      # v3.14: alte kleinere Arbeitskopie gegen volles 4K tauschen, dein Schnitt bleibt
+                        try:
+                            out, prep = rec_prepare(src, op + ".tmp.mp4")
+                            if out != src:
+                                os.replace(out, op)
+                                save_json(os.path.join(SONGS, m), dict(meta, prep=prep))
+                                neu = 1
+                        except Exception as e:
+                            logline("AUFNAHME 4K FEHLER %s: %s" % (raw, str(e)[-300:]))
+                            if os.path.isfile(op + ".tmp.mp4"):
+                                os.remove(op + ".tmp.mp4")
                     os.remove(src)
                     if not mini:                         # v3.3: nochmal geladen = wieder die aktuelle Fassung
                         os.utime(op + ".preview.wav")
                     logline("SONG geladen: %s (schon bekannt – nehme die gespeicherte Analyse)" % raw)
-                    return self.send_json({"id": old_sid, "name": raw, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
+                    return self.send_json({"id": old_sid, "name": raw, "neu": neu, "preview": "/song/" + urllib.parse.quote(old_sid + ".preview.wav")})
             prep = ""
-            if mini:                                     # v2.28: ProRes/HDR/4K → Arbeitskopie (H.264, SDR, 1440 px kurze Seite)
+            if mini:                                     # v2.28: ProRes/HDR/4K → Arbeitskopie (H.264, SDR, kurze Seite bis 2160 px)
                 nsid = os.path.splitext(sid)[0] + ".mp4"
                 try:
                     out, prep = rec_prepare(src, os.path.join(SONGS, nsid + ".tmp.mp4"))
