@@ -788,3 +788,8 @@
 - [x] „Digicam“ ohne weiße Flächen
 - [ ] Zoom-Suche meldet auch Schwenks, Gegenlicht und vorbeiziehende Säulen als Zoom (5 von 18 Clips) und hält dafür eine Einstellung fest
 - [x] Clips, die selbst schon geschnitten sind: Einstellung wird auf einem Schlag geteilt (`schnitt_frei()`), 1 von 600 Plänen hat noch einen fremden Schnitt
+
+## v3.9 – Startseite als Wand (30.12.2026)
+- [x] Formate als Bilder in echter Form und gleicher Größe, Angetipptes wächst, der Rest bleibt möglichst liegen
+- [x] „Schnittstudio“ statt „Mini-Musikvideo“, größtes Feld; Merkhilfe zur Clip-Anzahl
+- [ ] Auf dem Mac ansehen (hier nur in Chromium geprüft)

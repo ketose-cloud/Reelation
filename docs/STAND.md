@@ -1,16 +1,21 @@
-# Stand 30.12.2026 – v3.8
+# Stand 30.12.2026 – v3.9
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.8 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.9 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
 ## Was läuft
-- Startseite „Was machst du?“: Video (Clips zusammenschneiden oder fertiges Video, jedes Format, mit oder ohne Text), Mini-Musikvideo (mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
+- Startseite „Wand“: acht Formate (Clips zusammenschneiden, mit oder ohne Text), fertiges Video, Schnittstudio (= Mini-Musikvideo; mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v3.9
+- Startseite „Wand“ (von Gabriel aus drei Entwürfen gewählt): Formate gleich groß, Angetipptes wächst. Zweite Wahl war die Ziehharmonika, der Satz fiel durch.
+- „Mini-Musikvideo“ heißt in der Oberfläche „Schnittstudio“. Umgebaut ist der Schnittplatz selbst nicht.
+- Von Gabriel erfahren: Gefällt die Wand mit seinen eigenen Clips, und ist das Wachsen beim Antippen angenehm?
 
 ## Neu in v3.8
 - Datamosh im Ergebnis ist ein Übergang (`MoshFluss` in `54_mosh.py`, Art `fluss`): 15 Bilder vor dem Schnitt bis 42 danach, „Kurz“ 7 und 19. Nur zwischen verschiedenen Clips.

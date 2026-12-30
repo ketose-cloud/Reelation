@@ -30,8 +30,6 @@
 #tsW{position:absolute;top:0;bottom:0;border:2px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px rgba(6,8,16,.55);pointer-events:none;box-sizing:border-box;min-width:6px}
 #tsFuss .pkR button{margin:0}
 /* ===== v2.56 Weitermachen, Schleife, Gesangsspur, unsichere Wörter ===== */
-.hkopf{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
-#weiter{width:auto;margin:0;padding:0 16px;min-height:44px;display:flex;align-items:center;gap:10px;max-width:60%}#weiter[hidden]{display:none}#weiter b{color:var(--acc);white-space:nowrap}#weiter span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #capLoop{width:44px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}#capLoop.on{color:var(--acc);border-color:var(--acc)}
 #capRate{width:48px;padding:0;flex:none}#capRate.on{color:var(--acc);border-color:var(--acc)}
 #songUI .btns{align-items:center}#songUI .btns .filebtn{width:auto;margin:0;padding:0 16px}

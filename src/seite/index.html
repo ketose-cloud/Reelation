@@ -6,17 +6,14 @@
 <header class="top"><div class="brand"><span class="logo" id="logo"><span class="lgT">Re<i>el</i>ation</span></span> <span class="ver" id="ver">v__VERSION__</span><button type="button" class="updb" id="updBtn" hidden></button></div><nav class="stepper" id="stepper"></nav>
 <div class="tools"><span class="undoGrp"><button type="button" id="undoB" title="Rückgängig (⌘Z)" aria-label="Rückgängig" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.5 4 3.5 8l4 4M4 8h8a4.5 4.5 0 0 1 0 9H8"/></svg></button><button type="button" id="redoB" title="Wiederholen (⇧⌘Z)" aria-label="Wiederholen" disabled><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m12.5 4 4 4-4 4M16 8H8a4.5 4.5 0 0 0 0 9h4"/></svg></button></span><button type="button" id="btnRecent" title="Deine letzten Videos"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.8 1.8"/></svg><span class="tx">Verlauf</span></button><button type="button" id="btnStats" title="Statistik: Zahlen deiner gesendeten Videos (Screenshots reinziehen)" aria-label="Statistik"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16.5V11M10 16.5v-13M16 16.5V7.5"/></svg></button><button type="button" id="btnLearn" title="Was ich über dich gelernt habe" aria-label="Gelernt"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M7.6 14.2c0-1.5-2.6-2.7-2.6-6a5 5 0 0 1 10 0c0 3.3-2.6 4.5-2.6 6zM8 17.3h4"/></svg></button><button type="button" id="btnSettings" title="Einstellungen" aria-label="Einstellungen"><svg class="ic" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h6.2M13.8 6H17M3 14h3.2M10.8 14H17"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg></button></div></header>
 
-<section class="pane" id="p-format"><div class="hero">
-<div class="hkopf"><h2>Was machst du?</h2><button type="button" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button></div>
-<div class="start" id="tabs">
-<div class="stV" id="stV"><h3>Video</h3>
-<div class="stArt" id="stArt" role="group" aria-label="Art"><button type="button" data-v="text">Clips zusammenschneiden</button><button type="button" data-v="fertig">Fertiges Video, nicht schneiden</button></div>
-<div class="vfmts" id="vfmts" role="group" aria-label="Format"></div>
-<p class="hint" id="stFx" hidden>Für ein Video, das schon fertig ist, zum Beispiel eine Bildschirmaufnahme. Es behält Bild, Ton und Länge.</p>
-<div class="stU"><div><h4 id="stTl">Text, geht in jedem Format</h4><div class="seg seg2 mtSeg" role="group" aria-label="Text"><button type="button" data-v="0">Ohne</button><button type="button" data-v="1">Mit</button></div></div>
-<div class="stP"><div id="stPrev"><img id="stBild" alt="" hidden><img id="stText" alt="" hidden></div></div></div></div>
-<button type="button" class="stK" data-t="mini"><svg viewBox="0 0 160 100" aria-hidden="true"><rect x="22" y="8" width="116" height="84" rx="7"/><circle cx="80" cy="38" r="12"/><path d="M54 74c3-13 13-19 26-19s23 6 26 19"/><path class="a" d="M52 82h56"/></svg><b>Mini-Musikvideo</b><span>Eine Aufnahme von dir selbst schneiden, Song und Text drüber.</span></button>
-<button type="button" class="stK" data-t="studio"><svg viewBox="0 0 160 100" aria-hidden="true"><path d="M14 20h34M58 20h20M30 38h26M92 38h40M14 56h20M74 56h30M46 74h42M112 74h34"/><path class="a" d="M66 8v84"/></svg><b>Tech</b><span>Dein Ableton- oder FL-Projekt als Animation.</span></button></div></div></section>
+<section class="pane" id="p-format" aria-label="Was machst du?"><div class="wand" id="tabs">
+<button type="button" class="wk wMini" data-t="mini"><span class="wT"><b>Schnittstudio</b><small>Selbst schneiden, mit Timeline und Effekten</small></span><span class="wTl" aria-hidden="true"></span></button>
+<button type="button" class="wk wTech" data-t="studio"><span class="wN" aria-hidden="true"></span><span class="wT"><b>Tech</b><small>Dein Ableton- oder FL-Projekt als Animation</small></span></button>
+<button type="button" class="wk wFert" data-t="fertig"><svg viewBox="0 0 160 100" aria-hidden="true"><rect x="30" y="14" width="100" height="72" rx="7"/><path class="a" d="M71 36l24 14-24 14z"/></svg><span class="wT"><b>Fertiges Video</b><small>Wird nicht geschnitten</small></span></button>
+<button type="button" class="wk wWeit" id="weiter" hidden><b>↺ Weitermachen</b><span></span></button>
+<div class="wk wTipp" id="wTipp"><i aria-hidden="true"><u style="flex:3"></u><u style="flex:2"></u><u style="flex:2"></u><u style="flex:3"></u></i><p><b>1–2</b> Clips ruhig, <b>3–4</b> eine Szene, <b>5–8</b> dynamisch.<br>Immer mischen: nah, weit, in Bewegung.</p></div>
+<div class="wL" id="wL" hidden><div class="seg seg2 mtSeg" role="group" aria-label="Text"><button type="button" data-v="0">Ohne Text</button><button type="button" data-v="1">Mit Text</button></div><button type="button" class="pri" id="wGo">Weiter: Song →</button></div>
+</div></section>
 
 <section class="pane" id="p-fv" hidden><div class="card main solo"><h2>Dein Video</h2>
 <div class="recDrop" id="fvDrop"><em><svg class="ic" viewBox="0 0 20 20" width="44" height="44" aria-hidden="true"><path d="M10 13.5v-10M6 7.2l4-4 4 4M3.5 12.5v3a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-3"/></svg></em><b>Video hier reinziehen</b><span>Es wird nicht geschnitten.</span><div class="recPick"><label class="filebtn pri">Video wählen<input type="file" id="fFv" accept="video/*,.mov,.mp4,.m4v"></label></div></div>
@@ -210,7 +207,7 @@
 <h3>Texterkennung: Stimme vom Beat trennen</h3><p class="hint" id="sepInfo"></p>
 <div class="btns"><select id="sepMode"><option value="auto">Automatisch (nach Test)</option><option value="an">Immer an</option><option value="aus">Aus</option></select>
 <button id="sepTest">🧪 Testen: bringt es bei mir was?</button></div><p class="hint" id="sepMsg"></p>
-<h3>Neuer Bildmotor</h3><p class="hint" id="motMsg">Im Mini-Musikvideo ist die Vorschau genau das fertige Video.</p><label class="chk"><input type="checkbox" id="motAn"> Benutzen</label>
+<h3>Neuer Bildmotor</h3><p class="hint" id="motMsg">Im Schnittstudio ist die Vorschau genau das fertige Video.</p><label class="chk"><input type="checkbox" id="motAn"> Benutzen</label>
 <div id="motView" hidden></div><div class="btns"><button id="motTest">Testen</button><button id="motRep" class="pri" hidden>Bericht erstellen</button></div>
 <h3>Speicher</h3><p class="hint" id="storeInfo"></p>
 <div class="btns"><button id="cleanNow">🧹 Jetzt aufräumen</button><button id="openHome" class="link" style="width:auto;margin:0">Ordner zeigen</button></div>

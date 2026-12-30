@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("3.9", ["Neue Startseite: eine Wand aus deinen Clips. Jedes Format ist ein Bild in seiner echten Form, alle gleich groß. Antippen macht es größer, dann Text an oder aus und weiter",
+             "Das Mini-Musikvideo heißt jetzt Schnittstudio und hat auf der Startseite den größten Platz",
+             "Kleine Merkhilfe auf der Startseite, wie viele Clips wie wirken"]),
     ("3.8", ["Datamosh ist jetzt ein Übergang: Es fängt schon im alten Clip an, das neue Motiv taucht darin auf und der Rest fließt hinterher. Mit „Kurz“ und „Lang“ umschalten",
              "Datamosh gibt es nur noch zwischen zwei verschiedenen Clips. Sehen sich zwei Clips sehr ähnlich, sagt die App das dazu",
              "Effekte sind getrennt: Auf einem Schnitt stehen nur Übergänge, in einem Clip nur Effekte für die Szene",

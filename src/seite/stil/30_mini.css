@@ -41,4 +41,3 @@ body.dropping .recDrop{border-color:var(--acc);background:#1c1a0c}
    Regeln: ein 4er-Raster für Abstände, eine Höhe für Knöpfe in einer Reihe (40 px), eine Schriftskala (12/13/15/17/24/30),
    gleiche Formensprache für Icons (Umriss-Rahmen statt gemischter Emojis), ruhige Flächen, Akzentfarbe nur für „aktiv“. */
 :root{--h-btn:40px}
-.hero h2{font-size:30px;letter-spacing:-.01em;margin:8px 0 0}
