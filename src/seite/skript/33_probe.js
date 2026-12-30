@@ -72,10 +72,10 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  const vor=last?{von:last,vonfx:ER&&ER.f===last?pkDazu():null}:{};       // v3.13: Effekte vom letzten Bauen kommen auf unveränderten Schnitten wieder mit
- $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const o=Object.assign(vor,{rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
+ $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3),A=nahClips();
+ const o=Object.assign(vor,{rec:RECS[0].id,clips:A.clips,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,A.nr(recObj(x))]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
  if(r.error)return jobNein(r.error);
- ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
+ ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,nah:F.filter(x=>nahVon(recObj(x))).length,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}

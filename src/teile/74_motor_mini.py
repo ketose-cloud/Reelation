@@ -329,7 +329,7 @@ def mini_motor(job):
             os.remove(p)
     edl = mini_edl(o.get("edl"), [q["dur"] for q in qs])
     style = mini_stil(o.get("capstyle"))
-    save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
+    save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": list(dict.fromkeys(os.path.basename(q["rec"]) for q in qs)), "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
                               "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
                      "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
     a0, (bw, bh) = edl[0][0] if edl else 0.0, video_size(base)

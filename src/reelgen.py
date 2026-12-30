@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.14"
+VERSION = "3.15"
 
 
 CHANGELOG = [
+    ("3.15", ["Schnittstudio: Einzelne Szenen näher ranholen. Tippe ein Stück in der Timeline an, zieh es im Bild mit zwei Fingern größer und schieb es hin. Geht auch mit ＋ im Bild oder dem Regler rechts",
+              "Der große Zuschnitt vom ganzen Clip bleibt dabei, wie er ist. Text, Effekte und Masken passen sich an"]),
     ("3.14", ["Schnittstudio: Nach dem Bauen kannst du jetzt auf jeden Schnitt Übergänge und Effekte legen und den Look wechseln, wie bei den anderen Videos. Deine Masken bleiben drin",
               "Mit „Schnitt“ kommst du zurück in die Timeline. Effekte bleiben überall, wo du den Schnitt nicht verändert hast",
               "Aufnahmen vom iPhone bleiben jetzt in vollem 4K. Näher ranholen sieht dadurch schärfer aus. Clips, die schon drin sind, einfach nochmal reinziehen, dein Schnitt bleibt"]),
@@ -11033,7 +11035,7 @@ def mix_raster(picks, grid):
 
 def mix_mosh_da(picks, F, fremd):
     """Schnitte, an denen Datamosh etwas zu tun hat: nicht dort, wo dasselbe Bild einfach weiterläuft (Schnittstudio, nur geteilt)."""
-    return [f for f in fremd if not picks[F.index(f)].get("naht")]
+    return [f for f in fremd if not picks[F.index(f)].get("naht") and not picks[F.index(f)].get("selbst")]
 
 
 def mix_bis(f, F, fremd, beats, lang=MIX_LANG):
@@ -16660,10 +16662,12 @@ def crop_chain(cw, ch, cx, cy, rot=0.0):
 
 def mini_quellen(o):
     """v2.55 – „mehrere Clips reinladen und hin- und herschneiden“: alle Clips des Schnittplatzes, der erste ist der Haupt-Clip (Bildrate, Name)."""
-    out = []
-    for c_ in (o.get("clips") or [{"id": o.get("rec"), "crop": o.get("crop")}])[:40]:
+    out, probe = [], {}                                 # v3.15: ein näher geholtes Stück ist derselbe Clip nochmal mit eigenem Rahmen
+    for c_ in (o.get("clips") or [{"id": o.get("rec"), "crop": o.get("crop")}])[:440]:
         p = os.path.join(SONGS, os.path.basename(str(c_.get("id") or "")))
-        pr = media_probe(p) if os.path.isfile(p) else None
+        if p not in probe:
+            probe[p] = media_probe(p) if os.path.isfile(p) else None
+        pr = probe[p]
         if not pr:
             raise UserError("Einen deiner Clips finde ich nicht mehr." if out or o.get("clips") else "In dieser Datei finde ich kein Video.")
         sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
@@ -16734,21 +16738,23 @@ def mini_frames(segs, fps, clip=None):
     return out
 
 
-def mini_cut_graph(segs, frames, fps_txt, clip=None, bild=None):
+def mini_cut_graph(segs, frames, fps_txt, clip=None, bild=None, ein=None):
     """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen).
-    v2.55: clip[j] = Eingabe des Stücks, bild[clip] = dessen Zuschnitt auf die fertige Größe (verschiedene Clips → erst dann aneinander)."""
+    v2.55: clip[j] = Eingabe des Stücks, bild[clip] = dessen Zuschnitt auf die fertige Größe (verschiedene Clips → erst dann aneinander).
+    v3.15: ein[clip] = Nummer der Datei – derselbe Clip mit mehreren Rahmen wird nur einmal gelesen."""
     fc = []
     for i, (f0, f1, a, _, j) in enumerate(frames):
         b, rev, n = segs[j][1], segs[j][2], f1 - f0
         q = clip[j] if clip else 0
         fc.append("[%d:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS%s[s%d]"
-                  % (q, max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", "," + bild[q] if bild else "", i))
+                  % (ein[q] if ein else q, max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", "," + bild[q] if bild else "", i))
     fc.append("%sconcat=n=%d:v=1:a=0[cat]" % ("".join("[s%d]" % i for i in range(len(frames))), len(frames)))
     return fc
 
 
 def mini_rahmen(c, sw, sh):
-    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung)."""
+    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung).
+    v3.15: c["n"] = [Vergrößerung, x, y] – ein Stück näher geholt, x/y = Mitte im Rahmen (Anteile). Gedreht darf er übers Bild ragen (crop_chain füllt auf)."""
     crop, rot = None, 0.0
     try:
         x_, y_, w_, h_ = [max(0.0, min(1.0, float(c[k]))) for k in ("x", "y", "w", "h")]
@@ -16759,6 +16765,18 @@ def mini_rahmen(c, sw, sh):
     try:                                                # v2.42
         rot = max(-45.0, min(45.0, float((c or {}).get("r") or 0)))
     except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        z, nx, ny = [float(v) for v in c["n"]]
+        if z > 1.0:
+            z = min(4.0, z)
+            w, h, x, y = crop or (sw // 2 * 2, sh // 2 * 2, 0, 0)
+            dx, dy, r = (min(1 - .5 / z, max(.5 / z, nx)) - .5) * w, (min(1 - .5 / z, max(.5 / z, ny)) - .5) * h, math.radians(rot)
+            mx, my = x + w / 2.0 + math.cos(r) * dx - math.sin(r) * dy, y + h / 2.0 + math.sin(r) * dx + math.cos(r) * dy
+            cw, ch = max(16, int(w / z) // 2 * 2), max(16, int(h / z) // 2 * 2)
+            x, y = int(round(mx - cw / 2.0)), int(round(my - ch / 2.0))
+            crop = (cw, ch, x, y) if abs(rot) >= 0.05 else (cw, ch, max(0, min(sw - cw, x)), max(0, min(sh - ch, y)))
+    except (KeyError, TypeError, ValueError):
         pass
     return crop, rot
 
@@ -16815,8 +16833,9 @@ def build_mini(job):
         segs_, L, segfx = mini_fill(edl, L, [q["dur"] for q in qs], own)
         plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
         at = segs_[0][0]
+        dn = list(dict.fromkeys(q["rec"] for q in qs))
         job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
-                                               ", ".join("%s%s–%s" % ("Clip %d " % (q + 1) if len(qs) > 1 else "", fmt_t(a), fmt_t(b)) for a, b, _, q in edl[:8])), 15)
+                                               ", ".join("%s%s–%s" % ("Clip %d " % (dn.index(qs[q]["rec"]) + 1) if len(dn) > 1 else "", fmt_t(a), fmt_t(b)) for a, b, _, q in edl[:8])), 15)
     elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
         at = max(0.0, min(float(at), max(0.0, dur - L)))
         plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
@@ -16884,9 +16903,10 @@ def build_mini(job):
                     for q in qs]
             vf = vf.replace(crop_chain(cw, ch, cx, cy, rot) + ",", "", 1)
         frames = mini_frames(segs, fps[1], clip)
-        fc = mini_cut_graph(segs, frames, fps[0], clip, bild if clip else None)
+        dat = list(dict.fromkeys(q["rec"] for q in (qs if clip else qs[:1])))   # jede Datei nur einmal öffnen
+        fc = mini_cut_graph(segs, frames, fps[0], clip, bild if clip else None, [dat.index(q["rec"]) for q in qs] if clip else None)
         fc.append("[cat]%s,format=yuv420p[v]" % vf)
-        ein = [x for q in (qs if clip else qs[:1]) for x in ("-i", q["rec"])]
+        ein = [x for d in dat for x in ("-i", d)]
         if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
             aud = [(a, b, False) for a, b, *_ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
             fc += mini_ton_graph([(a, b) for a, b, _ in aud], L, len(ein) // 2)
@@ -16899,7 +16919,7 @@ def build_mini(job):
                      "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-af", mini_ton(L), "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
-        save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
+        save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": list(dict.fromkeys(os.path.basename(q["rec"]) for q in qs)), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
         zer = [(f0, f1, fx["c"] if fx.get("c") in MOSH_MASKE else (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
@@ -16911,8 +16931,9 @@ def build_mini(job):
                 nr = segfx[j][4] if j < len(segfx) and segfx[j][4] else 0
                 cj = frames[i - 1][4] if i else j
                 cv = segfx[cj][4] if cj < len(segfx) and segfx[cj][4] else 0
-                an = cv if cv != nr else next((x for x in range(len(qs)) if x != nr), nr)
-                za = segs[cj][1] - 1 / fps[1] if an == cv != nr else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
+                fremd = lambda x: qs[x]["rec"] != qs[nr]["rec"]
+                an = cv if fremd(cv) else next((x for x in range(len(qs)) if fremd(x)), nr)
+                za = segs[cj][1] - 1 / fps[1] if an == cv and fremd(cv) else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
                 qu = lambda x, a: (qs[x]["rec"], 0, qs[x]["crop"] or (cw, ch, cx, cy) if x == 0 else qs[x]["crop"] or mini_crop(qs[x]["rec"], 0.0, min(8.0, qs[x]["dur"]), qs[x]["sw"], qs[x]["sh"], OW / OH), qs[x]["rot"], max(0.0, a))
                 masken[f0] = (qu(nr, segs[j][0]), qu(an, za))
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())
@@ -18337,7 +18358,7 @@ def mini_motor(job):
             os.remove(p)
     edl = mini_edl(o.get("edl"), [q["dur"] for q in qs])
     style = mini_stil(o.get("capstyle"))
-    save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
+    save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": list(dict.fromkeys(os.path.basename(q["rec"]) for q in qs)), "song": song, "segs": [[a, b, False] for a, b, *_ in edl], "sync": bool(o.get("sync")), "fmt": o.get("fmt"),
                               "grade": o.get("grade") or "original", "move": o.get("move"), "fps": round(fps[1], 3), "motor": 1},
                      "captions": o.get("captions") or [], "capstyle": style, "lofi": "aus", "seed": int(mo.get("seed") or 1)})
     a0, (bw, bh) = edl[0][0] if edl else 0.0, video_size(base)
@@ -18389,13 +18410,18 @@ def ebenen_merken(out, o, qs, edl, fps, fps_txt, n, W, H, seed):
         shutil.copyfile(base, mat)
     N, song = S[-1]["f1"], o.get("song") or {}
     own = os.path.basename(str(song.get("id") or "")) == os.path.basename(qs[0]["rec"])
+    dat = [q for i, q in enumerate(qs) if q["rec"] not in [x["rec"] for x in qs[:i]]]   # v3.15: näher geholte Stücke zeigen auf denselben Clip
+    nr = [next(k for k, x in enumerate(dat) if x["rec"] == q["rec"]) for q in qs]
     quellen = [{"path": mat, "dur": round(N / 30.0, 3), "crop": None, "act": None, "cuts": [], "zooms": [], "term": "Clip %d" % (i + 1), "src": "Eigenes Video",
-                "page": "Datei: " + os.path.basename(q["rec"]), "id": "schnitt_" + os.path.splitext(os.path.basename(q["rec"]))[0][:60], "mixlook": "orig"} for i, q in enumerate(qs)]
+                "page": "Datei: " + os.path.basename(q["rec"]), "id": "schnitt_" + os.path.splitext(os.path.basename(q["rec"]))[0][:60], "mixlook": "orig"} for i, q in enumerate(dat)]
     picks = []
     for i, s in enumerate(S):
         L = (s["f1"] - s["f0"]) / 30.0
-        picks.append({"c": s["q"], "path": mat, "start": s["f0"] / 30.0, "L": L, "need": L, "speed": 1.0, "ganz": 1, "ab": s["f0"], "wer": i, "naht": s["naht"],
+        picks.append({"c": nr[s["q"]], "path": mat, "start": s["f0"] / 30.0, "L": L, "need": L, "speed": 1.0, "ganz": 1, "ab": s["f0"], "wer": i, "naht": s["naht"],
                       "roh": [os.path.basename(qs[s["q"]]["rec"]), s["a"], s["b"]]})
+        v = S[i - 1] if i else None
+        if v and v["q"] != s["q"] and nr[v["q"]] == nr[s["q"]] and abs(v["b"] - s["a"]) < .07:
+            picks[-1]["selbst"] = 1                          # nur näher ran, dieselbe Szene läuft weiter: Übergänge ja, Datamosh nicht (malte sich aus sich selbst)
     k = len(picks)
     rec = {"o": {"mode": "eins", "match": False, "trans": "off", "drop": 0, "cut": "normal", "fxaus": 1, "lofi": "aus", "fertig": {"schnitt": 1}, "_avoid": None, "_pre": 0,
                  "_name": name, "_ton": mat, "_fps": fps_txt, "_seed": seed,
@@ -20682,6 +20708,13 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .recCtl #recReinB{color:var(--acc);border-color:var(--acc)}.recCtl #recReinB.voll{background:var(--acc);color:#111}
 .recBox video{position:absolute;left:0;top:0}.recBox.nur .crop{border-color:transparent;box-shadow:none;cursor:pointer;overflow:hidden}.recBox.nur .crop .h{display:none}.recBox.nur #recAll{display:none}
 .recBox.mot.spielt #recVid{visibility:visible}.recBox.spielt #recMot,.recBox.spielt #recAll{visibility:hidden}
+/* v3.15: „Näher ran“ direkt im Bild */
+.recNah{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:2px;padding:3px 5px;border-radius:999px;background:rgba(8,9,18,.78);color:#fff;white-space:nowrap;opacity:.45;transition:opacity .15s}
+.recBox:hover .recNah,.recNah:focus-within{opacity:1}
+.recNah b{min-width:34px;text-align:center;color:var(--acc);font:700 13px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.recNah button{min-height:0;height:28px;min-width:28px;padding:0 8px;border:0;border-radius:999px;background:none;color:#fff;font:600 13px/1 system-ui,sans-serif}.recNah button:hover{background:rgba(255,255,255,.14)}
+.recBox.nah .crop{cursor:grab}.recBox.nah .crop:active{cursor:grabbing}
+#recNr:disabled{opacity:.4}
 /* v2.48 Mittig: gemessen mit v248/ctr.py (Tinte im Knopf gegen Knopf-Mitte) */
 @media(min-width:981px){.top{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr)}.top .tools{justify-self:end}}
 .st,.st.done{padding:0 11px 0 9px}.st i{flex:none;line-height:1}
@@ -20935,7 +20968,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <div class="recPick"><button type="button" id="recLastB" hidden></button><label class="filebtn pri">Video wählen<input type="file" id="fRec" accept="video/*,.mov,.mp4,.m4v" multiple></label></div></div>
 <div id="recStage" hidden><div class="recBox" id="recBox"><video id="recVid" muted playsinline preload="auto"></video><video id="recVid2" muted playsinline preload="auto"></video>
 <canvas id="recAll"></canvas><div class="crop" id="recCrop"><div id="recMot"></div><img id="recFxImg" alt="" hidden><img id="recCap" alt="" hidden><i class="h nw" data-h="nw"></i><i class="h n" data-h="n"></i><i class="h ne" data-h="ne"></i><i class="h e" data-h="e"></i><i class="h se" data-h="se"></i><i class="h s" data-h="s"></i><i class="h sw" data-h="sw"></i><i class="h w" data-h="w"></i></div>
-<span class="recTag" id="recTag"></span><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus"><svg class="recSvg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="14" height="14" rx="2"/><path d="M5.7 1v14M10.3 1v14M1 5.7h14M1 10.3h14"/></svg></button></div>
+<span class="recTag" id="recTag"></span><div class="recNah" id="recNah" hidden><button type="button" id="recNm" aria-label="Weiter weg">−</button><b id="recNz"></b><button type="button" id="recNp" aria-label="Näher ran">＋</button><button type="button" id="recN0">Zurücksetzen</button></div><button type="button" class="recGridB" id="recGrid" title="Drittel-Raster an/aus"><svg class="recSvg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="14" height="14" rx="2"/><path d="M5.7 1v14M10.3 1v14M1 5.7h14M1 10.3h14"/></svg></button></div>
 <div class="recEcke"><span id="recInfo"></span><span id="recLadt"></span><span id="recMsg"></span></div>
 <div class="recKz" id="recKz"><div class="recKlips" id="recKlips"></div></div>
 <div class="recCtl"><button type="button" class="pri" id="recPlay" title="Abspielen (Leertaste)"><svg class="recSvg" width="14" height="16" viewBox="0 0 14 16"><path d="M1.5 1.2v13.6L13.3 8z" fill="currentColor"/></svg></button><span class="rtime" id="recTime"></span>
@@ -20952,7 +20985,8 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <button type="button" data-v="45">4:5</button><button type="button" data-v="11">1:1</button><button type="button" data-v="916">9:16</button>
 <button type="button" data-v="frei">Frei</button></div>
 <h3>Drehen <b class="fxFor recDeg" id="recDeg" title="Zurück auf 0°">0°</b></h3><div class="recDialR"><button type="button" class="chip" id="recRm" aria-label="Halbes Grad nach links">−</button><canvas id="recDial"></canvas><button type="button" class="chip" id="recRp" aria-label="Halbes Grad nach rechts">＋</button></div>
-<div class="nurSchnitt"><h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
+<div class="nurSchnitt"><h3>Näher ran <b class="fxFor" id="recNFor"></b></h3><input type="range" id="recNr" min="1" max="3" step="0.05" value="1" aria-label="Näher ran" title="Nur dieses Stück. Im Bild geht es auch mit zwei Fingern, danach ziehen = hinschieben">
+<h3>Untertitel-Höhe <b class="capYV">±0</b></h3><input type="range" id="recCapY" class="capYr" min="-15" max="15" step="0.5" value="0" title="Doppelklick = zurück auf 0">
 <h3>Bewegung</h3><div class="seg seg3" id="recMove"><button type="button" data-v="aus">Aus</button><button type="button" data-v="rein">Rein</button><button type="button" data-v="raus">Raus</button></div>
 <h3>Farben</h3><div class="seg seg2" id="recGrade"><button type="button" data-v="original">Original</button><button type="button" data-v="kino">Kino</button></div>
 <h3>Effekt <b class="fxFor" id="recFxFor"></b></h3><div class="seg fxseg" id="recFxSeg"><button type="button" data-v="aus">Aus</button><em class="fxg">Nur du</em><button type="button" data-v="chrom" title="Du als flüssiges Metall">Chrom</button><button type="button" data-v="leuchten">Leuchten</button><button type="button" data-v="partikel">Glitzer</button><button type="button" data-v="waerme">Wärmebild</button><button type="button" data-v="echo">Nachzieher</button><button type="button" data-v="strahlen">Strahlen</button><button type="button" data-v="gravur" title="Du als Kupferstich, der Rest bleibt gefilmt">Gravur</button><em class="fxg">Ganzes Bild</em><button type="button" data-v="akzente" title="Kurz und jedes Mal anders: dehnen, wölben, wischen – dann ist das Bild wieder sauber">Akzente</button><button type="button" data-v="mosh" title="Das Bild davor zerfließt in dieses Stück">Datamosh</button><button type="button" data-v="zeit" title="Jede Stelle zeigt einen anderen Moment, Bewegungen verbiegen sich">Zeit</button><button type="button" data-v="riss" title="Himmel, Wand oder Straße bricht im Takt auf">Riss</button><button type="button" data-v="punkte" title="Alles wird zu Lichtpunkten, die auf dich zufliegen">Lichtpunkte</button><button type="button" data-v="zeichen" title="Alles aus Strichen und den Wörtern deines Songs">Zeichen</button><button type="button" data-v="brechung" title="Der Clip davor wird zu Glas und verbiegt das Bild">Brechung</button><button type="button" data-v="bewegung" title="Nur was sich bewegt, leuchtet und zieht eine Spur">Bewegung</button><button type="button" data-v="dreiton" title="Schwarz, eine Farbe, Weiß">Dreiton</button></div>
@@ -21974,8 +22008,8 @@ function cropDraw(){const nur=recNurBild(),c=nur?{x:0,y:0,w:1,h:1}:RECC,el=$('re
  if(!recProbe)recVidTf(1);dialDraw()}
 // v2.47 – Drehen wie in Apple Fotos: der Rahmen bleibt gerade, das Video dreht sich darunter (um die Rahmenmitte) und der Rahmen wird nur
 // so weit kleiner, dass keine schwarzen Ecken reinkommen. bw/bh = deine Größe ohne Drehung – zurück auf 0° ist wieder alles wie vorher.
-function recVidTf(z){const c=RECC;if(!c)return;['recVid','recVid2','recAll'].forEach(id=>{const v=$(id),n=recNurBild()&&id!=='recAll';v.style.width=n?100/c.w+'%':'';v.style.height=n?100/c.h+'%':'';v.style.left=n?-100*c.x/c.w+'%':'';v.style.top=n?-100*c.y/c.h+'%':'';v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
- v.style.transform=(c.r?'rotate('+(-c.r).toFixed(3)+'deg) ':'')+(z!==1?'scale('+z.toFixed(5)+')':'')})}
+function recVidTf(z,o){const c=RECC;if(!c)return;const g=recOffen?null:nahVon(o||recObj(recMap(recT))),[tx,ty]=g?nahWeg(RECF,g):[0,0];if(g)z*=g.z;['recVid','recVid2','recAll'].forEach(id=>{const v=$(id),n=recNurBild()&&id!=='recAll';v.style.width=n?100/c.w+'%':'';v.style.height=n?100/c.h+'%':'';v.style.left=n?-100*c.x/c.w+'%':'';v.style.top=n?-100*c.y/c.h+'%':'';v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
+ v.style.transform=(c.r?'rotate('+(-c.r).toFixed(3)+'deg) ':'')+(z!==1?'scale('+z.toFixed(5)+') ':'')+(g?'translate('+(-100*tx).toFixed(3)+'%,'+(-100*ty).toFixed(3)+'%)':'')})}
 function cropKeep(c){const va=recVA(),r=Math.abs(c.r||0)*Math.PI/180;if(!r)return c;const co=Math.cos(r),si=Math.sin(r),W=c.w*va,H=c.h,ex=(W*co+H*si)/2,ey=(W*si+H*co)/2,k=Math.min(1,va/2/ex,0.5/ey),X=ex*k/va,Y=ey*k,
   cx=Math.max(X,Math.min(1-X,c.x+c.w/2)),cy=Math.max(Y,Math.min(1-Y,c.y+c.h/2)),w=c.w*k,h=c.h*k;return Object.assign({},c,{w,h,x:cx-w/2,y:cy-h/2})}
 function cropRot(r){if(!RECC)return;r=Math.max(-45,Math.min(45,Math.round(r*10)/10))||0;const w=RECC.bw||RECC.w,h=RECC.bh||RECC.h,cx=RECC.x+RECC.w/2,cy=RECC.y+RECC.h/2;
@@ -22000,7 +22034,7 @@ if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(()=>{if(ST
 // v2.41 – „dämlich, dass man das nicht von jeder Seite packen kann“: 4 Ecken + 4 Kanten. Festes Format: Ecke = Größe (gegenüber bleibt
 // stehen), Kante = Größe um die Mitte der anderen Achse; Frei: jede Seite einzeln.
 {let op=null;const box=$('recBox');
- box.onpointerdown=e=>{if(!RECC||e.button>0||e.target.closest('#recGrid'))return;if(recNurBild()){const x=recObj(recMap(recT));if(x)recOeffne(srcOf(x),recMap(recT).s);return}const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
+ box.onpointerdown=e=>{if(!RECC||e.button>0||e.target.closest('#recGrid,#recNah'))return;if(nahGreif(e))return;if(recNurBild()){const x=recObj(recMap(recT));if(x)recOeffne(srcOf(x),recMap(recT).s);return}const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
   const h=e.target.dataset&&e.target.dataset.h,inside=px>=RECC.x&&px<=RECC.x+RECC.w&&py>=RECC.y&&py<=RECC.y+RECC.h,mode=h||(inside?'move':'jump');
   if(mode==='jump'){RECC.x=Math.max(0,Math.min(1-RECC.w,px-RECC.w/2));RECC.y=Math.max(0,Math.min(1-RECC.h,py-RECC.h/2));RECC=cropKeep(RECC);cropDraw()}
   op={mode,r,px,py,c:Object.assign({},RECC)};box.classList.add('drag');box.setPointerCapture(e.pointerId);e.preventDefault()};
@@ -22049,7 +22083,7 @@ function recDefault(){const d=RECS[0].dur,q=RECS[0].id;RECV=[];RECX=RECX.filter(
 function recMsg(t){$('recMsg').textContent=t||''}
 function recChanged(lab,v){recEdited=true;recAt=RECE.length?RECE[0].a:0;recT=Math.max(0,Math.min(recT,recTotal()));
  uPush({k:'set',el:'Mini '+lab,v:v||RECE.map(x=>(RECS.length>1?'C'+srcNum(srcOf(x))+' ':'')+fmt(x.a)+'–'+fmt(x.b)).join(' | ')+(RECV.length?' · V2 '+RECV.map(x=>fmt(x.a)+'–'+fmt(x.b)+' @'+fmt(x.t)).join(' | '):''),where:'Bild'});uSync('rec',lab);recMerken();recDraw();if(recProbe&&recProbe.neu)recProbe.neu()}
-const recPart=(x,a,b)=>Object.assign({a,b},x.q?{q:x.q}:{},x.fx?{fx:Object.assign({},x.fx)}:{});   // Teil eines Stücks behält seinen Effekt
+const recPart=(x,a,b)=>Object.assign({a,b},x.q?{q:x.q}:{},x.fx?{fx:Object.assign({},x.fx)}:{},x.n?{n:Object.assign({},x.n)}:{});   // Teil eines Stücks behält Effekt und „Näher ran“
 // ---- Ansicht: Zeit ↔ Pixel
 const RG=30,RY={r:[0,20],t:[21,15],v2:[39,36],v1:[78,52],s:[133,30]},RH=166;
 const recW=()=>Math.max(200,$('recTl').clientWidth-RG);
@@ -22061,7 +22095,7 @@ function recViewFix(){if(!recPps)recFit();if(recDn&&!recDn.drag)return;   // bei
 function recZoom(k,at){if(at==null){at=recCur();const x=recTX(at);if(x<RG||x>RG+recW())at=recX0+recW()/recPps/2}const x=recTX(at);recPps=Math.max(recMinPps(),Math.min(600,recPps*k));recX0=at-(x-RG)/recPps;recTlDraw()}
 function recFollow(page){const w=recW()/recPps,t=recCur();if(t<recX0)recX0=t-(page?0:w*0.02);else if(t>recX0+w)recX0=page?t:t-w*0.98;else return false;recTlDraw();return true}
 // ---- Zeichnen
-function recDraw(){recShelfDraw();recTlDraw();if(typeof fxUI==='function')fxUI()}
+function recDraw(){recShelfDraw();recTlDraw();if(typeof fxUI==='function')fxUI();nahUI()}
 let recWP=null,recWK='';
 function recPeaks(){if(!song||!song.buf)return null;if(recWK===song.id)return recWP;const d=song.buf.getChannelData(0),h=Math.floor(song.buf.sampleRate/200),n=Math.floor(d.length/h);recWP=new Float32Array(n);
  for(let i=0;i<n;i++){let m=0;for(let j=i*h,e=j+h;j<e;j+=3){const v=Math.abs(d[j]);if(v>m)m=v}recWP[i]=m}let mx=0.02;for(const v of recWP)if(v>mx)mx=v;for(let i=0;i<n;i++)recWP[i]/=mx;recWK=song.id;return recWP}
@@ -22076,6 +22110,7 @@ function recClipPaint(c,x,o,row,sel,W,o2){const y=RY[row][0],h=RY[row][1],w=recL
  c.fillStyle='#fff';c.textBaseline='alphabetic';let lx=Math.max(x,RG)+6;
  if(RECS.length>1&&Q&&R-lx>16){c.fillStyle=srcFarbe(Q);rrect(c,lx-2,y+h-19,14,13,3);c.fill();c.fillStyle='#0b0d18';c.font='800 10px system-ui,sans-serif';c.fillText(srcNum(Q),lx+2,y+h-9);c.fillStyle='#fff';lx+=16}
  if(R-lx>26){c.font='700 10.5px system-ui,sans-serif';c.fillText(recLen(o).toFixed(1).replace('.',',')+' s'+(o2.sync?' · 🎯':''),lx,y+h-(RECS.length>1?8:5));if(o.fx&&typeof FXN!=='undefined'){c.font='700 9px system-ui,sans-serif';c.fillText('✨ '+FXN[o.fx.m]+(fxTr(o.fx)!=='weich'?' · '+FXT[fxTr(o.fx)]:''),lx,y+10)}}
+ if(nahVon(o)&&R-L>74){const t=nahTxt(o.n.z);c.font='800 10px system-ui,sans-serif';const b=c.measureText(t).width+10,X=R-b-(sel?11:5);c.fillStyle='#ffd60a';rrect(c,X,y+h-20,b,15,4);c.fill();c.fillStyle='#111';c.fillText(t,X+5,y+h-9)}
  c.restore();rrect(c,x+1,y+0.5,Math.max(1,w-2),h-1,5);c.lineWidth=sel?2.5:1;c.strokeStyle=sel?'#ffd60a':row==='v2'?'#8f7bff':'rgba(140,160,220,.55)';c.stroke();
  if(sel&&w>22){c.fillStyle='#ffd60a';for(const ex of[x+1,x+w-7]){rrect(c,ex,y+h/2-12,6,24,3);c.fill()}c.fillStyle='rgba(0,0,0,.55)';c.fillRect(x+3.5,y+h/2-6,1,12);c.fillRect(x+w-4.5,y+h/2-6,1,12)}c.restore()}
 let recDn=null;                                                                 // laufendes Ziehen
@@ -22116,7 +22151,7 @@ function recTlDraw(){const cv=$('recCv');if(!cv||!recDur||!RECE.length||!song)re
  c.fillStyle='#0b0d18';c.fillRect(0,0,RG-1,RH);c.fillStyle='#8088a8';c.font='700 11px system-ui,sans-serif';[['V2','v2'],['V1','v1'],['♪','s'],['T','t']].forEach(([n,k])=>c.fillText(n,7,RY[k][0]+RY[k][1]/2+4));
  recBalken()}
 function recBalken(){recPhDraw();const mx=recSpan(),vw=recW()/recPps,b=$('recSbT');b.style.left=(recX0/mx*100)+'%';b.style.width=Math.min(100,vw/mx*100)+'%'}
-function recPhDraw(){const X=recTX(recCur()),p=$('recTlPh');p.style.left=X+'px';p.hidden=X<RG-1||X>RG+recW()+1;$('recTime').textContent=recOffen?fmt(RECF.t)+' / '+fmt(RECF.dur):fmt(recT)+' / '+fmt(recTotal())}
+function recPhDraw(){nahUI();const X=recTX(recCur()),p=$('recTlPh');p.style.left=X+'px';p.hidden=X<RG-1||X>RG+recW()+1;$('recTime').textContent=recOffen?fmt(RECF.t)+' / '+fmt(RECF.dur):fmt(recT)+' / '+fmt(recTotal())}
 // Ablage: deine Stellen (p, bleiben liegen, ✓ = im Schnitt) + was du aus der Timeline rausgeschnitten hast
 const recDrin=o=>RECE.concat(RECV).some(y=>srcOf(y)===srcOf(o)&&Math.min(y.b,o.b)-Math.max(y.a,o.a)>.5*recLen(o)&&recLen(y)<2*recLen(o));
 function recShelfDraw(){const s=$('recShelf'),was=s.hidden;s.hidden=!RECX.length;const box=$('recShelfB');box.innerHTML='';$('recShelfT').textContent=RECX.some(x=>x.p)?'Stellen':'Rausgeschnitten';
@@ -22352,13 +22387,13 @@ async function miniGo(){if(!RECF){goStep('rec');return}if(!song){goStep('song');
  const F=recFlat(),T=recTotal(),own=recOwn();if(T<2){goStep('rec');recMsg('Zu kurz – mindestens 2 Sekunden');return}
  const c=capsEdl(capsOut()).filter(x=>x.s<T-0.1).map(x=>x.e>T?Object.assign({},x,{e:+T.toFixed(2)}):x);if(!c.length&&!confirm('Noch kein Text da. Trotzdem ohne Untertitel machen?'))return;
  const vor=last?{von:last,vonfx:ER&&ER.f===last?pkDazu():null}:{};       // v3.13: Effekte vom letzten Bauen kommen auf unveränderten Schnitten wieder mit
- $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3);
- const o=Object.assign(vor,{rec:RECS[0].id,clips:RECS.map(s=>({id:s.id,crop:s.crop})),song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
-  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,srcNum(srcOf(recObj(x)))-1]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
+ $('log').textContent='';$('barI').style.width='0';busyUI('Baut dein Video …');const sync=!own&&F.every(x=>recInSync(x,x.t0)),r3=x=>+x.toFixed(3),A=nahClips();
+ const o=Object.assign(vor,{rec:RECS[0].id,clips:A.clips,song:{id:song.id,start:song.start,end:own?song.end:r3(song.start+T),name:song.name},captions:c,capstyle:capStyle(),fmt:REC.fmt,grade:REC.grade,move:REC.move,
+  at:F[0].a,sync:sync||own,crop:RECS[0].crop,edl:F.map(x=>[r3(x.a),r3(x.a+x.t1-x.t0),recObj(x).fx||null,A.nr(recObj(x))]),aud:own?RECE.map(x=>[r3(x.a),r3(x.b)]):null});
  if(mmAn()){let z='';try{o.motor=await mmExport((t,p)=>{if(t!==z){z=t;$('log').textContent=t}$('barI').style.width=p+'%'});if(!o.motor)return}catch(e){mmFehler(e,'Export');if(!jobRun)return;$('log').textContent='Nehme den bisherigen Weg …'}}
  const r=await api('/api/mini',o);
  if(r.error)return jobNein(r.error);
- ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
+ ev('mini_go',{fmt:REC.fmt,n:F.length,clips:new Set(F.map(x=>srcOf(recObj(x)).id)).size,v2:RECV.length,L:+T.toFixed(1),sync,lines:c.length,style:capStyle().look,nah:F.filter(x=>nahVon(recObj(x))).length,fx:o.edl.map(x=>(x[2]||{}).m).filter(Boolean).join(',')});jobGo(r.id)}
 // v2.42 – Effekte gehören zu den Stücken der Timeline (Bericht 18.12. 23:03: „mehrere Stellen mit Effekt bepacken ging nicht“):
 // Stück antippen → Effekt wählen = nur dieses Stück; nichts ausgewählt = alle Stücke. Eine Stelle mitten im Stück: Doppelklick teilt.
 // Je Effekt Farbe + weicher/harter Übergang. RECE[i].fx = {m, c, h}.
@@ -22386,7 +22421,7 @@ const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',fahrt:'Zoo
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
-function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
+function fxUI(){nahUI();const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
  $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
  const cb=$('recFxCol'),mo=!!f&&fxArten(f.m);cb.hidden=!f||(FXC[f.m]||[]).length<2;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
   if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen',umher:'Du bleibst sauber, die Umgebung zerfließt aus dem anderen Clip',innen:'Der andere Clip läuft in dir weiter, die Umgebung bleibt sauber'}[k]||''}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
@@ -22400,9 +22435,9 @@ function fxZeig(tr){if(!mmAn()){fxPrev(tr);return}const x=recObj(recSel),m=recMa
 const fxWorte=()=>typeof CAPS==='undefined'?'':capsClean().map(c=>c.t.replace(/\//g,' ')).join(' ').slice(0,1500);
 let fxSeq=0,fxT=0;
 async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe||recOffen){im.hidden=true;return}const n=++fxSeq;if(f.m==='mosh'){im.hidden=true;if(!mmAn())$('recMsg').textContent='Datamosh siehst du im fertigen Video';return}
- const mm=recMap(recT),x=recObj(recSel),S=srcOf(x&&(tr||mm.ln!==recSel.ln||mm.i!==recSel.i)?x:recObj(mm)),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
+ const mm=recMap(recT),x=recObj(recSel),Q=x&&(tr||mm.ln!==recSel.ln||mm.i!==recSel.i)?x:recObj(mm),S=srcOf(Q),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
  const mm_=mmAn(),t0=recT;if(!mm_)$('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
- try{r=await api('/api/fxprev',{rec:S.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:S.crop,tr:tr&&!FXS.has(f.m)?fxTr(f):null,text:f.m==='zeichen'?fxWorte():''})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
+ try{r=await api('/api/fxprev',{rec:S.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:nahCrop(S,Q),tr:tr&&!FXS.has(f.m)?fxTr(f):null,text:f.m==='zeichen'?fxWorte():''})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
  if(mm_&&(!mmAn()||!MM.fehlt||recT!==t0||MM.ex))return;   // inzwischen zeigt der Bildmotor das Richtige
  if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;if(mm_)return;
  $('recMsg').textContent='✨ '+FXN[f.m]+(tr?' · Übergang '+FXT[fxTr(f)]:' – Vorschau für dieses Bild')}
@@ -22518,6 +22553,44 @@ function stSpiel(){const S=RECF,v=$('recVid'),o=stSel,a=o?(S.t>=o.a-.05&&S.t<o.b
  if(recVidQ(v,S)||v.readyState<1)v.addEventListener('loadedmetadata',los,{once:true});else los()}
 function stStopp(p){const v=p.v;if(!p.fest&&v.readyState&&!v.seeking)RECF.t=v.currentTime;v.pause();v.muted=true;$('recBox').classList.remove('spielt');$('recPlay').innerHTML=IC_PLAY;stZeig(RECF.t)}
 $('recReinB').onclick=()=>stRein();$('recAlleB').onclick=()=>recAlleRein();recKlips();
+// v3.15 – „innerhalb nochmal einzelne Szenen näher ranholen“, von Gabriel gewählt: direkt im Bild. Stück antippen, mit zwei Fingern (oder ＋) größer
+// ziehen, dann hinschieben. Stück.n = {z, x, y}: Vergrößerung und Mitte im großen Rahmen (Anteile). Der große Zuschnitt des Clips bleibt, wie er ist.
+const NAH_MAX=3;
+function nahVon(o){return o&&o.n&&o.n.z>1.004?o.n:null}
+function nahTxt(z){return z.toFixed(1).replace('.',',')+'×'}
+const nahKey=o=>{const n=nahVon(o);return n?[n.z,n.x,n.y].map(v=>v.toFixed(4)).join():''};
+// Verschiebung der Mitte als Anteil des ganzen Videos (der Rahmen kann gedreht sein)
+function nahWeg(S,n){const c=S.crop,va=S.vw?S.vw/S.vh:16/9,r=(c.r||0)*Math.PI/180,dx=(n.x-.5)*c.w*va,dy=(n.y-.5)*c.h;return[(dx*Math.cos(r)-dy*Math.sin(r))/va,dx*Math.sin(r)+dy*Math.cos(r)]}
+const nahCrop=(S,o)=>{const n=nahVon(o);return n?Object.assign({},S.crop,{n:[n.z,n.x,n.y].map(v=>+v.toFixed(5))}):S.crop};   // so rechnet der Server ihn aus (mini_rahmen)
+// Für den Server ist ein näher geholtes Stück derselbe Clip nochmal mit eigenem Rahmen
+function nahClips(){const L=RECS.map(s=>({id:s.id,crop:s.crop})),da=new Map();return{clips:L,nr:o=>{const S=srcOf(o),i=srcNum(S)-1;if(!nahVon(o))return i;const k=i+'|'+nahKey(o);if(!da.has(k)){da.set(k,L.length);L.push({id:S.id,crop:nahCrop(S,o)})}return da.get(k)}}}
+function nahDa(){if(!recSel||recOffen)return false;const m=recMap(recT);return m.ln===recSel.ln&&m.i===recSel.i}   // das angetippte Stück steht im Bild
+function nahSetz(o,z,x,y){z=Math.max(1,Math.min(NAH_MAX,z));if(z<1.03){delete o.n;return}const g=.5/z,k=v=>Math.max(g,Math.min(1-g,v));o.n={z:+z.toFixed(4),x:+k(x).toFixed(5),y:+k(y).toFixed(5)}}
+// auf z gehen; die Stelle (px, py) im Bild bleibt dabei unter dem Finger
+function nahZu(o,z,px=.5,py=.5){const n=nahVon(o)||{z:1,x:.5,y:.5};z=Math.max(1,Math.min(NAH_MAX,z));nahSetz(o,z,n.x+(px-.5)*(1/n.z-1/z),n.y+(py-.5)*(1/n.z-1/z))}
+function nahZeig(){recTlDraw();nahUI();if(mmAn())mmZeig(recT);else{recVidTf(1);$('recFxImg').hidden=true}}
+let nahT=0;
+function nahFertig(sofort){clearTimeout(nahT);const f=()=>{const o=recObj(recSel);if(!o)return;const n=nahVon(o);uPush({k:'set',el:'Mini Näher ran',v:(n?nahTxt(n.z)+' @'+n.x.toFixed(2)+','+n.y.toFixed(2):'aus')+' → Stück '+(recSel.ln===2?'V2.':'')+(recSel.i+1),where:'Bild'});recEdited=true;uSync('rec','Näher ran');recMerken();fxPrevSoon()};if(sofort)f();else nahT=setTimeout(f,350)}
+function nahUI(){const p=$('recNah');if(!p)return;const o=!recOffen&&recSel?recObj(recSel):null,n=nahVon(o),z=n?n.z:1,r=$('recNr');p.hidden=!o||!!recProbe||!nahDa();$('recNz').textContent=nahTxt(z);$('recN0').hidden=!n;if(!p.hidden){const t=$('recBox').clientWidth<240?'↺':'Zurücksetzen';if($('recN0').textContent!==t){$('recN0').textContent=t;$('recN0').title='Zurücksetzen'}}$('recBox').classList.toggle('nah',!!n&&!p.hidden);
+ r.disabled=!o;if(document.activeElement!==r||!r._zieht)r.value=z;$('recNFor').textContent=o?'· dieses Stück'+(n?' '+nahTxt(z):''):'· erst Stück antippen'}
+// Lage des Mauszeigers im fertigen Bild (0…1)
+function nahOrt(e){const r=$('recCrop').getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]}
+const nahIn=p=>p[0]>=0&&p[0]<=1&&p[1]>=0&&p[1]<=1;
+// Ziehen im Bild: nur wenn das angetippte Stück schon näher geholt ist – sonst schiebt Ziehen wie bisher den großen Rahmen
+function nahGreif(e){if(!nahDa()||e.target.dataset&&e.target.dataset.h)return false;const o=recObj(recSel),n=nahVon(o),p=nahOrt(e);if(!n||!nahIn(p))return false;
+ recStop();const box=$('recBox'),r=$('recCrop').getBoundingClientRect(),x0=e.clientX,y0=e.clientY,s=Object.assign({},n);let mv=false;box.setPointerCapture(e.pointerId);e.preventDefault();
+ const m=v=>{const dx=v.clientX-x0,dy=v.clientY-y0;if(!mv&&Math.hypot(dx,dy)<3)return;mv=true;nahSetz(o,s.z,s.x-dx/r.width/s.z,s.y-dy/r.height/s.z);nahZeig()},u=()=>{box.removeEventListener('pointermove',m);box.removeEventListener('pointerup',u);box.removeEventListener('pointercancel',u);if(mv)nahFertig(true)};
+ box.addEventListener('pointermove',m);box.addEventListener('pointerup',u);box.addEventListener('pointercancel',u);return true}
+{const box=$('recBox');
+ const kann=p=>nahDa()&&nahIn(p);
+ box.addEventListener('wheel',e=>{const p=nahOrt(e);if(!kann(p))return;e.preventDefault();if(recProbe)recStop();const d=e.deltaY*(e.deltaMode===1?16:1),o=recObj(recSel);nahZu(o,(nahVon(o)?o.n.z:1)*Math.exp(-Math.max(-60,Math.min(60,d))*(e.ctrlKey?.012:.004)),p[0],p[1]);nahZeig();nahFertig()},{passive:false});
+ // Zwei Finger auf dem Trackpad: WebKit (die App) meldet eigene Gesten, Chrome ein Mausrad mit Strg
+ let g=null;box.addEventListener('gesturestart',e=>{const p=nahOrt(e);if(!kann(p))return;e.preventDefault();if(recProbe)recStop();const o=recObj(recSel);g={o,z:nahVon(o)?o.n.z:1}});
+ box.addEventListener('gesturechange',e=>{if(!g)return;e.preventDefault();const p=nahOrt(e);nahZu(g.o,g.z*e.scale,p[0],p[1]);nahZeig()});box.addEventListener('gestureend',e=>{if(!g)return;e.preventDefault();g=null;nahFertig(true)});
+ const stufe=d=>()=>{const o=recObj(recSel);if(!o)return;nahZu(o,Math.round(((nahVon(o)?o.n.z:1)+d)*10)/10);nahZeig();nahFertig()};$('recNm').onclick=stufe(-.1);$('recNp').onclick=stufe(.1);$('recNah').onpointerdown=e=>e.stopPropagation();
+ const weg=()=>{const o=recObj(recSel);if(!o||!nahVon(o))return;delete o.n;nahZeig();nahFertig(true)};$('recN0').onclick=weg;
+ const r=$('recNr');r.oninput=()=>{const o=recObj(recSel);if(!o)return;if(recProbe)recStop();r._zieht=true;if(!nahDa())recShowTl(recPos(recSel)+.3*recLen(o));nahZu(o,+r.value);nahZeig()};r.onchange=()=>{r._zieht=false;nahFertig(true);r.blur()};r.ondblclick=weg}
+nahUI();
 // v2.8: Leertaste spielt nur, was im aktuellen Schritt zu sehen ist (vorher immer den Song-Ausschnitt)
 function toggleVid(v){if(!v)return false;if(v.paused)v.play().catch(()=>{});else v.pause();return true}
 function spaceKey(){
@@ -23533,9 +23606,9 @@ float hell(vec3 x){return dot(x,vec3(.299,.587,.114));}
 `;
 const MF={
  // Bild: Rahmen + Neigung + Kamera-Zoom, sauber gefiltert (Catmull-Rom, beim Verkleinern breiter), dann „Kino“-Farben
- bild:`uniform sampler2D vid;uniform vec4 rah;uniform vec2 dreh,sgr,ogr;uniform float z,vrot,kino;uniform sampler3D lut;
+ bild:`uniform sampler2D vid;uniform vec4 rah;uniform vec2 dreh,sgr,ogr,mz;uniform float z,vrot,kino;uniform sampler3D lut;
 float kr(float x){x=abs(x);return x<1.?(1.5*x-2.5)*x*x+1.:x<2.?((-.5*x+2.5)*x-4.)*x+2.:0.;}
-void main(){vec2 d=(v-.5)/z*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh.y*d.x+dreh.x*d.y);vec2 u=q/sgr;ivec2 gr=textureSize(vid,0);
+void main(){vec2 d=((v-.5)/z+mz)*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh.y*d.x+dreh.x*d.y);vec2 u=q/sgr;ivec2 gr=textureSize(vid,0);
  vec2 c=vrot<.5?u:vrot<1.5?vec2(u.y,1.-u.x):vrot<2.5?1.-u:vec2(1.-u.y,u.x);vec2 px=c*vec2(gr)-.5;float s=clamp(rah.z/ogr.x/z,1.,3.);
  vec3 x=vec3(0.);float g=0.;int R=int(ceil(2.*s));ivec2 b=ivec2(floor(px));
  for(int j=1-R;j<=R;j++){float wy=kr((float(b.y+j)-px.y)/s);if(wy==0.)continue;for(int i=1-R;i<=R;i++){float w=wy*kr((float(b.x+i)-px.x)/s);x+=texelFetch(vid,clamp(b+ivec2(i,j),ivec2(0),gr-1),0).rgb*w;g+=w;}}
@@ -23543,7 +23616,7 @@ void main(){vec2 d=(v-.5)/z*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh
  o=vec4(x,1.);}`,
  kopie:`uniform sampler2D a;void main(){o=texture(a,v);}`,
  zeigen:`uniform sampler2D a;void main(){o=vec4(texture(a,vec2(v.x,1.-v.y)).rgb,1.);}`,
- basis:`uniform sampler2D bild,mk;uniform float z;void main(){float y=hell(texture(bild,v).rgb),m=texture(mk,.5+(v-.5)/z).r;o=vec4(y,m,y*m,1.);}`,
+ basis:`uniform sampler2D bild,mk;uniform float z;uniform vec2 mz;void main(){float y=hell(texture(bild,v).rgb),m=texture(mk,.5+mz+(v-.5)/z).r;o=vec4(y,m,y*m,1.);}`,
  weich:`uniform sampler2D a;uniform vec2 px;uniform float sg;void main(){vec4 s=vec4(0.);float g=0.;int R=int(ceil(3.*sg));for(int i=-R;i<=R;i++){float w=exp(-.5*float(i*i)/(sg*sg));s+=texture(a,v+px*float(i))*w;g+=w;}o=s/g;}`,
  relief:`uniform sampler2D b5,b0;void main(){vec4 q=texture(b5,v);float lo=q.b/(q.g+1e-3),y=texture(b0,v).r;o=vec4(clamp((y-lo)/(.35*lo+.05),-1.,1.),0.,0.,1.);}`,
  leuchten:`uniform sampler2D bild,A,g1,g2,g3,rel;uniform vec3 C;void main(){vec3 x=texture(bild,v).rgb,sat=pow(C,vec3(1.8));vec4 a=texture(A,v);
@@ -23568,7 +23641,7 @@ void main(){vec3 d=texture(a,v).rgb;vec2 u=v*wg;float n1=clamp((texture(wolk,u+v
  vec3 c2=clamp(sat*.55+vec3(.45,.12,.5)*max(sat.r,max(sat.g,sat.b)),0.,1.),body=sat*.1+mix(sat,c2,q.b)*(.62*pow(q.g,1.5))+C*(.3*pow(q.g,4.))+.42*rim*(.5*sat+.5*C);
  float glow=(texture(l1,v).r+texture(l2,v).r)*.9,aura=texture(m012,v).g*.38+texture(m05,v).g*.34;vec3 bg=(.25*x+.75*a.r*(.5+.6*sat))*.3;
  vec3 y=1.-(1.-bg)*(1.-clamp(aura*(.7*sat+.3*C),0.,1.));y=y*(1.-M)+(body+q.r*(.72+.28*C))*M;y=1.-(1.-clamp(y,0.,1.))*(1.-clamp(glow*(.55*sat+.45*C)*.75,0.,1.));o=vec4(clamp(y+korn()*.025,0.,1.),1.);}`,
- echo3:`uniform sampler2D e0,e1,e2;uniform vec3 ez;uniform vec2 mi;uniform float z;float h(sampler2D e,float q){vec2 u=mi+(v-mi)/q;return texture(e,.5+(u-.5)/z).r;}void main(){o=vec4(h(e0,ez.x),h(e1,ez.y),h(e2,ez.z),1.);}`,
+ echo3:`uniform sampler2D e0,e1,e2;uniform vec3 ez;uniform vec2 mi,mz;uniform float z;float h(sampler2D e,float q){vec2 u=mi+(v-mi)/q;return texture(e,.5+mz+(u-.5)/z).r;}void main(){o=vec4(h(e0,ez.x),h(e1,ez.y),h(e2,ez.z),1.);}`,
  echo:`uniform sampler2D bild,A,a1,a2,b1,b2,m02;uniform vec3 F[6];
 void main(){vec3 x=texture(bild,v).rgb;vec4 a=texture(A,v);vec3 y=(.55*x+.45*hell(x))*.36,s1=texture(a1,v).rgb,s2=texture(b1,v).rgb,w1=texture(a2,v).rgb,w2=texture(b2,v).rgb;
  for(int q=6;q>=1;q--){float s=q>3?s2[q-4]:s1[q-1],w=q>3?w2[q-4]:w1[q-1],al=.92-.1*float(q),li=clamp((s-w)*2.6,0.,1.);y=y*(1.-s*al*.8)+(s*al*.62+li*al*.55)*F[q-1];}
@@ -23637,17 +23710,17 @@ class MiniBuehne{
 in vec2 p,q;in vec3 r;uniform sampler2D A;uniform vec2 gr;out vec2 v;flat out vec3 k;void main(){v=q;k=r;bool an=texelFetch(A,ivec2(p),0).g>=.6;gl_Position=an?vec4((p+q)/gr*2.-1.,0.,1.):vec4(2.,2.,0.,1.);}`,`flat in vec3 k;void main(){vec2 a=abs(v);vec2 arm=pow(max(1.-a/k.x,0.),vec2(3.)),th=exp(-pow(a/k.y,vec2(2.)));o=vec4(max(arm.y*th.x,th.y*arm.x)*k.z,0.,0.,1.);}`),{A,gr:[W,H]},z);
   g.clearColor(0,0,0,1);g.clear(g.COLOR_BUFFER_BIT);g.bindVertexArray(this.sv);g.bindBuffer(g.ARRAY_BUFFER,this.sb);g.bufferData(g.ARRAY_BUFFER,new Float32Array(a),g.DYNAMIC_DRAW);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);g.drawArrays(g.TRIANGLES,0,a.length/7);g.disable(g.BLEND);g.bindVertexArray(this.va);return z}
  // Ein Effekt: bild = fertig zugeschnittenes Bild, B = {A, z, info, echo:[Masken], pal}
- effekt(fx,bild,B,k){const W=this.w,H=this.h,S=this.S,z=this.ziel(W,H),[ck,C]=mfCol(fx.m,fx.c),A=B.A,w=r=>B.w[r]||(B.w[r]=this.weich(A,S*r)),rel=r=>{if(!B.rel){B.rel=this.ziel(W,H);this.lauf('relief',B.rel,{b5:w(.05),b0:w(.0025)})}return this.weich(B.rel,S*r)},i=B.info,zm=y=>.5+(y-.5)*B.z;
+ effekt(fx,bild,B,k){const W=this.w,H=this.h,S=this.S,z=this.ziel(W,H),[ck,C]=mfCol(fx.m,fx.c),A=B.A,w=r=>B.w[r]||(B.w[r]=this.weich(A,S*r)),rel=r=>{if(!B.rel){B.rel=this.ziel(W,H);this.lauf('relief',B.rel,{b5:w(.05),b0:w(.0025)})}return this.weich(B.rel,S*r)},i=B.info,zx=x=>.5+(x-.5-B.mz[0])*B.z,zm=y=>.5+(y-.5-B.mz[1])*B.z;
   if(fx.m==='leuchten')return this.lauf('leuchten',z,{bild,A,g1:w(.008),g2:w(.028),g3:w(.1),rel:rel(.007),C});
   if(fx.m==='waerme')return this.lauf('waerme',z,{A,b5:w(.05),b3:w(.003),rel:rel(.018),yy:i.da?[zm(i.y0),zm(i.y1)]:[0,1],art:ck==='glut'?1:ck==='nacht'?2:0});
   if(fx.m==='partikel'){const c=S>700?2:1,sh=(q,sp)=>[Math.trunc(k*sp*S/1080)+257*q,Math.trunc(-k*sp*.6*S/1080)+131*q],d=this.ziel(W,H),d1=this.ziel(W,H),d2=this.ziel(W,H),L=this.ziel(W,H),l=this.ziel(W,H),mx=Math.max(W,H);
    this.lauf('punkte',d,{feld:this.feld(Math.ceil(W/c),Math.ceil(H/c)),gr:[W,H],s0:sh(0,.1),s1:sh(1,.22),s2:sh(2,.42),c,k});this.lauf('punktweich',d1,{a:d,px:[1/W,0]});this.lauf('punktweich',d2,{a:d1,px:[0,1/H]});
    this.lauf('licht',l,{a:d2,st:this.sterne(A,k),A,wolk:this.wo,wg:[W/mx,H/mx],k});this.lauf('licht2',L,{a:l,A,rel:rel(.006)});
    return this.lauf('partikel',z,{bild,A,m02:w(.02),m012:w(.012),m05:w(.05),L,l1:this.weich(L,S*.005),l2:this.weich(L,S*.02),C})}
-  if(fx.m==='echo'){const h=[W>>1,H>>1],e=q=>B.echo.length?B.echo[Math.min(q,B.echo.length)-1]:B.roh,mi=[zm(i.cx),zm(i.cy)],E=[0,3].map(o=>this.lauf('echo3',this.ziel(...h),{e0:e(o+1),e1:e(o+2),e2:e(o+3),ez:[1,2,3].map(q=>1+.035*(o+q)),mi,z:B.z}));const F=[];
+  if(fx.m==='echo'){const h=[W>>1,H>>1],e=q=>B.echo.length?B.echo[Math.min(q,B.echo.length)-1]:B.roh,mi=[zx(i.cx),zm(i.cy)],E=[0,3].map(o=>this.lauf('echo3',this.ziel(...h),{e0:e(o+1),e1:e(o+2),e2:e(o+3),ez:[1,2,3].map(q=>1+.035*(o+q)),mi,z:B.z,mz:B.mz}));const F=[];
    for(let q=1;q<=6;q++){const t=(q-1)/5;F.push(...(ck==='szene'?B.pal[0].map((v,j)=>(v*(1-t)+B.pal[1][j]*t)*(1.05-.3*t)):C?C.map(v=>Math.max(0,Math.min(1,v*(1.05-.1*q)+.12*(6-q)/6))):MF_ECHO[q-1]))}
    return this.lauf('echo',z,{bild,A,a1:this.weich(E[0],S*.002),a2:this.weich(E[0],S*.011),b1:this.weich(E[1],S*.002),b2:this.weich(E[1],S*.011),m02:w(.02),F})}
-  if(fx.m==='strahlen'){const h=[Math.floor(W/3),Math.floor(H/3)],mi=[zm(i.cx),zm(i.y0+.42*(i.y1-i.y0))];let r=this.lauf('funken',this.ziel(...h),{feld:this.feld(...h),A,k});for(const q of[.02,.04,.08,.16,.32,.6])r=this.lauf('ziehen',this.ziel(...h),{a:r,mi,q:1+q});
+  if(fx.m==='strahlen'){const h=[Math.floor(W/3),Math.floor(H/3)],mi=[zx(i.cx),zm(i.y0+.42*(i.y1-i.y0))];let r=this.lauf('funken',this.ziel(...h),{feld:this.feld(...h),A,k});for(const q of[.02,.04,.08,.16,.32,.6])r=this.lauf('ziehen',this.ziel(...h),{a:r,mi,q:1+q});
    return this.lauf('strahlen',z,{bild,A,R:r,m012:w(.012),m06:w(.06),rel:rel(.007),C})}
   return bild}
  mische(art,X,Y,p,A,k,tint){const g=this.g,H=this.h,W=this.w,U={X,Y,A,st:this.rausch,tint,gr:[W,H],p,art:{weich:0,flackern:1,scan:2,glitch:3}[art]||0,an:0};if(art==='flackern')U.an=p>=.12&&p<.26?.7:p>=.46&&p<.62?.9:p>=.8?1:0;
@@ -23656,9 +23729,9 @@ in vec2 p,q;in vec3 r;uniform sampler2D A;uniform vec2 gr;out vec2 v;flat out ve
   return this.lauf('mix',this.ziel(W,H),U)}
  // j = {rahmen, neigung, zoom, sw, sh, vrot, kino, how:{fa,fb,p,art}, k, maske, info, echo, pal} → fertiges Bild (ohne Text) in this.ohne
  male(j){const g=this.g,W=this.w,H=this.h;for(const z of this.belegt)this.frei[z.k].push(z);this.belegt=[];const r=mfRnd(7000+j.k);this.rz=[Math.floor(r()*512),Math.floor(r()*512)];
-  const a=(j.neigung||0)*Math.PI/180,[cw,ch,cx,cy]=j.rahmen,bild=this.ziel(W,H);
-  this.lauf('bild',bild,{vid:this.vid,rah:[cx+cw/2,cy+ch/2,cw,ch],dreh:[Math.cos(a),Math.sin(a)],sgr:[j.sw,j.sh],ogr:[W,H],z:j.zoom,vrot:j.vrot/90,kino:j.kino&&this.lutDa?1:0,lut:this.lut});let y=bild;const h=j.how;
-  if(h&&(h.fa||h.fb)&&j.maske){const B={A:this.ziel(W,H),z:j.zoom,info:j.info,echo:j.echo||[],roh:j.maske,pal:j.pal,w:{}};this.lauf('basis',B.A,{bild,mk:j.maske,z:j.zoom});const e=f=>f?this.effekt(f,bild,B,j.k):bild;
+  const a=(j.neigung||0)*Math.PI/180,[cw,ch,cx,cy]=j.rahmen,mz=j.mitte||[0,0],bild=this.ziel(W,H);
+  this.lauf('bild',bild,{vid:this.vid,rah:[cx+cw/2,cy+ch/2,cw,ch],dreh:[Math.cos(a),Math.sin(a)],sgr:[j.sw,j.sh],ogr:[W,H],mz,z:j.zoom,vrot:j.vrot/90,kino:j.kino&&this.lutDa?1:0,lut:this.lut});let y=bild;const h=j.how;
+  if(h&&(h.fa||h.fb)&&j.maske){const B={A:this.ziel(W,H),z:j.zoom,mz,info:j.info,echo:j.echo||[],roh:j.maske,pal:j.pal,w:{}};this.lauf('basis',B.A,{bild,mk:j.maske,z:j.zoom,mz});const e=f=>f?this.effekt(f,bild,B,j.k):bild;
    if(!h.art)y=e(h.fb);else{const f=h.fb||h.fa,t=mfCol(f.m,f.c)[1]||[1,.95,.9];y=h.fb?this.mische(h.art,e(h.fa),e(h.fb),h.p,B.A,j.k,t):this.mische(h.art,bild,e(h.fa),1-h.p,B.A,j.k,t)}}
   this.ohne=y;return y}
  // Text-Ebenen drüber: L = [{im, url, x, y, w, h, hue}] → this.mit
@@ -23696,28 +23769,29 @@ const MO={da:new Map(),nr:0,t:0};
 // Schläge des Songs in diesem Stück, in Bildern ab seinem Anfang (einer davor und dahinter, damit er weiß, wo im Schlag es losgeht)
 function mmTakt(f0,n,fps){const b=!recOwn()&&song&&song.an&&song.an.beats||[],o=b.map(t=>Math.round((t-song.start)*fps)-f0),i=o.findIndex(t=>t>0),j=o.findIndex(t=>t>=n);return i<0?[]:o.slice(Math.max(0,i-1),j<0?o.length:j+1)}
 // v3.7 – Datamosh mit Maske: woraus gemalt wird. Der Clip davor, sonst ein anderer geladener, sonst eine weit entfernte Stelle derselben Aufnahme
-function mmAndere(S,p,t0,fps){const r4=v=>+Math.max(0,v).toFixed(4),V=p&&srcOf(recObj(p)),G=RECS.find(r=>r!==S);if(p&&V!==S)return{rec:V.id,crop:V.crop,a:r4(p.a+p.t1-p.t0-1/fps)};
- if(G)return{rec:G.id,crop:G.crop,a:r4((G.dur||6)/2-1.5)};const d=S.dur||6;return{rec:S.id,crop:S.crop,a:r4((t0+d/2)%d)}}
+function mmAndere(S,p,t0,fps,x){const r4=v=>+Math.max(0,v).toFixed(4),V=p&&srcOf(recObj(p)),G=RECS.find(r=>r!==S);if(p&&V!==S)return{rec:V.id,crop:nahCrop(V,recObj(p)),a:r4(p.a+p.t1-p.t0-1/fps)};
+ if(G)return{rec:G.id,crop:G.crop,a:r4((G.dur||6)/2-1.5)};const d=S.dur||6;return{rec:S.id,crop:nahCrop(S,x),a:r4((t0+d/2)%d)}}
 function mmMoshTeile(F,fps,N,W,H){const o=[];F.forEach((x,k)=>{const ob=recObj(x);if(!ob.fx||!FXS.has(ob.fx.m))return;const wi=ob.fx.m!=='mosh';const f0=Math.round(x.t0*fps),n=Math.min(N,Math.round(x.t1*fps))-f0;if(n<1)return;const S=srcOf(ob),p=F[k-1],r4=v=>+Math.max(0,v).toFixed(4);let vor=null;
-  const mk=!wi&&['umher','innen'].includes(ob.fx.c);if(!wi&&!mk&&p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:srcOf(recObj(p)).crop,a:r4(p.a-p.t0+(f0-1)/fps)}}
-  const t={rec:S.id,crop:S.crop,a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'beides',vor};if(mk){t.glas=mmAndere(S,p,t.a,fps);t.takt=mmTakt(f0,n,fps)}if(wi){t.art=null;t.wirk={a:ob.fx.m,c:ob.fx.c||null};t.takt=mmTakt(f0,n,fps);if(ob.fx.m==='zeichen')t.text=fxWorte();if(ob.fx.m==='brechung'){const G=RECS.find(r=>r!==S);t.glas=G?{rec:G.id,crop:G.crop,a:r4(Math.max(0,(G.dur||6)/2-1.5))}:null}}o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
+  const mk=!wi&&['umher','innen'].includes(ob.fx.c);if(!wi&&!mk&&p&&!(srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02)){const j=o.findIndex(y=>y.k===k-1);vor=j>=0?j:{rec:srcOf(recObj(p)).id,crop:nahCrop(srcOf(recObj(p)),recObj(p)),a:r4(p.a-p.t0+(f0-1)/fps)}}
+  const t={rec:S.id,crop:nahCrop(S,ob),a:r4(x.a+f0/fps-x.t0),n,art:ob.fx.c||'beides',vor};if(mk){t.glas=mmAndere(S,p,t.a,fps,ob);t.takt=mmTakt(f0,n,fps)}if(wi){t.art=null;t.wirk={a:ob.fx.m,c:ob.fx.c||null};t.takt=mmTakt(f0,n,fps);if(ob.fx.m==='zeichen')t.text=fxWorte();if(ob.fx.m==='brechung'){const G=RECS.find(r=>r!==S);t.glas=G?{rec:G.id,crop:G.crop,a:r4(Math.max(0,(G.dur||6)/2-1.5))}:null}}o.push({k,t,key:JSON.stringify([t,typeof vor==='number'?o[vor].key:0,W,H,fps])})});return o}
 async function mmMoshHol(P,neu){const r=await api('/api/motor/mosh',{w:P.W,h:P.H,fpsT:RECS[0].mm.fpsT,teile:P.mosh.map(x=>x.t),neu:neu?1:0});if(r.error)throw Error(r.error);
  r.teile.forEach((x,j)=>{const k=P.mosh[j].key;if(!x.ix||MO.da.has(k))return;MO.da.set(k,{id:x.datei,nr:1000+MO.nr++%1000,crop:null,mm:{q:new MotorQuelle('/motor/'+x.datei,x.ix),fps:P.fps,vrot:0,sw:P.W,sh:P.H}});while(MO.da.size>70)MO.da.delete(MO.da.keys().next().value)});
  return{da:P.mosh.filter(x=>MO.da.has(x.key)).length,von:P.mosh.length,fehler:r.fehler}}
 function mmMoshWach(P){clearTimeout(MO.t);if(P.mosh.every(x=>MO.da.has(x.key)))return;const f=async neu=>{if(!mmAn()||MM.plan!==P||MM.ex)return;let r;try{r=await mmMoshHol(P,neu)}catch(e){recMsg('Effekt: '+e.message);return}if(MM.plan!==P||MM.ex)return;
   if(r.fehler){recMsg('Der Effekt ging nicht: '+r.fehler);return}if(r.da<r.von){recMsg('✨ Effekt rechnet … '+(r.von>1?r.da+' von '+r.von:'gleich da'));MO.t=setTimeout(f,500);return}recMsg('');if(!recProbe)mmZeig(recT);else if(recProbe.neu)recProbe.neu()};MO.t=setTimeout(()=>f(true),300)}
 function mmPlan(){const F=recFlat(),T=recTotal(),qs=new Map(),[W,H]=mmGroesse(mmRahmen(RECS[0]));F.forEach(x=>{const S=srcOf(recObj(x));if(!qs.has(S.nr))qs.set(S.nr,mmClip(S))});
- const mosh=mmMoshTeile(F,RECS[0].mm.fps,Math.max(1,Math.round(T*RECS[0].mm.fps)),W,H),sig=JSON.stringify([mosh.map(x=>MO.da.has(x.key)?1:0),F.map(x=>[srcOf(recObj(x)).nr,x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0]),[...qs].map(([k,q])=>[k,q.S.id,q.rahmen,q.neigung]),W,H,REC.grade,REC.move]);
+ const mosh=mmMoshTeile(F,RECS[0].mm.fps,Math.max(1,Math.round(T*RECS[0].mm.fps)),W,H),sig=JSON.stringify([mosh.map(x=>MO.da.has(x.key)?1:0),F.map(x=>[srcOf(recObj(x)).nr,x.a.toFixed(4),x.t0.toFixed(4),x.t1.toFixed(4),recObj(x).fx||0,nahKey(recObj(x))]),[...qs].map(([k,q])=>[k,q.S.id,q.rahmen,q.neigung]),W,H,REC.grade,REC.move]);
  if(MM.plan&&MM.sig===sig)return MM.plan;MM.sig=sig;const fps=MM.fps=RECS[0].mm.fps,N=Math.max(1,Math.round(T*fps)),src=new Int32Array(N),st=[];let i=0;
  F.forEach((x,k)=>{const f0=Math.round(x.t0*fps),f1=Math.min(N,Math.round(x.t1*fps));if(f1<=f0)return;const p=F[k-1],a=Math.max(0,x.a+f0/fps-x.t0),S=srcOf(recObj(x)),Z=S.mm.q.zeit,g0=S.nr*MG,mo=mosh.find(y=>y.k===k),D=mo&&MO.da.get(mo.key);if(i>=Z.length)i=0;
   if(D){qs.set(D.nr,{S:D,rahmen:[W,H,0,0],neigung:0,sw:W,sh:H,vrot:0});for(let n=f0;n<f1;n++)src[n]=D.nr*MG+Math.min(n-f0,D.mm.q.zeit.length-1)}
   else for(let n=f0;n<f1;n++){const t=(a+(n-f0+.5)/fps)*1e6-200;if(i>=Z.length||Z[i][0]>t){let lo=0,hi=Z.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(Z[m][0]<=t)lo=m;else hi=m-1}i=lo}else while(i+1<Z.length&&Z[i+1][0]<=t)i++;src[n]=g0+i}
-  st.push({f0,f1,mosh:!!mo,offen:!!mo&&!D&&recObj(x).fx.m!=='mosh',fx:mo?null:recObj(x).fx||null,cont:!!p&&srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02})});
+  st.push({f0,f1,mosh:!!mo,offen:!!mo&&!D&&recObj(x).fx.m!=='mosh',fx:mo?null:recObj(x).fx||null,nah:D?null:nahVon(recObj(x)),cont:!!p&&srcOf(recObj(p))===S&&Math.abs(p.a+p.t1-p.t0-x.a)<.02&&nahKey(recObj(p))===nahKey(recObj(x))})});
  const win=mfPlan(st,fps).filter(w=>!st.some(x=>x.mosh&&w.von<x.f1&&w.bis>x.f0)),P=MM.plan={sig,mosh,N,fps,src,st,win,W,H,qs,L:T,start:new Int32Array(N).fill(-1),runs:[],kino:REC.grade==='kino',move:REC.move};
  const echt=new Set(st.filter(x=>!x.cont).map(x=>x.f0));let s=-1;for(let n=0;n<N;n++){const h=mmWie(P,n);if(!h.fa&&!h.fb){s=-1;continue}if(s<0||echt.has(n)){s=n;P.runs.push([])}P.start[n]=s;const R=P.runs[P.runs.length-1];if(R[R.length-1]!==src[n])R.push(src[n])}
  return P}
 function mmWie(P,n){const w=P.win.find(x=>n>=x.von&&n<x.bis);if(w)return{fa:w.fa,fb:w.fb,art:w.art,p:(n-w.von+1)/(w.bis-w.von+1)};const s=P.st.find(x=>n>=x.f0&&n<x.f1)||P.st[P.st.length-1];return{fa:s.fx,fb:s.fx,art:'',p:1}}
 function mmZoom(P,n){const A=({rein:1,raus:-1}[P.move]||0)*Math.min(.10,Math.max(.06,.0042*P.L)),u=Math.min(1,n/(Math.max(.5,P.L)*P.fps)),e=.6*u+.4*(.5-.5*Math.cos(Math.PI*u));return A>0?1+A*e:A<0?1-A*(1-e):1}
+const mmNah=(P,n)=>{const s=P.st.find(x=>n>=x.f0&&n<x.f1);return s&&s.nah};   // v3.15 „Näher ran“: liegt auf dem Kamera-Zoom, Masken bleiben dieselben
 // ---- Masken: der Server rechnet sie einmal im Hintergrund, hier werden sie geholt und ausgepackt
 function mmMaskenAuftrag(P,neu){if(!P.runs.length){MM.mk=null;return Promise.resolve(null)}const n=Math.min(P.N-1,Math.floor(recT*P.fps)),i=P.src[n],R=P.runs.slice().sort((a,b)=>(b.includes(i)?1:0)-(a.includes(i)?1:0));
  const nrs=[...new Set(R.map(r=>mmNr(r[0])))],teile=nrs.map(k=>({rec:P.qs.get(k).S.id,crop:P.qs.get(k).S.crop,runs:R.filter(r=>mmNr(r[0])===k).map(r=>r.map(g=>g%MG))}));
@@ -23747,7 +23821,7 @@ const mmHolRoh=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u+' fehlt');return r.ar
 const mmFrist=(p,ms,was)=>{let t;return Promise.race([p,new Promise((_,x)=>{t=setTimeout(()=>x(Error(was+' bleibt stehen')),ms)})]).finally(()=>clearTimeout(t))};
 // Bild n rechnen (das Video-Bild liegt schon auf dem Chip)
 function mmMale(P,n){const bu=MM.bu,h=mmWie(P,n),fx=h.fa||h.fb,i=P.src[n],d=fx&&MM.mk&&MM.mk.auf.get(i);let echo=[];if(d&&[h.fa,h.fb].some(f=>f&&f.m==='echo'))echo=mmEcho(P,n).map(x=>{const y=MM.mk.auf.get(x);return y&&bu.maske(x,y)}).filter(Boolean);
- const q=P.qs.get(mmNr(i));bu.male({rahmen:q.rahmen,neigung:q.neigung,zoom:mmZoom(P,n),sw:q.sw,sh:q.sh,vrot:q.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
+ const q=P.qs.get(mmNr(i)),g=mmNah(P,n);bu.male({mitte:g?[g.x-.5,g.y-.5]:[0,0],rahmen:q.rahmen,neigung:q.neigung,zoom:mmZoom(P,n)*(g?g.z:1),sw:q.sw,sh:q.sh,vrot:q.vrot,kino:P.kino,how:h,k:n,maske:d?bu.maske(i,d):null,info:d?MM.mk.roh.get(i).info:null,echo,pal:d?mmPal(P,n):null});return !fx||!!d}
 // ---- Bilder der Aufnahme in der Reihenfolge des Bauplans; der nächste Schnitt wird schon vorher aufgemacht
 async function *mmFluss(P,von=0,bis=P.N){const S=[],s=P.src;for(let n=von;n<bis;n++){const l=S[S.length-1];if(l&&s[n]-s[n-1]>=0&&s[n]-s[n-1]<=15)l.e=n;else S.push({s:n,e:n})}
  const auf=[],mach=k=>{if(k<S.length&&!auf[k]){const g=s[S[k].s],it=P.qs.get(mmNr(g)).S.mm.q.bilder(g%MG,s[S[k].e]%MG+1);auf[k]={it,nx:it.next()};auf[k].nx.catch(()=>{})}};let cur=null;
@@ -25147,19 +25221,13 @@ class H(BaseHTTPRequestHandler):
                 sw, sh = sh, sw
             try:
                 t = max(0.0, min(dur - 0.05, float(b.get("t") or 0)))
-                c_ = b.get("crop") or {}
-                x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_.get(k, d)))) for k, d in (("x", 0), ("y", 0), ("w", 1), ("h", 1))]
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError):
                 return self.send_json({"error": "Falsche Angaben."})
-            cw, ch = max(16, int(min(w_, 1 - x_) * sw)) // 2 * 2, max(16, int(min(h_, 1 - y_) * sh)) // 2 * 2
+            rah, rot_ = mini_rahmen(b.get("crop"), sw, sh)
+            cw, ch, cx_, cy_ = rah or (sw // 2 * 2, sh // 2 * 2, 0, 0)
             k_ = min(1.0, 720.0 / max(cw, ch))
             ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
             np_ = lazy_import("numpy", ["numpy"])
-
-            try:
-                rot_ = max(-45.0, min(45.0, float(c_.get("r") or 0)))
-            except (TypeError, ValueError):
-                rot_ = 0.0
 
             tr = b.get("tr") if FX_TRANS.get(b.get("tr")) else None
             if tr and mode not in WIRK_FARBEN:                                        # v2.49: Übergang ansehen – knapp 1 s ab Anfang des Stücks, klein und mit 15 Bildern/s
@@ -25167,7 +25235,7 @@ class H(BaseHTTPRequestHandler):
                 ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
                 nf = 3 + int(round(FX_TRANS[tr] * 15)) + 4
                 r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % max(0.0, min(t, dur - nf / 15.0)), "-i", rec, "-frames:v", str(nf), "-vf",
-                                     "fps=15,%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
+                                     "fps=15,%s,scale=%d:%d" % (crop_chain(cw, ch, cx_, cy_, rot_), ow, oh),
                                      "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
                 fsz_ = ow * oh * 3
                 frs = [np_.frombuffer(r_.stdout[q:q + fsz_], np_.uint8).reshape(oh, ow, 3) for q in range(0, len(r_.stdout) - fsz_ + 1, fsz_)]
@@ -25181,7 +25249,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"img": "data:image/webp;base64," + base64.b64encode(wb).decode()})
             back = min(t, 6 * FX_EGAP / 30.0) if mode in ("echo", "bewegung") else 0.0      # Nachzieher braucht die Bilder davor
             r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % (t - back), "-i", rec, "-frames:v", str(1 + int(back * 30 / FX_EGAP + 0.01)), "-vf",
-                                 ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
+                                 ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, cx_, cy_, rot_), ow, oh),
                                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
             fsz_ = ow * oh * 3
             frs = [np_.frombuffer(r_.stdout[q:q + fsz_], np_.uint8).reshape(oh, ow, 3) for q in range(0, len(r_.stdout) - fsz_ + 1, fsz_)]

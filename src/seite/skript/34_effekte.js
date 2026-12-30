@@ -25,7 +25,7 @@ const FXCN={mix:'Im Wechsel',zug:'Dehnen',linse:'Linse',stoss:'Stoß',fahrt:'Zoo
 const FXT={weich:'Weich',hart:'Hart',flackern:'Flackern',scan:'Scan',glitch:'Glitch'},fxTr=f=>f.u||(f.h?'hart':'weich');   // bis v2.48 nur h = hart
 function recFx(){if(!RECE.length)return null;const x=recObj(recSel||recMap(recT));return x&&x.fx||null}
 function fxTargets(){const x=recObj(recSel);return x?[x]:RECE.concat(RECV)}
-function fxUI(){const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
+function fxUI(){nahUI();const f=recFx(),m=f?f.m:'aus',N=RECE.length+RECV.length;document.querySelectorAll('#recFxSeg button').forEach(b=>b.classList.toggle('on',b.dataset.v===m));
  $('recFxFor').textContent=recSel?'· dieses Stück':N>1?'· alle Stücke':'';
  const cb=$('recFxCol'),mo=!!f&&fxArten(f.m);cb.hidden=!f||(FXC[f.m]||[]).length<2;cb.className=mo?'seg fxseg':'fxcols';cb.style.marginTop=mo?'10px':'';cb.innerHTML='';if(f)(FXC[f.m]||[]).forEach(([k,c])=>{const b=document.createElement('button');b.type='button';b.title=FXCN[k]||k;b.className='fxc'+((f.c||FXC[f.m][0][0])===k?' on':'');
   if(mo){b.className=b.className.replace('fxc','');b.textContent=FXCN[k];b.title={schmelzen:'Das Bild davor zerfließt in der neuen Bewegung',ziehen:'Die Bewegung zieht Schlieren',beides:'Erst schmelzen, dann ziehen',umher:'Du bleibst sauber, die Umgebung zerfließt aus dem anderen Clip',innen:'Der andere Clip läuft in dir weiter, die Umgebung bleibt sauber'}[k]||''}else b.style.background=c;if(k==='aus')b.textContent='∅';b.onclick=()=>fxSet({c:k});cb.appendChild(b)});
@@ -39,9 +39,9 @@ function fxZeig(tr){if(!mmAn()){fxPrev(tr);return}const x=recObj(recSel),m=recMa
 const fxWorte=()=>typeof CAPS==='undefined'?'':capsClean().map(c=>c.t.replace(/\//g,' ')).join(' ').slice(0,1500);
 let fxSeq=0,fxT=0;
 async function fxPrev(tr){const im=$('recFxImg');clearTimeout(fxT);const f=recFx();if(!f||!RECF||recProbe||recOffen){im.hidden=true;return}const n=++fxSeq;if(f.m==='mosh'){im.hidden=true;if(!mmAn())$('recMsg').textContent='Datamosh siehst du im fertigen Video';return}
- const mm=recMap(recT),x=recObj(recSel),S=srcOf(x&&(tr||mm.ln!==recSel.ln||mm.i!==recSel.i)?x:recObj(mm)),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
+ const mm=recMap(recT),x=recObj(recSel),Q=x&&(tr||mm.ln!==recSel.ln||mm.i!==recSel.i)?x:recObj(mm),S=srcOf(Q),t=tr?(x||recObj(mm)||RECE[0]).a:x&&(mm.ln!==recSel.ln||mm.i!==recSel.i)?x.a+0.3*recLen(x):mm.s;
  const mm_=mmAn(),t0=recT;if(!mm_)$('recMsg').textContent='✨ Rechne die Vorschau … (beim ersten Mal lädt die Erkennung, 15 MB)';let r={};
- try{r=await api('/api/fxprev',{rec:S.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:S.crop,tr:tr&&!FXS.has(f.m)?fxTr(f):null,text:f.m==='zeichen'?fxWorte():''})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
+ try{r=await api('/api/fxprev',{rec:S.id,t:+t.toFixed(3),mode:f.m,col:f.c||null,crop:nahCrop(S,Q),tr:tr&&!FXS.has(f.m)?fxTr(f):null,text:f.m==='zeichen'?fxWorte():''})}catch(e){r={error:String(e)}}if(n!==fxSeq||recProbe||recFx()!==f&&!recFx())return;
  if(mm_&&(!mmAn()||!MM.fehlt||recT!==t0||MM.ex))return;   // inzwischen zeigt der Bildmotor das Richtige
  if(r.error){$('recMsg').textContent=r.error;im.hidden=true;return}im.src=r.img;im.hidden=false;if(mm_)return;
  $('recMsg').textContent='✨ '+FXN[f.m]+(tr?' · Übergang '+FXT[fxTr(f)]:' – Vorschau für dieses Bild')}

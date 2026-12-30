@@ -29,7 +29,7 @@ function recDefault(){const d=RECS[0].dur,q=RECS[0].id;RECV=[];RECX=RECX.filter(
 function recMsg(t){$('recMsg').textContent=t||''}
 function recChanged(lab,v){recEdited=true;recAt=RECE.length?RECE[0].a:0;recT=Math.max(0,Math.min(recT,recTotal()));
  uPush({k:'set',el:'Mini '+lab,v:v||RECE.map(x=>(RECS.length>1?'C'+srcNum(srcOf(x))+' ':'')+fmt(x.a)+'–'+fmt(x.b)).join(' | ')+(RECV.length?' · V2 '+RECV.map(x=>fmt(x.a)+'–'+fmt(x.b)+' @'+fmt(x.t)).join(' | '):''),where:'Bild'});uSync('rec',lab);recMerken();recDraw();if(recProbe&&recProbe.neu)recProbe.neu()}
-const recPart=(x,a,b)=>Object.assign({a,b},x.q?{q:x.q}:{},x.fx?{fx:Object.assign({},x.fx)}:{});   // Teil eines Stücks behält seinen Effekt
+const recPart=(x,a,b)=>Object.assign({a,b},x.q?{q:x.q}:{},x.fx?{fx:Object.assign({},x.fx)}:{},x.n?{n:Object.assign({},x.n)}:{});   // Teil eines Stücks behält Effekt und „Näher ran“
 // ---- Ansicht: Zeit ↔ Pixel
 const RG=30,RY={r:[0,20],t:[21,15],v2:[39,36],v1:[78,52],s:[133,30]},RH=166;
 const recW=()=>Math.max(200,$('recTl').clientWidth-RG);
@@ -41,7 +41,7 @@ function recViewFix(){if(!recPps)recFit();if(recDn&&!recDn.drag)return;   // bei
 function recZoom(k,at){if(at==null){at=recCur();const x=recTX(at);if(x<RG||x>RG+recW())at=recX0+recW()/recPps/2}const x=recTX(at);recPps=Math.max(recMinPps(),Math.min(600,recPps*k));recX0=at-(x-RG)/recPps;recTlDraw()}
 function recFollow(page){const w=recW()/recPps,t=recCur();if(t<recX0)recX0=t-(page?0:w*0.02);else if(t>recX0+w)recX0=page?t:t-w*0.98;else return false;recTlDraw();return true}
 // ---- Zeichnen
-function recDraw(){recShelfDraw();recTlDraw();if(typeof fxUI==='function')fxUI()}
+function recDraw(){recShelfDraw();recTlDraw();if(typeof fxUI==='function')fxUI();nahUI()}
 let recWP=null,recWK='';
 function recPeaks(){if(!song||!song.buf)return null;if(recWK===song.id)return recWP;const d=song.buf.getChannelData(0),h=Math.floor(song.buf.sampleRate/200),n=Math.floor(d.length/h);recWP=new Float32Array(n);
  for(let i=0;i<n;i++){let m=0;for(let j=i*h,e=j+h;j<e;j+=3){const v=Math.abs(d[j]);if(v>m)m=v}recWP[i]=m}let mx=0.02;for(const v of recWP)if(v>mx)mx=v;for(let i=0;i<n;i++)recWP[i]/=mx;recWK=song.id;return recWP}
@@ -56,6 +56,7 @@ function recClipPaint(c,x,o,row,sel,W,o2){const y=RY[row][0],h=RY[row][1],w=recL
  c.fillStyle='#fff';c.textBaseline='alphabetic';let lx=Math.max(x,RG)+6;
  if(RECS.length>1&&Q&&R-lx>16){c.fillStyle=srcFarbe(Q);rrect(c,lx-2,y+h-19,14,13,3);c.fill();c.fillStyle='#0b0d18';c.font='800 10px system-ui,sans-serif';c.fillText(srcNum(Q),lx+2,y+h-9);c.fillStyle='#fff';lx+=16}
  if(R-lx>26){c.font='700 10.5px system-ui,sans-serif';c.fillText(recLen(o).toFixed(1).replace('.',',')+' s'+(o2.sync?' · 🎯':''),lx,y+h-(RECS.length>1?8:5));if(o.fx&&typeof FXN!=='undefined'){c.font='700 9px system-ui,sans-serif';c.fillText('✨ '+FXN[o.fx.m]+(fxTr(o.fx)!=='weich'?' · '+FXT[fxTr(o.fx)]:''),lx,y+10)}}
+ if(nahVon(o)&&R-L>74){const t=nahTxt(o.n.z);c.font='800 10px system-ui,sans-serif';const b=c.measureText(t).width+10,X=R-b-(sel?11:5);c.fillStyle='#ffd60a';rrect(c,X,y+h-20,b,15,4);c.fill();c.fillStyle='#111';c.fillText(t,X+5,y+h-9)}
  c.restore();rrect(c,x+1,y+0.5,Math.max(1,w-2),h-1,5);c.lineWidth=sel?2.5:1;c.strokeStyle=sel?'#ffd60a':row==='v2'?'#8f7bff':'rgba(140,160,220,.55)';c.stroke();
  if(sel&&w>22){c.fillStyle='#ffd60a';for(const ex of[x+1,x+w-7]){rrect(c,ex,y+h/2-12,6,24,3);c.fill()}c.fillStyle='rgba(0,0,0,.55)';c.fillRect(x+3.5,y+h/2-6,1,12);c.fillRect(x+w-4.5,y+h/2-6,1,12)}c.restore()}
 let recDn=null;                                                                 // laufendes Ziehen
@@ -96,7 +97,7 @@ function recTlDraw(){const cv=$('recCv');if(!cv||!recDur||!RECE.length||!song)re
  c.fillStyle='#0b0d18';c.fillRect(0,0,RG-1,RH);c.fillStyle='#8088a8';c.font='700 11px system-ui,sans-serif';[['V2','v2'],['V1','v1'],['♪','s'],['T','t']].forEach(([n,k])=>c.fillText(n,7,RY[k][0]+RY[k][1]/2+4));
  recBalken()}
 function recBalken(){recPhDraw();const mx=recSpan(),vw=recW()/recPps,b=$('recSbT');b.style.left=(recX0/mx*100)+'%';b.style.width=Math.min(100,vw/mx*100)+'%'}
-function recPhDraw(){const X=recTX(recCur()),p=$('recTlPh');p.style.left=X+'px';p.hidden=X<RG-1||X>RG+recW()+1;$('recTime').textContent=recOffen?fmt(RECF.t)+' / '+fmt(RECF.dur):fmt(recT)+' / '+fmt(recTotal())}
+function recPhDraw(){nahUI();const X=recTX(recCur()),p=$('recTlPh');p.style.left=X+'px';p.hidden=X<RG-1||X>RG+recW()+1;$('recTime').textContent=recOffen?fmt(RECF.t)+' / '+fmt(RECF.dur):fmt(recT)+' / '+fmt(recTotal())}
 // Ablage: deine Stellen (p, bleiben liegen, ✓ = im Schnitt) + was du aus der Timeline rausgeschnitten hast
 const recDrin=o=>RECE.concat(RECV).some(y=>srcOf(y)===srcOf(o)&&Math.min(y.b,o.b)-Math.max(y.a,o.a)>.5*recLen(o)&&recLen(y)<2*recLen(o));
 function recShelfDraw(){const s=$('recShelf'),was=s.hidden;s.hidden=!RECX.length;const box=$('recShelfB');box.innerHTML='';$('recShelfT').textContent=RECX.some(x=>x.p)?'Stellen':'Rausgeschnitten';

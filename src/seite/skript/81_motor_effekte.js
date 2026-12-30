@@ -22,9 +22,9 @@ float hell(vec3 x){return dot(x,vec3(.299,.587,.114));}
 `;
 const MF={
  // Bild: Rahmen + Neigung + Kamera-Zoom, sauber gefiltert (Catmull-Rom, beim Verkleinern breiter), dann „Kino“-Farben
- bild:`uniform sampler2D vid;uniform vec4 rah;uniform vec2 dreh,sgr,ogr;uniform float z,vrot,kino;uniform sampler3D lut;
+ bild:`uniform sampler2D vid;uniform vec4 rah;uniform vec2 dreh,sgr,ogr,mz;uniform float z,vrot,kino;uniform sampler3D lut;
 float kr(float x){x=abs(x);return x<1.?(1.5*x-2.5)*x*x+1.:x<2.?((-.5*x+2.5)*x-4.)*x+2.:0.;}
-void main(){vec2 d=(v-.5)/z*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh.y*d.x+dreh.x*d.y);vec2 u=q/sgr;ivec2 gr=textureSize(vid,0);
+void main(){vec2 d=((v-.5)/z+mz)*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh.y*d.x+dreh.x*d.y);vec2 u=q/sgr;ivec2 gr=textureSize(vid,0);
  vec2 c=vrot<.5?u:vrot<1.5?vec2(u.y,1.-u.x):vrot<2.5?1.-u:vec2(1.-u.y,u.x);vec2 px=c*vec2(gr)-.5;float s=clamp(rah.z/ogr.x/z,1.,3.);
  vec3 x=vec3(0.);float g=0.;int R=int(ceil(2.*s));ivec2 b=ivec2(floor(px));
  for(int j=1-R;j<=R;j++){float wy=kr((float(b.y+j)-px.y)/s);if(wy==0.)continue;for(int i=1-R;i<=R;i++){float w=wy*kr((float(b.x+i)-px.x)/s);x+=texelFetch(vid,clamp(b+ivec2(i,j),ivec2(0),gr-1),0).rgb*w;g+=w;}}
@@ -32,7 +32,7 @@ void main(){vec2 d=(v-.5)/z*rah.zw;vec2 q=rah.xy+vec2(dreh.x*d.x-dreh.y*d.y,dreh
  o=vec4(x,1.);}`,
  kopie:`uniform sampler2D a;void main(){o=texture(a,v);}`,
  zeigen:`uniform sampler2D a;void main(){o=vec4(texture(a,vec2(v.x,1.-v.y)).rgb,1.);}`,
- basis:`uniform sampler2D bild,mk;uniform float z;void main(){float y=hell(texture(bild,v).rgb),m=texture(mk,.5+(v-.5)/z).r;o=vec4(y,m,y*m,1.);}`,
+ basis:`uniform sampler2D bild,mk;uniform float z;uniform vec2 mz;void main(){float y=hell(texture(bild,v).rgb),m=texture(mk,.5+mz+(v-.5)/z).r;o=vec4(y,m,y*m,1.);}`,
  weich:`uniform sampler2D a;uniform vec2 px;uniform float sg;void main(){vec4 s=vec4(0.);float g=0.;int R=int(ceil(3.*sg));for(int i=-R;i<=R;i++){float w=exp(-.5*float(i*i)/(sg*sg));s+=texture(a,v+px*float(i))*w;g+=w;}o=s/g;}`,
  relief:`uniform sampler2D b5,b0;void main(){vec4 q=texture(b5,v);float lo=q.b/(q.g+1e-3),y=texture(b0,v).r;o=vec4(clamp((y-lo)/(.35*lo+.05),-1.,1.),0.,0.,1.);}`,
  leuchten:`uniform sampler2D bild,A,g1,g2,g3,rel;uniform vec3 C;void main(){vec3 x=texture(bild,v).rgb,sat=pow(C,vec3(1.8));vec4 a=texture(A,v);
@@ -57,7 +57,7 @@ void main(){vec3 d=texture(a,v).rgb;vec2 u=v*wg;float n1=clamp((texture(wolk,u+v
  vec3 c2=clamp(sat*.55+vec3(.45,.12,.5)*max(sat.r,max(sat.g,sat.b)),0.,1.),body=sat*.1+mix(sat,c2,q.b)*(.62*pow(q.g,1.5))+C*(.3*pow(q.g,4.))+.42*rim*(.5*sat+.5*C);
  float glow=(texture(l1,v).r+texture(l2,v).r)*.9,aura=texture(m012,v).g*.38+texture(m05,v).g*.34;vec3 bg=(.25*x+.75*a.r*(.5+.6*sat))*.3;
  vec3 y=1.-(1.-bg)*(1.-clamp(aura*(.7*sat+.3*C),0.,1.));y=y*(1.-M)+(body+q.r*(.72+.28*C))*M;y=1.-(1.-clamp(y,0.,1.))*(1.-clamp(glow*(.55*sat+.45*C)*.75,0.,1.));o=vec4(clamp(y+korn()*.025,0.,1.),1.);}`,
- echo3:`uniform sampler2D e0,e1,e2;uniform vec3 ez;uniform vec2 mi;uniform float z;float h(sampler2D e,float q){vec2 u=mi+(v-mi)/q;return texture(e,.5+(u-.5)/z).r;}void main(){o=vec4(h(e0,ez.x),h(e1,ez.y),h(e2,ez.z),1.);}`,
+ echo3:`uniform sampler2D e0,e1,e2;uniform vec3 ez;uniform vec2 mi,mz;uniform float z;float h(sampler2D e,float q){vec2 u=mi+(v-mi)/q;return texture(e,.5+mz+(u-.5)/z).r;}void main(){o=vec4(h(e0,ez.x),h(e1,ez.y),h(e2,ez.z),1.);}`,
  echo:`uniform sampler2D bild,A,a1,a2,b1,b2,m02;uniform vec3 F[6];
 void main(){vec3 x=texture(bild,v).rgb;vec4 a=texture(A,v);vec3 y=(.55*x+.45*hell(x))*.36,s1=texture(a1,v).rgb,s2=texture(b1,v).rgb,w1=texture(a2,v).rgb,w2=texture(b2,v).rgb;
  for(int q=6;q>=1;q--){float s=q>3?s2[q-4]:s1[q-1],w=q>3?w2[q-4]:w1[q-1],al=.92-.1*float(q),li=clamp((s-w)*2.6,0.,1.);y=y*(1.-s*al*.8)+(s*al*.62+li*al*.55)*F[q-1];}
@@ -126,17 +126,17 @@ class MiniBuehne{
 in vec2 p,q;in vec3 r;uniform sampler2D A;uniform vec2 gr;out vec2 v;flat out vec3 k;void main(){v=q;k=r;bool an=texelFetch(A,ivec2(p),0).g>=.6;gl_Position=an?vec4((p+q)/gr*2.-1.,0.,1.):vec4(2.,2.,0.,1.);}`,`flat in vec3 k;void main(){vec2 a=abs(v);vec2 arm=pow(max(1.-a/k.x,0.),vec2(3.)),th=exp(-pow(a/k.y,vec2(2.)));o=vec4(max(arm.y*th.x,th.y*arm.x)*k.z,0.,0.,1.);}`),{A,gr:[W,H]},z);
   g.clearColor(0,0,0,1);g.clear(g.COLOR_BUFFER_BIT);g.bindVertexArray(this.sv);g.bindBuffer(g.ARRAY_BUFFER,this.sb);g.bufferData(g.ARRAY_BUFFER,new Float32Array(a),g.DYNAMIC_DRAW);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);g.drawArrays(g.TRIANGLES,0,a.length/7);g.disable(g.BLEND);g.bindVertexArray(this.va);return z}
  // Ein Effekt: bild = fertig zugeschnittenes Bild, B = {A, z, info, echo:[Masken], pal}
- effekt(fx,bild,B,k){const W=this.w,H=this.h,S=this.S,z=this.ziel(W,H),[ck,C]=mfCol(fx.m,fx.c),A=B.A,w=r=>B.w[r]||(B.w[r]=this.weich(A,S*r)),rel=r=>{if(!B.rel){B.rel=this.ziel(W,H);this.lauf('relief',B.rel,{b5:w(.05),b0:w(.0025)})}return this.weich(B.rel,S*r)},i=B.info,zm=y=>.5+(y-.5)*B.z;
+ effekt(fx,bild,B,k){const W=this.w,H=this.h,S=this.S,z=this.ziel(W,H),[ck,C]=mfCol(fx.m,fx.c),A=B.A,w=r=>B.w[r]||(B.w[r]=this.weich(A,S*r)),rel=r=>{if(!B.rel){B.rel=this.ziel(W,H);this.lauf('relief',B.rel,{b5:w(.05),b0:w(.0025)})}return this.weich(B.rel,S*r)},i=B.info,zx=x=>.5+(x-.5-B.mz[0])*B.z,zm=y=>.5+(y-.5-B.mz[1])*B.z;
   if(fx.m==='leuchten')return this.lauf('leuchten',z,{bild,A,g1:w(.008),g2:w(.028),g3:w(.1),rel:rel(.007),C});
   if(fx.m==='waerme')return this.lauf('waerme',z,{A,b5:w(.05),b3:w(.003),rel:rel(.018),yy:i.da?[zm(i.y0),zm(i.y1)]:[0,1],art:ck==='glut'?1:ck==='nacht'?2:0});
   if(fx.m==='partikel'){const c=S>700?2:1,sh=(q,sp)=>[Math.trunc(k*sp*S/1080)+257*q,Math.trunc(-k*sp*.6*S/1080)+131*q],d=this.ziel(W,H),d1=this.ziel(W,H),d2=this.ziel(W,H),L=this.ziel(W,H),l=this.ziel(W,H),mx=Math.max(W,H);
    this.lauf('punkte',d,{feld:this.feld(Math.ceil(W/c),Math.ceil(H/c)),gr:[W,H],s0:sh(0,.1),s1:sh(1,.22),s2:sh(2,.42),c,k});this.lauf('punktweich',d1,{a:d,px:[1/W,0]});this.lauf('punktweich',d2,{a:d1,px:[0,1/H]});
    this.lauf('licht',l,{a:d2,st:this.sterne(A,k),A,wolk:this.wo,wg:[W/mx,H/mx],k});this.lauf('licht2',L,{a:l,A,rel:rel(.006)});
    return this.lauf('partikel',z,{bild,A,m02:w(.02),m012:w(.012),m05:w(.05),L,l1:this.weich(L,S*.005),l2:this.weich(L,S*.02),C})}
-  if(fx.m==='echo'){const h=[W>>1,H>>1],e=q=>B.echo.length?B.echo[Math.min(q,B.echo.length)-1]:B.roh,mi=[zm(i.cx),zm(i.cy)],E=[0,3].map(o=>this.lauf('echo3',this.ziel(...h),{e0:e(o+1),e1:e(o+2),e2:e(o+3),ez:[1,2,3].map(q=>1+.035*(o+q)),mi,z:B.z}));const F=[];
+  if(fx.m==='echo'){const h=[W>>1,H>>1],e=q=>B.echo.length?B.echo[Math.min(q,B.echo.length)-1]:B.roh,mi=[zx(i.cx),zm(i.cy)],E=[0,3].map(o=>this.lauf('echo3',this.ziel(...h),{e0:e(o+1),e1:e(o+2),e2:e(o+3),ez:[1,2,3].map(q=>1+.035*(o+q)),mi,z:B.z,mz:B.mz}));const F=[];
    for(let q=1;q<=6;q++){const t=(q-1)/5;F.push(...(ck==='szene'?B.pal[0].map((v,j)=>(v*(1-t)+B.pal[1][j]*t)*(1.05-.3*t)):C?C.map(v=>Math.max(0,Math.min(1,v*(1.05-.1*q)+.12*(6-q)/6))):MF_ECHO[q-1]))}
    return this.lauf('echo',z,{bild,A,a1:this.weich(E[0],S*.002),a2:this.weich(E[0],S*.011),b1:this.weich(E[1],S*.002),b2:this.weich(E[1],S*.011),m02:w(.02),F})}
-  if(fx.m==='strahlen'){const h=[Math.floor(W/3),Math.floor(H/3)],mi=[zm(i.cx),zm(i.y0+.42*(i.y1-i.y0))];let r=this.lauf('funken',this.ziel(...h),{feld:this.feld(...h),A,k});for(const q of[.02,.04,.08,.16,.32,.6])r=this.lauf('ziehen',this.ziel(...h),{a:r,mi,q:1+q});
+  if(fx.m==='strahlen'){const h=[Math.floor(W/3),Math.floor(H/3)],mi=[zx(i.cx),zm(i.y0+.42*(i.y1-i.y0))];let r=this.lauf('funken',this.ziel(...h),{feld:this.feld(...h),A,k});for(const q of[.02,.04,.08,.16,.32,.6])r=this.lauf('ziehen',this.ziel(...h),{a:r,mi,q:1+q});
    return this.lauf('strahlen',z,{bild,A,R:r,m012:w(.012),m06:w(.06),rel:rel(.007),C})}
   return bild}
  mische(art,X,Y,p,A,k,tint){const g=this.g,H=this.h,W=this.w,U={X,Y,A,st:this.rausch,tint,gr:[W,H],p,art:{weich:0,flackern:1,scan:2,glitch:3}[art]||0,an:0};if(art==='flackern')U.an=p>=.12&&p<.26?.7:p>=.46&&p<.62?.9:p>=.8?1:0;
@@ -145,9 +145,9 @@ in vec2 p,q;in vec3 r;uniform sampler2D A;uniform vec2 gr;out vec2 v;flat out ve
   return this.lauf('mix',this.ziel(W,H),U)}
  // j = {rahmen, neigung, zoom, sw, sh, vrot, kino, how:{fa,fb,p,art}, k, maske, info, echo, pal} → fertiges Bild (ohne Text) in this.ohne
  male(j){const g=this.g,W=this.w,H=this.h;for(const z of this.belegt)this.frei[z.k].push(z);this.belegt=[];const r=mfRnd(7000+j.k);this.rz=[Math.floor(r()*512),Math.floor(r()*512)];
-  const a=(j.neigung||0)*Math.PI/180,[cw,ch,cx,cy]=j.rahmen,bild=this.ziel(W,H);
-  this.lauf('bild',bild,{vid:this.vid,rah:[cx+cw/2,cy+ch/2,cw,ch],dreh:[Math.cos(a),Math.sin(a)],sgr:[j.sw,j.sh],ogr:[W,H],z:j.zoom,vrot:j.vrot/90,kino:j.kino&&this.lutDa?1:0,lut:this.lut});let y=bild;const h=j.how;
-  if(h&&(h.fa||h.fb)&&j.maske){const B={A:this.ziel(W,H),z:j.zoom,info:j.info,echo:j.echo||[],roh:j.maske,pal:j.pal,w:{}};this.lauf('basis',B.A,{bild,mk:j.maske,z:j.zoom});const e=f=>f?this.effekt(f,bild,B,j.k):bild;
+  const a=(j.neigung||0)*Math.PI/180,[cw,ch,cx,cy]=j.rahmen,mz=j.mitte||[0,0],bild=this.ziel(W,H);
+  this.lauf('bild',bild,{vid:this.vid,rah:[cx+cw/2,cy+ch/2,cw,ch],dreh:[Math.cos(a),Math.sin(a)],sgr:[j.sw,j.sh],ogr:[W,H],mz,z:j.zoom,vrot:j.vrot/90,kino:j.kino&&this.lutDa?1:0,lut:this.lut});let y=bild;const h=j.how;
+  if(h&&(h.fa||h.fb)&&j.maske){const B={A:this.ziel(W,H),z:j.zoom,mz,info:j.info,echo:j.echo||[],roh:j.maske,pal:j.pal,w:{}};this.lauf('basis',B.A,{bild,mk:j.maske,z:j.zoom,mz});const e=f=>f?this.effekt(f,bild,B,j.k):bild;
    if(!h.art)y=e(h.fb);else{const f=h.fb||h.fa,t=mfCol(f.m,f.c)[1]||[1,.95,.9];y=h.fb?this.mische(h.art,e(h.fa),e(h.fb),h.p,B.A,j.k,t):this.mische(h.art,bild,e(h.fa),1-h.p,B.A,j.k,t)}}
   this.ohne=y;return y}
  // Text-Ebenen drüber: L = [{im, url, x, y, w, h, hue}] → this.mit

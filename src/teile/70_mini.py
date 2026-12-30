@@ -250,10 +250,12 @@ def crop_chain(cw, ch, cx, cy, rot=0.0):
 
 def mini_quellen(o):
     """v2.55 – „mehrere Clips reinladen und hin- und herschneiden“: alle Clips des Schnittplatzes, der erste ist der Haupt-Clip (Bildrate, Name)."""
-    out = []
-    for c_ in (o.get("clips") or [{"id": o.get("rec"), "crop": o.get("crop")}])[:40]:
+    out, probe = [], {}                                 # v3.15: ein näher geholtes Stück ist derselbe Clip nochmal mit eigenem Rahmen
+    for c_ in (o.get("clips") or [{"id": o.get("rec"), "crop": o.get("crop")}])[:440]:
         p = os.path.join(SONGS, os.path.basename(str(c_.get("id") or "")))
-        pr = media_probe(p) if os.path.isfile(p) else None
+        if p not in probe:
+            probe[p] = media_probe(p) if os.path.isfile(p) else None
+        pr = probe[p]
         if not pr:
             raise UserError("Einen deiner Clips finde ich nicht mehr." if out or o.get("clips") else "In dieser Datei finde ich kein Video.")
         sw, sh = (pr[1], pr[0]) if pr[4] in (90, 270) else (pr[0], pr[1])
@@ -324,21 +326,23 @@ def mini_frames(segs, fps, clip=None):
     return out
 
 
-def mini_cut_graph(segs, frames, fps_txt, clip=None, bild=None):
+def mini_cut_graph(segs, frames, fps_txt, clip=None, bild=None, ein=None):
     """Filtergraph dazu: jedes Stück liefert exakt seine Bilder (reicht das Video nicht, bleibt das letzte stehen).
-    v2.55: clip[j] = Eingabe des Stücks, bild[clip] = dessen Zuschnitt auf die fertige Größe (verschiedene Clips → erst dann aneinander)."""
+    v2.55: clip[j] = Eingabe des Stücks, bild[clip] = dessen Zuschnitt auf die fertige Größe (verschiedene Clips → erst dann aneinander).
+    v3.15: ein[clip] = Nummer der Datei – derselbe Clip mit mehreren Rahmen wird nur einmal gelesen."""
     fc = []
     for i, (f0, f1, a, _, j) in enumerate(frames):
         b, rev, n = segs[j][1], segs[j][2], f1 - f0
         q = clip[j] if clip else 0
         fc.append("[%d:v]trim=start=%.4f:end=%.4f,setpts=PTS-%.4f/TB,fps=%s:start_time=0,tpad=stop_mode=clone:stop=12,trim=end_frame=%d%s,setpts=PTS-STARTPTS%s[s%d]"
-                  % (q, max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", "," + bild[q] if bild else "", i))
+                  % (ein[q] if ein else q, max(0.0, a - 0.2), b + 0.2, a, fps_txt, n, ",reverse" if rev else "", "," + bild[q] if bild else "", i))
     fc.append("%sconcat=n=%d:v=1:a=0[cat]" % ("".join("[s%d]" % i for i in range(len(frames))), len(frames)))
     return fc
 
 
 def mini_rahmen(c, sw, sh):
-    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung)."""
+    """Rahmen aus der Oberfläche (Anteile, Neigung in Grad im Uhrzeigersinn) → ((Breite, Höhe, x, y) in Pixeln oder None, Neigung).
+    v3.15: c["n"] = [Vergrößerung, x, y] – ein Stück näher geholt, x/y = Mitte im Rahmen (Anteile). Gedreht darf er übers Bild ragen (crop_chain füllt auf)."""
     crop, rot = None, 0.0
     try:
         x_, y_, w_, h_ = [max(0.0, min(1.0, float(c[k]))) for k in ("x", "y", "w", "h")]
@@ -349,6 +353,18 @@ def mini_rahmen(c, sw, sh):
     try:                                                # v2.42
         rot = max(-45.0, min(45.0, float((c or {}).get("r") or 0)))
     except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        z, nx, ny = [float(v) for v in c["n"]]
+        if z > 1.0:
+            z = min(4.0, z)
+            w, h, x, y = crop or (sw // 2 * 2, sh // 2 * 2, 0, 0)
+            dx, dy, r = (min(1 - .5 / z, max(.5 / z, nx)) - .5) * w, (min(1 - .5 / z, max(.5 / z, ny)) - .5) * h, math.radians(rot)
+            mx, my = x + w / 2.0 + math.cos(r) * dx - math.sin(r) * dy, y + h / 2.0 + math.sin(r) * dx + math.cos(r) * dy
+            cw, ch = max(16, int(w / z) // 2 * 2), max(16, int(h / z) // 2 * 2)
+            x, y = int(round(mx - cw / 2.0)), int(round(my - ch / 2.0))
+            crop = (cw, ch, x, y) if abs(rot) >= 0.05 else (cw, ch, max(0, min(sw - cw, x)), max(0, min(sh - ch, y)))
+    except (KeyError, TypeError, ValueError):
         pass
     return crop, rot
 
@@ -405,8 +421,9 @@ def build_mini(job):
         segs_, L, segfx = mini_fill(edl, L, [q["dur"] for q in qs], own)
         plans = [{"segs": segs_, "sync": bool(o.get("sync")), "take": 0}]
         at = segs_[0][0]
+        dn = list(dict.fromkeys(q["rec"] for q in qs))
         job.say("Timeline: %d Stück%s – %s" % (len(edl), "" if len(edl) == 1 else "e",
-                                               ", ".join("%s%s–%s" % ("Clip %d " % (q + 1) if len(qs) > 1 else "", fmt_t(a), fmt_t(b)) for a, b, _, q in edl[:8])), 15)
+                                               ", ".join("%s%s–%s" % ("Clip %d " % (dn.index(qs[q]["rec"]) + 1) if len(dn) > 1 else "", fmt_t(a), fmt_t(b)) for a, b, _, q in edl[:8])), 15)
     elif at is not None:                                  # v2.30: Stelle im Video hast du selbst gewählt (Fenster auf dem Filmstreifen)
         at = max(0.0, min(float(at), max(0.0, dur - L)))
         plans = mini_plan(dur, [(0.0, dur)], L, s0, [None], "1") if dur < L else \
@@ -474,9 +491,10 @@ def build_mini(job):
                     for q in qs]
             vf = vf.replace(crop_chain(cw, ch, cx, cy, rot) + ",", "", 1)
         frames = mini_frames(segs, fps[1], clip)
-        fc = mini_cut_graph(segs, frames, fps[0], clip, bild if clip else None)
+        dat = list(dict.fromkeys(q["rec"] for q in (qs if clip else qs[:1])))   # jede Datei nur einmal öffnen
+        fc = mini_cut_graph(segs, frames, fps[0], clip, bild if clip else None, [dat.index(q["rec"]) for q in qs] if clip else None)
         fc.append("[cat]%s,format=yuv420p[v]" % vf)
-        ein = [x for q in (qs if clip else qs[:1]) for x in ("-i", q["rec"])]
+        ein = [x for d in dat for x in ("-i", d)]
         if own and (len(segs) > 1 or o.get("aud") or abs(segs[0][0] - s0) > 0.02):   # v2.38/2.41: Ton aus dem Video mit denselben Stücken wie das Bild
             aud = [(a, b, False) for a, b, *_ in mini_edl(o.get("aud"), dur)] or segs   # v2.47: V2 legt nur Bild drüber, der Ton bleibt der von V1
             fc += mini_ton_graph([(a, b) for a, b, _ in aud], L, len(ein) // 2)
@@ -489,7 +507,7 @@ def build_mini(job):
                      "-t", "%.3f" % L],
                     ["-c:a", "aac", "-b:a", "256k", "-af", mini_ton(L), "-movflags", "+faststart", out], q="out")
         _, meta = base_paths(out)
-        save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": [os.path.basename(q["rec"]) for q in qs], "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
+        save_json(meta, {"mini": {"rec": os.path.basename(rec), "clips": list(dict.fromkeys(os.path.basename(q["rec"]) for q in qs)), "song": song, "segs": segs, "sync": pl["sync"], "fmt": fmt,
                                   "grade": o.get("grade") or "original", "move": move, "fps": round(fps[1], 3)}})
         pieces = [(f0, f1, segfx[j][3] if j < len(segfx) else None, cont) for f0, f1, _, cont, j in frames]
         zer = [(f0, f1, fx["c"] if fx.get("c") in MOSH_MASKE else (fx.get("c") if fx.get("c") in MOSH_ARTEN else MOSH_ARTEN[0]) if f0 and not cont else "ziehen", []) for f0, f1, fx, cont in pieces if fx and fx["m"] == "mosh"]
@@ -501,8 +519,9 @@ def build_mini(job):
                 nr = segfx[j][4] if j < len(segfx) and segfx[j][4] else 0
                 cj = frames[i - 1][4] if i else j
                 cv = segfx[cj][4] if cj < len(segfx) and segfx[cj][4] else 0
-                an = cv if cv != nr else next((x for x in range(len(qs)) if x != nr), nr)
-                za = segs[cj][1] - 1 / fps[1] if an == cv != nr else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
+                fremd = lambda x: qs[x]["rec"] != qs[nr]["rec"]
+                an = cv if fremd(cv) else next((x for x in range(len(qs)) if fremd(x)), nr)
+                za = segs[cj][1] - 1 / fps[1] if an == cv and fremd(cv) else max(0.0, qs[an]["dur"] / 2 - 1.5) if an != nr else (segs[j][0] + qs[nr]["dur"] / 2) % max(0.1, qs[nr]["dur"])
                 qu = lambda x, a: (qs[x]["rec"], 0, qs[x]["crop"] or (cw, ch, cx, cy) if x == 0 else qs[x]["crop"] or mini_crop(qs[x]["rec"], 0.0, min(8.0, qs[x]["dur"]), qs[x]["sw"], qs[x]["sh"], OW / OH), qs[x]["rot"], max(0.0, a))
                 masken[f0] = (qu(nr, segs[j][0]), qu(an, za))
         if zer:                                         # v2.71: Datamosh (im Fenster rechnet das mosh_mini())

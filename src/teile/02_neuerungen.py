@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.15", ["Schnittstudio: Einzelne Szenen näher ranholen. Tippe ein Stück in der Timeline an, zieh es im Bild mit zwei Fingern größer und schieb es hin. Geht auch mit ＋ im Bild oder dem Regler rechts",
+              "Der große Zuschnitt vom ganzen Clip bleibt dabei, wie er ist. Text, Effekte und Masken passen sich an"]),
     ("3.14", ["Schnittstudio: Nach dem Bauen kannst du jetzt auf jeden Schnitt Übergänge und Effekte legen und den Look wechseln, wie bei den anderen Videos. Deine Masken bleiben drin",
               "Mit „Schnitt“ kommst du zurück in die Timeline. Effekte bleiben überall, wo du den Schnitt nicht verändert hast",
               "Aufnahmen vom iPhone bleiben jetzt in vollem 4K. Näher ranholen sieht dadurch schärfer aus. Clips, die schon drin sind, einfach nochmal reinziehen, dein Schnitt bleibt"]),

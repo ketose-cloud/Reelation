@@ -592,19 +592,13 @@ class H(BaseHTTPRequestHandler):
                 sw, sh = sh, sw
             try:
                 t = max(0.0, min(dur - 0.05, float(b.get("t") or 0)))
-                c_ = b.get("crop") or {}
-                x_, y_, w_, h_ = [max(0.0, min(1.0, float(c_.get(k, d)))) for k, d in (("x", 0), ("y", 0), ("w", 1), ("h", 1))]
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError):
                 return self.send_json({"error": "Falsche Angaben."})
-            cw, ch = max(16, int(min(w_, 1 - x_) * sw)) // 2 * 2, max(16, int(min(h_, 1 - y_) * sh)) // 2 * 2
+            rah, rot_ = mini_rahmen(b.get("crop"), sw, sh)
+            cw, ch, cx_, cy_ = rah or (sw // 2 * 2, sh // 2 * 2, 0, 0)
             k_ = min(1.0, 720.0 / max(cw, ch))
             ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
             np_ = lazy_import("numpy", ["numpy"])
-
-            try:
-                rot_ = max(-45.0, min(45.0, float(c_.get("r") or 0)))
-            except (TypeError, ValueError):
-                rot_ = 0.0
 
             tr = b.get("tr") if FX_TRANS.get(b.get("tr")) else None
             if tr and mode not in WIRK_FARBEN:                                        # v2.49: Übergang ansehen – knapp 1 s ab Anfang des Stücks, klein und mit 15 Bildern/s
@@ -612,7 +606,7 @@ class H(BaseHTTPRequestHandler):
                 ow, oh = max(16, int(cw * k_)) // 2 * 2, max(16, int(ch * k_)) // 2 * 2
                 nf = 3 + int(round(FX_TRANS[tr] * 15)) + 4
                 r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % max(0.0, min(t, dur - nf / 15.0)), "-i", rec, "-frames:v", str(nf), "-vf",
-                                     "fps=15,%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
+                                     "fps=15,%s,scale=%d:%d" % (crop_chain(cw, ch, cx_, cy_, rot_), ow, oh),
                                      "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
                 fsz_ = ow * oh * 3
                 frs = [np_.frombuffer(r_.stdout[q:q + fsz_], np_.uint8).reshape(oh, ow, 3) for q in range(0, len(r_.stdout) - fsz_ + 1, fsz_)]
@@ -626,7 +620,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"img": "data:image/webp;base64," + base64.b64encode(wb).decode()})
             back = min(t, 6 * FX_EGAP / 30.0) if mode in ("echo", "bewegung") else 0.0      # Nachzieher braucht die Bilder davor
             r_ = subprocess.run([FFMPEG, "-v", "error", "-ss", "%.3f" % (t - back), "-i", rec, "-frames:v", str(1 + int(back * 30 / FX_EGAP + 0.01)), "-vf",
-                                 ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, int(x_ * sw), int(y_ * sh), rot_), ow, oh),
+                                 ("fps=%.4f," % (30.0 / FX_EGAP) if back else "") + "%s,scale=%d:%d" % (crop_chain(cw, ch, cx_, cy_, rot_), ow, oh),
                                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, timeout=60)
             fsz_ = ow * oh * 3
             frs = [np_.frombuffer(r_.stdout[q:q + fsz_], np_.uint8).reshape(oh, ow, 3) for q in range(0, len(r_.stdout) - fsz_ + 1, fsz_)]

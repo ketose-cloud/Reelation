@@ -37,13 +37,18 @@ def ebenen_merken(out, o, qs, edl, fps, fps_txt, n, W, H, seed):
         shutil.copyfile(base, mat)
     N, song = S[-1]["f1"], o.get("song") or {}
     own = os.path.basename(str(song.get("id") or "")) == os.path.basename(qs[0]["rec"])
+    dat = [q for i, q in enumerate(qs) if q["rec"] not in [x["rec"] for x in qs[:i]]]   # v3.15: näher geholte Stücke zeigen auf denselben Clip
+    nr = [next(k for k, x in enumerate(dat) if x["rec"] == q["rec"]) for q in qs]
     quellen = [{"path": mat, "dur": round(N / 30.0, 3), "crop": None, "act": None, "cuts": [], "zooms": [], "term": "Clip %d" % (i + 1), "src": "Eigenes Video",
-                "page": "Datei: " + os.path.basename(q["rec"]), "id": "schnitt_" + os.path.splitext(os.path.basename(q["rec"]))[0][:60], "mixlook": "orig"} for i, q in enumerate(qs)]
+                "page": "Datei: " + os.path.basename(q["rec"]), "id": "schnitt_" + os.path.splitext(os.path.basename(q["rec"]))[0][:60], "mixlook": "orig"} for i, q in enumerate(dat)]
     picks = []
     for i, s in enumerate(S):
         L = (s["f1"] - s["f0"]) / 30.0
-        picks.append({"c": s["q"], "path": mat, "start": s["f0"] / 30.0, "L": L, "need": L, "speed": 1.0, "ganz": 1, "ab": s["f0"], "wer": i, "naht": s["naht"],
+        picks.append({"c": nr[s["q"]], "path": mat, "start": s["f0"] / 30.0, "L": L, "need": L, "speed": 1.0, "ganz": 1, "ab": s["f0"], "wer": i, "naht": s["naht"],
                       "roh": [os.path.basename(qs[s["q"]]["rec"]), s["a"], s["b"]]})
+        v = S[i - 1] if i else None
+        if v and v["q"] != s["q"] and nr[v["q"]] == nr[s["q"]] and abs(v["b"] - s["a"]) < .07:
+            picks[-1]["selbst"] = 1                          # nur näher ran, dieselbe Szene läuft weiter: Übergänge ja, Datamosh nicht (malte sich aus sich selbst)
     k = len(picks)
     rec = {"o": {"mode": "eins", "match": False, "trans": "off", "drop": 0, "cut": "normal", "fxaus": 1, "lofi": "aus", "fertig": {"schnitt": 1}, "_avoid": None, "_pre": 0,
                  "_name": name, "_ton": mat, "_fps": fps_txt, "_seed": seed,

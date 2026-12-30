@@ -72,7 +72,7 @@ def mix_raster(picks, grid):
 
 def mix_mosh_da(picks, F, fremd):
     """Schnitte, an denen Datamosh etwas zu tun hat: nicht dort, wo dasselbe Bild einfach weiterläuft (Schnittstudio, nur geteilt)."""
-    return [f for f in fremd if not picks[F.index(f)].get("naht")]
+    return [f for f in fremd if not picks[F.index(f)].get("naht") and not picks[F.index(f)].get("selbst")]
 
 
 def mix_bis(f, F, fremd, beats, lang=MIX_LANG):

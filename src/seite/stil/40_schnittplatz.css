@@ -121,3 +121,10 @@ button.pri2{border-color:var(--acc);color:var(--acc);background:transparent}
 .recCtl #recReinB{color:var(--acc);border-color:var(--acc)}.recCtl #recReinB.voll{background:var(--acc);color:#111}
 .recBox video{position:absolute;left:0;top:0}.recBox.nur .crop{border-color:transparent;box-shadow:none;cursor:pointer;overflow:hidden}.recBox.nur .crop .h{display:none}.recBox.nur #recAll{display:none}
 .recBox.mot.spielt #recVid{visibility:visible}.recBox.spielt #recMot,.recBox.spielt #recAll{visibility:hidden}
+/* v3.15: „Näher ran“ direkt im Bild */
+.recNah{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:2px;padding:3px 5px;border-radius:999px;background:rgba(8,9,18,.78);color:#fff;white-space:nowrap;opacity:.45;transition:opacity .15s}
+.recBox:hover .recNah,.recNah:focus-within{opacity:1}
+.recNah b{min-width:34px;text-align:center;color:var(--acc);font:700 13px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.recNah button{min-height:0;height:28px;min-width:28px;padding:0 8px;border:0;border-radius:999px;background:none;color:#fff;font:600 13px/1 system-ui,sans-serif}.recNah button:hover{background:rgba(255,255,255,.14)}
+.recBox.nah .crop{cursor:grab}.recBox.nah .crop:active{cursor:grabbing}
+#recNr:disabled{opacity:.4}

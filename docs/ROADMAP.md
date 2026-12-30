@@ -797,5 +797,7 @@
 ## v3.14 (Schnittstudio mit Effekten)
 - [x] Übergänge, Szenen-Effekte und Look auf Videos aus dem Schnittstudio, zurück in den Schnitt
 - [x] Arbeitskopie in vollem 4K, alte kleinere Kopien werden beim nochmaligen Reinziehen ersetzt
-- [ ] Zuschnitt je Szene (Entwurf wählen lassen)
+- [x] Zuschnitt je Szene (v3.15, „Direkt im Bild“)
 - [ ] Auf dem Mac prüfen: Timeline mit 4K flüssig, Dauer der Vorbereitung, Speicher (grob 400 MB je Minute)
+- [ ] Import-Kopien aufräumen, sobald das nächste Video anfängt (Gabriels Wahl abwarten)
+- [ ] Zwei-Finger-Ziehen im Bild auf dem Mac prüfen (WebKit-Gesten)

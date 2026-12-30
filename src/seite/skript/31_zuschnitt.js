@@ -17,8 +17,8 @@ function cropDraw(){const nur=recNurBild(),c=nur?{x:0,y:0,w:1,h:1}:RECC,el=$('re
  if(!recProbe)recVidTf(1);dialDraw()}
 // v2.47 – Drehen wie in Apple Fotos: der Rahmen bleibt gerade, das Video dreht sich darunter (um die Rahmenmitte) und der Rahmen wird nur
 // so weit kleiner, dass keine schwarzen Ecken reinkommen. bw/bh = deine Größe ohne Drehung – zurück auf 0° ist wieder alles wie vorher.
-function recVidTf(z){const c=RECC;if(!c)return;['recVid','recVid2','recAll'].forEach(id=>{const v=$(id),n=recNurBild()&&id!=='recAll';v.style.width=n?100/c.w+'%':'';v.style.height=n?100/c.h+'%':'';v.style.left=n?-100*c.x/c.w+'%':'';v.style.top=n?-100*c.y/c.h+'%':'';v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
- v.style.transform=(c.r?'rotate('+(-c.r).toFixed(3)+'deg) ':'')+(z!==1?'scale('+z.toFixed(5)+')':'')})}
+function recVidTf(z,o){const c=RECC;if(!c)return;const g=recOffen?null:nahVon(o||recObj(recMap(recT))),[tx,ty]=g?nahWeg(RECF,g):[0,0];if(g)z*=g.z;['recVid','recVid2','recAll'].forEach(id=>{const v=$(id),n=recNurBild()&&id!=='recAll';v.style.width=n?100/c.w+'%':'';v.style.height=n?100/c.h+'%':'';v.style.left=n?-100*c.x/c.w+'%':'';v.style.top=n?-100*c.y/c.h+'%':'';v.style.transformOrigin=((c.x+c.w/2)*100)+'% '+((c.y+c.h/2)*100)+'%';
+ v.style.transform=(c.r?'rotate('+(-c.r).toFixed(3)+'deg) ':'')+(z!==1?'scale('+z.toFixed(5)+') ':'')+(g?'translate('+(-100*tx).toFixed(3)+'%,'+(-100*ty).toFixed(3)+'%)':'')})}
 function cropKeep(c){const va=recVA(),r=Math.abs(c.r||0)*Math.PI/180;if(!r)return c;const co=Math.cos(r),si=Math.sin(r),W=c.w*va,H=c.h,ex=(W*co+H*si)/2,ey=(W*si+H*co)/2,k=Math.min(1,va/2/ex,0.5/ey),X=ex*k/va,Y=ey*k,
   cx=Math.max(X,Math.min(1-X,c.x+c.w/2)),cy=Math.max(Y,Math.min(1-Y,c.y+c.h/2)),w=c.w*k,h=c.h*k;return Object.assign({},c,{w,h,x:cx-w/2,y:cy-h/2})}
 function cropRot(r){if(!RECC)return;r=Math.max(-45,Math.min(45,Math.round(r*10)/10))||0;const w=RECC.bw||RECC.w,h=RECC.bh||RECC.h,cx=RECC.x+RECC.w/2,cy=RECC.y+RECC.h/2;
@@ -43,7 +43,7 @@ if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(()=>{if(ST
 // v2.41 – „dämlich, dass man das nicht von jeder Seite packen kann“: 4 Ecken + 4 Kanten. Festes Format: Ecke = Größe (gegenüber bleibt
 // stehen), Kante = Größe um die Mitte der anderen Achse; Frei: jede Seite einzeln.
 {let op=null;const box=$('recBox');
- box.onpointerdown=e=>{if(!RECC||e.button>0||e.target.closest('#recGrid'))return;if(recNurBild()){const x=recObj(recMap(recT));if(x)recOeffne(srcOf(x),recMap(recT).s);return}const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
+ box.onpointerdown=e=>{if(!RECC||e.button>0||e.target.closest('#recGrid,#recNah'))return;if(nahGreif(e))return;if(recNurBild()){const x=recObj(recMap(recT));if(x)recOeffne(srcOf(x),recMap(recT).s);return}const r=box.getBoundingClientRect(),px=(e.clientX-r.left)/r.width,py=(e.clientY-r.top)/r.height;
   const h=e.target.dataset&&e.target.dataset.h,inside=px>=RECC.x&&px<=RECC.x+RECC.w&&py>=RECC.y&&py<=RECC.y+RECC.h,mode=h||(inside?'move':'jump');
   if(mode==='jump'){RECC.x=Math.max(0,Math.min(1-RECC.w,px-RECC.w/2));RECC.y=Math.max(0,Math.min(1-RECC.h,py-RECC.h/2));RECC=cropKeep(RECC);cropDraw()}
   op={mode,r,px,py,c:Object.assign({},RECC)};box.classList.add('drag');box.setPointerCapture(e.pointerId);e.preventDefault()};
