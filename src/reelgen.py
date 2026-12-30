@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.9"
+VERSION = "3.10"
 
 
 CHANGELOG = [
+    ("3.10", ["Ein Effekt auf einem Clip lässt sich teilen: „1. Hälfte“, „2. Hälfte“ oder unten in der Leiste an seinen Rändern ziehen. Er rastet auf dem Takt ein",
+              "In einem Clip gehen jetzt mehrere Effekte nacheinander: einfach auf das freie Stück daneben tippen"]),
     ("3.9", ["Neue Startseite: eine Wand aus deinen Clips. Jedes Format ist ein Bild in seiner echten Form, alle gleich groß. Antippen macht es größer, dann Text an oder aus und weiter",
              "Das Mini-Musikvideo heißt jetzt Schnittstudio und hat auf der Startseite den größten Platz",
              "Kleine Merkhilfe auf der Startseite, wie viele Clips wie wirken"]),
@@ -10813,8 +10815,12 @@ def mix_wieder(halt, picks):
             i = next((i for i, p in enumerate(picks) if _mix_wer(p) == wer and (not davor or i and _mix_wer(picks[i - 1]) == davor)), None)
             if i is None:
                 continue
-            q["m"] = F[i] + ab
-            if q.get("g") is not None:                    # liegt auf dem ganzen Clip, wie lang der auch jetzt ist
+            weg, q["m"] = F[i] + ab - q["m"], F[i] + ab
+            if q.get("t"):                                # liegt nur auf einem Teil: rückt mit dem Clip mit
+                q["t"] = [None if x is None else max(0, x + weg) for x in q["t"]]
+                q["g"], ende = q["m"], min([f for f in fremd if f > q["m"]] + [F[-1]])
+                q["n"] = min(ende, q["t"][1] or ende) - q["m"]
+            elif q.get("g") is not None:                  # liegt auf dem ganzen Clip, wie lang der auch jetzt ist
                 q["g"] = q["m"] = max([0] + [f for f in fremd if f <= F[i]])
                 q["n"] = min([f for f in fremd if f > q["m"]] + [F[-1]]) - q["m"]
         aus.append(q)
@@ -11056,11 +11062,14 @@ def punkt_rezept(liste, N):
         dazu = {"s": q["s"]} if q.get("s") in WIRK_KRAFT else {}
         if type(q.get("g")) is int and 0 <= q["g"] <= m:  # v2.98: liegt auf dem ganzen Clip, der bei Bild g anfängt
             dazu["g"] = q["g"]
+            t = q.get("t")                                # v3.10: nur ein Teil des Clips, [von, bis], None = bis zum Rand
+            if isinstance(t, list) and len(t) == 2 and all(x is None or type(x) is int and 0 <= x <= N for x in t) and t != [None, None]:
+                dazu["t"] = t
         if q.get("v"):                                    # Vorschlag der App, noch nicht angefasst
             dazu["v"] = 1
         if q.get("e"):                                    # läuft bis zum letzten Bild
             n = N // 2 if n > N // 2 else max(PUNKT_MIN, n)
-            aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k != "g"}})
+            aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k not in ("g", "t")}})
             continue
         if a == "mosh" and c == "fluss" and "g" not in dazu:
             aus.append({"f": max(1, m - FLUSS_VOR.get(q.get("s"), 15)), "b": min(N, m + max(PUNKT_MIN, n)), "k": m, "a": a, "c": c, **dazu})
@@ -11082,7 +11091,7 @@ def punkt_fenster(P):
     aus = []
     for q in P or []:
         m = q["k"] if "k" in q else q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q["f"] and q.get("g") is None and not q.get("e") else 0)
-        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "e": q.get("e"), "v": q.get("v")})
+        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "t": q.get("t"), "e": q.get("e"), "v": q.get("v")})
     return aus
 
 
@@ -20451,13 +20460,14 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 /* ===== v2.95 Effekt-Punkte selbst setzen ===== */
 #post.punkte>*:not(#pkBox):not(#ebTabs){display:none!important}#wirkSetz{width:100%;margin-top:10px}#wirkMsg:empty,#pkMsg:empty{display:none}
 .pkFuss{position:sticky;bottom:calc(-1*var(--pad));z-index:3;margin-top:12px;padding:10px 0 var(--pad);background:var(--card);box-shadow:0 -12px 14px -4px var(--card)}.pkFuss>button{width:100%;margin:0}#pkG{grid-template-columns:repeat(3,1fr);gap:8px}#pkG .ts span{font-size:11.5px;padding:16px 4px 5px}.pkR{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.pkR button{margin:0}#pkCol{margin:12px 0 2px}
-#pkKraft{margin:0}#pkWeg{margin-top:8px!important}#pkMehr,#pkUeber>.ghost{width:100%;margin-top:10px}#pkUeber{display:grid;gap:6px}#pkUeber h4{margin:14px 0 2px;font-size:13px;color:var(--mut);font-weight:600}.pkZ{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;text-align:left;border-left:4px solid #7c5cff}.pkZ.vor{border-left-style:dashed}.pkZ small{color:var(--mut);white-space:nowrap}.pkFuss>button+button{margin-top:8px}
+#pkTeil{margin:0 0 8px}#pkTeil button{font-size:13px}#pkKraft{margin:0}#pkMehr,#pkUeber>.ghost{width:100%;margin-top:10px}#pkUeber{display:grid;gap:6px}#pkUeber h4{margin:14px 0 2px;font-size:13px;color:var(--mut);font-weight:600}.pkZ{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:0;text-align:left;border-left:4px solid #7c5cff}.pkZ.vor{border-left-style:dashed}.pkZ small{color:var(--mut);white-space:nowrap}.pkFuss>button+button{margin-top:8px}
 #pkG .ts.leer{background:linear-gradient(100deg,#1d2236 30%,#2a3150 50%,#1d2236 70%) 0 0/300% 100%;animation:pkL 1.4s linear infinite}@keyframes pkL{from{background-position:100% 0}to{background-position:-50% 0}}
 #spiel.punkte #erShots{height:60px;overflow:visible}#spiel.punkte #erShots .sh{height:44px;align-self:flex-end}#spiel.punkte #erShots .sh:hover{opacity:1}
 #erShots .pkc{position:absolute;bottom:0;height:44px;box-shadow:inset 0 0 0 2px var(--acc);border-radius:6px;pointer-events:none;z-index:2}
 #erShots .pk{position:absolute;bottom:0;height:18px;min-height:0;min-width:10px!important;margin:0;padding:0 5px;border:0;border-radius:5px;background:#7c5cff;color:#fff;font:600 10px/18px system-ui,sans-serif;text-align:left;white-space:nowrap;overflow:hidden;cursor:grab;z-index:3;touch-action:none;box-sizing:border-box;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
 #erShots .pk.vor{background:#3a2a68;box-shadow:inset 0 0 0 1px #b79bff}#erShots .pk.ganz{cursor:pointer;background:#c2388f}#erShots .pk.on{background:var(--acc);color:#141005}#erShots .pk:active{cursor:grabbing}
 #erShots .pk i{position:absolute;right:0;top:0;bottom:0;width:9px;cursor:ew-resize}#erShots .pk i::after{content:"";position:absolute;right:3px;top:4px;bottom:4px;width:2px;border-radius:2px;background:currentColor;opacity:.7}
+#erShots .pk.ganz{padding-left:11px}#erShots .pk.teil{cursor:grab}#erShots .pk u{position:absolute;left:0;top:0;bottom:0;width:9px;cursor:ew-resize}#erShots .pk u::after{content:"";position:absolute;left:3px;top:4px;bottom:4px;width:2px;border-radius:2px;background:currentColor;opacity:.7}
 #erShots .pks{position:absolute;top:-4px;width:24px!important;min-width:0!important;height:26px;min-height:0;margin:0 0 0 -12px;padding:0;border:0;background:none;cursor:pointer;z-index:4;touch-action:none}
 #erShots .pks::before{content:"+";position:absolute;left:3px;top:4px;width:18px;height:18px;box-sizing:border-box;border-radius:50%;border:2px solid #cfd5ee;background:#0d0f19;color:#fff;font:600 14px/13px system-ui,sans-serif;text-align:center;transition:transform .15s}#erShots .pks:hover::before{transform:scale(1.2)}#erShots .pks.voll::before{content:"";background:#7c5cff}#erShots .pks.vor::before{content:"";background:#3a2a68;border:2px dashed #b79bff}#erShots .pks.on::before{border-color:var(--acc);background:var(--acc);color:#141005;border-style:solid}
 #erShots .pks.erst{margin-left:0}#erShots .pks.letzt{margin-left:-24px}
@@ -20477,6 +20487,9 @@ select{-webkit-appearance:none;appearance:none;padding-right:30px!important;text
 #ebWart i{grid-column:1/-1;grid-row:2;height:4px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}#ebWart u{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}#ebWart button{min-height:32px;width:auto;margin:0;padding:0 10px;font-size:13px}
 /* v3.8: Personen-Effekt, aber keine Person im Clip */
 #pkG .ts.ohne{opacity:.45}
+
+/* v3.10: Knöpfe unter den Effekten nebeneinander, damit mehr Kacheln zu sehen sind */
+.pkFuss{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pkFuss>*,.pkFuss>button+button{grid-column:1/-1;margin:0!important}.pkFuss>#pkWeg:not([hidden]):has(~#pkUndo:not([hidden])){grid-column:1}.pkFuss>#pkWeg:not([hidden])~#pkUndo:not([hidden]){grid-column:2}
 /* v2.68: Tech-Video – vierte Kachel und Schritt „Stil“ */
 /* Text-Schritt: die Text-Stile gelten hier nicht, der Stil bringt ihr eigenes Textfeld mit */
 body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .lay{grid-template-columns:minmax(0,1100px);justify-content:center}
@@ -20721,7 +20734,7 @@ body[data-tab=studio] #p-text .side{display:none}body[data-tab=studio] #p-text .
 <div id="pkBox" hidden><div class="tsK"><h3 id="pkH">Effekte</h3><button type="button" id="pkX" title="Zurück zu allen Effekten (Esc)" aria-label="Zurück zu allen Effekten">✕</button></div>
 <div id="pkUeber"></div><p class="hint" id="pkLeer"></p><p class="hint" id="pkWarum" hidden></p>
 <div id="pkWahl" hidden><div id="pkG" class="tsRaster"></div><button type="button" id="pkMehr" class="ghost">Mehr Effekte</button><div class="fxcols" id="pkCol"></div></div><p class="hint" id="pkMsg"></p>
-<div class="pkFuss"><div class="seg" id="pkKraft" hidden><button type="button" data-s="sanft">Leicht</button><button type="button" data-s="">Mittel</button><button type="button" data-s="krass">Stark</button></div><button type="button" id="pkWeg" hidden class="ghost" title="⌫">Effekt entfernen</button><button type="button" id="pkPlus" class="ghost" title="Effekt genau da, wo das Video gerade steht">Effekt an dieser Stelle</button><button type="button" id="pkUndo" class="ghost" title="⌘Z">Rückgängig</button>
+<div class="pkFuss"><div class="seg" id="pkTeil" title="Welcher Teil vom Clip? Unten am Rand vom Effekt ziehen geht auch" hidden><button type="button" data-t="">Ganzer Clip</button><button type="button" data-t="1">1. Hälfte</button><button type="button" data-t="2">2. Hälfte</button></div><div class="seg" id="pkKraft" hidden><button type="button" data-s="sanft">Leicht</button><button type="button" data-s="">Mittel</button><button type="button" data-s="krass">Stark</button></div><button type="button" id="pkWeg" hidden class="ghost" title="⌫">Effekt entfernen</button><button type="button" id="pkPlus" class="ghost" title="Effekt genau da, wo das Video gerade steht">Effekt an dieser Stelle</button><button type="button" id="pkUndo" class="ghost" title="⌘Z">Rückgängig</button>
 <div class="pkR"><button type="button" id="pkX2" hidden>Verwerfen</button><button type="button" id="pkOk" class="pri" hidden title="Rechnet die Effekte in voller Größe ins Video. Beim Senden passiert das von selbst.">Einbauen</button></div></div></div>
 <div class="ebS"><p class="hint" id="ebTipp">Tippe unten auf einen Clip, um ihn zu behalten, zu tauschen oder zu verschieben.</p>
 <div id="cutBox" hidden><h3>Tempo</h3><div class="seg" id="cutBtns"><button type="button" data-c="weich">Ruhig</button><button type="button" data-c="normal">Normal</button><button type="button" data-c="hart">Schnell</button></div></div>
@@ -21257,7 +21270,7 @@ $('erPlay').onclick=()=>{if(ER){if(ER.v.paused){ER.still=false;ER.v.play().catch
 (()=>{const d=$('erShots');let z=null;const hin=e=>{const R=d.getBoundingClientRect(),v=ER.v;if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-.04,(e.clientX-R.left)/R.width*v.duration))};
  d.addEventListener('pointerdown',e=>{if(!ER||e.button)return;d.setPointerCapture(e.pointerId);z={x:e.clientX,k:e.target.dataset&&e.target.dataset.k};ER.zieh=true;hin(e)});
  d.addEventListener('pointermove',e=>{if(!z)return;if(Math.abs(e.clientX-z.x)>5)z.zug=true;if(z.zug)hin(e)});
- const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel({g:pkClip(ER.pk,Math.round(ER.v.currentTime*30))[0]},true);return}if(!q.zug)erAb();if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
+ const aus=()=>{if(!z||!ER)return;const q=z;z=null;ER.zieh=false;if(ER.pk&&!ER.pk.zu){if(!q.zug)pkZiel(pkHier(ER.pk,Math.round(ER.v.currentTime*30)),true);return}if(!q.zug)erAb();if(ER.pkAuf)return;if(!q.zug&&q.k!=null&&+q.k!==ER.k&&!ER.baut)erClip(+q.k);else if(q.zug&&ER.k>=0)tsZu()};d.addEventListener('pointerup',aus);d.addEventListener('pointercancel',aus);
  d.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.sh');if(b&&e.key==='Enter'){e.preventDefault();ER.v.currentTime=ER.shots[+b.dataset.k].a;erClip(+b.dataset.k)}})})();
 {const b=$('erVoll'),kann=document.fullscreenEnabled||document.webkitFullscreenEnabled;b.hidden=!kann;b.onclick=()=>{const v=$('stage');if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);else(v.requestFullscreen||v.webkitRequestFullscreen).call(v)}}
 document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidden||e.metaKey||e.ctrlKey||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;
@@ -21266,11 +21279,11 @@ document.addEventListener('keydown',e=>{if(STEP!=='result'||!ER||$('spiel').hidd
    Nachricht 28.12.: „dass ich am Ende die Effekte selber lege … dass ich dann halt anklicke, wo es sich anbietet“, auf einen Übergang oder einen ganzen Clip.
    Unten in der Leiste tippt man einen Schnitt (Punkt) oder einen Clip an = Ziel; rechts laufen alle Effekte klein an genau dieser Stelle. Antippen setzt, tauscht, entfernt.
    Dabei läuft das Video ohne Effekte (klein, mit Song und Text), jeder Effekt liegt als eigenes kurzes Video darüber; in voller Größe gerechnet wird erst bei „Einbauen“,
-   beim Senden oder mit dem nächsten Look. Punkt = {m: Bild, n: Bilder ab da, a: Effekt, c: Farbe/Art, s: Stärke, g: erstes Bild des Clips, wenn er auf dem ganzen Clip liegt, e: 1 = läuft bis zum letzten Bild, v: 1 = Vorschlag der App}. */
+   beim Senden oder mit dem nächsten Look. Punkt = {m: Bild, n: Bilder ab da, a: Effekt, c: Farbe/Art, s: Stärke, g: erstes Bild des Clips, wenn er auf dem ganzen Clip liegt, t: [von, bis] = nur dieser Teil des Clips, null = bis zum Rand, e: 1 = läuft bis zum letzten Bild, v: 1 = Vorschlag der App}. */
 // Ziel = {m} Schnitt/Stelle, {g} ganzer Clip, {m: 0, a: 1} Anfang, {e: 1} Ende
 const pkFl=q=>q.a==='mosh'&&q.c==='fluss'&&!q.e,pkVor=q=>{if(pkFl(q))return q.s==='sanft'?7:15;const x=ER&&ER.pk&&pkArt(ER.pk,q);return x&&x.vor||4},pkArt=(P,q)=>P.arten.find(x=>x.a===q.a&&(q.a!=='akzente'||x.c===q.c));
 const pkF=q=>pkFl(q)?Math.max(1,q.m-pkVor(q)):q.a==='akzente'&&q.g==null&&!q.e&&q.m>=pkVor(q)?q.m-pkVor(q):q.m,pkB=q=>q.m+q.n,pkKey=q=>[q.m,q.n,q.a,q.c||'',q.s||'',q.g==null?'':q.g,q.e?1:''].join('|');
-const pkPack=({m,n,a,c,s,g,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},e?{e:1}:{},v?{v:1}:{});
+const pkPack=({m,n,a,c,s,g,t,e,v})=>Object.assign({m,n,a,c:c||null},s?{s}:{},g!=null?{g}:{},g!=null&&t&&(t[0]!=null||t[1]!=null)?{t}:{},e?{e:1}:{},v?{v:1}:{});
 // v3.8, Nachricht 30.12.: „entweder ein nicer Übergang oder ein cooler Effekt in der Szene … ein Swoosh ist nicht cool für mittendrin“. Auf einem Schnitt gibt es nur Übergänge,
 // in einem Clip nur, was die Person maskiert oder das ganze Bild verwandelt. Die ersten 9 Übergänge stehen gleich da, der Rest hinter „Mehr“.
 const PK_SCHNITT=['mosh','punch','blitz','leck','glitch','fahrt','schwenk','unscharf','linse','zug','hoch','negativ','roehre'],PK_PERSON=['leuchten','partikel','echo','waerme','strahlen','gravur'],PK_CLIP=[...PK_PERSON,'dreiton','zeichen','punkte','riss','bewegung','brechung','negativ','roehre'],pkWas=x=>x.c&&x.a==='akzente'?x.c:x.a;
@@ -21278,19 +21291,30 @@ const pkSzene=(P,z)=>z.g!=null||!z.a&&!z.e&&z.m!==0&&!P.F.some(m=>Math.abs(m-z.m
 function pkArten(P,z){const sz=pkSzene(P,z),v=sz?PK_CLIP:PK_SCHNITT,i=x=>v.indexOf(pkWas(x)),mo=z.e?P.fremd.length>0:!z.a&&z.m!==0&&P.fremd.some(m=>Math.abs(m-z.m)<=2),
  L=P.arten.filter(x=>i(x)>=0&&(x.a!=='mosh'||mo)).sort((x,y)=>i(x)-i(y));return{L,n:sz?L.length:Math.min(9,L.length)}}
 const PK_WARUM={punch:'Das Bild springt auf dem Schlag kurz näher.',blitz:'Ein kurzer Blitz auf dem Schnitt.',leck:'Licht zieht einmal durchs Bild.'};
-const pkWo=z=>z.g!=null?z.g:z.e?ER.pk.N-40:z.m;
+const pkWo=z=>z.g!=null?pkClip(ER.pk,z.g)[0]:z.e?ER.pk.N-40:z.m;
 const pkStand=P=>JSON.stringify([...P.p].sort((x,y)=>x.m-y.m).map(pkPack)),pkNeu=me=>!!(me.pk&&pkStand(me.pk)!==me.pk.war);
 // offene Änderungen für andere Aufträge (neuer Look, Einstellung getauscht)
 function pkDazu(){const me=ER;if(!me||!pkNeu(me))return{};const p=me.pk.p.map(pkPack);return p.length?{mosh:'mix',wirk:{p}}:{mosh:'aus'}}
 // ein Clip = alles zwischen zwei Schnitten zu einem anderen Clip
 function pkClip(P,m){const G=[0,...P.fremd,P.N];let i=0;while(i<G.length-2&&m>=G[i+1])i++;return[G[i],G[i+1]]}
+// v3.10, Nachricht 30.12.: „dass man die Effekte auf dem ganzen Clip noch teilen kann, dass man die erst ab der Hälfte abspielen lässt“. Platz im Clip = der Clip ohne seine Übergänge
+function pkFrei(P,g){let[a,b]=pkClip(P,g);for(const y of P.p.filter(y=>y.g==null&&pkB(y)>a&&pkF(y)<b).sort((x,y)=>x.m-y.m)){if(pkF(y)<=a+6)a=Math.max(a,pkB(y));else{b=Math.min(b,pkF(y));break}}return[a,b]}
+const pkImClip=(P,g)=>{const A=pkClip(P,g)[0];return P.p.filter(x=>x.g!=null&&pkClip(P,x.g)[0]===A).sort((x,y)=>x.m-y.m)};
+// was liegt an diesem Bild? Ein Effekt, ein freies Stück neben einem Effekt oder der ganze Clip
+function pkHier(P,f){const[A]=pkClip(P,f),L=pkImClip(P,f),q=L.find(x=>f>=x.m&&f<pkB(x));if(q)return{g:q.g};if(!L.length)return{g:A};
+ const vor=L.filter(x=>pkB(x)<=f).pop(),nach=L.find(x=>x.m>f),[a,b]=pkFrei(P,f),von=vor?pkB(vor):null,bis=nach?nach.m:null;if((bis??b)-(von??a)<12)return{g:(vor||nach).g};return{g:von??A,t:[von,bis]}}
+// Effekt q nur von t[0] bis t[1]; was dort im selben Clip schon liegt, macht Platz
+function pkTeil(P,q,t){const[A]=pkClip(P,q.g),[a,b]=pkFrei(P,q.g),x=t[0]??a,y=t[1]??b;for(const o of pkImClip(P,q.g)){if(o===q||pkB(o)<=x||o.m>=y)continue;const l=o.m<x-8,r=pkB(o)>y+8;
+  if(l)o.t=[o.t?o.t[0]:null,x];else if(r){o.t=[y,o.t?o.t[1]:null];o.g=y}else P.p.splice(P.p.indexOf(o),1)}
+ q.t=t[0]==null&&t[1]==null?null:t;q.g=t[0]??A;pkOrdne(P,q)}
+const pkHalb=(P,g)=>{const[a,b]=pkFrei(P,g),h=(a+b)/2,x=P.beats.reduce((p,x)=>Math.abs(x-h)<Math.abs(p-h)?x:p,1e9);return Math.round(Math.abs(x-h)<=(b-a)*.15?x:h)};
 // wie lange ein großer Effekt dauert: Datamosh fließt nach dem Schnitt noch knapp anderthalb Sekunden aus (kurz: gut eine halbe), sonst bis zu einem Schlag nach etwa anderthalb Sekunden
 function pkLang(P,m,a,c,s){if(a==='akzente'){const x=P.arten.find(x=>x.a===a&&x.c===c);return x?x.l:20}const bis=P.fremd.find(x=>x>m+8)||P.N;if(a==='mosh')return Math.min(s==='sanft'?19:42,bis-m);
  const z=45,x=[...P.beats,...P.F,P.N].filter(b=>b>=m+26&&b<=m+z+21&&b<=bis),e=x.length?x.reduce((p,b)=>Math.abs(b-m-z)<Math.abs(p-m-z)?b:p):Math.min(bis,m+z);return Math.max(8,(P.N-e<10?P.N:e)-m)}
 // q kommt neu dazu oder hat sich geändert: Nachbarn machen Platz
 function pkOrdne(P,q){if(q&&q.g==null){for(const x of P.p.filter(x=>x!==q&&x.g==null).sort((x,y)=>x.m-y.m)){if(pkB(x)<=pkF(q)||pkF(x)>=pkB(q))continue;let weg;
    if(x.m>q.m){const r=pkF(x)-q.m;weg=r<8;if(!weg)q.n=r}else{const r=pkF(q)-x.m;weg=r<8;if(!weg)x.n=r}if(weg)P.p.splice(P.p.indexOf(x),1)}}
- for(const x of P.p.filter(x=>x.g!=null)){let[a,b]=pkClip(P,x.g);for(const y of P.p.filter(y=>y.g==null&&pkB(y)>a&&pkF(y)<b).sort((x,y)=>x.m-y.m)){if(pkF(y)<=a+6)a=Math.max(a,pkB(y));else{b=Math.min(b,pkF(y));break}}if(b-a<8)P.p.splice(P.p.indexOf(x),1);else{x.m=a;x.n=b-a}}
+ for(const x of P.p.filter(x=>x.g!=null)){let[a,b]=pkFrei(P,x.g);if(x.t){a=Math.max(a,x.t[0]??a);b=Math.min(b,x.t[1]??b)}if(b-a<8)P.p.splice(P.p.indexOf(x),1);else{x.m=a;x.n=b-a}}
  P.p.sort((x,y)=>x.m-y.m)}
 function pkFang(P,m,r){let b=null;for(const x of P.F)if(Math.abs(x-m)<=r&&(b===null||Math.abs(x-m)<Math.abs(b-m)))b=x;if(b===null)for(const x of P.beats)if(Math.abs(x-m)<=r*.7&&(b===null||Math.abs(x-m)<Math.abs(b-m)))b=x;return b===null?m:b}
 const pkKopie=P=>JSON.stringify([P.p,P.ziel]);
@@ -21314,24 +21338,24 @@ function pkZeig(an){$('pkBox').hidden=!an;$('post').classList.toggle('punkte',an
 function pkZu(){const me=ER;if(!me)return;pkZeig(false);const P=me.pk;if(!P)return;P.ziel=null;P.sel=-1;P.nr++;if(pkNeu(me)){P.zu=true;return}
  const war=P.kl;pkRaus();if(!war)return;me.istOhne=false;war.then(()=>{if(ER===me&&!me.pk){me.istOhne=false;return erSwap(me,erUrl(me.f))}}).then(ok=>{if(ok&&ER===me&&me.schmutz)erLive({})}).catch(()=>{})}
 function pkRaus(){pkZeig(false);if(ER&&ER.pk){ER.pk.nr++;ER.pk.ov.forEach(x=>x.v.remove());ER.pk=null}}
-const pkAb=(P,z)=>Math.max(0,(z.e?P.N-55:(z.g!=null?z.g:z.m)-(z.g!=null?6:24))/30);
+const pkAb=(P,z)=>Math.max(0,(z.e?P.N-55:z.g==null?z.m-24:(q=>q?q.m-(q.t&&q.t[0]!=null?24:6):z.g-6)(P.p.find(q=>q.g===z.g)))/30);
 // hier = der Klick in die Leiste hat die Stelle schon gesetzt
 function pkZiel(z,hier){const me=ER,P=me.pk;P.ziel=z;pkSuch(P);$('pkMsg').textContent='';if(z)erAb(hier?null:pkAb(P,z));pkMal();pkRechne()}
 // Effekt auf das Ziel legen (a = null: keinen)
 function pkNimm(a,c){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel];if(!z)return;if(q?q.a===a&&(a!=='akzente'||q.c===c):!a)return erAb(pkAb(P,z));pkMerk(P);$('pkMsg').textContent='';
- if(!a){P.p.splice(P.sel,1);pkOrdne(P);ev('punkt_weg',{m:q.m,a:q.a})}
- else{const m=z.e?0:z.g!=null?z.g:q?q.m:z.m,n=q||{m};if(!q)P.p.push(n);delete n.v;ev(q?'punkt_art':'punkt_neu',{m,a,c,ganz:z.g!=null?1:0,von:q?q.a+'/'+q.c:null});Object.assign(n,{a,c:c||null,s:n.s||null,g:z.g!=null?z.g:null});if(z.e){n.e=1;n.n=a==='akzente'?pkLang(P,0,a,c)-1:45;n.m=P.N-n.n}else if(z.g==null)n.n=Math.min(pkLang(P,m,a,c,n.s),P.N-m);pkOrdne(P,n)}
- pkSuch(P);erAb(pkAb(P,z));pkMal();pkRechne()}
+ if(!a){P.p.splice(P.sel,1);pkOrdne(P);if(z.g!=null)P.ziel=pkHier(P,q.m);ev('punkt_weg',{m:q.m,a:q.a})}
+ else{const m=z.e?0:z.g!=null?z.g:q?q.m:z.m,n=q||{m};if(!q)P.p.push(n);delete n.v;ev(q?'punkt_art':'punkt_neu',{m,a,c,ganz:z.g!=null?1:0,von:q?q.a+'/'+q.c:null});Object.assign(n,{a,c:c||null,s:n.s||null,g:z.g!=null?z.g:null});if(!q&&z.t)n.t=z.t;if(z.e){n.e=1;n.n=a==='akzente'?pkLang(P,0,a,c)-1:45;n.m=P.N-n.n}else if(z.g==null)n.n=Math.min(pkLang(P,m,a,c,n.s),P.N-m);pkOrdne(P,n)}
+ pkSuch(P);erAb(pkAb(P,P.ziel));pkMal();pkRechne()}
 function pkSetz(k,w){const P=ER.pk,q=P.p[P.sel];if(!q||(q[k]||null)===(w||null))return;pkMerk(P);q[k]=w||null;delete q.v;if(k==='s'&&pkFl(q)){q.n=Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m);pkOrdne(P,q)}ev('punkt_'+k,{m:q.m,a:q.a,w});pkMal();pkRechne()}
 // ---- Rechnen: der gewählte Effekt zuerst, daneben die kleinen Bilder aller Effekte an dieser Stelle
 function pkHol(P,me,q){const k=pkKey(q);let x=P.film.get(k);if(!x){x={};P.film.set(k,x);x.p=api('/api/punkt',{file:me.f,schluessel:P.schluessel,p:pkPack(q)}).catch(()=>({error:'Die Vorschau hat nicht geklappt.'})).then(r=>{x.r=r;return r})}return x}
-const pkOrt=z=>z.e?'e':z.g!=null?'g'+z.g:'m'+z.m;
+const pkOrt=z=>z.e?'e':z.g!=null?'g'+pkClip(ER.pk,z.g)[0]:'m'+z.m;
 function pkRechne(){const me=ER,P=me.pk,nr=++P.nr,q=P.p[P.sel];clearTimeout(P.warte);
  P.warte=setTimeout(()=>{const L=q?[q]:[];P.p.forEach(x=>{if(x!==q)L.push(x)});
   const los=async()=>{while(L.length&&ER===me&&me.pk===P&&P.nr===nr){const x=L.shift(),k=pkKey(x),r=await pkHol(P,me,x).p;if(ER!==me||me.pk!==P)return;if(r.error&&x===P.p[P.sel])$('pkMsg').textContent=r.error;if(P.p.includes(x)&&pkKey(x)===k)pkLeg(P,x,r);if(!P.zu)pkKacheln()}};Promise.all([los(),los()]).then(()=>{if(ER===me&&me.pk===P&&P.nr===nr){if(P.p.length)pkKlar(me,P);pkTipp(me,P)}});pkKlein(me,P)},P.film.size?160:0);if(!P.zu)pkKacheln()}
 function pkKlein(me,P){const z=P.ziel;if(!z)return;if(P.mehr&&!P.kach.has(pkOrt(z))){P.mehr=false;pkKlein(me,P);P.mehr=true}const o=pkOrt(z)+(P.mehr?'+':'');if(P.kach.has(o))return;const K={};P.kach.set(o,K);const m=pkWo(z),{L,n}=pkArten(P,z),S=x=>x.a!=='akzente'||x.c==='roehre',Q=x=>PK_PERSON.includes(x.a),A=(P.mehr?L.slice(n):L.slice(0,n)).map(x=>({a:x.a,c:x.c})),T=[...A.filter(x=>!S(x)),...A.filter(x=>S(x)&&!Q(x)),...A.filter(Q)];      // die schnellen zuerst, dann stehen die meisten gleich da
  [0,1,2].forEach(async()=>{while(T.length){const t=T.splice(0,S(T[0])||!T[1]||S(T[1])?1:2);if(ER!==me||me.pk!==P||!P.ziel||pkOrt(P.ziel)!==o.replace('+','')){if(P.kach.get(o)===K)P.kach.delete(o);return}
-  const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:z.g,ende:!!z.e,arten:t}).catch(()=>null);if(r&&r.ohne&&r.ohne.length)(P.ohne=P.ohne||new Set()).add(o.replace('+',''));t.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
+  const r=await api('/api/kacheln',{file:me.f,schluessel:P.schluessel,m,g:z.g==null?null:m,ende:!!z.e,arten:t}).catch(()=>null);if(r&&r.ohne&&r.ohne.length)(P.ohne=P.ohne||new Set()).add(o.replace('+',''));t.forEach(x=>{const k=x.a+'|'+(x.c||'');K[k]=r&&r.img&&r.img[k]||''});if(ER===me&&me.pk===P&&!P.zu)pkKacheln()}})}
 function pkLeg(P,q,r){if(!r.vid)return;if(!q.c&&r.c&&q.a!=='mosh'){const alt=pkKey(q),f=P.film.get(alt),o=P.war===pkStand(P);q.c=r.c;P.film.set(pkKey(q),f);if(o)P.war=pkStand(P);if(!P.zu)pkMal()}
  const k=pkKey(q);if(P.ov.has(k))return;const v=erVideo(r.vid);v.loop=false;v.muted=true;v.style.visibility='hidden';$('erOv').append(v);P.ov.set(k,{v,f:r.f,b:r.b});v.load();
  if(P.ov.size>24){const an=new Set(P.p.map(pkKey));for(const[x,o]of P.ov)if(!an.has(x)){o.v.remove();o.v.removeAttribute('src');P.ov.delete(x);P.film.delete(x);break}}}
@@ -21344,19 +21368,19 @@ const pkName=(P,q)=>{const x=pkArt(P,q);return x?x.n:FXCN[q.c]||FXN[q.a]||''};
 const pkOrtName=(P,z)=>{if(z.e)return'Ende';if(z.a||z.m===0)return'Anfang';if(z.g!=null){const G=[0,...P.fremd];return P.fremd.length?'Clip '+(G.indexOf(pkClip(P,z.g)[0])+1):'Ganzes Video'}const i=P.fremd.findIndex(m=>Math.abs(m-z.m)<=2);return i>=0?'Übergang zu Clip '+(i+2):'Stelle bei '+erUhr(z.m/30+.05)};
 function pkMal(){const me=ER,P=me.pk,z=P.ziel,q=P.p[P.sel],d=$('erShots'),pr=x=>100*x/P.N+'%';d.querySelectorAll('.pk,.pks,.pkc,.fxw').forEach(x=>x.remove());
  if(z&&z.g!=null){const[a,b]=pkClip(P,z.g),c=document.createElement('span');c.className='pkc';c.style.left=pr(a);c.style.width=pr(b-a);d.append(c)}
- P.p.forEach((x,i)=>{const b=document.createElement('button');b.type='button';b.className='pk'+(i===P.sel?' on':'')+(x.g!=null?' ganz':'')+(x.v?' vor':'');b.dataset.i=i;b.style.left=pr(pkF(x));b.style.width=pr(pkB(x)-pkF(x));b.textContent=pkName(P,x);b.title=(x.v?'Vorschlag: ':'')+b.textContent+' · '+pkOrtName(P,pkVon(x));b.setAttribute('aria-label',b.title);if(x.a!=='akzente'&&x.g==null&&!x.e)b.append(document.createElement('i'));d.append(b)});
+ P.p.forEach((x,i)=>{const b=document.createElement('button');b.type='button';b.className='pk'+(i===P.sel?' on':'')+(x.g!=null?' ganz':'')+(x.v?' vor':'');b.dataset.i=i;b.style.left=pr(pkF(x));b.style.width=pr(pkB(x)-pkF(x));b.textContent=pkName(P,x);b.title=(x.v?'Vorschlag: ':'')+b.textContent+' · '+pkOrtName(P,pkVon(x));b.setAttribute('aria-label',b.title);if(x.g!=null?(pkB(x)-pkF(x))/P.N*d.clientWidth>34:x.a!=='akzente'&&!x.e){b.append(document.createElement('i'));if(x.g!=null){b.append(document.createElement('u'));if(x.t)b.classList.add('teil')}}d.append(b)});
  const punkt=(z2,an,x,rand)=>{const b=document.createElement('button');b.type='button';b.className='pks'+(an?' on':'')+(x?x.v?' vor':' voll':'')+rand;b.dataset.z=JSON.stringify(z2);b.style.left=pr(z2.e?P.N:z2.m);b.title=pkOrtName(P,z2)+(x?': '+pkName(P,x):'');b.setAttribute('aria-label',b.title);d.append(b)};
  punkt({m:0,a:1},!!z&&!!z.a,P.p.find(x=>x.m===0&&x.g==null&&!x.e),' erst');P.fremd.forEach(m=>punkt({m},!!z&&z.g==null&&!z.e&&!z.a&&Math.abs(z.m-m)<=2,P.p.find(x=>x.g==null&&!x.e&&Math.abs(x.m-m)<=2),''));punkt({e:1},!!z&&!!z.e,P.p.find(x=>x.e),' letzt');
  $('pkH').textContent=z?pkOrtName(P,z):P.p.length?'Deine Effekte':'Noch keine Effekte';$('pkX').hidden=!z;$('pkUeber').hidden=!!z;$('pkLeer').hidden=!!z;$('pkPlus').hidden=!!z;
  $('pkLeer').textContent=P.fremd.length?'Tippe unten auf ein Plus für einen Übergang oder auf einen Clip für einen Effekt in der Szene.':'Tippe unten auf das Plus am Anfang oder Ende oder auf das Video für das ganze Bild.';
- if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=$('pkWeg').hidden=!q;const fl=!!q&&pkFl(q);document.querySelectorAll('#pkKraft button').forEach(b=>{b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s);b.hidden=fl&&b.dataset.s==='krass';$('pkKraft').style.gridTemplateColumns=fl?'1fr 1fr':'';b.textContent=b.dataset.s==='krass'?'Stark':b.dataset.s?fl?'Kurz':'Leicht':fl?'Lang':'Mittel'});
+ if(!z)pkListe(P);$('pkWahl').hidden=!z;$('pkKraft').hidden=$('pkWeg').hidden=!q;{const r=q&&q.g!=null&&pkFrei(P,q.g),k=$('pkTeil');k.hidden=!r||r[1]-r[0]<30;if(!k.hidden){const h=pkHalb(P,q.g),t=q.t||[null,null],w=t[0]==null&&t[1]==null?'':t[0]==null&&t[1]===h?'1':t[1]==null&&t[0]===h?'2':'x';k.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.t===w))}}const fl=!!q&&pkFl(q);document.querySelectorAll('#pkKraft button').forEach(b=>{b.classList.toggle('on',!!q&&(q.s||'')===b.dataset.s);b.hidden=fl&&b.dataset.s==='krass';$('pkKraft').style.gridTemplateColumns=fl?'1fr 1fr':'';b.textContent=b.dataset.s==='krass'?'Stark':b.dataset.s?fl?'Kurz':'Leicht':fl?'Lang':'Mittel'});
  const w=$('pkWarum');w.textContent=!z?'':q&&q.v?'Vorschlag der App. '+(PK_WARUM[q.c]||''):z.e&&(!q||q.a==='mosh')?'Datamosh fließt hier zurück in den Anfang, dann läuft das Video in der Schleife weiter.':fl&&P.tipp&&(P.tipp.gleich||[]).some(m=>Math.abs(m-q.m)<=2)?'Die beiden Clips sehen sich sehr ähnlich, da sieht man den Übergang kaum.':z.g!=null&&P.ohne&&P.ohne.has(pkOrt(z))?'In diesem Clip ist keine Person zu erkennen. Leuchten, Glitzer und Co. brauchen eine.':'';w.hidden=!w.textContent;
  const f=$('pkCol');f.innerHTML='';f.hidden=!q||q.a==='mosh'||q.a==='akzente'||(FXC[q.a]||[]).length<2;
  if(!f.hidden)FXC[q.a].forEach(([k,g])=>{const b=document.createElement('button');b.type='button';b.className='fxc'+(k===q.c?' on':'');b.title=FXCN[k];b.setAttribute('aria-label',FXCN[k]);b.style.background=g;b.onclick=()=>pkSetz('c',k);f.append(b)});
  const neu=pkNeu(me);$('pkOk').hidden=$('pkX2').hidden=!neu;$('pkUndo').hidden=!P.zur.length;pkKacheln()}
 // nichts angetippt: Liste aller Effekte, dazu eine Stelle, an der Datamosh gut passen würde
 function pkListe(P){const d=$('pkUeber'),zeile=(z,n,wo,cl)=>{const b=document.createElement('button');b.type='button';b.className='pkZ'+(cl||'');const i=document.createElement('b'),s=document.createElement('small');i.textContent=n;s.textContent=wo;b.append(i,s);b.onclick=()=>pkZiel(z);d.append(b)};d.innerHTML='';
- P.p.forEach(q=>zeile(pkVon(q),pkName(P,q),(q.v?'Vorschlag · ':'')+pkOrtName(P,pkVon(q)),q.v?' vor':''));
+ P.p.forEach(q=>zeile(pkVon(q),pkName(P,q),(q.v?'Vorschlag · ':'')+pkOrtName(P,pkVon(q))+(q.t?', ab '+erUhr(q.m/30+.05):''),q.v?' vor':''));
  if(P.p.length){const b=document.createElement('button');b.type='button';b.className='ghost';b.textContent='Alle entfernen';b.onclick=()=>{pkMerk(P);ev('punkte_leer',{n:P.p.length});P.p=[];pkSuch(P);pkMal();pkRechne()};d.append(b)}
  const t=P.tipp;if(t&&t.m!=null&&!P.p.some(q=>q.a==='mosh'||q.g==null&&!q.e&&Math.abs(q.m-t.m)<30)){const h=document.createElement('h4');h.textContent='Hier würde Datamosh gut passen';d.append(h);zeile({m:t.m},'Ansehen',pkOrtName(P,{m:t.m}))}}
 function pkTipp(me,P){if(P.tipp||P.fremd.length<1)return;P.tipp={};api('/api/tipp',{file:me.f,schluessel:P.schluessel}).then(r=>{if(ER===me&&me.pk===P&&r&&!r.error){P.tipp=r;if(!P.zu)pkMal()}}).catch(()=>{})}
@@ -21373,18 +21397,20 @@ async function pkNehmen(){const me=ER,P=me&&me.pk;if(!P||!pkNeu(me))return'';if(
 $('pkPlus').onclick=()=>{const me=ER,P=me&&me.pk;if(!P)return;const m=pkFang(P,Math.min(P.N-12,Math.round(me.v.currentTime*30)),5),q=P.p.find(q=>q.g==null&&m>=pkF(q)&&m<pkB(q));pkZiel(q?pkVon(q):{m})};
 {const d=$('wirkSetz');if(d)d.onclick=()=>pkAuf()}
 $('pkOk').onclick=()=>pkNehmen();$('pkX').onclick=()=>pkZiel(null);$('pkWeg').onclick=()=>pkNimm(null);$('pkMehr').onclick=()=>{const P=ER&&ER.pk;if(!P)return;P.mehr=true;pkKacheln();pkKlein(ER,P)};$('pkUndo').onclick=()=>pkZurueck();
+document.querySelectorAll('#pkTeil button').forEach(b=>b.onclick=()=>{const P=ER.pk,q=P.p[P.sel];if(!q||q.g==null||b.classList.contains('on'))return;const h=pkHalb(P,q.g),w=b.dataset.t;pkMerk(P);delete q.v;pkTeil(P,q,w==='1'?[null,h]:w==='2'?[h,null]:[null,null]);ev('punkt_teil',{m:q.m,n:q.n,a:q.a,w:w||'ganz'});pkZiel(pkVon(q))});
 $('pkX2').onclick=()=>{const P=ER&&ER.pk;if(!P)return;pkMerk(P);P.p=JSON.parse(P.war).map(q=>Object.assign({s:null,g:null},q));pkSuch(P);pkMal();pkRechne()};
 document.querySelectorAll('#pkKraft button').forEach(b=>b.onclick=()=>pkSetz('s',b.dataset.s));
-// Leiste: Schnitt oder Clip antippen = Ziel; ein Effekt lässt sich ziehen (rastet auf Schnitt und Schlag), am rechten Rand länger oder kürzer
+// Leiste: Schnitt oder Clip antippen = Ziel; ein Effekt lässt sich ziehen (rastet auf Schnitt und Schlag), am Rand länger oder kürzer, im Clip an beiden Seiten
 (()=>{const d=$('erShots');let z=null;
  d.addEventListener('pointerdown',e=>{const P=ER&&ER.pk;if(!P||P.zu||e.button||!e.target.closest)return;const s=e.target.closest('.pks');if(s){e.stopPropagation();e.preventDefault();return pkZiel(JSON.parse(s.dataset.z))}
-  const b=e.target.closest('.pk');if(!b)return;e.stopPropagation();e.preventDefault();const q=P.p[+b.dataset.i],R=d.getBoundingClientRect(),zi=pkVon(q);if(q.g!=null||q.e)return pkZiel(zi);
+  const b=e.target.closest('.pk');if(!b)return;e.stopPropagation();e.preventDefault();const q=P.p[+b.dataset.i],R=d.getBoundingClientRect(),zi=pkVon(q);if(q.e)return pkZiel(zi);const gz=q.g!=null,Z=gz&&pkFrei(P,q.g),links=e.target.tagName==='U',N=gz?pkImClip(P,q.g).filter(x=>x!==q):[],von=gz?Math.max(Z[0],...N.filter(x=>x.m<q.m).map(x=>x.m+12)):0,bis=gz?Math.min(Z[1],...N.filter(x=>x.m>q.m).map(x=>pkB(x)-12)):0;
   z={q,R,x:e.clientX,m:q.m,n:q.n,rand:e.target.tagName==='I',alt:pkKopie(P)};b.setPointerCapture(e.pointerId);
-  const bew=e=>{if(!z)return;const dx=e.clientX-z.x;if(!z.zug&&Math.abs(dx)<4)return;if(!z.zug){z.zug=true;ER.zieh=true;z.lief=!ER.v.paused;ER.v.pause()}const df=Math.round(dx/R.width*P.N),fang=e.metaKey||e.altKey?0:Math.max(2,Math.round(7/R.width*P.N));
-   if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.fremd.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p);      // sitzt immer zwischen zwei Clips
+  const bew=e=>{if(!z||gz&&!z.rand&&!links&&!q.t)return;const dx=e.clientX-z.x;if(!z.zug&&Math.abs(dx)<4)return;if(!z.zug){z.zug=true;ER.zieh=true;z.lief=!ER.v.paused;ER.v.pause()}const df=Math.round(dx/R.width*P.N),fang=e.metaKey||e.altKey?0:Math.max(2,Math.round(7/R.width*P.N));
+   if(gz){const E=z.m+z.n,r=x=>pkFang(P,x,fang),g=(x,a,b)=>Math.max(a,Math.min(b,x));if(links){q.m=g(r(z.m+df),von,E-12);q.n=E-q.m}else if(z.rand)q.n=g(r(E+df),z.m+12,bis)-q.m;else q.m=g(r(z.m+df),von,bis-q.n)}
+   else if(z.rand)q.n=Math.max(8,Math.min(P.N,pkFang(P,z.m+z.n+df,fang))-q.m);else if(pkFl(q))q.m=P.fremd.reduce((p,x)=>Math.abs(x-z.m-df)<Math.abs(p-z.m-df)?x:p);      // sitzt immer zwischen zwei Clips
    else{q.m=Math.max(0,Math.min(P.N-q.n,pkFang(P,z.m+df,fang)));if(q.a==='akzente'&&q.m<pkVor(q))q.m=0}
-   b.style.left=100*pkF(q)/P.N+'%';b.style.width=100*(pkB(q)-pkF(q))/P.N+'%';ER.v.currentTime=Math.min(ER.v.duration-.04,(z.rand?pkB(q)-1:q.m)/30)};
-  const aus=()=>{b.removeEventListener('pointermove',bew);const w=z;z=null;if(!w||!ER||ER.pk!==P)return;ER.zieh=false;if(w.zug&&(q.m!==w.m||q.n!==w.n)){pkMerk(P,w.alt);delete q.v;if(!w.rand)q.n=q.a==='akzente'||pkFl(q)?Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m):q.n;pkOrdne(P,q);ev('punkt_zieh',{m:q.m,n:q.n,von:w.m})}if(w.lief)ER.still=false;pkZiel(pkVon(q))};
+   b.style.left=100*pkF(q)/P.N+'%';b.style.width=100*(pkB(q)-pkF(q))/P.N+'%';ER.v.currentTime=Math.min(ER.v.duration-.04,(z.rand&&!links?pkB(q)-1:q.m)/30)};
+  const aus=()=>{b.removeEventListener('pointermove',bew);const w=z;z=null;if(!w||!ER||ER.pk!==P)return;ER.zieh=false;if(w.zug&&(q.m!==w.m||q.n!==w.n)){pkMerk(P,w.alt);delete q.v;if(gz)pkTeil(P,q,[q.m<=Z[0]+2?null:q.m,pkB(q)>=Z[1]-2?null:pkB(q)]);else if(!w.rand)q.n=q.a==='akzente'||pkFl(q)?Math.min(pkLang(P,q.m,q.a,q.c,q.s),P.N-q.m):q.n;pkOrdne(P,q);ev('punkt_zieh',{m:q.m,n:q.n,von:w.m})}if(w.lief)ER.still=false;pkZiel(pkVon(q))};
   b.addEventListener('pointermove',bew);b.addEventListener('pointerup',aus,{once:true});b.addEventListener('pointercancel',aus,{once:true})},true)})();
 document.addEventListener('keydown',e=>{const P=ER&&ER.pk;if(!P||P.zu||STEP!=='result'||ER.baut||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||!$('sheet').hidden||!$('modal').hidden)return;const nimm=()=>{e.preventDefault();e.stopImmediatePropagation()};
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){nimm();pkZurueck()}else if(e.metaKey||e.ctrlKey)return;else if(e.key==='Backspace'||e.key==='Delete'){nimm();pkNimm(null)}else if(e.key==='Escape'&&P.ziel){nimm();pkZiel(null)}},true);
@@ -21535,7 +21561,7 @@ $('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
 function erClip(k){if(!curInfo||curInfo.ganz)return;if(EB!=='schnitt'){ebGeh('schnitt');if(EB!=='schnitt')return}tsAuf(k)}
-$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel({g:pkClip(ER.pk,m)[0]}))};
+$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel(pkHier(ER.pk,m)))};
 function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk&&!ER.pk.zu){clearInterval(t);f()}else if(++n>600||!ER)clearInterval(t)},100)}
 /* Eine Zeile ändern: hat der Text-Schritt dieselben Zeilen offen, ändert sich dort mit, sonst nur dieses Video */
 const zlMitCaps=()=>mitText()&&!!song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length>0;

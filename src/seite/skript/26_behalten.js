@@ -13,7 +13,7 @@ $('remix').onclick=()=>{if(!curInfo||!ER||ER.baut)return;tsZu();zlZu();if(EB==='
 $('mixAlt').onclick=()=>{const h=curInfo&&(curInfo.hist||[])[0];if(!h||!ER||ER.baut)return;tsZu();relook({restore:h.id})};
 // Leiste antippen: ein Clip öffnet immer „Schnitt“, egal welche Ebene gerade offen ist
 function erClip(k){if(!curInfo||curInfo.ganz)return;if(EB!=='schnitt'){ebGeh('schnitt');if(EB!=='schnitt')return}tsAuf(k)}
-$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel({g:pkClip(ER.pk,m)[0]}))};
+$('tsFx').onclick=()=>{const k=ER&&ER.k;if(k==null||k<0)return;ebGeh('effekte');const m=Math.round(ER.shots[k].a*30)+1;pkWennAuf(()=>pkZiel(pkHier(ER.pk,m)))};
 function pkWennAuf(f){let n=0;const t=setInterval(()=>{if(ER&&ER.pk&&!ER.pk.zu){clearInterval(t);f()}else if(++n>600||!ER)clearInterval(t)},100)}
 /* Eine Zeile ändern: hat der Text-Schritt dieselben Zeilen offen, ändert sich dort mit, sonst nur dieses Video */
 const zlMitCaps=()=>mitText()&&!!song&&vidFor[last]===regKey()&&capsFor===regKey()&&CAPS.length>0;

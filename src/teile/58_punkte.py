@@ -34,11 +34,14 @@ def punkt_rezept(liste, N):
         dazu = {"s": q["s"]} if q.get("s") in WIRK_KRAFT else {}
         if type(q.get("g")) is int and 0 <= q["g"] <= m:  # v2.98: liegt auf dem ganzen Clip, der bei Bild g anfängt
             dazu["g"] = q["g"]
+            t = q.get("t")                                # v3.10: nur ein Teil des Clips, [von, bis], None = bis zum Rand
+            if isinstance(t, list) and len(t) == 2 and all(x is None or type(x) is int and 0 <= x <= N for x in t) and t != [None, None]:
+                dazu["t"] = t
         if q.get("v"):                                    # Vorschlag der App, noch nicht angefasst
             dazu["v"] = 1
         if q.get("e"):                                    # läuft bis zum letzten Bild
             n = N // 2 if n > N // 2 else max(PUNKT_MIN, n)
-            aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k != "g"}})
+            aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k not in ("g", "t")}})
             continue
         if a == "mosh" and c == "fluss" and "g" not in dazu:
             aus.append({"f": max(1, m - FLUSS_VOR.get(q.get("s"), 15)), "b": min(N, m + max(PUNKT_MIN, n)), "k": m, "a": a, "c": c, **dazu})
@@ -60,7 +63,7 @@ def punkt_fenster(P):
     aus = []
     for q in P or []:
         m = q["k"] if "k" in q else q["f"] + (akz_vor(q.get("c")) if q["a"] == "akzente" and q["f"] and q.get("g") is None and not q.get("e") else 0)
-        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "e": q.get("e"), "v": q.get("v")})
+        aus.append({"m": m, "n": q["b"] - m, "a": q["a"], "c": q.get("c"), "s": q.get("s"), "g": q.get("g"), "t": q.get("t"), "e": q.get("e"), "v": q.get("v")})
     return aus
 
 

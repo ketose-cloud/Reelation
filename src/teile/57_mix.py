@@ -127,8 +127,12 @@ def mix_wieder(halt, picks):
             i = next((i for i, p in enumerate(picks) if _mix_wer(p) == wer and (not davor or i and _mix_wer(picks[i - 1]) == davor)), None)
             if i is None:
                 continue
-            q["m"] = F[i] + ab
-            if q.get("g") is not None:                    # liegt auf dem ganzen Clip, wie lang der auch jetzt ist
+            weg, q["m"] = F[i] + ab - q["m"], F[i] + ab
+            if q.get("t"):                                # liegt nur auf einem Teil: rückt mit dem Clip mit
+                q["t"] = [None if x is None else max(0, x + weg) for x in q["t"]]
+                q["g"], ende = q["m"], min([f for f in fremd if f > q["m"]] + [F[-1]])
+                q["n"] = min(ende, q["t"][1] or ende) - q["m"]
+            elif q.get("g") is not None:                  # liegt auf dem ganzen Clip, wie lang der auch jetzt ist
                 q["g"] = q["m"] = max([0] + [f for f in fremd if f <= F[i]])
                 q["n"] = min([f for f in fremd if f > q["m"]] + [F[-1]]) - q["m"]
         aus.append(q)

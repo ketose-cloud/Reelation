@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.10", ["Ein Effekt auf einem Clip lässt sich teilen: „1. Hälfte“, „2. Hälfte“ oder unten in der Leiste an seinen Rändern ziehen. Er rastet auf dem Takt ein",
+              "In einem Clip gehen jetzt mehrere Effekte nacheinander: einfach auf das freie Stück daneben tippen"]),
     ("3.9", ["Neue Startseite: eine Wand aus deinen Clips. Jedes Format ist ein Bild in seiner echten Form, alle gleich groß. Antippen macht es größer, dann Text an oder aus und weiter",
              "Das Mini-Musikvideo heißt jetzt Schnittstudio und hat auf der Startseite den größten Platz",
              "Kleine Merkhilfe auf der Startseite, wie viele Clips wie wirken"]),
