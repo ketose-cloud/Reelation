@@ -191,7 +191,7 @@ def punkt_tipp(name, schluessel):
 
 # v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
 # (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
-BEISPIEL_VER = 2            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
+BEISPIEL_VER = 3            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
 
 def beispiel_bild(name):

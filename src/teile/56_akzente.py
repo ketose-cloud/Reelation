@@ -148,7 +148,7 @@ def _akz_wisch(img, cx, cy, zoom, dx=0.0, dy=0.0, weg=0.0):
         z = 1 / (1 + zoom * t)
         x0, y0 = cx * w * (1 - z) + (dx * (t - .5) + weg) * w, cy * h * (1 - z) + dy * h * (t - .5)
         x0, y0 = min(max(x0, 0), w * (1 - z)) if z < 1 and not dx else x0, min(max(y0, 0), h * (1 - z)) if z < 1 and not dy else y0
-        s += np.asarray(im.transform((w, h), Image.AFFINE, (z, 0, x0, 0, z, y0), Image.BILINEAR)) if not (dx or dy) else _akz_rand(im, z, x0, y0)
+        s += np.asarray(im.transform((w, h), Image.AFFINE, (z, 0, x0, 0, z, y0), Image.BILINEAR)) if not (dx or dy or zoom < 0) else _akz_rand(im, z, x0, y0)
     return np.asarray(Image.fromarray((s // n).astype(np.uint8)).resize((W, H), Image.BICUBIC))
 
 
@@ -289,8 +289,11 @@ class Akzente:
         return img
 
     def _fahrt(self, img, c, u, an, i):
-        """Zoom über den Schnitt: wie der Stoß, aber nur halb so hell."""
-        return self._stoss(img, c, u, an, 0, .5)
+        """Zoom über den Schnitt: hinein ins alte Bild, das neue kommt von weiter weg und fährt genauso hinein (bis v3.12 fuhr es wieder zurück)."""
+        if u < 0 or self.ende:
+            return self._stoss(img, c, u, an, 0, .5)
+        e = max(0.0, 1 - u / .27) ** 2.6
+        return _akz_licht(_akz_wisch(img, .5, .5, -.38 * e * min(1.25, self.s), weg=1e-6), .475 * e * min(1.0, self.s)) if e > .012 else img
 
     def _stoss(self, img, c, u, an, i, licht=1.0):
         e = an ** 1.5 if u < 0 else max(0.0, 1 - u / .27) ** 2.6

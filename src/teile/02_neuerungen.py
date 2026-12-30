@@ -1,4 +1,7 @@
 CHANGELOG = [
+    ("3.13", ["Datamosh wischt nur noch in eine Richtung. Bisher kam das Bild nach etwa einer Sekunde kurz wieder zurück",
+              "Es richtet sich danach, wohin sich das Bild bewegt, auch über den Schnitt",
+              "Zoom als Übergang: Der neue Clip fährt jetzt auch hinein, statt wieder zurückzuzoomen"]),
     ("3.12", ["Zwei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
               "Chrom: Die Person wird flüssiges Metall.",
               "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),

@@ -49,10 +49,13 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.12"
+VERSION = "3.13"
 
 
 CHANGELOG = [
+    ("3.13", ["Datamosh wischt nur noch in eine Richtung. Bisher kam das Bild nach etwa einer Sekunde kurz wieder zurück",
+              "Es richtet sich danach, wohin sich das Bild bewegt, auch über den Schnitt",
+              "Zoom als Übergang: Der neue Clip fährt jetzt auch hinein, statt wieder zurückzuzoomen"]),
     ("3.12", ["Zwei neue Effekte für die Szene. Zeit: Jede Stelle im Bild zeigt einen anderen Moment, Bewegungen verbiegen sich wie flüssig",
               "Chrom: Die Person wird flüssiges Metall.",
               "Lichtpunkte, Bewegung, Brechung, Negativ und Bildschirm liegen bei der Szene jetzt hinter „Mehr“"]),
@@ -8773,7 +8776,7 @@ MOSH_MASKE = ("umher", "innen")     # v3.7, nur Mini: Datamosh um die Person her
 MOSH_STUFEN = {"drop": "am Drop", "oft": "öfter", "voll": "immer", "passt": "wo es passt", "mix": "Mix"}
 MOSH_KURZ = 864             # kurze Seite beim Rechnen: fein genug zum Malen, Pinselstriche noch gut zu sehen
 MOSH_STILL = 1.2            # so wenig ändert sich eine ruhige Einstellung je Bild (0…255) – darunter fährt eine Kamera mit
-MOSH_VER = 5                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+MOSH_VER = 6                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 MOSH_ZEICHNEN = 12          # v2.94: so viele Bilder lang zeichnet sich das neue Motiv ins alte Bild
 # Am Ende springt es hart ins saubere Bild, wie bei echtem Datamosh, wenn das nächste ganze Bild kommt. Klötze (v2.94: „hässlich, pixelig“) und eine weiche
 # Überblendung (v2.98: „wieder so komische Fades“) sind beide durchgefallen – nicht wieder einbauen.
@@ -8860,59 +8863,143 @@ def _mosh_regung(ein, vf, n):
     return [0.0] + [float(x) for x in np.abs(np.diff(a, axis=0)).mean(1)] if len(a) > 1 else [0.0] * max(1, len(a))
 
 
-def mosh_folge(n, art, regung, fps=30.0):
-    """Welches Bewegungs-Bild an welcher Stelle steht. „Ziehen“ hält das bewegteste Bild fest und springt danach zurück in die Zeit –
-    die Einstellung bleibt so synchron zum Song. Bei langen Einstellungen alle ~2,2 s wieder."""
+def _mosh_wind(ein, vf, n):
+    """v3.13: Wohin wandert das ganze Bild von Bild zu Bild? → n × (rechts, unten) in Prozent der Breite. Nachricht 30.12.: „erst in eine Richtung und dann kurz
+    nochmal in eine andere“ – alles, was selbst schiebt, richtet sich seitdem danach."""
+    np = lazy_import("numpy", ["numpy"])
+    r = subprocess.run([FFMPEG, "-v", "error"] + ein + ["-an", "-vf", (vf + "," if vf else "") + "scale=72:72:flags=area,format=gray", "-frames:v", str(n), "-f", "rawvideo", "-"],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    g = np.frombuffer(r[:len(r) // 5184 * 5184], np.uint8).reshape(-1, 72, 72).astype(np.float32) / 255
+    o = np.zeros((max(1, n), 2), np.float32)
+    for i in range(1, min(n, len(g))):
+        u, v = _fluss(g[i - 1], g[i])
+        y, x = np.gradient(g[i - 1])
+        w = np.hypot(x, y) + 1e-4
+        o[i] = (u * w).sum() / w.sum() / .72, (v * w).sum() / w.sum() / .72
+    return o
+
+
+def _mosh_seite(ein, vf):
+    """Nichts bewegt sich: Dann wischt es das Motiv durchs Bild statt hinaus. 1 = nach links (es steht rechts), −1 = nach rechts."""
+    np = lazy_import("numpy", ["numpy"])
+    r = subprocess.run([FFMPEG, "-v", "error"] + ein + ["-an", "-vf", (vf + "," if vf else "") + "scale=72:72:flags=area,format=gray", "-frames:v", "1", "-f", "rawvideo", "-"],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    if len(r) < 5184:
+        return 1
+    y, x = np.gradient(np.frombuffer(r[:5184], np.uint8).reshape(72, 72).astype(np.float32))
+    k = np.hypot(x, y)
+    return 1 if float((k * np.arange(72)).sum() / (k.sum() + 1e-6)) > 35.5 else -1
+
+
+MOSH_WIND = 0.12            # ab so viel Prozent der Breite je Bild hat ein Bild eine Richtung
+
+
+def _wind_mit(a, b):
+    """Gehen zwei Bewegungen in dieselbe Richtung? −1 = genau entgegen … 1 = genau mit, 0 = eine davon steht."""
+    x, y = math.hypot(*a), math.hypot(*b)
+    return float((a[0] * b[0] + a[1] * b[1]) / (x * y) * min(1.0, x / (2 * MOSH_WIND)) * min(1.0, y / (2 * MOSH_WIND))) if x > 1e-6 and y > 1e-6 else 0.0
+
+
+def mosh_folge(n, art, regung, fps=30.0, wind=None, fahrt=False):
+    """Welches Bewegungs-Bild an welcher Stelle steht. „Ziehen“ hält ein bewegtes Bild fest und springt danach zurück in die Zeit –
+    die Einstellung bleibt so synchron zum Song. Bei langen Einstellungen alle ~2,2 s wieder. Festgehalten wird eins, das dahin zieht, wo es danach
+    auch weitergeht (wind); geht das nicht, zieht es nur kurz. fahrt = die Bewegung kommt von der eigenen Kamera (_mosh_fahrt)."""
     f = list(range(n))
     if art in ("schmelzen", "malen") or n < 8:
         return f
-    t = 0
+    t, vorher = 0, (0.0, 0.0)
     while n - t >= 0.4 * fps or t == 0:
         ende = min(n, t + int(2.2 * fps))
         a = t + max(1, int((0.1 if art == "ziehen" else 0.22) * (ende - t)))
         b = max(a + 1, t + int(0.45 * (ende - t)))
-        m = max(range(a, min(b, n)), key=lambda i: regung[i] if i < len(regung) else 0.0)
         lang = min(int((0.9 if art == "ziehen" else 0.4) * fps), int(0.5 * (ende - t)))
+        if fahrt:
+            m, lang = min(t + _mosh_ruck(fps), n - 1), min(lang, int(MOSH_WISCH * fps)) if art == "ziehen" else lang
+        elif wind is None:
+            m = max(range(a, min(b, n)), key=lambda i: regung[i] if i < len(regung) else 0.0)
+        else:
+            stark, beste = max([regung[i] for i in range(a, min(b, n, len(regung)))] or [0]) or 1.0, None
+            for i in range(a, min(b, n, len(regung), len(wind))):
+                for q in (1.0, .7, .45, .25):
+                    los = i + max(1, int(lang * q))
+                    danach = wind[los:min(n, los + int(.5 * fps))]
+                    note = regung[i] / stark + .6 * q + 1.6 * min(0.0, _wind_mit(wind[i], danach.mean(0)) if len(danach) else 0.0) + .8 * min(0.0, _wind_mit(wind[i], vorher))
+                    if beste is None or note > beste[0]:
+                        beste = note, i, los - i
+            m, lang = beste[1:] if beste else (a, lang)
+            vorher = wind[m]
         for i in range(m, min(n, m + lang)):
             f[i] = m
         t = ende
     return f
 
 
-def mosh_strom(basis, szenen, art, w, h, fps=30.0, malen=False, grob=30):
+MOSH_WISCH = .6             # so viele Sekunden wischt es über einem ruhigen Bild: länger schiebt das Motiv ganz hinaus
+
+
+def _mosh_ruck(fps):
+    return max(2, int(round(.12 * fps)))
+
+
+def _mosh_fahrt(n, fps, hin):
+    """Weg der Kamera über einem ruhigen Bild beim „Ziehen“ (0…1, als ffmpeg-Ausdruck): alle 2,2 s ein Ruck, den mosh_folge() festhält, danach läuft er aus. Immer in
+    dieselbe Richtung – bis v3.12 schwankte sie hin und her, und der Wischer kam nach einer Sekunde zurück. hin = 1: das Bild wandert nach links."""
+    s, lang = int(2.2 * fps), int(MOSH_WISCH * fps)
+    k = min(10, max(1, int(math.ceil(n / float(s)))))     # nach so vielen Rucken ist der Rand erreicht (gut 20 s), erst dann geht es zurück
+    ruck, a = min(.065, .6 / k), _mosh_ruck(fps)
+    T = min(1.0 / k, ruck * (1 + 4 * fps / 30.0))         # Weg je Ruck samt Auslaufen
+    weg = "%.4f*gte(mod(on,%d),%d)+%.4f*(1-exp(-max(0,mod(on,%d)-%d)/%.2f))" % (ruck, s, a, T - ruck, s, a + lang - 1, max(.5, (T - ruck) / ruck))
+    j, v = "mod(floor(on/%d),%d)" % (s, 2 * k), (1 - k * T) / 2
+    p = "%.4f+if(lt(%s,%d),%s*%.4f+%s,(%d-%s)*%.4f-(%s))" % (v, j, k, j, T, weg, 2 * k, j, T, weg)
+    return p if hin > 0 else "1-(%s)" % p
+
+
+def mosh_strom(basis, szenen, art, w, h, fps=30.0, malen=False, grob=30, davor=None):
     """basis = (ffmpeg-Eingabe, Filter) des Bilds, das zerfließt; szenen = [(Eingabe, Filter, Bilder)]. → Rohstrom: erst das Ausgangsbild
     (gehört nicht zum Ergebnis), dann genau so viele Bilder, wie die Szenen zusammen haben.
     malen (v2.94): Bewegt sich im neuen Clip wenig, blieb das alte Bild einfach stehen. Jetzt fängt der neue
-    Clip unscharf an und wird scharf: Seine Umrisse stecken dadurch in der Bewegung und malen sich sofort in die alten Farben."""
+    Clip unscharf an und wird scharf: Seine Umrisse stecken dadurch in der Bewegung und malen sich sofort in die alten Farben.
+    davor = wie eine Szene: die letzten Bilder vor dem Schnitt. Steht die neue Szene still, wischt es dahin weiter, wohin sich das Bild davor bewegt hat."""
     sps, pps, b0, bits = _mosh_bilder(_mosh_roh(basis[0], basis[1], w, h, 1, 12))
     aus, nr = [sps, pps, b0[0]], 0
 
+    with ThreadPoolExecutor(4) as ex:
+        W_ = list(ex.map(lambda x: _mosh_wind(*x) if x else None, [davor] + [tuple(x) for x in szenen]))
+        reg_ = list(ex.map(lambda x: _mosh_regung(*x), szenen))
+    hin, links = [], 0                                    # wohin die Kamera je Szene fährt: mit der Bewegung im Bild, sonst weiter wie davor
+    if W_[0] is not None and abs(float(W_[0][1:, 0].mean() if len(W_[0]) > 1 else 0)) > MOSH_WIND:
+        links = -1 if W_[0][1:, 0].mean() > 0 else 1
+    for x, sz in zip(W_[1:], szenen):
+        u = float(x[1:, 0].mean()) if len(x) > 1 else 0.0
+        links = (-1 if u > 0 else 1) if abs(u) > MOSH_WIND else links or _mosh_seite(*sz[:2])
+        hin.append(links)
+
     def eine(k):
         ein, vf, n = szenen[k]
-        reg = _mosh_regung(ein, vf, n)
+        reg = reg_[k]
         still = sum(reg) / max(1, len(reg)) < MOSH_STILL
         vf = (vf + "," if vf else "") + "hqdn3d=3:2:5:4"      # Korn weg: sonst hält der Encoder Rauschen für Bewegung und das Bild wird schmutzig
         if still and malen:                               # v2.94: Kamera fährt zurück und kommt genau im sauberen Bild an, dann passt am Ende alles aufeinander
             e = max(8, min(n - 16, int(1.4 * fps)))
-            vf += (",scale=%d:%d,setsar=1,zoompan=z='1+0.24*pow(max(0,1-on/%d),1.4)':d=1:x='(iw-iw/zoom)*(0.5%s0.3*sin(on/%d*3))':y='(ih-ih/zoom)*0.45':s=%dx%d:fps=%.4f"
-                   % (w * 2, h * 2, e, "-+"[k % 2], e, w, h, fps))
-        elif still:                                       # steht fast still → es gibt nichts, was schieben könnte: eine Kamera schwankt mit,
+            vf += (",scale=%d:%d,setsar=1,zoompan=z='1+0.24*pow(max(0,1-on/%d),1.4)':d=1:x='(iw-iw/zoom)*%.2f':y='(ih-ih/zoom)*0.45':s=%dx%d:fps=%.4f"
+                   % (w * 2, h * 2, e, .5 - .4 * hin[k], w, h, fps))
+        elif still:                                       # steht fast still → es gibt nichts, was schieben könnte: eine Kamera fährt mit,
             # so zeichnen sich die Umrisse des neuen Bilds ins alte
-            vf += (",scale=%d:%d,setsar=1,zoompan=z=1.3:d=1:x='(iw-iw/zoom)*(0.5%s0.5*sin(on*2*PI/%.1f))':y='(ih-ih/zoom)*(0.5+0.2*sin(on*2*PI/%.1f))':s=%dx%d:fps=%.4f,gblur=sigma=%.2f"
-                   % (w * 2, h * 2, "-+"[k % 2], 1.5 * fps, 2.4 * fps, w, h, fps, 3 * min(w, h) / 864.0))     # weich, sonst zeichnet jedes Blatt Schmutz ins alte Bild
+            vf += (",scale=%d:%d,setsar=1,zoompan=z=1.3:d=1:x='(iw-iw/zoom)*(%s)':y='(ih-ih/zoom)*0.5':s=%dx%d:fps=%.4f,gblur=sigma=%.2f"
+                   % (w * 2, h * 2, _mosh_fahrt(n, fps, hin[k]), w, h, fps, 3 * min(w, h) / 864.0))     # weich, sonst zeichnet jedes Blatt Schmutz ins alte Bild
         if malen:
             z = max(2, min(MOSH_ZEICHNEN, n // 2))
             vf += (",scale=%d:%d:flags=area,setsar=1,format=yuv420p,split[scharf][x];[x]gblur=sigma=%.1f[weich];[scharf][weich]blend=all_expr='A+(B-A)*max(0,1-N/%d)':shortest=1"
                    % (w, h, 18 * min(w, h) / 864.0, z))
-        return reg, _mosh_bilder(_mosh_roh(ein, vf, w, h, n, grob))
+        return reg, still and not malen, _mosh_bilder(_mosh_roh(ein, vf, w, h, n, grob))
     with ThreadPoolExecutor(4) as ex:
         fertig = list(ex.map(eine, range(len(szenen))))
-    for (ein, vf, n), (reg, (_, pps, P, _)) in zip(szenen, fertig):
+    for (ein, vf, n), wind, (reg, fahrt, (_, pps, P, _)) in zip(szenen, W_[1:], fertig):
         if len(P) < 2:                                    # nur ein Bild lang: das letzte bleibt stehen
             P = [None, aus[-1] if len(aus) > 3 else b0[0]]
         else:
             aus.append(pps)
-        for i in mosh_folge(n, art, reg, fps):            # das ganze Bild vorn fällt weg, an seiner Stelle steht die erste Bewegung
+        for i in mosh_folge(n, art, reg, fps, wind, fahrt):            # das ganze Bild vorn fällt weg, an seiner Stelle steht die erste Bewegung
             nr = (nr + 1) % (1 << bits)
             x = P[max(1, min(len(P) - 1, i))]
             nr = nr if x[0] & 31 == 1 else 0
@@ -9051,7 +9138,9 @@ class MoshFluss:
         teile = []
         if vor:                                           # die stärkste Bewegung gleich am Anfang läuft einfach weiter: das alte Bild zieht Schlieren
             reg = _mosh_regung(ab(a - 1), "", vor + 1)
-            m = max(range(1, min(3 if sanft else 6, len(reg), vor + 1)), key=lambda i: reg[i], default=1)
+            wind, neu = _mosh_wind(ab(a - 1), "", vor + 1), _mosh_wind(ab(k), "", max(2, min(16, b - k)))[1:].mean(0)
+            bis = min(3 if sanft else 6, len(reg), vor + 1)
+            m = max(range(1, bis), key=lambda i: reg[i] / (max(reg[1:bis]) or 1.0) + 1.6 * min(0.0, _wind_mit(wind[i], neu)), default=1)      # v3.13: und zwar in die Richtung, in die der neue Clip läuft
             teile.append((ab(a - 1), korn, vor + 1, list(range(1, m + 1)) + [m] * (vor - m)))
         for j, (x, y) in enumerate(zip(grenzen, grenzen[1:])):
             vf = korn
@@ -9177,7 +9266,7 @@ def mosh_video(src, dst, ereignisse, fps=("30", 30.0), filt=None, say=lambda m, 
             say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
             continue
         basis = a - 1 if a > 0 else 0
-        strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1], malen=art == "malen" or malen and art != "ziehen", grob=MOSH_KRAFT.get(kraft, 30))
+        strom = mosh_strom((ab(basis), ""), [(ab(x), "", y - x) for x, y in zip(g, g[1:])], art, w, h, fps[1], malen=art == "malen" or malen and art != "ziehen", grob=MOSH_KRAFT.get(kraft, 30), davor=(ab(max(0, a - 9)), "", min(9, a)) if a > 2 else None)
         ev[a] = (b, lambda strom=strom: mosh_dekoder(strom, W, H, fps[0]))
         say("Datamosh %d von %d …" % (k + 1, len(ereignisse)))
     fc, cur = filt or ([], "[0:v]")
@@ -9448,11 +9537,14 @@ def mosh_stueck(t):
     w, h = mosh_mass(W, H)
     szene = _mosh_ein(t["q"], t["n"], t["fpsT"]) + (t["n"],)
     if isinstance(t["vor"], str):                         # das Stück davor zerfließt auch: an seinem letzten Bild weitermachen
-        basis = (["-ss", "%.4f" % max(0.0, (t["vorN"] - 1.4) / t["fps"]), "-i", os.path.join(motor_dir(), t["vor"])], "")
+        d = lambda k: (["-ss", "%.4f" % max(0.0, (t["vorN"] - k - .4) / t["fps"]), "-i", os.path.join(motor_dir(), t["vor"])], "")
+        basis, davor = d(1), d(9) + (min(9, t["vorN"]),)
     else:
-        basis = _mosh_ein(t["vor"] or t["q"], 1, t["fpsT"])
+        q = t["vor"] or t["q"]
+        k = min(8, int(q[4] * t["fps"]))
+        basis, davor = _mosh_ein(q, 1, t["fpsT"]), _mosh_ein(q[:4] + (q[4] - k / t["fps"],), k + 1, t["fpsT"]) + (k + 1,)
     art = t["art"] if t["vor"] else "ziehen"              # nichts davor (erstes Stück, gleicher Clip läuft weiter) → nur ziehen
-    mosh_datei(t, mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"], malen=art != "ziehen"), W, H, t["fpsT"]), art, t0)
+    mosh_datei(t, mosh_dekoder(mosh_strom(basis, [szene], art, w, h, t["fps"], malen=art != "ziehen", davor=davor), W, H, t["fpsT"]), art, t0)
 
 
 def mosh_datei(t, dek, art, t0):
@@ -9628,7 +9720,7 @@ SZENE = {"chrom": (chrom_vor, chrom_mal), "zeit": (zeit_vor, zeit_mal)}
 #   bewegung – nur was sich bewegt, leuchtet und zieht eine Spur, alles andere wird dunkel („motioncam“)
 #   dreiton  – Schwarz, eine Farbe, Weiß („facefocuser“)
 # Gerechnet wird nur hier: „Video + Text“ setzt die Bilder ins fertige Video, der Mini-Schnittplatz bekommt sie wie Datamosh als kleine Videodatei.
-WIRK_VER = 1                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
+WIRK_VER = 2                # hochzählen, wenn sich das Aussehen ändert (gemerkte Mini-Stücke rechnen dann neu)
 WIRK_NAMEN = {"mosh": "Datamosh", "riss": "Riss", "punkte": "Lichtpunkte", "zeichen": "Zeichen", "gravur": "Gravur",
               "brechung": "Brechung", "bewegung": "Bewegung", "dreiton": "Dreiton", "akzente": "Akzente",
               "chrom": "Chrom", "zeit": "Zeit"}
@@ -10382,7 +10474,7 @@ def _akz_wisch(img, cx, cy, zoom, dx=0.0, dy=0.0, weg=0.0):
         z = 1 / (1 + zoom * t)
         x0, y0 = cx * w * (1 - z) + (dx * (t - .5) + weg) * w, cy * h * (1 - z) + dy * h * (t - .5)
         x0, y0 = min(max(x0, 0), w * (1 - z)) if z < 1 and not dx else x0, min(max(y0, 0), h * (1 - z)) if z < 1 and not dy else y0
-        s += np.asarray(im.transform((w, h), Image.AFFINE, (z, 0, x0, 0, z, y0), Image.BILINEAR)) if not (dx or dy) else _akz_rand(im, z, x0, y0)
+        s += np.asarray(im.transform((w, h), Image.AFFINE, (z, 0, x0, 0, z, y0), Image.BILINEAR)) if not (dx or dy or zoom < 0) else _akz_rand(im, z, x0, y0)
     return np.asarray(Image.fromarray((s // n).astype(np.uint8)).resize((W, H), Image.BICUBIC))
 
 
@@ -10523,8 +10615,11 @@ class Akzente:
         return img
 
     def _fahrt(self, img, c, u, an, i):
-        """Zoom über den Schnitt: wie der Stoß, aber nur halb so hell."""
-        return self._stoss(img, c, u, an, 0, .5)
+        """Zoom über den Schnitt: hinein ins alte Bild, das neue kommt von weiter weg und fährt genauso hinein (bis v3.12 fuhr es wieder zurück)."""
+        if u < 0 or self.ende:
+            return self._stoss(img, c, u, an, 0, .5)
+        e = max(0.0, 1 - u / .27) ** 2.6
+        return _akz_licht(_akz_wisch(img, .5, .5, -.38 * e * min(1.25, self.s), weg=1e-6), .475 * e * min(1.0, self.s)) if e > .012 else img
 
     def _stoss(self, img, c, u, an, i, licht=1.0):
         e = an ** 1.5 if u < 0 else max(0.0, 1 - u / .27) ** 2.6
@@ -11381,7 +11476,7 @@ def punkt_tipp(name, schluessel):
 
 # v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
 # (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
-BEISPIEL_VER = 2            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
+BEISPIEL_VER = 3            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
 
 def beispiel_bild(name):
