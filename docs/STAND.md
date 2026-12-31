@@ -1,9 +1,9 @@
-# Stand 31.12.2026 – v3.17
+# Stand 31.12.2026 – v3.18
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.17 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.18 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,11 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Startseite „Wand“: acht Formate (Clips zusammenschneiden, mit oder ohne Text), fertiges Video, Schnittstudio (= Mini-Musikvideo; mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v3.18
+- Datamosh-Übergang rein, ohne Blende (`mosh_fluss()`, `mosh_sog()`), umschaltbar „Aus der Mitte“ / „Aus der Ecke“. Vorschau und Video teilen sich denselben Strom (`mosh_merk()`).
+- Linse, Negativ und Bildschirm laufen selbst über den Schnitt, statt ihn mit Wischen und Licht zu verdecken.
+- Von Gabriel erfahren: Ist das Datamosh jetzt so rein, wie er es meint? Als Nächstes: Proben für abgespacedere Effekte.
 
 ## Neu in v3.17
 - Text lässt sich auch nach dem Senden wechseln, Schnitte und Effekte bleiben (`finNeu()`, `text_merken()`). Das Bild ohne Text bleibt dafür 3 Tage liegen.
@@ -51,7 +56,7 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Von Gabriel erfahren: Gefällt die Wand mit seinen eigenen Clips, und ist das Wachsen beim Antippen angenehm?
 
 ## Neu in v3.8
-- Datamosh im Ergebnis ist ein Übergang (`MoshFluss` in `54_mosh.py`, Art `fluss`): 15 Bilder vor dem Schnitt bis 42 danach, „Kurz“ 7 und 19. Nur zwischen verschiedenen Clips.
+- Datamosh im Ergebnis ist ein Übergang (`mosh_fluss()` in `54_mosh.py`, Arten `fluss` und `ecke`): 6 Bilder vor dem Schnitt bis 17, 26 oder 36 danach („Kurz“, „Mittel“, „Lang“), auf dem Takt oder einem Schnitt.
 - Effekte in zwei Gruppen (`PK_SCHNITT`, `PK_CLIP` in `23_punkte.js`), in der Szene auch die Personen-Effekte aus dem Mini.
 - Von Gabriel erfahren: Verbinden sich seine Clips so gut wie beim Turm, und wie lange rechnen die Personen-Kacheln auf dem Mac?
 

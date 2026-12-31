@@ -5,9 +5,9 @@
 #   hoch    – alles über dem Motiv schmiert in Säulen nach oben und wächst wieder ins richtige Bild
 #   linse   – Wölbung und Wellen über den Schnitt, die ausfedern
 #   stoss   – Zoom-Unschärfe und überstrahltes Licht über den Schnitt
-#   negativ – ein paar Bilder Schwarzweiß umgekehrt, hineingewischt
+#   negativ – ein paar Bilder Schwarzweiß umgekehrt, kippt kurz vor dem Schnitt um
 #   tafel   – das Bild wird schmal, daneben läuft es grau weiter
-#   roehre  – knapp eine Sekunde abgefilmter Bildschirm
+#   roehre  – gut eine Sekunde abgefilmter Bildschirm, über den Schnitt hinweg
 # „mix“ nimmt bei jedem Treffer den nächsten. Dazwischen bleibt das Bild unverändert (bitgleich bis auf das Kodieren).
 AKZ_ARTEN = ("zug", "linse", "stoss", "hoch", "negativ", "tafel", "roehre")
 AKZ_WAHL = ("punch", "blitz", "leck", "schwenk", "fahrt", "unscharf", "glitch", "zug", "hoch", "linse", "negativ", "roehre")      # v2.98: was es zum Setzen gibt; „Schmal“ sah nach angeschnittenem Bild aus
@@ -279,8 +279,7 @@ class Akzente:
             z = 1 - (.78 if e * rich > 0 else .95) * e * rich * g              # Mitte kommt nah heran bzw. zieht sich zusammen
             w = .055 * S * e * max(1.0, self.s * 1.4 - .4) * (1 - .6 * g)
             return cx + dx * z + w * np.sin(Y / S * 8.5 + 11 * u + i), cy + dy * z + .7 * w * np.sin(X / S * 7 - 9 * u)
-        aus = _akz_netz(img, f, 14)
-        return self.licht_vor(aus, c, u)
+        return _akz_netz(img, f, 14)                             # bis v3.17 lagen Wisch und Licht über dem Schnitt, das wirkte wie eine Blende
 
     def licht_vor(self, img, c, u):
         """Die letzten Bilder vor und das erste nach dem Schnitt verwischen, dann stört der harte Wechsel nicht."""
@@ -377,10 +376,9 @@ class Akzente:
 
     def _negativ(self, img, c, u, an, i):
         np = lazy_import("numpy", ["numpy"])
-        if u < 0:
-            return _akz_wisch(img, .5, .5, .05, .3 * an, -.12 * an) if an > .3 else img
-        x = _akz_wisch(img, .5, .5, .02, .22, -.12) if u < .03 or u > .14 else img
-        y = (x[..., 0] * .3 + x[..., 1] * .55 + x[..., 2] * .15).astype(np.uint8)
+        if u * 30 < -2.5:                                        # kippt zwei Bilder vor dem Schnitt um und danach hart zurück: kein Wischen, das den Schnitt verdeckt
+            return img
+        y = (img[..., 0] * .3 + img[..., 1] * .55 + img[..., 2] * .15).astype(np.uint8)
         lo, hi = (float(v) for v in np.quantile(y[::8, ::8], (.03, .98)))
         v = 1 - np.clip((np.arange(256) - lo) / max(40, hi - lo), 0, 1) ** .8
         v = np.clip(.5 + (v - .5) * (.6 if self.s < 1 else 1.0 if self.s == 1 else 1.9), 0, 1)
@@ -412,11 +410,9 @@ class Akzente:
     def _roehre(self, img, c, u, an, i):
         np = lazy_import("numpy", ["numpy"])
         W, H = self.W, self.H
-        if u < 0:
-            return self._stoss(img, c, u, an, 0)
-        e = (1.0 if u < .82 else max(0.0, 1 - (u - .82) / .1)) * min(1.0, self.s * 1.1)
+        e = min(1.0, self.s * 1.1)                               # der Bildschirm steht schon vor dem Schnitt da und geht hart aus, ohne Licht und ohne Blende
         S = min(W, H)
-        z = 1 + .22 * math.exp(-u / .07)
+        z = 1 + (.22 * math.exp(-u / .07) if u >= 0 else 0)
         f = lambda X, Y: (W / 2 + (X - W / 2) * .94 / z, H / 2 + (Y - H / 2) * .94 / z)      # näher dran, als hätte jemand den Bildschirm gefilmt
         x = _akz_netz(img, f, 60).astype(np.float32) / 255.0
         y = _fx_luma(x)
@@ -433,4 +429,4 @@ class Akzente:
         x = (x * 255).astype(np.uint8)
         if e < 1:
             x = (x * e + img * (1 - e)).astype(np.uint8)
-        return _akz_licht(x, .9 * math.exp(-u / .045)) if u < .2 else x
+        return x

@@ -1,4 +1,8 @@
 CHANGELOG = [
+    ("3.18", ["Datamosh als Übergang ist jetzt rein: Der neue Clip drückt sich mit seiner Bewegung durch das letzte Bild vom alten. Kein Blenden und keine Unschärfe mehr, danach steht der neue Clip hart und sauber da",
+              "Neu beim Datamosh zum Umschalten: „Aus der Mitte“ oder „Aus der Ecke“. „Kurz“, „Mittel“ und „Lang“ enden jetzt auf dem Takt",
+              "Die Vorschau zeigt genau das Datamosh, das nachher im Video ist",
+              "Linse, Negativ und Bildschirm: Das Wischen und das Licht, das den Schnitt verdeckt hat, sind raus. Der Effekt läuft jetzt selbst über den Schnitt"]),
     ("3.17", ["Text ändern geht jetzt auch nach dem Senden. Schrift, Wörter oder Timing wechseln, fertig: Schnitte, Effekte und Look bleiben, wie sie sind. Bisher war der Text gesperrt, sobald das Video in der Cloud lag",
               "Danach kannst du die neue Fassung nochmal senden. Die erste bleibt in deiner Cloud liegen"]),
     ("3.16", ["Schnittstudio räumt auf: Sobald du fürs nächste Video den ersten neuen Clip reinziehst, gehen die großen Import-Kopien der alten Projekte in den Papierkorb. Deine Originale und fertigen Videos bleiben, Effekte, Text und Look kannst du dort weiter ändern",

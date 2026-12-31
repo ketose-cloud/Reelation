@@ -5,10 +5,11 @@
 # Im Fenster heißt ein Punkt {m: Bild, auf dem er sitzt, n: Bilder ab da, a: Effekt, c: Farbe/Art}, im Rezept wie beim Mix {f, b, a, c}.
 PUNKT_KURZ = 540
 PUNKT_MIN, PUNKT_MAX = 8, 60
-FLUSS_VOR = {"sanft": 7}    # v3.8: so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen (sonst 15)
+FLUSS_VOR = 6               # so viele Bilder vor dem Schnitt fängt der alte Clip an zu zerfließen
 PUNKT_GROSS = MIX_GROSS + WIRK_PERSON + ("zeit",)
 PUNKT_LOCK = threading.Lock()
 PUNKT_PLATZ = threading.Semaphore(2)
+_KLAR_AUS = {}              # Vorschau → Namen ihrer Einstellungen, für mosh_merk()
 _OHNE_PERSON = set()        # Vorschauen, in denen ein Personen-Effekt niemanden gefunden hat
 
 
@@ -44,8 +45,8 @@ def punkt_rezept(liste, N):
             n = N // 2 if n > N // 2 else max(PUNKT_MIN, n)
             aus.append({"f": max(0, N - (int(math.ceil(AKZ_LANG.get(w[1], .8) * 30)) if a == "akzente" else n)), "b": N, "a": a, "c": w[1] if w else None, "e": 1, **{k: x for k, x in dazu.items() if k not in ("g", "t")}})
             continue
-        if a == "mosh" and c == "fluss" and "g" not in dazu:
-            aus.append({"f": max(1, m - FLUSS_VOR.get(q.get("s"), 15)), "b": min(N, m + max(PUNKT_MIN, n)), "k": m, "a": a, "c": c, **dazu})
+        if a == "mosh" and c in MOSH_UEBER and "g" not in dazu:
+            aus.append({"f": max(1, m - FLUSS_VOR), "b": min(N, m + max(PUNKT_MIN, n)), "k": m, "a": a, "c": c, **dazu})
         elif a == "akzente":
             c = w[1] if w[1] in AKZ_NAMEN else "linse"
             f = m - akz_vor(c) if m >= akz_vor(c) and "g" not in dazu else m if "g" in dazu else 0
@@ -108,6 +109,7 @@ def punkt_klar(rec, picks, P):
     if o.get("_ton"):                                    # v3.13: Schnittstudio – der fertige Ton
         ton, ab = o["_ton"], 0.0
     ziel = os.path.join(TMP, "lp_klar_%s.mp4" % hashlib.sha1(json.dumps([[stueck_key(a) for a in A], acc, ton, ab, PUNKT_KURZ]).encode()).hexdigest()[:16])
+    _KLAR_AUS[ziel] = [stueck_key(a) + ".mp4" for a in A]
     with PUNKT_LOCK:
         if os.path.isfile(ziel):
             os.utime(ziel)
@@ -143,7 +145,7 @@ def punkte_info(name):
     klar = punkt_klar(rec, picks, P)
     m = load_json(base_paths(os.path.join(OUT, name))[1], {})
     return {"N": F[-1], "F": F[:-1], "fremd": fremd, "mosh": mix_mosh_da(picks, F, fremd), "beats": beats, "p": punkt_fenster(P), "klar": "/lp/" + os.path.basename(klar), "schluessel": os.path.basename(klar)[8:-4],
-            "text": bool(m.get("captions")), "arten": [{"a": "mosh", "c": "fluss", "n": "Datamosh", "vor": 15}] + [{"a": a, "c": None, "n": WIRK_NAMEN.get(a) or FX_MODES[a]} for a in PUNKT_GROSS if a != "mosh"] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
+            "text": bool(m.get("captions")), "arten": [{"a": "mosh", "c": "fluss", "n": "Datamosh", "vor": FLUSS_VOR}] + [{"a": a, "c": None, "n": WIRK_NAMEN.get(a) or FX_MODES[a]} for a in PUNKT_GROSS if a != "mosh"] + [{"a": "akzente", "c": c, "n": AKZ_NAMEN[c], "l": int(math.ceil(AKZ_LANG[c] * 30)) + 1, "vor": akz_vor(c)} for c in AKZ_WAHL]}
 
 
 def punkt_film(name, schluessel, q):
@@ -167,7 +169,7 @@ def punkt_film(name, schluessel, q):
     with PUNKT_PLATZ:
         if not os.path.isfile(ziel):
             info = {}
-            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]), info=info)
+            mosh_video(klar, ziel, st, takt=takt, text=text, nur=(a, b), look=str(rec["o"].get("look") or ""), echt=(rec["W"], rec["H"]), info=info, wer=(_KLAR_AUS[klar], F) if klar in _KLAR_AUS else None)
             if info.get("person", 1) < .012:
                 _OHNE_PERSON.add(ziel)
     return {"vid": "/lp/" + os.path.basename(ziel), "f": a, "b": b, "c": q.get("c"), "ohne": ziel in _OHNE_PERSON}
@@ -193,7 +195,7 @@ def punkt_tipp(name, schluessel):
 
 # v3.11, Nachricht 30.12.: „die kann man doch einmal rechnen und dann loopen“. Die kleinen Bilder im Reiter „Effekte“ sind feste Beispiele aus dem Repo
 # (gebaut mit scripts/effekt_beispiele.py). Bis v3.10 rechnete jede angetippte Stelle alle Effekte neu, das hat den Mac warm gemacht.
-BEISPIEL_VER = 3            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
+BEISPIEL_VER = 4            # hochzählen, wenn sich ein Bild ändert, sonst behalten installierte Apps das alte
 
 
 def beispiel_bild(name):

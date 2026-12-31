@@ -306,10 +306,10 @@ def mix_stellen(punkte, picks):
             a = aus[-1][1]
         if b - a < 6:
             continue
-        if q.get("a") == "mosh" and q.get("c") == "fluss" and not q.get("e"):      # v3.8: nur zwischen zwei verschiedenen Clips, nie in sich selbst
+        if q.get("a") == "mosh" and q.get("c") in MOSH_UEBER and not q.get("e"):      # v3.8: nur zwischen zwei verschiedenen Clips, nie in sich selbst
             k = min((f for f in mix_mosh_da(picks, F, fremd) if a < f < b), key=lambda f: abs(f - int(q.get("k") or f)), default=None)
             if k is not None:
-                aus.append((a, b, "fluss" + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), [k] + [f for f in F if k < f < b]))
+                aus.append((a, b, q["c"] + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), [k] + [f for f in F if k < f < b]))
             continue
         if q.get("a") == "mosh":
             aus.append((a, b, ("schleife" if q.get("e") and b == N else "malen" if a in fremd else "ziehen") + (":" + q["s"] if q.get("s") in WIRK_KRAFT else ""), F[1:]))
