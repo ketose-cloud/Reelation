@@ -33,7 +33,7 @@ var sentF=new Set();const EXPORT_TXT='An Clip Transfer senden';let askT=0;
 function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=sqDa!==last||!!(ER&&ER.baut);delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
 let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;
  if(sentF.has(last)&&!btn.dataset.ask){btn.dataset.ask='1';btn.textContent='Wirklich nochmal senden? Nochmal tippen';clearTimeout(askT);askT=setTimeout(exportUI,4000);return}
- clearTimeout(askT);btn.disabled=true;if(ER&&(ER.tausch.size||ER.pk&&pkNeu(ER)||ER.schmutz||ER.brennt)){btn.textContent='Macht es fertig …';const e=await erFertig();btn.disabled=true;if(e){btn.textContent='⚠ '+e;btn.disabled=false;return}}
+ clearTimeout(askT);btn.disabled=true;if(ER&&(ER.tausch.size||ER.pk&&pkNeu(ER)||ER.schmutz||ER.brennt)){btn.textContent='Macht es fertig …';const e=await erFertig();btn.disabled=true;if(e){btn.textContent='⚠ '+e;btn.disabled=false;return}for(let i=0;i<100&&sqDa!==last;i++)await new Promise(q=>setTimeout(q,100));btn.disabled=true}
  let f=last;const src=last;
  try{if(sqGeht&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});

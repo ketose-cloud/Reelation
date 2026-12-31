@@ -1,4 +1,6 @@
 CHANGELOG = [
+    ("3.17", ["Text ändern geht jetzt auch nach dem Senden. Schrift, Wörter oder Timing wechseln, fertig: Schnitte, Effekte und Look bleiben, wie sie sind. Bisher war der Text gesperrt, sobald das Video in der Cloud lag",
+              "Danach kannst du die neue Fassung nochmal senden. Die erste bleibt in deiner Cloud liegen"]),
     ("3.16", ["Schnittstudio räumt auf: Sobald du fürs nächste Video den ersten neuen Clip reinziehst, gehen die großen Import-Kopien der alten Projekte in den Papierkorb. Deine Originale und fertigen Videos bleiben, Effekte, Text und Look kannst du dort weiter ändern",
               "„Neues Video“ leert jetzt auch das Schnittstudio. Mit „↺ Letztes Video“ holst du die Clips zurück, solange du noch nichts Neues geladen hast"]),
     ("3.15", ["Schnittstudio: Einzelne Szenen näher ranholen. Tippe ein Stück in der Timeline an, zieh es im Bild mit zwei Fingern größer und schieb es hin. Geht auch mit ＋ im Bild oder dem Regler rechts",

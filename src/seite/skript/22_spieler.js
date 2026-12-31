@@ -48,10 +48,14 @@ let erBrenn=null;
 // v2.66 – Bericht 25.12. 22:05: „dann ging gar nichts mehr“: Das alte Video lief weiter, unten stand nur klein „Setzt den Text …“, 22 s lang. Jetzt steht es im Bild, mit Stand
 function erWart(me){const b=$('vb');if(!b)return()=>{};let w=$('erWart');if(!w){w=document.createElement('div');w.id='erWart';w.setAttribute('role','status');b.append(w)}
  const nr=w.dataset.nr=(+w.dataset.nr||0)+1+'';w.textContent='Setzt den Text …';b.classList.add('setzt');
- (async()=>{while(w.isConnected&&w.dataset.nr===nr){await new Promise(q=>setTimeout(q,300));let s;try{s=await api('/api/textstand')}catch(x){continue}
+ (async()=>{while(w.isConnected&&w.dataset.nr===nr){await new Promise(q=>setTimeout(q,300));if(me.baust){w.textContent=me.baust;continue}let s;try{s=await api('/api/textstand')}catch(x){continue}
   if(w.isConnected&&w.dataset.nr===nr)w.textContent=s.von?'Setzt den Text … '+Math.min(99,Math.round(100*s.da/s.von))+' %':'Setzt den Text …'}})();
  return()=>{if(w.dataset.nr===nr){w.remove();b.classList.remove('setzt')}}}
-async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=>{if(box)box.textContent=t};m('');
+// v3.17 – Bericht 31.12. („Text nochmal wechseln … nachdem ich das Video fertig hatte“): Nach dem Senden war der Text gesperrt. Jetzt geht er weiter. Ist das Bild
+// ohne Text schon weggeräumt, rechnet die App dieselben Schnitte und Effekte einmal neu, mit dem neuen Text
+async function finNeu(b,me){const r=await api('/api/refinish',b);if(!r.bauen)return r;const q=await api('/api/relook',{file:r.file});let s=q;if(!q.error)for(;;){s=await api('/api/status?id='+q.id);if(me)me.baust='Baut es mit neuem Text … '+Math.round(s.progress||0)+' %';if(s.state!=='running')break;await new Promise(k=>setTimeout(k,400))}
+ if(me)me.baust='';if(s.error||s.state==='cancelled')return{error:s.error||'Abgebrochen.'};return{file:s.file||r.file,lofi:b.lofi,neu:1}}
+async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';if(sentF.delete(me.f))exportUI();const m=t=>{if(box)box.textContent=t};m('');
  // v2.66: gemerkt, bevor gerechnet wird – Senden wartet dann darauf (vorher ging in der Zeit der alte Text raus), und nichts geht verloren, wenn etwas dazwischenkommt
  me.schmutz=Object.assign({},me.schmutz,neu);clearTimeout(me.bt);const weg=erWart(me);let a;try{a=await erLive(neu)}catch(x){a=false}
  const spaeter=()=>{clearTimeout(me.bt);me.bt=setTimeout(()=>erBrennen(me),1200)};
@@ -59,8 +63,8 @@ async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=
  if(a){weg();spaeter();return''}
  const e=await erBrennen(me);weg();if(e){m(e);return e}if(ER===me&&!me.pk){const t=me.v.currentTime,p=me.v.paused;me.v.src=erUrl(me.f);me.v.addEventListener('loadedmetadata',()=>{me.v.currentTime=t;if(!p)me.v.play().catch(()=>{})},{once:true})}return''}
 function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.schmutz)return Promise.resolve('');
- return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
-  me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
+ return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await finNeu(Object.assign({file:me.f},s),me)}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}if(r.neu||r.file!==me.f)me.neuF=r.file}
+  me.brennt=null;if(e&&ER===me)erMsg(e);if(!e&&me.neuF&&ER===me){const f=me.neuF,p=me.v.paused;if(vidFor[me.f])vidFor[f]=vidFor[me.f];sentF.delete(f);if(STEP!=='result'){last=f;ER=null}else{show(f,me.v.currentTime);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}}recent();return e})()}
 async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}if(me.pk&&pkNeu(me)){const e=await pkNehmen();if(e)return e}return erBrennen(ER)}
 // v3.4 (Gabriel, 29.12.: „da, wo ich hinklicke, immer das Video abläuft von dort“): nichts läuft mehr im Kreis, ein Klick spielt ab da weiter
 function erAb(t){const me=ER;if(!me)return;if(t!=null)me.v.currentTime=Math.max(0,Math.min((me.v.duration||1)-.04,t));me.still=false;me.v.play().catch(()=>{})}

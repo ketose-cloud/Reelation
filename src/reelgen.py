@@ -49,10 +49,12 @@ UA_BASE = "ReelGenerator/%s (lokales Video-Tool; Python-urllib/%d.%d)"
 FFMPEG = None
 SSLCTX = None
 
-VERSION = "3.16"
+VERSION = "3.17"
 
 
 CHANGELOG = [
+    ("3.17", ["Text ändern geht jetzt auch nach dem Senden. Schrift, Wörter oder Timing wechseln, fertig: Schnitte, Effekte und Look bleiben, wie sie sind. Bisher war der Text gesperrt, sobald das Video in der Cloud lag",
+              "Danach kannst du die neue Fassung nochmal senden. Die erste bleibt in deiner Cloud liegen"]),
     ("3.16", ["Schnittstudio räumt auf: Sobald du fürs nächste Video den ersten neuen Clip reinziehst, gehen die großen Import-Kopien der alten Projekte in den Papierkorb. Deine Originale und fertigen Videos bleiben, Effekte, Text und Look kannst du dort weiter ändern",
               "„Neues Video“ leert jetzt auch das Schnittstudio. Mit „↺ Letztes Video“ holst du die Clips zurück, solange du noch nichts Neues geladen hast"]),
     ("3.15", ["Schnittstudio: Einzelne Szenen näher ranholen. Tippe ein Stück in der Timeline an, zieh es im Bild mit zwei Fingern größer und schieb es hin. Geht auch mit ＋ im Bild oder dem Regler rechts",
@@ -15799,6 +15801,24 @@ def text_live(video, captions=None, capstyle=None):
     return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
 
 
+def text_merken(video, captions=None, capstyle=None, lofi=None):
+    """Text, Stil und Lo-Fi zum Video merken, ohne zu rechnen. Gibt die gemerkten Angaben zurück."""
+    meta = base_paths(video)[1]
+    m = load_json(meta, {})
+    if captions is not None:
+        if captions:
+            m.pop("captions_aus", None)
+        elif m.get("captions"):                          # v3.1: Text ausschalten wirft die Zeilen nicht weg
+            m["captions_aus"] = m["captions"]
+        m["captions"] = captions
+    if capstyle is not None:
+        m["capstyle"] = capstyle
+    if lofi is not None:
+        m["lofi"] = lofi if lofi in LOFI else "aus"
+    save_json(meta, m)
+    return m
+
+
 def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     with _SCHLIFF:                                       # Text-Änderungen brennen im Hintergrund ein – nie zwei gleichzeitig
         return _finish_video(video, captions, capstyle, lofi, seed)
@@ -15810,21 +15830,7 @@ def _finish_video(video, captions, capstyle, lofi, seed):
     base, meta = base_paths(video)
     if not os.path.isfile(base):
         shutil.copyfile(video, base)
-    m = {}
-    try:
-        m = json.load(open(meta, encoding="utf-8"))
-    except Exception:
-        pass
-    if captions is not None:
-        if captions:
-            m.pop("captions_aus", None)
-        elif m.get("captions"):                          # v3.1: Text ausschalten wirft die Zeilen nicht weg
-            m["captions_aus"] = m["captions"]
-        m["captions"] = captions
-    if capstyle is not None:
-        m["capstyle"] = capstyle
-    if lofi is not None:
-        m["lofi"] = lofi if lofi in LOFI else "aus"
+    m = text_merken(video, captions, capstyle, lofi)
     if seed is not None or "seed" not in m:
         m["seed"] = seed if seed is not None else random.randint(0, 99999)
     W, H = video_size(base)
@@ -18588,8 +18594,9 @@ def cleanup_files(say=None):
                 drop_base(p, keep_meta=True)
     alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
     need = set()
-    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch
-    for f in alive | {n for t, n in sent_videos() if now - t < KEEP_DAYS * 86400}:
+    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch (v3.17: und ihr Bild ohne Text)
+    alive |= {g for t, n in sent_videos() if now - t < KEEP_DAYS * 86400 for g in (n, rec_name(n))}
+    for f in alive:
         rec = load_json(recipe_path(rec_name(f)), None) or {}
         for s_ in rec.get("sources") or []:
             if s_.get("path"):
@@ -21247,7 +21254,7 @@ var sentF=new Set();const EXPORT_TXT='An Clip Transfer senden';let askT=0;
 function exportUI(){const b=$('exportBtn'),done=sentF.has(last);b.disabled=sqDa!==last||!!(ER&&ER.baut);delete b.dataset.ask;b.classList.toggle('done',done);b.textContent=done?'✓ Gesendet · nochmal senden?':EXPORT_TXT;$('newVid').classList.toggle('pri',done)}
 let lastSq='';$('exportBtn').onclick=async()=>{if(!last)return;const btn=$('exportBtn');if(btn.disabled)return;
  if(sentF.has(last)&&!btn.dataset.ask){btn.dataset.ask='1';btn.textContent='Wirklich nochmal senden? Nochmal tippen';clearTimeout(askT);askT=setTimeout(exportUI,4000);return}
- clearTimeout(askT);btn.disabled=true;if(ER&&(ER.tausch.size||ER.pk&&pkNeu(ER)||ER.schmutz||ER.brennt)){btn.textContent='Macht es fertig …';const e=await erFertig();btn.disabled=true;if(e){btn.textContent='⚠ '+e;btn.disabled=false;return}}
+ clearTimeout(askT);btn.disabled=true;if(ER&&(ER.tausch.size||ER.pk&&pkNeu(ER)||ER.schmutz||ER.brennt)){btn.textContent='Macht es fertig …';const e=await erFertig();btn.disabled=true;if(e){btn.textContent='⚠ '+e;btn.disabled=false;return}for(let i=0;i<100&&sqDa!==last;i++)await new Promise(q=>setTimeout(q,100));btn.disabled=true}
  let f=last;const src=last;
  try{if(sqGeht&&(sqH||sqW<1920)){btn.textContent='Staucht …';const q=await api('/api/squash',{file:last,h:sqH||1080,w:sqW});if(q.error){btn.textContent='⚠ '+q.error;btn.disabled=false;return}f=q.file}
   btn.textContent='Sendet …';const j=await api('/api/export',{file:f});
@@ -21564,9 +21571,9 @@ function finUI(l){document.querySelectorAll('#finBtns button').forEach(b=>b.clas
 document.querySelectorAll('#lofiBtns button').forEach(b=>b.onclick=()=>setLofi(b.dataset.l));
 document.querySelectorAll('#finBtns button').forEach(b=>b.onclick=async()=>{if(!last||b.classList.contains('on'))return;const l=b.dataset.l;
  document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um …';if(ER)await erFertig();
- const r=await api('/api/refinish',{file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
+ const r=await finNeu({file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
  if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Gilt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
- if(ER)show(last,ER.v.currentTime);finUI(r.lofi)});
+ if(ER)show(r.file||last,ER.v.currentTime);finUI(r.lofi)});
 
 
 /* ---------- v2.56: Spieler im Ergebnis ----------
@@ -21618,10 +21625,14 @@ let erBrenn=null;
 // v2.66 – Bericht 25.12. 22:05: „dann ging gar nichts mehr“: Das alte Video lief weiter, unten stand nur klein „Setzt den Text …“, 22 s lang. Jetzt steht es im Bild, mit Stand
 function erWart(me){const b=$('vb');if(!b)return()=>{};let w=$('erWart');if(!w){w=document.createElement('div');w.id='erWart';w.setAttribute('role','status');b.append(w)}
  const nr=w.dataset.nr=(+w.dataset.nr||0)+1+'';w.textContent='Setzt den Text …';b.classList.add('setzt');
- (async()=>{while(w.isConnected&&w.dataset.nr===nr){await new Promise(q=>setTimeout(q,300));let s;try{s=await api('/api/textstand')}catch(x){continue}
+ (async()=>{while(w.isConnected&&w.dataset.nr===nr){await new Promise(q=>setTimeout(q,300));if(me.baust){w.textContent=me.baust;continue}let s;try{s=await api('/api/textstand')}catch(x){continue}
   if(w.isConnected&&w.dataset.nr===nr)w.textContent=s.von?'Setzt den Text … '+Math.min(99,Math.round(100*s.da/s.von))+' %':'Setzt den Text …'}})();
  return()=>{if(w.dataset.nr===nr){w.remove();b.classList.remove('setzt')}}}
-async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=>{if(box)box.textContent=t};m('');
+// v3.17 – Bericht 31.12. („Text nochmal wechseln … nachdem ich das Video fertig hatte“): Nach dem Senden war der Text gesperrt. Jetzt geht er weiter. Ist das Bild
+// ohne Text schon weggeräumt, rechnet die App dieselben Schnitte und Effekte einmal neu, mit dem neuen Text
+async function finNeu(b,me){const r=await api('/api/refinish',b);if(!r.bauen)return r;const q=await api('/api/relook',{file:r.file});let s=q;if(!q.error)for(;;){s=await api('/api/status?id='+q.id);if(me)me.baust='Baut es mit neuem Text … '+Math.round(s.progress||0)+' %';if(s.state!=='running')break;await new Promise(k=>setTimeout(k,400))}
+ if(me)me.baust='';if(s.error||s.state==='cancelled')return{error:s.error||'Abgebrochen.'};return{file:s.file||r.file,lofi:b.lofi,neu:1}}
+async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';if(sentF.delete(me.f))exportUI();const m=t=>{if(box)box.textContent=t};m('');
  // v2.66: gemerkt, bevor gerechnet wird – Senden wartet dann darauf (vorher ging in der Zeit der alte Text raus), und nichts geht verloren, wenn etwas dazwischenkommt
  me.schmutz=Object.assign({},me.schmutz,neu);clearTimeout(me.bt);const weg=erWart(me);let a;try{a=await erLive(neu)}catch(x){a=false}
  const spaeter=()=>{clearTimeout(me.bt);me.bt=setTimeout(()=>erBrennen(me),1200)};
@@ -21629,8 +21640,8 @@ async function erText(neu,box){const me=ER;if(!me)return'Kein Video.';const m=t=
  if(a){weg();spaeter();return''}
  const e=await erBrennen(me);weg();if(e){m(e);return e}if(ER===me&&!me.pk){const t=me.v.currentTime,p=me.v.paused;me.v.src=erUrl(me.f);me.v.addEventListener('loadedmetadata',()=>{me.v.currentTime=t;if(!p)me.v.play().catch(()=>{})},{once:true})}return''}
 function erBrennen(me){clearTimeout(me.bt);if(me.brennt)return me.brennt;if(!me.schmutz)return Promise.resolve('');
- return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await api('/api/refinish',Object.assign({file:me.f},s))}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}}
-  me.brennt=null;if(e&&ER===me)erMsg(e);return e})()}
+ return me.brennt=erBrenn=(async()=>{let e='';while(me.schmutz){const s=me.schmutz;me.schmutz=null;let r;try{r=await finNeu(Object.assign({file:me.f},s),me)}catch(x){r={error:'Der Text ließ sich nicht einbrennen.'}}if(r.error){e=r.error;if(!me.schmutz)me.schmutz=s;break}if(r.neu||r.file!==me.f)me.neuF=r.file}
+  me.brennt=null;if(e&&ER===me)erMsg(e);if(!e&&me.neuF&&ER===me){const f=me.neuF,p=me.v.paused;if(vidFor[me.f])vidFor[f]=vidFor[me.f];sentF.delete(f);if(STEP!=='result'){last=f;ER=null}else{show(f,me.v.currentTime);if(p)ER.v.addEventListener('playing',()=>ER.v.pause(),{once:true})}}recent();return e})()}
 async function erFertig(){const me=ER;if(!me)return'';if(me.tausch.size){const e=await tsNehmen();if(e)return e}if(me.pk&&pkNeu(me)){const e=await pkNehmen();if(e)return e}return erBrennen(ER)}
 // v3.4 (Gabriel, 29.12.: „da, wo ich hinklicke, immer das Video abläuft von dort“): nichts läuft mehr im Kreis, ein Klick spielt ab da weiter
 function erAb(t){const me=ER;if(!me)return;if(t!=null)me.v.currentTime=Math.max(0,Math.min((me.v.duration||1)-.04,t));me.still=false;me.v.play().catch(()=>{})}
@@ -24930,7 +24941,7 @@ class H(BaseHTTPRequestHandler):
             m = load_json(base_paths(os.path.join(OUT, f))[1], {})
             v = os.path.join(OUT, f)
             self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or []), "stand": f + str(os.path.getmtime(v) if os.path.isfile(v) else 0),
-                            "ohne": bool(os.path.isfile(v) and bild_ohne_text(v))})
+                            "ohne": bool(bild_ohne_text(v))})
         elif u.path.startswith("/font/"):
             key = os.path.basename(u.path[6:])
             try:
@@ -24938,9 +24949,8 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(404)
         elif u.path.startswith("/v/"):
-            path = video_path(urllib.parse.unquote(u.path[3:]))
-            if path and "ohne=1" in u.query:             # v2.56: ohne Text – den legt das Fenster live drüber
-                path = bild_ohne_text(path)
+            path = urllib.parse.unquote(u.path[3:])      # v2.56: „ohne“ = ohne Text, den legt das Fenster live drüber
+            path = bild_ohne_text(path) if "ohne=1" in u.query else video_path(path)
             if not path:
                 self.send_error(404)
                 return
@@ -25386,7 +25396,7 @@ class H(BaseHTTPRequestHandler):
                     logline("Fingerabdruck %s: %r" % (n, e))
             threading.Thread(target=_fp, daemon=True).start()
             rec = load_json(recipe_path(rec_name(name)), {})
-            drop_base(src, keep_meta=True)
+            # v3.17: die Fassung ohne Text bleibt noch KEEP_DAYS liegen – so lässt sich der Text auch nach dem Senden in Sekunden wechseln
             if not (rec.get("o") or {}).get("fertig"):
                 remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
             record_event({"type": "export", "video": name})
@@ -25746,10 +25756,15 @@ class H(BaseHTTPRequestHandler):
         elif u.path in ("/api/refinish", "/api/recaption"):
             name = os.path.basename(str(b.get("file") or ""))
             path = os.path.join(OUT, name)
-            if not os.path.isfile(path):
-                if video_path(name):
-                    return self.send_json({"error": "Schon gesendet – wähl erst einen Look oder 🎲 Neu mischen, dann geht auch der Text wieder."})
-                return self.send_json({"error": "Video nicht gefunden."})
+            if not os.path.isfile(path) and not bild_ohne_text(path):    # v3.17: gesendet – unter dem Namen des Originals entsteht eine neue Fassung
+                name = rec_name(name)
+                path = os.path.join(OUT, name)
+                if not os.path.isfile(path) and not bild_ohne_text(path):
+                    if not name.endswith(".mp4") or not os.path.isfile(recipe_path(name)):
+                        return self.send_json({"error": "Video nicht gefunden."})
+                    text_merken(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
+                    logline("TEXT NACH DEM SENDEN: %s wird mit denselben Schnitten und Effekten neu gerechnet" % name)
+                    return self.send_json({"bauen": True, "file": name})
             try:
                 r = finish_video(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
             except UserError as e:

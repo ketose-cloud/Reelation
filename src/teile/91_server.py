@@ -240,7 +240,7 @@ class H(BaseHTTPRequestHandler):
             m = load_json(base_paths(os.path.join(OUT, f))[1], {})
             v = os.path.join(OUT, f)
             self.send_json({"lofi": m.get("lofi") or "aus", "lines": len(m.get("captions") or []), "stand": f + str(os.path.getmtime(v) if os.path.isfile(v) else 0),
-                            "ohne": bool(os.path.isfile(v) and bild_ohne_text(v))})
+                            "ohne": bool(bild_ohne_text(v))})
         elif u.path.startswith("/font/"):
             key = os.path.basename(u.path[6:])
             try:
@@ -248,9 +248,8 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(404)
         elif u.path.startswith("/v/"):
-            path = video_path(urllib.parse.unquote(u.path[3:]))
-            if path and "ohne=1" in u.query:             # v2.56: ohne Text – den legt das Fenster live drüber
-                path = bild_ohne_text(path)
+            path = urllib.parse.unquote(u.path[3:])      # v2.56: „ohne“ = ohne Text, den legt das Fenster live drüber
+            path = bild_ohne_text(path) if "ohne=1" in u.query else video_path(path)
             if not path:
                 self.send_error(404)
                 return
@@ -696,7 +695,7 @@ class H(BaseHTTPRequestHandler):
                     logline("Fingerabdruck %s: %r" % (n, e))
             threading.Thread(target=_fp, daemon=True).start()
             rec = load_json(recipe_path(rec_name(name)), {})
-            drop_base(src, keep_meta=True)
+            # v3.17: die Fassung ohne Text bleibt noch KEEP_DAYS liegen – so lässt sich der Text auch nach dem Senden in Sekunden wechseln
             if not (rec.get("o") or {}).get("fertig"):
                 remember_look(rec.get("look"), (rec.get("o") or {}).get("mode"))
             record_event({"type": "export", "video": name})
@@ -1056,10 +1055,15 @@ class H(BaseHTTPRequestHandler):
         elif u.path in ("/api/refinish", "/api/recaption"):
             name = os.path.basename(str(b.get("file") or ""))
             path = os.path.join(OUT, name)
-            if not os.path.isfile(path):
-                if video_path(name):
-                    return self.send_json({"error": "Schon gesendet – wähl erst einen Look oder 🎲 Neu mischen, dann geht auch der Text wieder."})
-                return self.send_json({"error": "Video nicht gefunden."})
+            if not os.path.isfile(path) and not bild_ohne_text(path):    # v3.17: gesendet – unter dem Namen des Originals entsteht eine neue Fassung
+                name = rec_name(name)
+                path = os.path.join(OUT, name)
+                if not os.path.isfile(path) and not bild_ohne_text(path):
+                    if not name.endswith(".mp4") or not os.path.isfile(recipe_path(name)):
+                        return self.send_json({"error": "Video nicht gefunden."})
+                    text_merken(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
+                    logline("TEXT NACH DEM SENDEN: %s wird mit denselben Schnitten und Effekten neu gerechnet" % name)
+                    return self.send_json({"bauen": True, "file": name})
             try:
                 r = finish_video(path, b.get("captions"), b.get("capstyle"), b.get("lofi"))
             except UserError as e:

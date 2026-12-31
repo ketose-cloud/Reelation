@@ -61,8 +61,9 @@ def cleanup_files(say=None):
                 drop_base(p, keep_meta=True)
     alive = {f for f in (os.listdir(OUT) if os.path.isdir(OUT) else []) if f.endswith(".mp4")}
     need = set()
-    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch
-    for f in alive | {n for t, n in sent_videos() if now - t < KEEP_DAYS * 86400}:
+    # v2.19: gesendete Videos der letzten Tage bleiben im Verlauf und lassen sich neu rendern → ihre Clips bleiben auch (v3.17: und ihr Bild ohne Text)
+    alive |= {g for t, n in sent_videos() if now - t < KEEP_DAYS * 86400 for g in (n, rec_name(n))}
+    for f in alive:
         rec = load_json(recipe_path(rec_name(f)), None) or {}
         for s_ in rec.get("sources") or []:
             if s_.get("path"):

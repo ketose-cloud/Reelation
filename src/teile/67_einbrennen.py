@@ -109,6 +109,24 @@ def text_live(video, captions=None, capstyle=None):
     return dict(r, live=not any(x.get("flash") is not None or x.get("jit") for x in r["eb"]), w=W, h=H)
 
 
+def text_merken(video, captions=None, capstyle=None, lofi=None):
+    """Text, Stil und Lo-Fi zum Video merken, ohne zu rechnen. Gibt die gemerkten Angaben zurück."""
+    meta = base_paths(video)[1]
+    m = load_json(meta, {})
+    if captions is not None:
+        if captions:
+            m.pop("captions_aus", None)
+        elif m.get("captions"):                          # v3.1: Text ausschalten wirft die Zeilen nicht weg
+            m["captions_aus"] = m["captions"]
+        m["captions"] = captions
+    if capstyle is not None:
+        m["capstyle"] = capstyle
+    if lofi is not None:
+        m["lofi"] = lofi if lofi in LOFI else "aus"
+    save_json(meta, m)
+    return m
+
+
 def finish_video(video, captions=None, capstyle=None, lofi=None, seed=None):
     with _SCHLIFF:                                       # Text-Änderungen brennen im Hintergrund ein – nie zwei gleichzeitig
         return _finish_video(video, captions, capstyle, lofi, seed)
@@ -120,21 +138,7 @@ def _finish_video(video, captions, capstyle, lofi, seed):
     base, meta = base_paths(video)
     if not os.path.isfile(base):
         shutil.copyfile(video, base)
-    m = {}
-    try:
-        m = json.load(open(meta, encoding="utf-8"))
-    except Exception:
-        pass
-    if captions is not None:
-        if captions:
-            m.pop("captions_aus", None)
-        elif m.get("captions"):                          # v3.1: Text ausschalten wirft die Zeilen nicht weg
-            m["captions_aus"] = m["captions"]
-        m["captions"] = captions
-    if capstyle is not None:
-        m["capstyle"] = capstyle
-    if lofi is not None:
-        m["lofi"] = lofi if lofi in LOFI else "aus"
+    m = text_merken(video, captions, capstyle, lofi)
     if seed is not None or "seed" not in m:
         m["seed"] = seed if seed is not None else random.randint(0, 99999)
     W, H = video_size(base)

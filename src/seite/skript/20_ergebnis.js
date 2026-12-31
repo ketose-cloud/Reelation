@@ -60,7 +60,7 @@ function finUI(l){document.querySelectorAll('#finBtns button').forEach(b=>b.clas
 document.querySelectorAll('#lofiBtns button').forEach(b=>b.onclick=()=>setLofi(b.dataset.l));
 document.querySelectorAll('#finBtns button').forEach(b=>b.onclick=async()=>{if(!last||b.classList.contains('on'))return;const l=b.dataset.l;
  document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=true);$('finMsg').textContent='Rechnet um …';if(ER)await erFertig();
- const r=await api('/api/refinish',{file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
+ const r=await finNeu({file:last,lofi:l});document.querySelectorAll('#finBtns button').forEach(x=>x.disabled=false);
  if(r.error){$('finMsg').textContent=r.error;return}finUI(r.lofi);setLofi(r.lofi);$('finMsg').textContent='✓ Gilt auch für neue Videos.';ev('finish',{file:last,lofi:r.lofi});
- if(ER)show(last,ER.v.currentTime);finUI(r.lofi)});
+ if(ER)show(r.file||last,ER.v.currentTime);finUI(r.lofi)});
 

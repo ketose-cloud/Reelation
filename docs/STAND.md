@@ -1,9 +1,9 @@
-# Stand 30.12.2026 – v3.16
+# Stand 31.12.2026 – v3.17
 
 Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganze Geschichte stehen in `CLAUDE.md`, Offenes in `docs/ROADMAP.md`.
 
 ## Wo alles liegt
-- `main` = v3.16 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
+- `main` = v3.17 und zugleich der Update-Kanal: Jede installierte App holt sich von dort die neue Version. Nur fertige, getestete Versionen dorthin.
 - Geändert wird in `src/teile/` und `src/seite/`, danach `python3 scripts/bauen.py`. `src/reelgen.py` nie von Hand ändern.
 - Deine Songs, Texte, Clips und Schlüssel liegen nur auf dem Mac unter `~/ReelGenerator`, nicht im Repo.
 
@@ -11,6 +11,10 @@ Kurzfassung für einen Neustart (neue Sitzung, Projekt). Die Regeln und die ganz
 - Startseite „Wand“: acht Formate (Clips zusammenschneiden, mit oder ohne Text), fertiges Video, Schnittstudio (= Mini-Musikvideo; mehrere Clips, Timeline, Personen-Effekte), Tech-Video (Ableton/FL-Projekt als Animation).
 - Vorschau = Video bei allen Text-Stilen, Timing legt sich von selbst auf die Stimme, einzelne Einstellungen tauschen, Text live über dem Bild.
 - Vom Mac bestätigt (Bericht 25.12. 05:10, v2.56): läuft als eigene App im Dock, „soweit funktioniert alles“.
+
+## Neu in v3.17
+- Text lässt sich auch nach dem Senden wechseln, Schnitte und Effekte bleiben (`finNeu()`, `text_merken()`). Das Bild ohne Text bleibt dafür 3 Tage liegen.
+- Offen aus demselben Bericht: „zoom in oder out als Einstellung beim Zoom wäre gut“ (30.12. 23:43).
 
 ## Neu in v3.16
 - Schnittstudio: Mit dem ersten neuen Clip im nächsten Projekt gehen die Import-Kopien der alten in den Papierkorb (`aufnahmen_weg()`, `recPutzen()`). „Neues Video“ leert auch das Schnittstudio.
